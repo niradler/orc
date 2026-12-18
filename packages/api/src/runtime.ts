@@ -1,26 +1,44 @@
-import { loadConfig } from "@orc/core/config";
-import { createLogger } from "@orc/core/logger";
-import { RESTART_EXIT_CODE } from "@orc/core/process-supervisor";
-import { initializeAgentPreferences } from "@orc/core/provider-service";
-import { closeDb, getSqlite } from "@orc/db/client";
-import { importConfigMcpPrompts } from "@orc/db/mcp-prompts";
-import { startChannelRuntime } from "@orc/gateway/channel-runtime";
+import { changes } from "@orcai/core/changes";
+import { loadConfig } from "@orcai/core/config";
+import { installationIdentity } from "@orcai/core/installation";
+import { createLogger } from "@orcai/core/logger";
+import { RESTART_EXIT_CODE } from "@orcai/core/process-supervisor";
+import { initializeAgentPreferences } from "@orcai/core/provider-service";
+import { closeDb, getSqlite } from "@orcai/db/client";
+import { importConfigMcpPrompts } from "@orcai/db/mcp-prompts";
+import { ProjectSecretStore } from "@orcai/db/project-secrets";
+import { startChannelRuntime } from "@orcai/gateway/channel-runtime";
 import {
   closeKnowledgeService,
   getKnowledgeService,
   startKnowledgeMaintenance,
-} from "@orc/knowledge";
+} from "@orcai/knowledge";
+import { setLessonWriter } from "@orcai/runner/factory-ledger";
+import { startFlowSupervisor } from "@orcai/runner/flow-supervisor";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
+import { reconcileChatTurnLeases } from "./chat-recovery.js";
 import { startGithubIssueSync } from "./git/issue-sync.js";
 import { startHumanRequestDelivery } from "./human-request-delivery.js";
-import { withKbJobHooks } from "./kb-jobs.js";
-import { registerRestartHandler, runShutdownHooks } from "./lifecycle.js";
+import {
+  agentPathReady,
+  beginDrain,
+  isDraining,
+  registerRestartHandler,
+  registerShutdownHandler,
+  runShutdownHooks,
+} from "./lifecycle.js";
+import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
+import { portProxy } from "./port-proxy/manager.js";
+import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
+import { provisionAgents } from "./routes/agent-instances.js";
+import { currentAssistant, drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
 import { createApp } from "./server.js";
 import { startSessionMessageDelivery } from "./session-message-delivery.js";
 import { reconcileSessionProjects, startSessionWatcher } from "./session-watcher.js";
 import { closeSessionArchive } from "./sessions/archive.js";
+import { assistantLaunch } from "./sessions/assistant.js";
 import { shutdownTerminals } from "./terminals/service.js";
 import {
   handleTerminalUpgrade,
@@ -32,23 +50,69 @@ import { handleVoiceUpgrade, type VoiceSocketData, voiceWebsocket } from "./voic
 const logger = createLogger("api");
 const config = loadConfig();
 try {
+  getSqlite();
+} catch (error) {
+  throw new Error(
+    `Cannot open the database at ${config.db.path}: ${error instanceof Error ? error.message : error}`,
+  );
+}
+try {
   importConfigMcpPrompts(getSqlite());
 } catch (err) {
   logger.error("Could not move MCP prompts from config.json into the database", err);
+}
+try {
+  new ProjectSecretStore(getSqlite()).loadAllForRedaction();
+} catch (err) {
+  logger.error("Could not register saved project secrets with redactor", err);
 }
 // Browser e2e only: a deterministic goal worker so the loop test needs no paid agent.
 if (process.env.ORC_E2E_GOAL_FIXTURE === "1") await import("./e2e-goal-fixture.js");
 const app = createApp();
 
-type SocketData = TerminalSocketData | VoiceSocketData;
+// Settle chat turn leases the previous daemon left running BEFORE the port
+// opens. A turn the previous daemon could not finish is recorded as
+// interrupted, and its native session stays resumable. Doing this after
+// `Bun.serve` would let an early client read a `running` lease it can never
+// observe finishing, and send into it. Idempotent, so repeated boots are safe.
+// A failure here must not keep the daemon down: the send path settles a stale
+// lease on its own, so the API still comes up.
+try {
+  const leaseReconcile = await reconcileChatTurnLeases();
+  if (leaseReconcile.interrupted > 0)
+    logger.info(
+      `Reconciled ${leaseReconcile.interrupted} chat turn(s) interrupted by the previous daemon`,
+    );
+} catch (error) {
+  logger.error("Chat turn lease reconcile failed; the send path will settle them", error);
+}
+try {
+  installationIdentity();
+} catch (error) {
+  logger.error("Installation identity needs attention", error);
+}
+try {
+  await provisionAgents((id) => logger.warn("Persistent agent needs attention", { id }));
+  rearmAssistantHandoff();
+} catch (error) {
+  logger.warn("Assistant handoff timer was not re-armed", error);
+}
+
+type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData;
 const socketHandler = (ws: ServerWebSocket<SocketData>) =>
-  ("threadId" in ws.data ? voiceWebsocket : terminalWebsocket) as WebSocketHandler<SocketData>;
+  ("kind" in ws.data
+    ? proxyWebsocket
+    : "threadId" in ws.data
+      ? voiceWebsocket
+      : terminalWebsocket) as WebSocketHandler<SocketData>;
 
 const server = Bun.serve<SocketData>({
   port: config.api.port,
   hostname: config.api.host,
-  fetch(req, srv) {
+  async fetch(req, srv) {
     if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      const proxy = await handleProxyUpgrade(req, srv as Server<ProxySocketData>);
+      if (proxy !== null) return proxy;
       const terminal = handleTerminalUpgrade(req, srv as Server<TerminalSocketData>);
       if (terminal !== null) return terminal;
       const voice = handleVoiceUpgrade(req, srv as Server<VoiceSocketData>);
@@ -58,8 +122,10 @@ const server = Bun.serve<SocketData>({
   },
   websocket: {
     maxPayloadLength: 1024 * 1024,
+    idleTimeout: 30,
     open: (ws) => socketHandler(ws).open?.(ws),
     message: (ws, message) => socketHandler(ws).message?.(ws, message),
+    drain: (ws) => socketHandler(ws).drain?.(ws),
     close: (ws, code, reason) => socketHandler(ws).close?.(ws, code, reason),
   },
   // SSE streams (/chat/stream) can idle between agent chunks longer than Bun's
@@ -76,25 +142,79 @@ if (server.port === undefined) throw new Error("ORC API did not bind a TCP port"
 config.api.port = server.port;
 process.env.ORC_API_PORT = String(server.port);
 // Persist discovery after publishing the bound port to callers holding this config.
-initializeAgentPreferences();
+if (agentPathReady) {
+  // First-run discovery persists its results. Do not save an incomplete list
+  // while a GUI launch is still resolving the user's agent executables.
+  void agentPathReady
+    .then(() => {
+      if (isDraining()) return;
+      initializeAgentPreferences();
+      changes.publish("settings", "agents");
+    })
+    .catch((error) => logger.warn("Agent discovery failed", error));
+} else {
+  initializeAgentPreferences();
+}
 
 const stopSessionWatcher = startSessionWatcher();
+const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
+proxyMaintenance.unref();
 void reconcileSessionProjects().catch((error) =>
   logger.error("Initial session project mapping failed", error),
 );
 const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
+const stopMonitorScheduler = await startMonitorScheduler();
 const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
+
 const stopNotificationMaintenance = startNotificationMaintenance();
-const channels = startChannelRuntime().catch(() => {
+const stopFlowSupervisor = startFlowSupervisor();
+const channels = startChannelRuntime(undefined, (instanceId) => {
+  const parent = currentAssistant(instanceId);
+  const { config, launch, instructions, tools } = assistantLaunch(
+    false,
+    parent.cwd,
+    instanceId,
+    "channel",
+  );
+  if (!parent.projectId) throw new Error("Persistent agent home is unavailable.");
+  return {
+    agent: config.agent,
+    providerId: config.providerId,
+    model: config.model,
+    permissionMode: config.permissionMode,
+    instructions,
+    tools,
+    launch,
+    projectId: parent.projectId,
+    parentId: parent.id,
+  };
+}).catch(() => {
   logger.error("Channels failed to start; inspect Channels in Settings");
   return async () => {};
 });
 // Recover interrupted knowledge jobs and start folder rescans; failures must not stop the API.
 startKnowledgeMaintenance()
-  .then(async () => withKbJobHooks(await getKnowledgeService()).ensureLearningsKbs())
+  .then(async () => {
+    const service = await getKnowledgeService();
+    setLessonWriter((project, kb, title, content, note, edit) =>
+      edit
+        ? service.updateDocument(
+            { source: "api", project_id: project, actor: { name: "Reviewed lesson" } },
+            edit.id,
+            { expected_revision: edit.revision, content },
+            { note },
+          )
+        : service.createDocument(
+            { source: "api", project_id: project, actor: { name: "Reviewed lesson" } },
+            kb,
+            { title, content },
+            note,
+          ),
+    );
+  })
   .catch((err) => logger.error("Knowledge service failed to start", err));
 
 logger.info(`API server running on http://${config.api.host}:${config.api.port}`);
@@ -106,15 +226,25 @@ async function shutdown(signal: string, exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info(`Received ${signal}, shutting down…`);
-  const forceExit = setTimeout(
-    () => process.exit(exitCode === RESTART_EXIT_CODE ? RESTART_EXIT_CODE : 1),
-    10000,
-  );
+  // Draining first: new turns are refused while active ones finish and persist
+  // their resumable identity, so a stop can never orphan a conversation.
+  beginDrain();
+  // A stop that overruns its drain budget is still an intentional stop: exiting
+  // non-zero here would make a supervisor (or systemd's Restart=on-failure)
+  // resurrect a daemon the operator asked to stop. The resumable state is
+  // already durable, so the requested code is always the honest one.
+  const forceExit = setTimeout(() => process.exit(exitCode), 10000);
+  stopFlowSupervisor();
   forceExit.unref();
+  await stopMonitorScheduler();
+  await drainChatTurns().catch((error) => logger.error("Chat turn drain failed", error));
   stopSessionWatcher();
+  clearInterval(proxyMaintenance);
+  portProxy.close();
   stopAttentionPush();
   stopJobPush();
   stopHumanRequestDelivery();
+
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
   await stopGithubIssueSync();
@@ -155,6 +285,7 @@ process.on("message", (message: unknown) => {
     void shutdown("supervisor");
 });
 registerRestartHandler(() => shutdown("restart", RESTART_EXIT_CODE));
+registerShutdownHandler(() => shutdown("api-shutdown"));
 
 // Unhandled rejections are usually recoverable (a stray fire-and-forget promise)
 // — log and keep serving rather than crash on an opaque trace.

@@ -6,7 +6,7 @@ import {
   type PreviewProfileChoice,
   type PreviewRequest,
   previewLink,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import {
   type ReactNode,
   useCallback,
@@ -28,6 +28,7 @@ import {
   type DesktopPreviewContextValue,
   type PreviewFileTab,
 } from "@/lib/desktop-preview-context";
+import { appRouteDestination } from "@/lib/markdown-preview-links";
 import type { PreviewCompletion } from "@/lib/preview-delivery";
 import { SESSION_LIVE_PARAM } from "@/lib/session-home";
 
@@ -467,12 +468,7 @@ function PreviewWorkspace({ children }: { children: ReactNode }) {
   );
   const openLink = useCallback(
     async (href: string, baseFile?: string) => {
-      if (
-        /^\/(?:activity|tasks|sessions|terminals|knowledge|settings|projects|jobs|scratchpad|rules|skills)(?:[/?#]|$)/.test(
-          href,
-        )
-      )
-        return false;
+      if (appRouteDestination(href, window.location.origin)) return false;
       const link = previewLink(href);
       if (!link) return false;
       try {

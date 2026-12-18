@@ -28,9 +28,9 @@ const dependents = dependentsByPackage(root, domains);
 test("should select a package and the packages that depend on it", () => {
   const selection = selectDomains(["packages/web/src/App.tsx"], domains, dependents);
   expect(selection.runAll).toBe(false);
-  expect(selection.packageNames).toContain("@orc/web");
+  expect(selection.packageNames).toContain("@orcai/web");
   expect(selection.packageNames).toContain("orc-ai");
-  expect(selection.packageNames).not.toContain("@orc/api");
+  expect(selection.packageNames).not.toContain("@orcai/api");
   expect(selection.reasons.some((reason) => reason.includes("packages/web/src/App.tsx"))).toBe(
     true,
   );
@@ -44,9 +44,9 @@ test("should follow the package name when it differs from the folder", () => {
 
 test("should run dependents of a shared package", () => {
   const selection = selectDomains(["packages/core/src/ids.ts"], domains, dependents);
-  expect(selection.packageNames).toContain("@orc/db");
-  expect(selection.packageNames).toContain("@orc/api");
-  expect(selection.packageNames).toContain("@orc/web");
+  expect(selection.packageNames).toContain("@orcai/db");
+  expect(selection.packageNames).toContain("@orcai/api");
+  expect(selection.packageNames).toContain("@orcai/web");
   expect(selection.packageNames).toContain("orc-ai");
 });
 
@@ -93,7 +93,7 @@ test("should keep sanity always on and full browser coverage explicit", () => {
       ([name]) => name,
     );
     expect(full.at(-1)).toBe(
-      selection.packageNames.includes("@orc/web") ? "Web e2e" : "Sanity e2e",
+      selection.packageNames.includes("@orcai/web") ? "Web e2e" : "Sanity e2e",
     );
   }
   expect(packageTestSteps(root, undefined, { sanity: false, e2e: true }).at(-1)?.[0]).toBe(
@@ -104,9 +104,9 @@ test("should keep sanity always on and full browser coverage explicit", () => {
 test("should run a changed package fully and only the dependent tests that import the change", () => {
   const selection = selectDomains(["packages/core/src/ids.ts"], domains, dependents);
   const steps = new Map(packageTestSteps(root, selection, { sanity: false, e2e: false }));
-  expect(steps.get("Test @orc/core")).toEqual(["bun", "run", "--filter", "@orc/core", "test"]);
-  const api = steps.get("Test @orc/api affected files");
-  expect(api?.slice(0, 4)).toEqual(["bun", "--cwd", "packages/api", "test"]);
+  expect(steps.get("Test @orcai/core")).toEqual(["bun", "run", "--filter", "@orcai/core", "test"]);
+  const api = steps.get("Test @orcai/api affected files");
+  expect(api?.slice(0, 4)).toEqual(["bun", "test", "--cwd", "packages/api"]);
   const files = api?.slice(4) ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.every((file) => file.startsWith("./") && /\.test\.tsx?$/.test(file))).toBe(true);
@@ -114,15 +114,33 @@ test("should run a changed package fully and only the dependent tests that impor
   expect(files.length).toBeLessThan(all.length);
 });
 
+test("web flow unit tests never reach Playwright as a browser filter", () => {
+  const selection = selectDomains(["packages/core/src/flows/builtin.ts"], domains, dependents);
+  const steps = new Map(packageTestSteps(root, selection, { sanity: true, e2e: false }));
+  const web = steps.get("Test @orcai/web affected files");
+  expect(web?.slice(0, 4)).toEqual(["bun", "test", "--cwd", "packages/web"]);
+  expect(web).toContain("./tests/unit/flow-graph.test.ts");
+  expect(steps.get("Sanity e2e")).toContain("@sanity");
+});
+
 test("should serialize affected-file runs for packages whose test script serializes", () => {
   const selection = selectDomains(["packages/core/src/ids.ts"], domains, dependents);
   const steps = new Map(packageTestSteps(root, selection, { sanity: false, e2e: false }));
   // A direct `bun test` never reads the package script, so the gate must carry
-  // the script's --max-concurrency=1 into the affected-files step itself.
-  const mcp = steps.get("Test @orc/mcp affected files");
-  expect(mcp?.slice(0, 5)).toEqual(["bun", "--cwd", "packages/mcp", "test", "--max-concurrency=1"]);
-  const api = steps.get("Test @orc/api affected files");
+  // both file isolation and test serialization into the affected-files step.
+  const mcp = steps.get("Test @orcai/mcp affected files");
+  expect(mcp?.slice(0, 6)).toEqual([
+    "bun",
+    "test",
+    "--cwd",
+    "packages/mcp",
+    "--parallel=1",
+    "--max-concurrency=1",
+  ]);
+  const api = steps.get("Test @orcai/api affected files");
   expect(api?.[4]).not.toBe("--max-concurrency=1");
+  const knowledge = steps.get("Test @orcai/knowledge affected files");
+  expect(knowledge?.slice(4, 6)).toEqual(["--timeout", "20000"]);
 });
 
 test("should skip a dependent package whose tests never import the change", () => {
@@ -139,14 +157,14 @@ test("should run dependents fully when a package changes a file the import graph
   const names = packageTestSteps(root, selection, { sanity: false, e2e: false }).map(
     ([name]) => name,
   );
-  expect(names).toContain("Test @orc/runner");
+  expect(names).toContain("Test @orcai/runner");
   expect(names.some((name) => name.endsWith("affected files"))).toBe(false);
 });
 
 test("should typecheck only selected packages, one at a time", () => {
   const scoped = typecheckSteps(selectDomains(["packages/sdk/src/index.ts"], domains, dependents));
-  expect(scoped.map(([name]) => name)).toContain("Typecheck @orc/sdk");
-  expect(scoped.map(([name]) => name)).not.toContain("Typecheck @orc/core");
+  expect(scoped.map(([name]) => name)).toContain("Typecheck @orcai/sdk");
+  expect(scoped.map(([name]) => name)).not.toContain("Typecheck @orcai/core");
   expect(typecheckSteps(undefined)).toEqual([
     ["Typecheck", ["bun", "run", "--sequential", "--filter", "*", "typecheck"]],
   ]);
@@ -155,7 +173,7 @@ test("should typecheck only selected packages, one at a time", () => {
 test("should treat a package manifest as that package", () => {
   const selection = selectDomains(["packages/api/package.json"], domains, dependents);
   expect(selection.runAll).toBe(false);
-  expect(selection.packageNames).toContain("@orc/api");
+  expect(selection.packageNames).toContain("@orcai/api");
 });
 
 test("should own every source and test file", () => {
@@ -201,8 +219,8 @@ test("should test both sides of a cross-package rename and preserve unusual path
     const paths = changedFiles(directory, "baseline");
     expect(paths.sort()).toEqual([newPath, oldPath].sort());
     const selected = selectDomains(paths, domains, dependents);
-    expect(selected.packageNames).toContain("@orc/api");
-    expect(selected.packageNames).toContain("@orc/web");
+    expect(selected.packageNames).toContain("@orcai/api");
+    expect(selected.packageNames).toContain("@orcai/web");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -251,6 +269,7 @@ test("should restrict every workflow job and rerun to Nir", () => {
   const yaml = redoclyRequire("js-yaml") as { load: (source: string) => unknown };
   const allowedTriggers: Record<string, string[]> = {
     "ci.yml": ["pull_request", "workflow_dispatch"],
+    "codeql.yml": ["push", "pull_request", "schedule", "workflow_dispatch"],
     "release-desktop.yml": ["push"],
   };
   for (const name of readdirSync(join(root, ".github/workflows"))) {
@@ -301,10 +320,12 @@ test("should pin action commits, avoid persisted credentials and scope deploymen
         expect(permissions).toEqual({ pages: "write", "id-token": "write" });
       else if (name === "docs.yml" && jobName === "build")
         expect(permissions).toEqual({ contents: "read", pages: "read" });
+      else if (name === "codeql.yml" && jobName === "analyze")
+        expect(permissions).toEqual({ contents: "read", "security-events": "write" });
       else expect(permissions).toEqual({ contents: "read" });
       for (const step of job.steps) {
         if (!step.uses) continue;
-        expect(step.uses).toMatch(/^[\w.-]+\/[\w.-]+@[a-f0-9]{40}$/);
+        expect(step.uses).toMatch(/^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[a-f0-9]{40}$/);
         if (step.uses.startsWith("actions/checkout@"))
           expect(step.with?.["persist-credentials"]).toBe(false);
         if (step.uses.startsWith("oven-sh/setup-bun@"))

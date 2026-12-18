@@ -245,6 +245,7 @@ export interface PreviewBrowserState {
   downloads?: PreviewDownload[];
   session_id: string;
   url: string;
+  title?: string;
   back: boolean;
   forward: boolean;
   loading: boolean;
@@ -255,7 +256,7 @@ export interface PreviewBrowserState {
   recording_available?: boolean;
   tab_id?: string;
   profile_id?: string | null;
-  tabs?: { tab_id: string; url: string; profile_id: string | null }[];
+  tabs?: { tab_id: string; url: string; title?: string; profile_id: string | null }[];
 }
 export interface PreviewDownload {
   id: string;

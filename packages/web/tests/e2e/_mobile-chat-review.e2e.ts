@@ -2,7 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 /** Review set for the mobile chat redesign PR. Captured from the isolated demo
- *  fixture, never a real workspace. Run: bun packages/web/scripts/run-e2e.ts _mobile-chat-review */
+ *  fixture, never a real workspace. Run: ORC_CAPTURE_MOBILE_REVIEW=1 bun packages/web/scripts/run-e2e.ts _mobile-chat-review */
+test.skip(process.env.ORC_CAPTURE_MOBILE_REVIEW !== "1", "review capture");
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
 async function mockInspectorData(page: Page) {

@@ -4,16 +4,17 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChannelConnectionSchema } from "@orc/core/channels";
+import { ChannelConnectionSchema } from "@orcai/core/channels";
 import {
   NotificationFilterSchema,
   NotificationForwardingPolicySchema,
   notificationMatches,
-} from "@orc/core/notifications";
-import { ChannelStore } from "@orc/db/channels";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
-import { publishJobNotification } from "@orc/db/notification-producers";
-import { NotificationStore } from "@orc/db/notifications";
+} from "@orcai/core/notifications";
+import { ChannelStore } from "@orcai/db/channels";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
+import { publishJobNotification } from "@orcai/db/notification-producers";
+import { NotificationStore } from "@orcai/db/notifications";
 import { forwardChannelNotifications } from "./notifications.js";
 import { type ChannelTransport, ProviderFailure } from "./providers/base.js";
 import { ChannelService } from "./service.js";
@@ -347,6 +348,35 @@ test("should respect human-request producer provider selection without forwardin
   expect(f.payloads).toHaveLength(1);
   expect(JSON.stringify(f.payloads)).not.toContain("PRIVATE");
 });
+test("should leave a request to its own conversation only when that conversation takes approvals", async () => {
+  const f = fixture();
+  const request = (chat: string) => {
+    f.advance();
+    const event = f.publish("human.request");
+    if (!event) throw new Error("fixture");
+    f.db.query("INSERT INTO human_requests VALUES(?,?)").run(
+      event.source_id,
+      JSON.stringify({
+        notify: ["telegram"],
+        origin: { channel: { connection: "test", target: "me", chat_id: chat, sender_id: "u" } },
+      }),
+    );
+  };
+  request("123");
+  await f.tick();
+  expect(f.payloads).toHaveLength(1);
+  const target = f.connection.targets[0];
+  if (!target) throw new Error("fixture");
+  target.attention = true;
+  target.user_ids = ["u"];
+  request("123");
+  await f.tick();
+  expect(f.payloads).toHaveLength(1);
+  request("other");
+  await f.tick();
+  expect(f.payloads).toHaveLength(2);
+});
+
 test("should advance past filtered rows in bounded scans instead of starving later notifications", async () => {
   const f = fixture();
   for (let i = 0; i < 125; i++) {
@@ -461,4 +491,54 @@ test("should clean expired delivery rows while paused and stop before starting a
   f.advance(1000001);
   await f.tick();
   expect(f.store.list()).toEqual([]);
+});
+
+test("should suppress forwarded channel notifications while snoozed and forward once when woken", async () => {
+  const db = new Database(":memory:");
+  databases.push(db);
+  let now = 100_000;
+  const connection = ChannelConnectionSchema.parse({
+    id: "snooze-fwd",
+    name: "Snooze Fwd",
+    provider: "telegram",
+    enabled: true,
+    targets: [{ id: "me", name: "Me", chat_id: "123", notifications: { enabled: true } }],
+  });
+  const payloads: Record<string, unknown>[] = [];
+  const transport: ChannelTransport = {
+    identity: async () => ({ id: "bot", name: "Fixture" }),
+    start: async () => {},
+    stop: async () => {},
+    edit: async () => {},
+    send: async (payload) => {
+      payloads.push(payload);
+      return "accepted";
+    },
+  };
+  const channels = new ChannelStore(db);
+  channels.saveConnection(connection);
+  const service = new ChannelService(channels, () => transport);
+  const deliveryStore = new NotificationDeliveryStore(db, () => now);
+  deliveryStore.syncDestinations([connection]);
+  deliveryStore.savePolicy({ enabled: true, base_url: "https://orc.example" });
+  const requests = new HumanRequestStore(db, () => now);
+
+  now += 1000;
+  const created = requests.create({
+    origin: { session_id: "s-fwd", backend: "codex", request_id: "q-fwd" },
+    kind: "question",
+    prompt: "PRIVATE prompt",
+    notify: ["telegram"],
+  });
+  requests.snooze(created.id, created.version, now + 60_000);
+
+  await forwardChannelNotifications(service, deliveryStore);
+  expect(payloads).toHaveLength(0);
+
+  now += 60_000;
+  requests.wakeDueSnoozes(now);
+  await forwardChannelNotifications(service, deliveryStore);
+  await forwardChannelNotifications(service, deliveryStore);
+  expect(payloads).toHaveLength(1);
+  expect(JSON.stringify(payloads)).not.toContain("PRIVATE prompt");
 });

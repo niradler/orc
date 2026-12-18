@@ -1,113 +1,32 @@
-# Quick start
+# Your first session
 
-Your first five minutes with ORC: start it, create a project, add a task and a memory, open the dashboard and connect a coding agent.
+Use a repository you know. You’ll ask an agent to identify a missing test, then review its patch beside the conversation.
 
-Install ORC first: [Install](./install.md).
+## 1. Open your project
 
-## 1. Start ORC
+[Install ORC Desktop](./install.md) and launch it. On **Set up ORC**, check **Coding agents**. Follow the install or sign-in instructions for one agent if none is ready. ORC uses the agent’s own account.
 
-Desktop app: launch it. The daemon starts and the dashboard opens. Skip to step 2.
+Under **Suggested projects**, select your repository and choose **Create 1 project**. If the folder isn’t listed or you skipped setup, add it from **Projects**. Select the project before starting work.
 
-CLI install:
+## 2. Ask for a plan
 
-```bash
-orc daemon start
-```
+Open **Chat → New session**. Check the working folder, pick a ready agent and send this prompt.
 
-This runs in the foreground: the REST API and dashboard on `http://127.0.0.1:7700`, the job scheduler, session watchers, channels and the task loop. Leave it running and use a second terminal, or register it as a service with `orc daemon install`.
+> Find a boundary case the current tests miss. Show the relevant function, the closest test and the command to run that test. Wait for my approval before editing.
 
-Check it:
+You should see the reply in the session. Check the paths against your project. If you see the wrong repository, start a session in the correct folder.
 
-```bash
-orc status
-```
+## 3. Review a change
 
-The database is created on first run at `~/.orc/orc.db`.
+If the suggestion looks useful, reply with the following.
 
-## 2. Create a project
+> Add just that test. Run it and tell me what happened. Leave the change uncommitted.
 
-```bash
-orc project add my-app -d "My application"
-orc project use my-app
-```
+Open **Inspector → Changes** and select the test file. Check the assertion against the expected behavior. Changes shows the working tree, which may include edits you made before starting. A failing test can reveal a real bug. Ask for an explanation before changing the expected result.
 
-The first project you add becomes the active project. Task, memory, job and knowledge commands default to the active project. Override with `-p <name>`.
+## What next?
 
-## 3. Add a task
-
-```bash
-orc task add "Fix the auth bug" --priority high
-orc task list
-```
-
-Priorities: `low`, `normal`, `high`, `critical`. The normal path is `todo → queued → doing → review → done`; a task can also be `changes_requested`, `blocked`, `paused` or `cancelled`.
-
-To have an agent pick tasks up automatically, enable the task loop (off by default):
-
-```bash
-ORC_AGENT_LOOP_ENABLED=true orc daemon start
-```
-
-Check which agents can run on this machine:
-
-```bash
-orc doctor
-```
-
-See [Task flows](./task-flows.md) for what happens after a task is picked up.
-
-## 4. Add a memory
-
-Memories are short project facts that agents load into context at session start.
-
-```bash
-orc mem add token-refresh-lock \
-  -d "Check before touching token refresh" \
-  -c "Use RWMutex for token refresh" \
-  --priority 60
-orc mem list
-```
-
-`-d` (description) and `-c` (content) are required. `--priority` is 0-100; higher loads first. Longer procedures belong in a [skill](./skills.md).
-
-## 5. Add a job (optional)
-
-```bash
-orc job add nightly --command "bun run test" --trigger cron --cron "0 22 * * *" --enable
-orc job run nightly --wait
-```
-
-New jobs are disabled unless you pass `--enable`.
-
-## 6. Open the dashboard
-
-Open [http://localhost:7700](http://localhost:7700). The desktop app shows the same dashboard in its window.
-
-If an API secret is configured, the dashboard asks for it once and keeps a signed session cookie (30 days by default).
-
-Tour of every page: [Desktop app and web dashboard](./desktop-and-web.md).
-
-## 7. Connect an agent
-
-Register ORC's MCP server in your agent. For Claude Code:
-
-```bash
-claude mcp add --transport http orc http://127.0.0.1:7700/mcp
-```
-
-With an API secret, add `--header 'Authorization: Bearer ${ORC_API_SECRET}'` and export `ORC_API_SECRET` in the agent's environment.
-
-The dashboard builds this snippet for Claude Code, Codex and other clients under **Settings → Agents → MCP**.
-
-Then ask the agent to call ORC's `context` tool for `my-app`. It should return your task and memory.
-
-Claude Code and Codex sessions appear in the chat page's session list without further setup.
-
-Full instructions per agent: [Connect agents](./connect-agents.md).
-
-## Next
-
-- [Concepts](./concepts.md)
-- [CLI reference](./cli.md)
-- [Configuration](./configuration.md)
-- [Usage guide](./usage-guide.md)
+- [Turn the bug into a task with human review](./task-flows.md).
+- [Respond to a permission request](./human-requests.md).
+- [Recover an interrupted session](./live-sessions.md#handle-interrupted-sessions-safely).
+- [Connect an external agent to ORC tools](./connect-agents.md).

@@ -18,7 +18,9 @@ import {
   STATE_FILTER_COMMANDS,
   searchHitPath,
 } from "@/lib/command-palette";
+import { SCRATCHPADS_PATH } from "@/lib/scratchpad-routes";
 import { applySessionFilter, parseFilter } from "@/lib/session-filter";
+import { SETTINGS_GROUPS } from "@/lib/settings-navigation";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import { TERMINAL_PALETTE_EVENT, type TerminalPaletteRequest } from "@/lib/terminal-palette";
 import { terminalStatus } from "@/lib/terminal-presentation";
@@ -217,7 +219,7 @@ export function CommandPalette({
     staleTime: 15_000,
   });
   const go = (path: string, project = projectId) =>
-    navigate(workspaceDestination(path, project, location.search));
+    navigate(workspaceDestination(path, project, location.search, location.pathname));
   const entries: Entry[] = [];
   if (filter === "All" || filter === "Terminals") {
     const recent = recentTerminals.current;
@@ -308,7 +310,7 @@ export function CommandPalette({
     "New scratchpad",
     "Start a doc, diagram or HTML page",
     "Actions",
-    () => go("/scratchpad?new=1"),
+    () => go(`${SCRATCHPADS_PATH}?new=1`),
     "create add pad note markdown excalidraw drawing",
   );
   add(
@@ -386,6 +388,15 @@ export function CommandPalette({
         go(page.path),
       );
   add("nav-projects", "Manage projects", "Projects", "Navigation", () => go("/projects"));
+  for (const group of SETTINGS_GROUPS)
+    add(
+      `settings-${group.id}`,
+      `${group.label} settings`,
+      group.description,
+      "Navigation",
+      () => go(`/settings?settingsSection=${group.id}`),
+      "settings preferences",
+    );
   for (const project of [
     { id: "all", name: "All projects" },
     { id: "unassigned", name: "Unassigned" },
@@ -484,8 +495,10 @@ export function CommandPalette({
         onClick={() => changeOpen(true)}
       >
         <Search className="size-4" />
-        <span className="hidden lg:inline">Search anything…</span>
-        <kbd className="hidden sm:inline pointer-coarse:hidden text-xs text-outline">⌘/Ctrl K</kbd>
+        <span className="hidden lg:inline">Search</span>
+        <kbd className="hidden sm:inline pointer-coarse:hidden rounded border border-outline-variant bg-surface-high px-1.5 font-mono text-xs text-outline">
+          ⌘/Ctrl K
+        </kbd>
       </Button>
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogContent
@@ -537,7 +550,7 @@ export function CommandPalette({
               placeholder={
                 filter === "Terminals"
                   ? "Find terminal by name, folder, agent or host…"
-                  : "Search anything, or run a command…"
+                  : "Search or run a command…"
               }
               maxLength={200}
               value={query}

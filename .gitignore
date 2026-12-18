@@ -21,6 +21,11 @@ bun.lockb
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/orc-release/
+!.agents/skills/orc-build/
+!.agents/skills/orc-ui/
+!.agents/skills/orc-code-review/
+!.agents/skills/orc-maintenance/
+!.agents/skills/orc-design/
 .cursor
 .vscode
 .demo
@@ -60,3 +65,7 @@ docs/.vitepress/cache
 
 # VitePress intermediate build output
 docs/.vitepress/.temp/
+*.bun-build
+
+# Private release installation inventory and credential references
+/.agents/skills/orc-release/LOCAL.md

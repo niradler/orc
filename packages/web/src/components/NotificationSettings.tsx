@@ -1,6 +1,10 @@
-import { PUSH_TOPICS, type PushDevice, type PushTopic } from "@orc/core/push";
+import { PUSH_TOPICS, type PushDevice, type PushTopic } from "@orcai/core/push";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, BellOff, Send, Trash2, Volume2 } from "lucide-react";
+import { useState } from "react";
+import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { SearchMultiSelect } from "@/components/SearchMultiSelect";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { useProjects } from "@/hooks/useProjects";
@@ -71,15 +75,45 @@ function TopicToggles({ device }: { device: PushDevice }) {
   );
 }
 
+function ExternalSessions() {
+  const [pending, setPending] = useState<boolean | null>(null);
+  const client = useQueryClient();
+  const preferences = useQuery({ queryKey: ["workspace-preferences"], queryFn: api.settings.get });
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => api.settings.save({ notify_external_sessions: enabled }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["workspace-preferences"] }),
+    onSettled: () => setPending(null),
+  });
+  return (
+    <div className="mt-4">
+      <div className="flex items-center gap-2">
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            data-testid="notification-external"
+            disabled={!preferences.data || save.isPending}
+            checked={pending ?? preferences.data?.notify_external_sessions ?? false}
+            onChange={(e) => {
+              setPending(e.target.checked);
+              save.mutate(e.target.checked);
+            }}
+          />
+          Also notify for sessions started outside ORC
+        </label>
+        <HelpPopover label="External sessions" testId="notification-external-help">
+          Applies to this workspace. By default only sessions started or resumed in ORC send alerts.
+          External sessions remain visible in Sessions.
+        </HelpPopover>
+      </div>
+      {(save.error || preferences.error) && (
+        <p role="alert">{(save.error ?? preferences.error)?.message}</p>
+      )}
+    </div>
+  );
+}
 function SoundSettings() {
   const prefs = useNotificationPrefs();
   const projects = useProjects({ status: "active" });
-  const toggleProject = (id: string, muted: boolean) =>
-    setNotificationPrefs({
-      mutedProjects: muted
-        ? [...prefs.mutedProjects, id]
-        : prefs.mutedProjects.filter((current) => current !== id),
-    });
   const preview = () => {
     unlockNotificationSound();
     window.setTimeout(() => playNeedsYouSound(prefs.volume), 50);
@@ -89,8 +123,8 @@ function SoundSettings() {
       <div className="flex items-center gap-1">
         <h3 className="text-sm font-medium">Sound</h3>
         <HelpPopover label="Sound" testId="notification-sound-help">
-          A short chime plays in this browser when work needs you. Completed work stays silent;
-          updates remain in the notification menu.
+          Sound is off by default. Enable it to hear a short chime when work needs you. Completed
+          work stays silent.
         </HelpPopover>
       </div>
       <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0 [@media(pointer:coarse)]:min-h-11">
@@ -132,24 +166,22 @@ function SoundSettings() {
           Play test sound
         </Button>
       </div>
-      {(projects.data?.length ?? 0) > 0 && (
-        <fieldset className="space-y-0 sm:space-y-1.5" disabled={!prefs.sound}>
-          <legend className="mb-1 text-sm font-medium">Mute projects</legend>
-          {projects.data?.map((project) => (
-            <label
-              key={project.id}
-              className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0 [@media(pointer:coarse)]:min-h-11"
-            >
-              <input
-                type="checkbox"
-                data-testid={`notification-mute-${project.id}`}
-                checked={prefs.mutedProjects.includes(project.id)}
-                onChange={(event) => toggleProject(project.id, event.target.checked)}
-              />
-              <span className="truncate">{project.name}</span>
-            </label>
-          ))}
-        </fieldset>
+      {projects.data && (projects.data.length > 0 || prefs.mutedProjects.length > 0) && (
+        <div className="max-w-lg">
+          <SearchMultiSelect
+            label="Mute projects"
+            noun="projects"
+            testId="notification-mute"
+            choices={projects.data.map(({ id, name }) => ({ id, label: name }))}
+            value={prefs.mutedProjects}
+            onChange={(mutedProjects) => setNotificationPrefs({ mutedProjects })}
+          />
+        </div>
+      )}
+      {projects.isError && (
+        <p role="alert" className="text-sm">
+          Could not load projects.
+        </p>
       )}
     </div>
   );
@@ -195,7 +227,7 @@ export function NotificationSettings() {
                   onClick={() => test.mutate(current.id)}
                 >
                   <Send className="mr-2 size-4" />
-                  Send test notification
+                  {test.isPending ? "Sending…" : "Send test notification"}
                 </Button>
                 <Button
                   variant="outline"
@@ -204,7 +236,7 @@ export function NotificationSettings() {
                   onClick={() => disable.mutate(current.id)}
                 >
                   <BellOff className="mr-2 size-4" />
-                  Turn off on this device
+                  {disable.isPending ? "Turning off…" : "Turn off on this device"}
                 </Button>
               </div>
             </>
@@ -232,6 +264,7 @@ export function NotificationSettings() {
           {error}
         </p>
       )}
+      <ExternalSessions />
       <SoundSettings />
       {others.length > 0 && (
         <div className="mt-6">

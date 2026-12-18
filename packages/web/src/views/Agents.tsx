@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { type AgentFull, type AgentSetup, api } from "@/api/client";
 import { AgentEditor } from "@/components/AgentEditor";
+import { AgentInstances } from "@/components/AgentInstances";
 import { CodeEditor } from "@/components/CodeEditor";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ErrorState } from "@/components/ErrorState";
@@ -42,6 +43,7 @@ export default function Agents() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<AgentFull>();
   const [deleting, setDeleting] = useState(false);
+  const [persistentProfile, setPersistentProfile] = useState<string>();
   const [launch, setLaunch] = useState<AgentSetup>();
   const create = useMutation({
     mutationFn: api.agents.create,
@@ -136,6 +138,10 @@ export default function Agents() {
           </div>
         }
       />
+      <AgentInstances
+        newProfile={persistentProfile}
+        clearProfile={() => setPersistentProfile(undefined)}
+      />
       {(agents.data?.broken ?? []).map((issue) => (
         <p key={issue.path} role="alert" className="text-destructive">
           {issue.path}: {issue.error}
@@ -225,6 +231,16 @@ export default function Agents() {
                   >
                     Launch agent
                   </Button>
+                  {agent.data.source !== "project" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="agent-persist"
+                      onClick={() => setPersistentProfile(agent.data?.id)}
+                    >
+                      Create persistent agent
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     data-testid="agent-edit"

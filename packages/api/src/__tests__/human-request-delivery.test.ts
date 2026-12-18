@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import type { AgentBackend, AgentEvent, SessionOpts } from "@orc/agent-runtime";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import type { AgentBackend, AgentEvent, SessionOpts } from "@orcai/agent-runtime";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import {
   type DeliveryDeps,
   deliverIdleAnswers,
@@ -282,6 +282,7 @@ test("should describe question and approval answers for the agent", () => {
     responded_at: 0,
     delivered_at: null,
     seen_at: null,
+    snooze_until: null,
     push_state: null,
     push_error: null,
   };
@@ -294,6 +295,7 @@ test("should describe question and approval answers for the agent", () => {
     choice_descriptions: {},
     multi_select: false,
     notify: [],
+    deliver_to_session: true,
     expires_in_seconds: 60,
   };
   const message = deliveryMessage([

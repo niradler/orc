@@ -1,13 +1,25 @@
-import type { ChatQuestion, ChatSubagentPayload } from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import type { AgentCapabilities } from "@orc/core/types";
+import type { SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ChatBackgroundTask,
+  ChatLostBackgroundWorkItem,
+  ChatQuestion,
+  ChatSubagentPayload,
+  CompactionContext,
+} from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import type { AgentCapabilities } from "@orcai/core/types";
 import type { OrcMcpMode } from "./orc-mcp.js";
 import type { RuleGap, SessionRuleGuard } from "./rules.js";
+
+export class NativeSessionUnavailableError extends Error {}
 
 export type AgentBackendName = "claude" | "acpx" | "a2a" | (string & {});
 
 export type SessionOpts = {
+  /** Frozen workflow assignments cannot silently change providers on a preflight error. */
+  requireSelectedBackend?: boolean | undefined;
   providerId?: string | undefined;
+  contextCompactionTokens?: number | undefined;
   providerExecutable?: string | undefined;
   providerTextRedactor?:
     | (() => { push: (text: string) => string; flush: () => string })
@@ -19,6 +31,7 @@ export type SessionOpts = {
     | {
         projectId: string;
         notify: ("telegram" | "slack" | "slack-user")[];
+        webBaseUrl?: string | undefined;
         channel?: {
           connection: string;
           target: string;
@@ -32,6 +45,7 @@ export type SessionOpts = {
   /** Undefined follows the currently selected host; null explicitly means local. */
   executionHost?: string | null | undefined;
   ruleGuard?: SessionRuleGuard;
+  isolation?: "team" | undefined;
   /** Set when a protected workspace cannot be enforced by this backend. */
   ruleGap?: RuleGap;
   env?: Record<string, string> | undefined;
@@ -48,6 +62,12 @@ export type SessionOpts = {
   autoApprove?: boolean | undefined;
   acpxAgent?: string | undefined;
   acpAgent?: string | undefined;
+  /**
+   * Grace period before a pending OpenCode `question` tool call that no ACP
+   * elicitation joined fails the turn instead of waiting forever (#512).
+   * Production uses the 30s default; tests inject a short window.
+   */
+  acpQuestionSurfaceMs?: number | undefined;
   acpxNativeSessionId?: string | undefined;
   a2aUrl?: string | undefined;
   agentApiUrl?: string | undefined;
@@ -60,16 +80,28 @@ export type SessionOpts = {
    */
   systemPromptDelivered?: boolean | undefined;
   agentProfile?: string | undefined;
+  startupProjectId?: string | undefined;
   toolAllowlist?: string[] | undefined;
+  /** Claude normally pre-approves profile tools. Restrict only availability for user-selected chat tools. */
+  toolAllowlistPolicy?: "restrict" | "preapprove" | undefined;
+  /**
+   * The caller accepts a session without its tool whitelist when the backend cannot enforce
+   * one: the whitelist is dropped instead of refusing the session. A KB digest sets this —
+   * any backend is a valid choice and the caller warns that the run had no whitelist.
+   */
+  toolAllowlistOptional?: boolean | undefined;
   mcpAlwaysLoad?: boolean | undefined;
   /** Explicit ORC connection for chat. Undefined preserves the backend default. */
   orcMcp?: boolean | undefined;
+  isolatedTools?: SdkMcpToolDefinition[] | undefined;
   /** Readable project selected for this conversation's injected ORC connection. */
   orcMcpProject?: string | undefined;
   /** Trusted ORC conversation/live-session ID; binds preview discovery and invocation. */
   orcPreviewSessionId?: string | undefined;
   /** Tool surface of that connection; `meta` serves three search/describe/invoke tools. */
   orcMcpMode?: OrcMcpMode | undefined;
+  /** Keep the underlying streaming session process alive across turns when supported. */
+  resident?: boolean | undefined;
 };
 
 export type ImageAttachment = {
@@ -82,6 +114,14 @@ export type PermissionResult = "approved" | "denied" | "session";
 export type AgentPlanStatus = "pending" | "in_progress" | "completed" | "failed";
 export type AgentPlanEntry = { id: string; status: AgentPlanStatus; content: string };
 
+export type PromptCacheObservation = {
+  readTokens: number;
+  writtenTokens: number;
+  inputTokens: number;
+  cacheableTokens: number;
+  expiresNoEarlierThan?: number;
+};
+
 export type AgentEvent =
   | { type: "capabilities"; data: AgentCapabilities }
   | { type: "question_request"; data: ChatQuestion }
@@ -90,6 +130,8 @@ export type AgentEvent =
   | { type: "thinking"; data: string }
   | { type: "plan"; data: { id: string; title?: string; entries: AgentPlanEntry[] } }
   | { type: "subagent"; data: ChatSubagentPayload }
+  | { type: "background_task"; data: ChatBackgroundTask }
+  | { type: "model"; data: string }
   | { type: "tool_use"; data: { id: string; name: string; input: string } }
   | {
       type: "tool_result";
@@ -119,14 +161,26 @@ export type AgentEvent =
         resumable?: boolean | undefined;
         /** The folder the backend actually resumed in, when it differs from the request. */
         cwd?: string | undefined;
+        model?: string | undefined;
         usage?: unknown;
+        promptCache?: PromptCacheObservation;
+        compacted?: boolean;
+        compactionContext?: CompactionContext;
+        compactionCacheReadTokens?: number;
         contextWindow?: number | undefined;
         durationMs?: number | undefined;
-        outcome?: "completed" | "stopped" | "failed" | undefined;
+        outcome?: "completed" | "stopped" | "failed" | "interrupted" | undefined;
       };
     }
-  | { type: "error"; data: string }
+  | { type: "error"; data: string; nativeSessionUnavailable?: true }
   | { type: "system_status"; data: string };
+
+export type AgentUnexpectedExit = {
+  code: number | null;
+  signal: string | null;
+  stderr: string;
+  lostBackgroundWork: ChatLostBackgroundWorkItem[];
+};
 
 export type LivePermissionMode = "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
 
@@ -173,6 +227,14 @@ export interface AgentSession {
    * for, including ones already pending, are approved. Tightening takes effect next turn.
    */
   setPermissionMode?(mode: LivePermissionMode): void;
+  setModel?(model: string): Promise<void>;
+  readonly reusable?: boolean | undefined;
+  processIds?(): number[];
+  canStopRuntime?(): boolean;
+  runningBackgroundTasks?(): ChatBackgroundTask[];
+  /** A resident provider started a turn or updated background work between prompts. */
+  onResidentEvent?(listener: (event: "turn" | "tasks") => void): () => void;
+  onUnexpectedExit?(listener: (info: AgentUnexpectedExit) => void): () => void;
   events(): AsyncIterable<AgentEvent>;
   alive(): boolean;
   waitingForHuman?(): boolean;
@@ -200,6 +262,8 @@ export type BackendDescription = {
 
 export interface AgentBackend {
   readonly name: AgentBackendName;
+  /** Enforcement belongs to the live backend, never to a saved chat's capabilities. */
+  readonly isolation?: readonly NonNullable<SessionOpts["isolation"]>[];
   readonly capabilities?: AgentCapabilities | undefined;
   readonly profileCapabilities?: { model: boolean; toolAllowlist: boolean };
   startSession(opts: SessionOpts): Promise<AgentSession>;

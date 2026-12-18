@@ -5,6 +5,8 @@ schemas/help to confirm its version includes these operations. Archive sync and
 native continuation are two separate user outcomes. The design rationale below
 also records limits and future improvements; it is not permission to deploy.
 
+Use `session_search` with an archive `session` ID to narrow retrieval. Supply ISO timestamps in `after` (inclusive) and `before` (exclusive) to filter by turn time. Undated turns are excluded from time-bounded results. Read a hit using its cited revision and ordinal.
+
 ## Sync local histories for offline retrieval
 
 Use this when asked to upload this project's sessions, all Claude sessions or a

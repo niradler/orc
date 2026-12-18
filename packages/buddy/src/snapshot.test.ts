@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { HumanRequest } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
-import type { LiveSession } from "@orc/sdk/types";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
+import type { LiveSession } from "@orcai/sdk/types";
 import type { ChatPendingRequest } from "./snapshot.js";
 import { composeSnapshot, sessionWaiting, sessionWorking, snapshotBodyEqual } from "./snapshot.js";
 
@@ -36,15 +36,18 @@ function approvalRequest(overrides: Partial<HumanRequest> = {}): HumanRequest {
       project_id: "p1",
       kind: "approval",
       title: "Approve Bash",
-      prompt: "rm -rf /tmp/foo",
+      prompt: "Run tests?",
+      action: { tool: "Bash", input: { command: "bun test" }, cwd: "/demo", host: "local" },
       choices: [],
       choice_descriptions: {},
       multi_select: false,
+      deliver_to_session: false,
       notify: [],
       expires_in_seconds: 86400,
     },
     status: "pending",
     delivery_error: null,
+    snooze_until: null,
     version: 1,
     response: null,
     created_at: NOW,
@@ -73,6 +76,7 @@ function notification(overrides: Partial<OrcNotification> = {}): OrcNotification
     expires_at: NOW + 86400_000,
     read_at: null,
     dismissed_at: null,
+    snooze_until: null,
     ...overrides,
   };
 }
@@ -133,7 +137,7 @@ describe("composeSnapshot", () => {
       id: "req1",
       kind: "approval",
       title: "Approve Bash",
-      hint: "rm -rf /tmp/foo",
+      hint: "local /demo | Bash: bun test",
       project: "orc",
       actionable: true,
     });

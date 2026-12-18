@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { executeTool } from "@orc/mcp/tools";
+import { executeTool } from "@orcai/mcp/tools";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -30,6 +30,57 @@ async function tool(name: string, args: Record<string, unknown>) {
 }
 
 describe("scratchpad MCP tools", () => {
+  test("patch changes only supplied chat data fields and respects revision checks", async () => {
+    const doc = {
+      kind: "doc",
+      title: "Release",
+      content: '{"activeStage":"build","checks":[1,2]}',
+    };
+    const id = idOf(await executeTool("pad_create", { ...doc, tags: ["chat-data"] }, options));
+    const patch = { activeStage: "test" };
+    expect((await tool("pad_update", { id, patch, if_revision: 1 })).status).toBe(200);
+    expect(await executeTool("pad_get", { id }, options)).toContain(
+      '{"activeStage":"test","checks":[1,2]}',
+    );
+    expect((await tool("pad_update", { id, patch, if_revision: 1 })).status).not.toBe(200);
+    for (const invalid of [
+      { patch: {} },
+      { patch, content: "{}" },
+      { patch, via: "url" },
+      { patch: { nested: { constructor: "bad" } } },
+    ])
+      expect((await tool("pad_update", { id, ...invalid })).status).toBe(400);
+    const plain = idOf(await executeTool("pad_create", doc, options));
+    expect((await tool("pad_update", { id: plain, patch })).status).toBe(400);
+  });
+  test("human links use the dashboard URL even when forwarding is disabled", async () => {
+    const path = "/settings/port-proxy";
+    const before = await (await req(app, "GET", path)).json();
+    const dashboard = "https://orc.example.com";
+    try {
+      const saved = await req(app, "PUT", path, {
+        ...before,
+        enabled: false,
+        dashboard_origin: dashboard,
+      });
+      expect(saved.status).toBe(200);
+      const created = await tool("pad_create", {
+        kind: "doc",
+        title: "Shared notes",
+        project: "pad-mcp",
+      });
+      expect(created.status).toBe(200);
+      const id = idOf(created.result);
+      const link = `${dashboard}/knowledge/scratchpads/${id}`;
+      expect(created.result).toContain(link);
+      expect(await executeTool("pad_get", { id }, options)).toContain(link);
+      const project = await tool("project_create", { name: "link-example" });
+      expect(project.result).toContain(`${dashboard}/tasks?project=link-example`);
+    } finally {
+      expect((await req(app, "PUT", path, before)).status).toBe(200);
+    }
+  });
+
   test("should create a pad linked to the agent session and return a deep link", async () => {
     const created = await executeTool(
       "pad_create",
@@ -37,7 +88,7 @@ describe("scratchpad MCP tools", () => {
       options,
     );
     const id = idOf(created);
-    expect(created).toContain(`http://orc.test/scratchpad/${id}`);
+    expect(created).toContain(`http://orc.test/knowledge/scratchpads/${id}`);
 
     const read = await executeTool("pad_get", { id }, options);
     expect(read).toContain("# Design notes");
@@ -57,6 +108,38 @@ describe("scratchpad MCP tools", () => {
     expect(await executeTool("pad_list", { unassigned: true }, options)).toContain(unlinked);
   });
 
+  test("should set, list and clear a pad expiry", async () => {
+    const created = await executeTool(
+      "pad_create",
+      { kind: "doc", title: "Scratch TTL", ttl: "1h" },
+      options,
+    );
+    const id = idOf(created);
+    const listed = await executeTool("pad_list", { q: "Scratch TTL" }, options);
+    expect(listed).toContain(id);
+    expect(listed).toContain("expires ");
+    expect(
+      await executeTool("pad_list", { expiry: "expiring", q: "Scratch TTL" }, options),
+    ).toContain(id);
+    expect(await executeTool("pad_get", { id }, options)).toContain("expiry: expires ");
+
+    await executeTool("pad_update", { id, expires_at: null }, options);
+    expect(await executeTool("pad_get", { id }, options)).not.toContain("expiry:");
+    await executeTool("pad_delete", { id, ttl_days: 0 }, options);
+
+    const pinned = idOf(
+      await executeTool(
+        "pad_create",
+        { kind: "doc", title: "Pinned TTL", ttl: "1h", pinned: true },
+        options,
+      ),
+    );
+    expect(await executeTool("pad_list", { pinned: true, q: "Pinned TTL" }, options)).toContain(
+      pinned,
+    );
+    await executeTool("pad_delete", { id: pinned, ttl_days: 0 }, options);
+  });
+
   test("should update with if_revision, unlink a project and delete", async () => {
     const id = idOf(
       await executeTool("pad_create", { kind: "html", title: "Page", project: "pad-mcp" }, options),
@@ -70,11 +153,18 @@ describe("scratchpad MCP tools", () => {
     await executeTool("pad_update", { id, project: null }, options);
     expect((await (await req(app, "GET", `/scratchpads/${id}`)).json()).project_id).toBeNull();
 
-    expect(await executeTool("pad_delete", { id }, options)).toBe(`Deleted scratchpad ${id}`);
+    const scheduled = await executeTool("pad_delete", { id }, options);
+    expect(scheduled).toContain("Scheduled deletion of scratchpad");
+    expect(await executeTool("pad_get", { id }, options)).toContain("deletes:");
+    expect(await executeTool("pad_list", {}, options)).toContain(`deletes `);
+    expect(await executeTool("pad_delete", { id, restore: true }, options)).toContain("Restored");
+    expect(await executeTool("pad_delete", { id, ttl_days: 0 }, options)).toBe(
+      `Deleted scratchpad ${id}`,
+    );
     await expect(executeTool("pad_get", { id }, options)).rejects.toThrow("not found");
   });
 
-  test("should hide other projects' pads from a project-scoped connection", async () => {
+  test("default projects filter pad_list but never block direct pads", async () => {
     const mine = idOf(
       await executeTool("pad_create", { kind: "doc", title: "Mine", project: "pad-mcp" }, options),
     );
@@ -90,22 +180,19 @@ describe("scratchpad MCP tools", () => {
     expect(scoped).toContain(mine);
     expect(scoped).not.toContain(theirs);
 
-    // Reaching another project's pad by id behaves as if it did not exist.
-    for (const [name, args] of [
-      ["pad_get", { id: theirs }],
-      ["pad_get", { id: theirs, via: "url" }],
-      ["pad_update", { id: theirs, content: "# Mine now" }],
-      ["pad_update", { id: theirs, via: "url" }],
-      ["pad_delete", { id: theirs }],
-    ] as const)
-      await expect(executeTool(name, args, inScope)).rejects.toThrow("not found");
-    await expect(
-      executeTool("pad_create", { kind: "doc", title: "Escape", project: "pad-other" }, inScope),
-    ).rejects.toThrow("outside the selected MCP projects");
-    await expect(
-      executeTool("pad_update", { id: mine, project: "pad-other" }, inScope),
-    ).rejects.toThrow("outside the selected MCP projects");
-    expect(await executeTool("pad_get", { id: theirs }, options)).toContain("revision: 1");
+    // Direct ids and other projects are reachable; only the default list is filtered.
+    expect(await executeTool("pad_get", { id: theirs }, inScope)).toContain("revision: 1");
+    expect(
+      await executeTool("pad_update", { id: theirs, content: "# Mine now" }, inScope),
+    ).toContain("revision 2");
+    expect(
+      await executeTool(
+        "pad_create",
+        { kind: "doc", title: "Escape", project: "pad-other" },
+        inScope,
+      ),
+    ).toContain("scratchpad");
+    expect(await executeTool("pad_get", { id: theirs }, options)).toContain("revision: 2");
   });
 
   test("should move large content through signed URLs minted by the API", async () => {

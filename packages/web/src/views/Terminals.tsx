@@ -19,6 +19,7 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
+import { useProjects } from "@/hooks/useProjects";
 import { useLiveSessions } from "@/hooks/useSessions";
 import { useSsh } from "@/hooks/useSsh";
 import { runningTerminalForSession, terminalPath } from "@/lib/terminal-links";
@@ -121,7 +122,15 @@ export default function Terminals() {
   const [optionsTerminalId, setOptionsTerminalId] = useState<string | null>(null);
   const [launchHost, setLaunchHost] = useState<string | null | undefined>();
   const defaultLaunchHost = launchHost === undefined ? (ssh?.host ?? null) : launchHost;
-  const launchDraft = useTerminalLaunchDraft(defaultLaunchHost, menuOpen);
+  const project = useProjects().data?.find(
+    (candidate) => candidate.id === params.get("project") && candidate.status !== "archived",
+  );
+  const projectHost = project?.host === "local" ? null : (project?.host ?? ssh?.host ?? null);
+  const launchDraft = useTerminalLaunchDraft(
+    defaultLaunchHost,
+    menuOpen,
+    project?.scope && projectHost === defaultLaunchHost ? project.scope : undefined,
+  );
   const handleMenuOpenChange = useCallback((open: boolean) => {
     if (open) setLaunchHost(undefined);
     setMenuOpen(open);
@@ -136,6 +145,7 @@ export default function Terminals() {
     navigate({ search: next.toString() }, { replace: true });
   }, [params, navigate]);
   const [creating, setCreating] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [closing, setClosing] = useState<Terminal | null>(null);
   const [renaming, setRenaming] = useState<Terminal | null>(null);
@@ -169,6 +179,7 @@ export default function Terminals() {
   const closeTerminal = useCallback(
     async (terminal: Terminal) => {
       setActionError(null);
+      setRemoving(true);
       try {
         await remove(terminal.id);
         setClosing(null);
@@ -188,6 +199,8 @@ export default function Terminals() {
       } catch (e) {
         setClosing(null);
         setActionError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setRemoving(false);
       }
     },
     [remove, terminalId, terminals, navigate, params],
@@ -554,7 +567,7 @@ export default function Terminals() {
                       disabled={creating}
                       onClick={() => void startDevServer(optionsTerminal)}
                     >
-                      Start dev server
+                      {creating ? "Starting…" : "Start dev server"}
                     </Button>
                   )}
                 </div>
@@ -584,6 +597,7 @@ export default function Terminals() {
         title="Close terminal"
         description={`"${closing?.name ?? ""}" is still running. Closing it kills the process.`}
         confirmLabel="Close"
+        isPending={removing}
         onConfirm={() => closing && void closeTerminal(closing)}
         onCancel={() => setClosing(null)}
       />

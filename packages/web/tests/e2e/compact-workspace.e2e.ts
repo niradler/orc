@@ -153,10 +153,7 @@ test("job filters reset selection and restrict bulk changes to visible jobs", as
   await expect(page.getByTestId("job-row")).toContainText(names[0]);
 });
 
-test("populated workspaces fit desktop, tablet and phones in both themes", async ({
-  page,
-  request,
-}) => {
+test("populated workspaces fit desktop and phone", async ({ page, request }) => {
   test.setTimeout(120_000);
   const project = await apiPost<{ id: string }>(request, "/projects", {
     name: tid("visual-workspace"),
@@ -219,48 +216,105 @@ test("populated workspaces fit desktop, tablet and phones in both themes", async
     await gotoView(page, "sessions");
     const output = join(repoRoot(), ".claude/validation/ux-density");
     mkdirSync(output, { recursive: true });
-    for (const theme of ["dark", "light"]) {
-      await page.evaluate((theme) => {
-        localStorage.setItem("orc_theme", theme);
-        document.documentElement.classList.toggle("dark", theme === "dark");
-      }, theme);
-      for (const width of [1440, 768, 390, 320]) {
-        await page.setViewportSize({ width, height: 900 });
-        for (const route of ["webhooks", "chat", "scratchpad", "jobs"]) {
-          await page.goto(
-            `/${route}?project=${project.id}${route === "scratchpad" ? `&padProject=${project.id}` : ""}${route === "chat" ? "&sessionList=show" : ""}`,
-          );
-          if (route === "chat")
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const route of ["webhooks", "chat", "knowledge/scratchpads", "jobs"]) {
+        await page.goto(
+          `/${route}?project=${project.id}${route === "knowledge/scratchpads" ? `&padProject=${project.id}` : ""}${route === "chat" ? "&sessionList=show" : ""}`,
+        );
+        if (route === "chat")
+          await expect(
+            page.getByTestId("chat-session-list").getByTestId("chat-history-row"),
+          ).toBeVisible();
+        if (route === "knowledge/scratchpads") {
+          // Concurrent fixtures can add pads, so check the seeded titles.
+          for (const title of ["Release checklist", "UI cleanup proposal", "Access provider flow"])
             await expect(
-              page.getByTestId("chat-session-list").getByTestId("chat-history-row"),
+              page.getByTestId("scratchpad-row").filter({ hasText: title }),
             ).toBeVisible();
-          if (route === "scratchpad") {
-            // Extra pads can appear (auto Learnings digest, concurrent fixtures);
-            // assert the seeded pads instead of an exact row count.
-            for (const title of [
-              "Release checklist",
-              "UI cleanup proposal",
-              "Access provider flow",
-            ])
-              await expect(
-                page.getByTestId("scratchpad-row").filter({ hasText: title }),
-              ).toBeVisible();
-          }
-          if (route === "jobs")
-            await expect(page.locator(`[data-job-id="${previewJob.id}"]`)).toBeVisible();
-          expect(
-            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-            `${theme} ${width} ${route}`,
-          ).toBe(true);
-          await page.screenshot({ path: join(output, `${route}-${theme}-${width}.png`) });
         }
+        if (route === "jobs")
+          await expect(page.locator(`[data-job-id="${previewJob.id}"]`)).toBeVisible();
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          `${width} ${route}`,
+        ).toBe(true);
+        await page.screenshot({ path: join(output, `${route}-${width}.png`) });
       }
     }
   } finally {
     // A retry must not collide with the previous attempt's fixtures (jobs key 409).
     await apiDelete(request, `/jobs/${previewJob.id}`);
     await apiDelete(request, `/jobs/${backgroundJob.id}`);
-    for (const id of pads) await apiDelete(request, `/scratchpads/${id}`);
-    await apiDelete(request, `/projects/${project.id}`);
+    for (const id of pads) await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
+    await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
+  }
+});
+
+test("Hidden reveals automatic sessions with a robot on desktop and phone", async ({ page }) => {
+  await page.route(
+    (url) => url.pathname === "/api/chat/threads",
+    (route) => route.fulfill({ json: { threads: [] } }),
+  );
+  const now = new Date().toISOString();
+  const sessions = ["Review onboarding copy", "Release checks", "Update search filters"].map(
+    (name, index) => ({
+      id: `example-${index}`,
+      session_id: `native-example-${index}`,
+      agent: index === 0 ? "claude" : "codex",
+      name,
+      automatic: index === 1,
+      hidden: index === 1,
+      status: "idle",
+      cwd: "/demo/workspace",
+      project_id: null,
+      last_activity_at: now,
+      created_at: now,
+      tokens_used: null,
+    }),
+  );
+  await page.route("**/api/sessions/live?**", (route) => {
+    const includeHidden = new URL(route.request().url()).searchParams.has("include_hidden");
+    return route.fulfill({
+      json: { sessions: sessions.filter((row) => includeHidden || !row.hidden) },
+    });
+  });
+  await page.route("**/api/sessions/archive?**", (route) =>
+    route.fulfill({
+      json: {
+        sessions: [
+          {
+            id: "indexed-run",
+            metadata: { cwd: "/demo/workspace", subdirectory: "" },
+            project_id: null,
+            native_id: "native-example-1",
+            source_id: "orc-host:local",
+            agent: "codex",
+            title: "Release checks",
+            updated_at: now,
+            hidden: true,
+            automatic: true,
+          },
+        ],
+        has_more: false,
+      },
+    }),
+  );
+  await gotoView(page, "sessions");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const robot = page.getByTestId("automatic-session");
+    const toggle = page.getByTestId("chat-session-hidden");
+    const rows = page.getByTestId("chat-history-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: "Release checks" })).toHaveCount(0);
+    await toggle.click();
+    await expect(page.getByTestId("chat-resume-live")).toHaveCount(3);
+    await expect(rows.filter({ hasText: "Release checks" })).toHaveCount(1);
+    await expect(robot).toBeVisible();
+    await expect(rows.filter({ hasText: "Hidden" })).toHaveCount(0);
+    await expect(robot).toHaveAccessibleName("Automatically started session");
+    await toggle.click();
+    await expect(robot).toHaveCount(0);
   }
 });

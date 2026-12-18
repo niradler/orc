@@ -3,7 +3,19 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
-import { API_SECRET, apiGet, apiPost, splitTerminalPane, terminalPaneAction } from "./_helpers";
+import { openChatSurface } from "./_chat-ui";
+import { openFinalFormStep, revealFormField } from "./_form-ui";
+import {
+  API_SECRET,
+  apiDelete,
+  apiGet,
+  apiPost,
+  gotoView,
+  openTerminalOptions,
+  splitTerminalPane,
+  terminalPaneAction,
+  tid,
+} from "./_helpers";
 import { test } from "./_terminal-fixture";
 
 const tempDirs: string[] = [];
@@ -291,6 +303,7 @@ test("should retain file tabs through view and split changes, focus panes and fi
   writeFileSync(join(repo, "a.ts"), "export const a = 2;\n");
   git("add", "a.ts");
   writeFileSync(join(repo, "b.ts"), "export const b = 2;\n");
+  mkdirSync(join(repo, "node_modules"));
   const terminal = await apiPost<{ id: string; pid: number }>(request, "/terminals", {
     kind: "shell",
     cwd: repo,
@@ -303,11 +316,49 @@ test("should retain file tabs through view and split changes, focus panes and fi
   );
   await page.goto(`/terminals/${terminal.id}?project=all`);
   await page.getByTestId("pane-view-files").click();
+  // Ignored folders stay out of the tree until shown, then appear dimmed.
+  const modules = page.locator('[data-testid="file-entry"][data-path="node_modules"]');
+  await expect(page.locator('[data-testid="file-entry"][data-path="a.ts"]')).toBeVisible();
+  await expect(modules).toHaveCount(0);
+  await page.getByTestId("files-show-ignored").click();
+  await expect(modules).toHaveAttribute("data-ignored", "true");
+  await page.getByTestId("files-show-ignored").click();
+  await expect(modules).toHaveCount(0);
+  // A single click opens a preview tab that the next single click replaces;
+  // a double click pins it, as in VS Code.
+  const tab = (path: string) => page.locator(`[data-testid="file-tab"][data-path="${path}"]`);
   await page.locator('[data-testid="file-entry"][data-path="a.ts"]').click();
+  await expect(tab("a.ts")).toHaveAttribute("data-preview", "true");
   await page.locator('[data-testid="file-entry"][data-path="b.ts"]').click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await expect(tab("b.ts")).toHaveAttribute("data-preview", "true");
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').dblclick();
+  await expect(tab("b.ts")).not.toHaveAttribute("data-preview");
+  await page.locator('[data-testid="file-entry"][data-path="a.ts"]').click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(2);
+  await tab("a.ts").dblclick();
+  await expect(tab("a.ts")).not.toHaveAttribute("data-preview");
+  // Middle-click and Ctrl/Cmd+W close a tab.
+  await page.locator('[data-testid="file-entry"][data-path="a.ts"]').click();
+  await tab("b.ts").click({ button: "middle" });
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').dblclick();
+  await expect(page.getByTestId("file-tab")).toHaveCount(2);
+  await tab("b.ts").press("ControlOrMeta+w");
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').dblclick();
   await expect(page.getByTestId("file-tab")).toHaveCount(2);
   await page.getByTestId("pane-view-git").click();
   await page.getByTestId("pane-view-files").click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(2);
+  await page.locator('[data-testid="file-tab-close"][aria-label="Close b.ts"]').click();
+  await expect(page.getByTestId("file-tab")).toHaveCount(1);
+  await expect(page).toHaveURL(/[?&]file=a\.ts(?:&|$)/);
+  await expect(page.locator('[data-testid="file-tab"][data-path="a.ts"]')).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.locator('[data-testid="file-entry"][data-path="b.ts"]').click();
   await expect(page.getByTestId("file-tab")).toHaveCount(2);
   await splitTerminalPane(page.getByTestId("workspace-pane").first(), "horizontal");
   const files = page.getByTestId("workspace-pane").filter({ has: page.getByTestId("file-panel") });
@@ -506,7 +557,7 @@ test("multiplexer splits terminal, Git and file panes, resizes and restores them
   await expect(page.getByTestId("workspace-pane")).toHaveCount(2);
   const info = await apiGet<{ terminals: { id: string; status: string }[] }>(request, "/terminals");
   expect(info.terminals.find((terminal) => terminal.id === second.id)?.status).toBe("running");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   const chat = page.getByTestId("chat-panel");
   const width = (await chat.boundingBox())?.width ?? 0;
   await page.getByTestId("chat-panel-resize").focus();
@@ -546,6 +597,10 @@ test("should edit, save and reopen text files while preserving drafts and reject
   await input.press("ControlOrMeta+a");
   await page.keyboard.insertText("export const answer = 7;\n");
   await expect(page.getByTestId("file-save-status")).toHaveText("Unsaved changes");
+  // Editing pins the preview tab and marks it dirty.
+  const editedTab = page.locator('[data-testid="file-tab"][data-path="example.ts"]');
+  await expect(editedTab).not.toHaveAttribute("data-preview");
+  await expect(editedTab.getByTestId("file-tab-dirty")).toBeVisible();
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.locator('[data-testid="file-entry"][data-path="other.txt"]').click();
   await expect(input).toContainText("answer = 7");
@@ -601,3 +656,46 @@ test("should edit, save and reopen text files while preserving drafts and reject
   await expect(input).toContainText("Concurrent external edit");
   await page.getByTestId("markdown-expand").click();
 });
+
+test.fail(
+  "Start dev server publishes the project's printed URL as Preview until the server exits",
+  async ({ page, request }) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "orc-dev-preview-")));
+    tempDirs.push(dir);
+    const name = tid("pw-dev-preview");
+    const project = await apiPost<{ id: string }>(request, "/projects", { name });
+    try {
+      await gotoView(page, "projects");
+      await page.locator(`[data-testid="project-row"][data-project-name="${name}"]`).click();
+      await revealFormField(page, "project-dev-script");
+      await page
+        .getByTestId("project-dev-script")
+        .fill("echo 'ready on http://localhost:4573'; read -r line");
+      await openFinalFormStep(page);
+      await page.getByTestId("edit-project-submit").click();
+      await expect(page.getByTestId("edit-project-dialog")).not.toBeVisible();
+      const terminal = await apiPost<{ id: string }>(request, "/terminals", {
+        kind: "shell",
+        cwd: dir,
+        project_id: project.id,
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/terminals/${terminal.id}?project=all`);
+      await openTerminalOptions(page);
+      await page.getByTestId("terminal-start-dev").click();
+      await expect(page).not.toHaveURL(new RegExp(`/terminals/${terminal.id}\\b`));
+      const preview = page.getByTestId("pane-linked-preview");
+      await expect(preview).toHaveAttribute("href", "http://localhost:4573");
+      await expect(preview).toBeVisible();
+      const dev = new URL(page.url()).pathname.split("/").pop();
+      await page.locator("textarea[aria-label='Terminal input']").first().focus();
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(async () => (await apiGet<{ status: string }>(request, `/terminals/${dev}`)).status)
+        .toBe("exited");
+      await expect(preview).toHaveCount(0);
+    } finally {
+      await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
+    }
+  },
+);

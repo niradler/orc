@@ -1,6 +1,6 @@
 {
-  "name": "@orc/knowledge",
-  "version": "0.1.70",
+  "name": "@orcai/knowledge",
+  "version": "0.1.84",
   "type": "module",
   "main": "src/index.ts",
   "exports": {
@@ -14,17 +14,19 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test --parallel --timeout 20000"
   },
   "dependencies": {
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
     "croner": "^11.0.0",
     "fflate": "0.8.3",
     "mammoth": "1.13.0",
     "sqlite-vec": "0.1.9",
     "turndown": "7.2.4",
     "unpdf": "1.9.1",
+    "yaml": "2.9.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {

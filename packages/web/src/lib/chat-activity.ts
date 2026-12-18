@@ -1,4 +1,9 @@
-import { CHAT_ITEM_WINDOW, type ChatActivity, type ChatItem, type ChatTurn } from "@orc/core/chat";
+import {
+  CHAT_ITEM_WINDOW,
+  type ChatActivity,
+  type ChatItem,
+  type ChatTurn,
+} from "@orcai/core/chat";
 import { type ChatTool, type ToolView, toolView } from "./chat-tools";
 
 export type TurnTiming = Partial<ChatTurn>;
@@ -233,9 +238,12 @@ function foldHead(fold: TurnFold, live: boolean, outcome?: ChatTurn["outcome"]):
   let head = "Worked";
   if (live) head = "Working";
   else if (outcome === "stopped") head = "Stopped";
+  else if (outcome === "interrupted") head = "Interrupted";
   else if (outcome === "failed") head = "Failed";
   if (!live && fold.durationMs !== null)
-    head += `${outcome === "stopped" || outcome === "failed" ? " after" : " for"} ${formatDuration(fold.durationMs)}`;
+    head += `${
+      outcome === "stopped" || outcome === "failed" || outcome === "interrupted" ? " after" : " for"
+    } ${formatDuration(fold.durationMs)}`;
   return head;
 }
 

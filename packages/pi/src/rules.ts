@@ -1,8 +1,8 @@
 // Pi's rule client is the shared ORC adapter; this module keeps the historical
-// @orc/pi surface stable for the extension and package consumers.
+// @orcai/pi surface stable for the extension and package consumers.
 
-export { RULES_REFRESH_MS } from "@orc/rule-client/gate";
-export { parseHookOutput } from "@orc/rule-client/hook";
+export { RULES_REFRESH_MS } from "@orcai/rule-client/gate";
+export { parseHookOutput } from "@orcai/rule-client/hook";
 export {
   BLOCKING_EVENTS,
   type HookDecision,
@@ -19,5 +19,5 @@ export {
   ruleHookGate,
   rulesForCwd,
   runRuleHook,
-} from "@orc/rule-client/pi";
-export { removeRule, upsertRule } from "@orc/rule-client/policy";
+} from "@orcai/rule-client/pi";
+export { removeRule, upsertRule } from "@orcai/rule-client/policy";

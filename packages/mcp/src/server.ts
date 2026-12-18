@@ -1,35 +1,44 @@
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
-  CallToolRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
-import { loadConfig } from "@orc/core/config";
-import { createLogger } from "@orc/core/logger";
-import { MCP_PROMPT_REQUEST_ARG, renderMcpPrompt } from "@orc/core/mcp-prompts";
-import { getSqlite } from "@orc/db/client";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
+  type CallToolRequest,
+  PROTOCOL_VERSION_META_KEY,
+  Server,
+  type ServerContext,
+  type Tool,
+} from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { loadConfig } from "@orcai/core/config";
+import { OrcError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
+import { MCP_PROMPT_REQUEST_ARG, renderMcpPrompt } from "@orcai/core/mcp-prompts";
+import { getSqlite } from "@orcai/db/client";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { z } from "zod";
-import { codeToolListing, runCodeMode, scriptToolInfo } from "./code-mode.js";
+import { codeToolListing, type ElicitFn, runCodeMode, scriptToolInfo } from "./code-mode.js";
+import { checkNestedTool } from "./code-rule-guard.js";
+import { createHumanElicit } from "./elicit.js";
+import { maybeAugmentCallTool, registerMcpTasks, TASKS_EXTENSION_ID } from "./mcp-tasks.js";
 import { normalizeMcpProjects, parseMcpProjects, resolveMcpProjects } from "./project-scope.js";
 
-export { parseMcpProjects } from "./project-scope.js";
+export { type McpProject, parseMcpProjects, resolveMcpProjects } from "./project-scope.js";
 
 import {
+  type CallToolOutcome,
   isMetaToolName,
   type McpMode,
   metaToolListing,
   runMetaTool,
   type ServedTool,
+  type ToolErrorCode,
   type ToolResult,
 } from "./meta-tools.js";
 import { availablePreviewTools, previewToolContent } from "./preview-tools.js";
+import { registerSkillResources, SKILLS_EXTENSION_ID } from "./skill-resources.js";
 import { executeSpecTool, isSpecTool, specToolDefinitions } from "./spec-tools.js";
 import {
   agentSessionFromEnv,
-  executeTool,
+  executeToolDetailed,
+  type ProjectDefaultPolicy,
+  privateProjectDefault,
   type ToolName,
   type ToolOptions,
   toolDefinitions,
@@ -46,7 +55,7 @@ function listing(tools: readonly ListedTool[]) {
     inputSchema: z.toJSONSchema(t.inputSchema, {
       target: "draft-7",
       io: "input",
-    }),
+    }) as Tool["inputSchema"],
   }));
 }
 
@@ -54,12 +63,60 @@ export function toolListing() {
   return listing(toolDefinitions);
 }
 
+function errorCodeFor(err: unknown): ToolErrorCode {
+  if (err instanceof OrcError) {
+    if (err.code === "NOT_FOUND" || err.statusCode === 404) return "NOT_FOUND";
+    if (err.code === "VALIDATION_ERROR" || err.statusCode === 400) return "INVALID_ARGS";
+    if (err.code === "FORBIDDEN" || err.statusCode === 403) return "FORBIDDEN";
+    if (err.code === "CONFLICT" || err.statusCode === 409) return "CONFLICT";
+    if (err.code === "UNAUTHORIZED" || err.statusCode === 401) return "UNAUTHORIZED";
+    if (err.statusCode === 408 || err.statusCode === 504) return "TIMEOUT";
+    if (err.statusCode === 503) return "UNAVAILABLE";
+    return "TOOL_ERROR";
+  }
+  if (err instanceof z.ZodError) return "INVALID_ARGS";
+  if (err instanceof Error) {
+    if (err.name === "TimeoutError" || err.name === "AbortError") return "TIMEOUT";
+    if (
+      /scoped to projects|must be selected in this MCP connection|outside the selected MCP/i.test(
+        err.message,
+      )
+    )
+      return "FORBIDDEN";
+    if (/timed out/i.test(err.message)) return "TIMEOUT";
+    if (/not found/i.test(err.message)) return "NOT_FOUND";
+  }
+  return "TOOL_ERROR";
+}
+
+function stripOutcomeMeta(outcome: CallToolOutcome): ToolResult {
+  const { errorCode: _errorCode, ...result } = outcome;
+  return result;
+}
+
+const selectableNames = new Set<string>(
+  [...toolDefinitions, ...specToolDefinitions].map((tool) => tool.name),
+);
+const toolList = z
+  .tuple([z.string().max(8192)])
+  .transform(([value]) => value.split(",").map((name) => name.trim()))
+  .pipe(
+    z.array(
+      z.string().refine((name) => selectableNames.has(name), "Expected a known MCP tool name"),
+    ),
+  )
+  .transform((names) => new Set(names))
+  .optional();
+export const McpToolSelectionSchema = z.object({ include: toolList, exclude: toolList });
+
 export interface McpServerOptions extends ToolOptions {
+  selection?: z.infer<typeof McpToolSelectionSchema>;
   mode?: McpMode;
   project?: string;
   projects?: string[];
   requestSignal?: AbortSignal;
   allowCodeExecution?: boolean;
+  listed?: (name: string) => boolean;
 }
 
 export function createMcpServer({
@@ -68,6 +125,8 @@ export function createMcpServer({
   projects,
   requestSignal,
   allowCodeExecution = true,
+  selection,
+  listed,
   ...options
 }: McpServerOptions = {}) {
   if (project !== undefined && projects !== undefined)
@@ -78,11 +137,26 @@ export function createMcpServer({
   const selectedMode = mode ?? settings.default_mode;
   const codeEnabled = selectedMode === "meta" && allowCodeExecution && settings.code_execution;
   const specEnabled = allowCodeExecution && !selected && selectedMode === "meta";
-  const exposedTools = specEnabled ? [...toolDefinitions, ...specToolDefinitions] : toolDefinitions;
+  const catalog = specEnabled ? [...toolDefinitions, ...specToolDefinitions] : toolDefinitions;
+  const exposedTools = catalog.filter(
+    ({ name }) =>
+      (name !== "team_ask" || !!options.teamAsk) &&
+      (!selection?.include || selection.include.has(name)) &&
+      !selection?.exclude?.has(name),
+  );
   const server = new Server(
     { name: "orc", version: "0.0.1" },
     {
-      capabilities: { tools: {}, prompts: {} },
+      capabilities: {
+        tools: {},
+        prompts: {},
+        resources: {},
+        tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
+        extensions: {
+          [SKILLS_EXTENSION_ID]: { directoryRead: true },
+          [TASKS_EXTENSION_ID]: {},
+        },
+      },
       ...(codeEnabled
         ? {
             instructions:
@@ -92,8 +166,7 @@ export function createMcpServer({
     },
   );
 
-  // The set of tools this connection serves. Every lookup, listing and meta
-  // search goes through it, so a future subset filter only changes this line.
+  // Apply dynamic session capabilities after the connection's static selection.
   async function servedTools(args?: unknown): Promise<readonly ListedTool[]> {
     const input = z
       .object({
@@ -112,23 +185,51 @@ export function createMcpServer({
       (input.success && input.data.session_id
         ? { sessionId: input.data.session_id, clientId: input.data.client_id }
         : undefined);
-    const available = await availablePreviewTools(
-      scope,
-      selected?.map((project) => project.id),
-    );
+    const available = await availablePreviewTools(scope);
     return exposedTools.filter(
       (tool) =>
         (!tool.name.startsWith("preview_") || available.has(tool.name)) &&
-        (tool.name !== "speak" || options.agentSessionId),
+        (tool.name !== "session_attach_image" ||
+          (options.agentSessionId && !options.coordinatorSessionId)) &&
+        (tool.name !== "speak" || (options.agentSessionId && !options.coordinatorSessionId)),
     );
   }
 
-  async function callTool(name: string, args: unknown, scripted = false): Promise<ToolResult> {
+  function parseToolInput(
+    toolDef: ListedTool & { projectDefault?: ProjectDefaultPolicy },
+    args: unknown,
+  ) {
+    let scopedArgs = args ?? {};
+    if (selected && typeof scopedArgs === "object" && !Array.isArray(scopedArgs)) {
+      const input = scopedArgs as Record<string, unknown>;
+      const hasProject = "project" in toolDef.inputSchema.shape;
+      const hasProjectId = "project_id" in toolDef.inputSchema.shape;
+      const explicit = input.project !== undefined || input.project_id !== undefined;
+      const policy = toolDef.projectDefault;
+      if (!explicit && selected.length === 1 && policy !== false && (policy?.(input) ?? true)) {
+        if (hasProject && !privateProjectDefault(toolDef.name, options))
+          scopedArgs = { ...input, project: selected[0]?.name };
+        else if (hasProjectId) scopedArgs = { ...input, project_id: selected[0]?.id };
+      }
+      if ("projects" in toolDef.inputSchema.shape && input.projects === undefined)
+        scopedArgs = { ...scopedArgs, projects: selected.map((p) => p.name) };
+    }
+    return toolDef.inputSchema.safeParse(scopedArgs);
+  }
+
+  async function callToolInternal(
+    name: string,
+    args: unknown,
+    scripted: boolean,
+    signal: AbortSignal,
+    askCaller?: ElicitFn,
+  ): Promise<CallToolOutcome> {
     logger.debug(
       `Tool call: ${name}`,
       scripted ||
         isSpecTool(name) ||
         name === "session_handoff" ||
+        name === "team_ask" ||
         name === "tool_invoke" ||
         name === "human_request" ||
         name === "command_request" ||
@@ -147,62 +248,33 @@ export function createMcpServer({
           : exposedTools
       ).find((t) => t.name === name);
       if (!toolDef) {
+        const isPreview = name.startsWith("preview_");
         return {
           content: [
             {
               type: "text" as const,
-              text: name.startsWith("preview_")
+              text: isPreview
                 ? `Preview capability unavailable for this session/desktop. Connect the intended desktop, select the session and check Browser permissions; refresh discovery. (${name})`
                 : `Unknown tool: ${name}`,
             },
           ],
           isError: true,
+          errorCode: isPreview ? "UNAVAILABLE" : "NOT_FOUND",
         };
       }
 
-      let scopedArgs = args ?? {};
-      let callProjects = selected;
-      if (selected && typeof scopedArgs === "object" && !Array.isArray(scopedArgs)) {
-        const input = scopedArgs as Record<string, unknown>;
-        const explicit = input.project !== undefined || input.project_id !== undefined;
-        const chosen = selected.find(
-          (candidate) =>
-            (input.project === undefined ||
-              (typeof input.project === "string" &&
-                candidate.name.toLowerCase() === input.project.toLowerCase())) &&
-            (input.project_id === undefined || candidate.id === input.project_id),
-        );
-        if (!chosen)
-          throw new Error(
-            `This MCP connection is scoped to projects ${selected.map((p) => p.name).join(", ")}`,
-          );
-        callProjects = explicit ? [chosen] : selected;
-        scopedArgs =
-          "project" in toolDef.inputSchema.shape
-            ? { ...input, project: chosen.name }
-            : { ...input };
-        if (
-          "project_id" in toolDef.inputSchema.shape &&
-          !("project" in toolDef.inputSchema.shape) &&
-          input.project_id === undefined
+      const parsed = parseToolInput(toolDef, args);
+      if (
+        options.denied?.(
+          name,
+          (parsed.success ? parsed.data : (args ?? {})) as Record<string, unknown>,
         )
-          scopedArgs = { ...scopedArgs, project_id: chosen.id };
-        if ("projects" in toolDef.inputSchema.shape) {
-          const requested = input.projects;
-          if (
-            requested !== undefined &&
-            (!Array.isArray(requested) ||
-              requested.some(
-                (value) =>
-                  typeof value !== "string" ||
-                  !selected.some((p) => p.name.toLowerCase() === value.toLowerCase()),
-              ))
-          )
-            throw new Error("Projects must be selected in this MCP connection");
-          scopedArgs = { ...scopedArgs, projects: requested ?? selected.map((p) => p.name) };
-        }
-      }
-      const parsed = toolDef.inputSchema.safeParse(scopedArgs);
+      )
+        return {
+          content: [{ type: "text" as const, text: `${name} is not available in this session` }],
+          isError: true,
+          errorCode: "FORBIDDEN",
+        };
       if (!parsed.success) {
         return {
           content: [
@@ -212,52 +284,79 @@ export function createMcpServer({
             },
           ],
           isError: true,
+          errorCode: "INVALID_ARGS",
         };
       }
 
       if (isSpecTool(name)) return await executeSpecTool(name, parsed.data);
 
-      const result = await executeTool(name as ToolName, parsed.data, {
+      const detailed = await executeToolDetailed(name as ToolName, parsed.data, {
+        signal,
         ...options,
-        ...(callProjects ? { projectScopes: callProjects } : {}),
+        ...(askCaller ? { askCaller } : {}),
+        ...(selected ? { projectScopes: selected } : {}),
       });
       const status = name.startsWith("preview_")
-        ? z.object({ status: z.string() }).safeParse(JSON.parse(result))
+        ? z.object({ status: z.string() }).safeParse(JSON.parse(detailed.text))
         : null;
       return {
-        content: previewToolContent(name, result),
+        content: previewToolContent(name, detailed.text),
+        ...(detailed.data !== undefined ? { structuredContent: detailed.data } : {}),
         ...(status?.success && !["opened", "completed"].includes(status.data.status)
-          ? { isError: true }
+          ? { isError: true, errorCode: "TOOL_ERROR" as const }
           : {}),
       };
     } catch (err) {
       logger.error(`Tool error: ${name}`, scripted ? undefined : err);
       const msg = err instanceof Error ? err.message : "Unknown error";
-      return { content: [{ type: "text" as const, text: msg }], isError: true };
+      return {
+        content: [{ type: "text" as const, text: msg }],
+        isError: true,
+        errorCode: errorCodeFor(err),
+      };
     }
   }
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler("tools/list", async () => {
     if (selectedMode === "full") return { tools: listing(await servedTools()) };
     const surface = [...metaToolListing(), ...(codeEnabled ? [codeToolListing] : [])];
-    const speak = options.agentSessionId
-      ? listing(toolDefinitions.filter((tool) => tool.name === "speak"))
-      : [];
-    return { tools: [...surface, ...speak] };
+    const speak =
+      options.agentSessionId && !options.coordinatorSessionId
+        ? listing(exposedTools.filter((tool) => tool.name === "speak"))
+        : [];
+    const core = listed ? listing(exposedTools.filter((tool) => listed(tool.name))) : [];
+    return { tools: [...surface, ...core, ...speak] as Tool[] };
   });
 
   // In meta mode a CallTool naming a real tool is routed through the same
   // callTool as tool_invoke, so clients that already know a name keep working;
   // the served set still bounds what is reachable.
-  server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
+  async function executeCallTool(
+    request: CallToolRequest,
+    signal: AbortSignal,
+    elicit?: ElicitFn | undefined,
+    askCaller?: ElicitFn | undefined,
+  ): Promise<ToolResult> {
     const { name, arguments: args } = request.params;
+    const callTool = async (tool: string, input: unknown): Promise<ToolResult> =>
+      stripOutcomeMeta(await callToolInternal(tool, input, false, signal, askCaller));
     if (name === codeToolListing.name) {
       if (codeEnabled) {
         return runCodeMode(
           await servedTools(),
           args,
-          requestSignal ? AbortSignal.any([signal, requestSignal]) : signal,
-          (tool, input) => callTool(tool, input, true),
+          signal,
+          (tool, input) => callToolInternal(tool, input, true, signal),
+          elicit,
+          (name, input) => {
+            const tool = exposedTools.find((entry) => entry.name === name);
+            const parsed = tool && parseToolInput(tool, input);
+            return checkNestedTool(
+              options.coordinatorSessionId ? undefined : options.agentSessionId,
+              name,
+              parsed?.success ? parsed.data : input,
+            );
+          },
         );
       }
       return {
@@ -279,9 +378,106 @@ export function createMcpServer({
       return runMetaTool(served, name, args, callTool, codeEnabled ? scriptToolInfo : undefined);
     }
     return callTool(name, args);
+  }
+
+  const taskOwner = selected
+    ? selected
+        .map((p) => p.id)
+        .sort()
+        .join(",")
+    : "global";
+  const taskEligibleTools = new Set([
+    "session_wait",
+    "session_start",
+    "job_run",
+    codeToolListing.name,
+  ]);
+  const tasksOptions = { owner: taskOwner, eligibleTools: taskEligibleTools };
+  const elicitProjectId = selected?.[0]?.id ?? null;
+  const humanElicit = (elicitSignal: AbortSignal): ElicitFn =>
+    createHumanElicit({
+      sessionId: options.agentSessionId,
+      projectId: elicitProjectId,
+      signal: elicitSignal,
+    });
+
+  function elicitation(mcpReq: ServerContext["mcpReq"]) {
+    // Only legacy stdio permits unsolicited server-to-client requests.
+    const live =
+      !requestSignal && !(mcpReq.envelope && PROTOCOL_VERSION_META_KEY in mcpReq.envelope);
+    const specElicit =
+      (elicitSignal: AbortSignal, related?: string | number): ElicitFn =>
+      (params) => {
+        const combined = params.signal
+          ? AbortSignal.any([elicitSignal, params.signal])
+          : elicitSignal;
+        return mcpReq.elicitInput(
+          {
+            mode: "form",
+            message: params.message,
+            requestedSchema: params.requestedSchema,
+          } as Parameters<typeof mcpReq.elicitInput>[0],
+          {
+            signal: combined,
+            ...(related !== undefined ? { relatedRequestId: related } : {}),
+          },
+        );
+      };
+    const elicitFor = (elicitSignal: AbortSignal, related?: string | number): ElicitFn =>
+      live ? specElicit(elicitSignal, related) : humanElicit(elicitSignal);
+
+    return { specElicit: live ? specElicit : undefined, elicitFor };
+  }
+
+  // Task responses have their own wire schema. Intercept them before the
+  // SDK applies the synchronous tools/call result validator.
+  const callParams = z.object({
+    name: z.string(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
+    task: z.object({ ttl: z.number().int().nonnegative().optional() }).optional(),
+    _meta: z
+      .looseObject({ progressToken: z.union([z.string(), z.number()]).optional() })
+      .optional(),
+  });
+  server.use("tools/call", async (raw, ctx, next) => {
+    const parsed = callParams.safeParse(raw.params);
+    if (!parsed.success) return next(raw, ctx);
+    const request: CallToolRequest = {
+      method: "tools/call",
+      params: { ...parsed.data, _meta: { ...parsed.data._meta, ...ctx.mcpReq.envelope } },
+    };
+    const { elicitFor } = elicitation(ctx.mcpReq);
+    // A task-augmented call returns a durable handle now and runs in the
+    // background on its own signal, so it outlives this request/transport.
+    const augmented = maybeAugmentCallTool(
+      request,
+      (taskSignal, taskCtx) =>
+        executeCallTool(
+          request,
+          taskSignal,
+          taskCtx.v2Elicit ?? elicitFor(taskSignal),
+          taskCtx.v2Elicit,
+        ),
+      tasksOptions,
+    );
+    return augmented ?? next(raw, ctx);
+  });
+  server.setRequestHandler("tools/call", async (request, { mcpReq }) => {
+    const { signal, id: requestId } = mcpReq;
+    const { specElicit, elicitFor } = elicitation(mcpReq);
+    const liveSignal = requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
+    return executeCallTool(
+      request,
+      liveSignal,
+      elicitFor(liveSignal, requestId),
+      specElicit?.(liveSignal, requestId),
+    );
   });
 
-  server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+  registerMcpTasks(server, tasksOptions);
+  registerSkillResources(server, { projectScopes: selected });
+
+  server.setRequestHandler("prompts/list", async () => ({
     prompts: new McpPromptStore(getSqlite()).list().map(({ name, title, description }) => ({
       name,
       title,
@@ -295,7 +491,7 @@ export function createMcpServer({
       ],
     })),
   }));
-  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+  server.setRequestHandler("prompts/get", async (request) => {
     const prompt = new McpPromptStore(getSqlite()).get(request.params.name);
     if (!prompt) throw new Error(`Unknown prompt: ${request.params.name}`);
     const { [MCP_PROMPT_REQUEST_ARG]: input, ...unknown } = request.params.arguments ?? {};
@@ -316,14 +512,14 @@ export function createMcpServer({
 }
 
 export async function startStdioServer(mode?: McpMode) {
-  const server = createMcpServer({
-    agentSessionId: agentSessionFromEnv(),
-    ...(agentSessionFromEnv()
-      ? { previewScope: { sessionId: agentSessionFromEnv() as string } }
-      : {}),
-    ...(mode ? { mode } : {}),
-  });
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  serveStdio(() =>
+    createMcpServer({
+      agentSessionId: agentSessionFromEnv(),
+      ...(agentSessionFromEnv()
+        ? { previewScope: { sessionId: agentSessionFromEnv() as string } }
+        : {}),
+      ...(mode ? { mode } : {}),
+    }),
+  );
   logger.info("MCP server running on stdio");
 }

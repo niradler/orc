@@ -22,7 +22,11 @@ afterAll(() => {
     rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
-function fixture(opts: Partial<SessionOpts> = {}) {
+function fixture(
+  opts: Partial<SessionOpts> = {},
+  legacyConfig?: { model?: string },
+  reroute?: string,
+) {
   const cwd = temporaryDirectory(join(tmpdir(), "orc-app-protocol-"));
   const script = join(cwd, "app.ts");
   writeFileSync(
@@ -32,10 +36,25 @@ import { createInterface } from "node:readline";
 const emit = value => console.log(JSON.stringify(value));
 const notify = (method, params) => emit({method, params: {threadId:'native-fixture', ...params}});
 let received = {}; let thread = {}; let turn = 0;
+const legacyConfig = ${JSON.stringify(legacyConfig)};
+const reroute = ${JSON.stringify(reroute)};
+let model;
 for await (const line of createInterface({input:process.stdin})) {
  const msg = JSON.parse(line);
  if(msg.method === 'initialize') emit({id:msg.id,result:{}});
- if(msg.method === 'thread/start' || msg.method === 'thread/resume') { thread=msg.params; emit({id:msg.id,result:{thread:{id:'native-fixture'}}}); }
+ if(['thread/start','thread/resume','thread/fork'].includes(msg.method)) {
+   thread=msg.params;
+   if(thread.model === '') {
+     emit({id:msg.id,error:{message:"The '' model is not supported when using Codex with a ChatGPT account."}});
+     continue;
+   }
+   model = thread.model ?? (legacyConfig ? '' : 'native-default');
+   emit({id:msg.id,result:{thread:{id:'native-fixture'},model}});
+ }
+ if(msg.method === 'config/read') emit({id:msg.id,result:{config:legacyConfig}});
+ if(msg.method === 'model/list') {
+   emit({id:msg.id,result:{data:[{model:'another-model'},{model:'catalog-default',isDefault:true}]}});
+ }
  if(msg.method === 'thread/compact/start') {
    emit({id:msg.id,result:{}});
    notify('turn/started',{turn:{id:'compact-turn'}});
@@ -44,7 +63,18 @@ for await (const line of createInterface({input:process.stdin})) {
    notify('turn/completed',{turn:{id:'compact-turn',status:'completed'}});
  }
  if(msg.method === 'turn/start') {
+   if (thread.model && msg.params.model !== thread.model)
+     throw Error("Requested model missing from turn/start");
+   model = msg.params.model ?? model;
+   if(model === '') {
+     emit({id:msg.id,error:{message:"The '' model is not supported when using Codex with a ChatGPT account."}});
+     continue;
+   }
    turn++; received={}; emit({id:msg.id,result:{turn:{id:'turn-'+turn}}});
+   if (reroute) {
+     notify('model/rerouted',{turnId:'turn-'+turn,fromModel:model,toModel:reroute});
+     model = reroute;
+   }
    emit({id:'approval-'+turn,method:'item/commandExecution/requestApproval',params:{threadId:'native-fixture',turnId:'turn-'+turn,command:'echo harmless',cwd:thread.cwd}});
    emit({id:'question-'+turn,method:'item/tool/requestUserInput',params:{threadId:'native-fixture',turnId:'turn-'+turn,questions:[{id:'color',header:'Color',question:'Choose color',options:[{label:'Blue',description:'Blue color'}]}]}});
  }
@@ -64,6 +94,70 @@ for await (const line of createInterface({input:process.stdin})) {
     script,
   ]);
 }
+
+test.each([
+  ["start", {}, "", "native-default"],
+  ["resume", { runtimeSessionId: "native-fixture" }, "", "native-default"],
+  ["fork", { forkSourceRuntimeId: "fork-source" }, "", "native-default"],
+  ["explicit model", {}, "chosen-model", "chosen-model"],
+  [
+    "explicit model on resume",
+    { runtimeSessionId: "native-fixture" },
+    "chosen-model",
+    "chosen-model",
+  ],
+  ["provider reroute", { runtimeSessionId: "native-fixture" }, "chosen-model", "actual-model"],
+] as const)("uses Codex's effective model on %s", async (_name, source, model, expected) => {
+  const session = fixture(
+    { ...source, model },
+    undefined,
+    expected === "actual-model" ? expected : undefined,
+  );
+  try {
+    await session.send("Say hello");
+    const events: AgentEvent[] = [];
+    for await (const event of session.events()) {
+      events.push(event);
+      if (event.type === "permission_request")
+        session.respondPermission(event.data.requestId, "denied");
+      if (event.type === "question_request")
+        await session.respondQuestion(event.data.requestId, { color: ["Blue"] });
+    }
+    expect(events).toContainEqual({ type: "model", data: expected });
+    expect(events.find((event) => event.type === "result")?.data).toMatchObject({
+      model: expected,
+      outcome: "completed",
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+test.each([
+  [{ model: "configured-default" }, "configured-default"],
+  [{}, "catalog-default"],
+] as const)("repairs a legacy Codex thread using %j", async (config, expected) => {
+  const session = fixture({ runtimeSessionId: "native-fixture", model: "" }, config);
+  try {
+    await session.send("Continue the existing thread");
+    const events: AgentEvent[] = [];
+    for await (const event of session.events()) {
+      events.push(event);
+      if (event.type === "permission_request")
+        session.respondPermission(event.data.requestId, "denied");
+      if (event.type === "question_request")
+        await session.respondQuestion(event.data.requestId, { color: ["Blue"] });
+    }
+    expect(events).toContainEqual({ type: "model", data: expected });
+    expect(events.find((event) => event.type === "result")?.data).toMatchObject({
+      runtimeSessionId: "native-fixture",
+      model: expected,
+      outcome: "completed",
+    });
+  } finally {
+    await session.close();
+  }
+});
 
 test("should compact the existing native thread without sending a model prompt", async () => {
   const session = fixture({ runtimeSessionId: "native-fixture" });
@@ -346,6 +440,7 @@ for (const [mode, sandbox, approval, reviewer] of [
   test(`should round-trip approvals and questions with ${mode} and resume the same conversation`, async () => {
     const session = fixture({
       permissionMode: mode,
+      contextCompactionTokens: 128_000,
       chatAgentOptions: { runtime: "codex", args: ["-c", 'model_reasoning_effort="low"'] },
     });
     try {
@@ -383,6 +478,7 @@ for (const [mode, sandbox, approval, reviewer] of [
         expect(result.args).toContain("features.default_mode_request_user_input=true");
         expect(result.thread.approvalsReviewer).toBe(reviewer);
         expect(result.args).toContain('model_reasoning_effort="low"');
+        expect(result.args).toContain("model_auto_compact_token_limit=128000");
         expect(events.filter((event) => event.type === "request_resolved")).toHaveLength(2);
         expect(session.getRuntimeSessionId()).toBe("native-fixture");
       }
@@ -672,51 +768,58 @@ for await (const line of createInterface({input:process.stdin})) {
   expect(latest.get("late")).toMatchObject({ status: "stopped" });
 });
 
-test("plan mode starts Codex turns in its plan collaboration mode, shows the plan and widens the sandbox on leaving it", async () => {
-  const cwd = temporaryDirectory(join(tmpdir(), "orc-codex-plan-"));
-  const script = join(cwd, "plan.ts");
-  writeFileSync(
-    script,
-    `
+test.each([null, "high"])(
+  "plan transitions preserve native reasoning effort %s and apply explicit permissions",
+  async (reasoningEffort) => {
+    const cwd = temporaryDirectory(join(tmpdir(), "orc-codex-plan-"));
+    const script = join(cwd, "plan.ts");
+    writeFileSync(
+      script,
+      `
 import { createInterface } from 'node:readline';
 const emit = value => console.log(JSON.stringify(value));
 for await (const line of createInterface({input:process.stdin})) {
  const m=JSON.parse(line);
  if(m.method==='initialize') emit({id:m.id,result:{}});
- else if(m.method==='thread/start') emit({id:m.id,result:{thread:{id:'plan'},model:'gpt-fixture'}});
+ else if(m.method==='thread/start') emit({id:m.id,result:{thread:{id:'plan'},model:'gpt-fixture',reasoningEffort:${JSON.stringify(reasoningEffort)}}});
  else if(m.method==='turn/start') {
   emit({id:m.id,result:{}});
   emit({method:'item/completed',params:{threadId:'plan',item:{type:'plan',id:'p',text:JSON.stringify([m.params.collaborationMode ?? null, m.params.approvalPolicy ?? null, m.params.sandboxPolicy?.type ?? null, m.params.approvalsReviewer ?? null])}}});
   emit({method:'turn/completed',params:{threadId:'plan',turn:{status:'completed'}}});
  }
 }`,
-  );
-  const session = new CodexAppSession(
-    { cwd, orcMcp: false, permissionMode: "plan" },
-    { kind: "local" },
-    async () => [process.execPath, script],
-  );
-  const settings = { model: "gpt-fixture", reasoning_effort: null, developer_instructions: null };
-  try {
-    const sent: unknown[] = [];
-    for (const prompt of ["Plan", "Again", "Build", "Review"]) {
-      if (prompt === "Build") session.setPermissionMode("acceptEdits");
-      if (prompt === "Review") session.setPermissionMode("auto");
-      let text = "";
-      await session.send(prompt);
-      for await (const event of session.events()) if (event.type === "text") text += event.data;
-      sent.push(JSON.parse(text));
+    );
+    const session = new CodexAppSession(
+      { cwd, orcMcp: false, permissionMode: "plan" },
+      { kind: "local" },
+      async () => [process.execPath, script],
+    );
+    const settings = {
+      model: "gpt-fixture",
+      reasoning_effort: reasoningEffort,
+      developer_instructions: null,
+    };
+    try {
+      const sent: unknown[] = [];
+      for (const prompt of ["Plan", "Again", "Build", "Review"]) {
+        if (prompt === "Build") session.setPermissionMode("acceptEdits");
+        if (prompt === "Review") session.setPermissionMode("auto");
+        let text = "";
+        await session.send(prompt);
+        for await (const event of session.events()) if (event.type === "text") text += event.data;
+        sent.push(JSON.parse(text));
+      }
+      expect(sent).toEqual([
+        [{ mode: "plan", settings }, null, null, null],
+        [null, null, null, null],
+        [{ mode: "default", settings }, "on-request", "workspaceWrite", "user"],
+        [null, "on-request", "workspaceWrite", "auto_review"],
+      ]);
+    } finally {
+      await session.close();
     }
-    expect(sent).toEqual([
-      [{ mode: "plan", settings }, null, null, null],
-      [null, null, null, null],
-      [{ mode: "default", settings }, "on-request", "workspaceWrite", "user"],
-      [null, "on-request", "workspaceWrite", "auto_review"],
-    ]);
-  } finally {
-    await session.close();
-  }
-});
+  },
+);
 
 test("a Codex app-server that exits at startup reports its own stderr", async () => {
   const cwd = temporaryDirectory(join(tmpdir(), "orc-codex-stderr-"));

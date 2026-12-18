@@ -1,12 +1,17 @@
-import type { OrcNotification } from "@orc/core/notifications";
+import type { HumanRequest, HumanRequestSnoozeInput } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
+  BellRing,
   Check,
   CheckCheck,
   ChevronDown,
   ChevronRight,
+  Clock,
   MoreHorizontal,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -22,10 +27,11 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { RequestCard, type RequestDraft } from "@/components/RequestCard";
+import { SnoozeMenu } from "@/components/SnoozeMenu";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useActiveLiveSessionsSummary } from "@/hooks/useActiveLiveSessions";
-import { CHAT_THREAD_PARAM, useChat } from "@/hooks/useChat";
+import { CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM, useChatSurfaces } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useProjects } from "@/hooks/useProjects";
@@ -35,10 +41,13 @@ import { NotificationFeed, notificationInView } from "@/lib/notification-feed";
 import {
   getNotificationPrefs,
   playNeedsYouSound,
+  setNotificationPrefs,
   unlockNotificationSound,
+  useNotificationPrefs,
 } from "@/lib/notification-sound";
 import { formatRelative } from "@/lib/relative-time";
 import { sessionPath } from "@/lib/session-links";
+import { formatSnoozeUntil } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
 
 export const FOCUS_NOTIFICATIONS_EVENT = "orc-focus-notifications";
@@ -51,6 +60,8 @@ const labels: Record<string, string> = {
   "agent.approval": "Approval",
   "agent.finished": "Agent finished",
   "agent.failed": "Agent failed",
+  "monitor.finished": "Monitor update",
+  "monitor.failed": "Monitor needs attention",
   "job.finished": "Job finished",
   "job.failed": "Job failed",
 };
@@ -65,6 +76,8 @@ type Center = {
   close: () => void;
   phone: boolean;
   items: OrcNotification[];
+  snoozed: OrcNotification[];
+  requests: HumanRequest[];
   loading: boolean;
   error: string | null;
   refresh: () => void;
@@ -80,6 +93,12 @@ type Center = {
   mutationError: string | null;
   setRead: (id: string, read: boolean) => void;
   dismiss: (id: string) => void;
+  snoozeRequest: (
+    id: string,
+    version: number,
+    choice: Omit<HumanRequestSnoozeInput, "version">,
+  ) => void;
+  unsnoozeRequest: (id: string, version?: number) => void;
   markAllRead: () => void;
   markAllBusy: boolean;
   hasNextPage: boolean;
@@ -95,19 +114,19 @@ export function useNotificationCenter(): Center {
   return center;
 }
 
-/** Default scope and the chat's assigned identity do not navigate away from the open menu. */
 function menuPlace({ pathname, search }: { pathname: string; search: string }): string {
   const params = new URLSearchParams(search);
   params.delete("project");
   params.delete(CHAT_THREAD_PARAM);
+  params.delete(SIDE_CHAT_THREAD_PARAM);
   return `${pathname}?${params}`;
 }
 
-/** Phone navigation target for the bell: a full page, never a modal. */
 export function notificationsPath(search: string): string {
   const params = new URLSearchParams(search);
   params.delete("chat");
   params.delete(CHAT_THREAD_PARAM);
+  params.delete(SIDE_CHAT_THREAD_PARAM);
   params.delete("notifications");
   return `/notifications?${params}`;
 }
@@ -117,28 +136,38 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const phone = !useBreakpoint("md");
-  const { tabs, activeKey, projectScope } = useChat();
+  const desktopViewport = useBreakpoint("xl");
+  const { page: pageTab, side: sideTab, projectScope } = useChatSurfaces();
   const requests = useHumanRequests();
   const summary = useActiveLiveSessionsSummary();
   const viewParams = new URLSearchParams(location.search);
-  const viewedSessionId =
-    location.pathname === "/chat"
-      ? (viewParams.get("sessionLive") ??
-        viewParams.get("sessionView") ??
-        tabs.find((tab) => tab.key === activeKey)?.thread?.sourceId ??
-        null)
-      : null;
+  const pageOpen = location.pathname === "/chat" || viewParams.get("chat") === "full";
+  const sideOpen = desktopViewport && viewParams.get("chat") === "open";
+  const viewedSessionId = pageOpen
+    ? (viewParams.get("sessionLive") ??
+      viewParams.get("sessionView") ??
+      pageTab.thread?.sourceId ??
+      null)
+    : null;
+  const viewedSideSessionId = sideOpen ? (sideTab.thread?.sourceId ?? null) : null;
   const viewedSession = useQuery({
     queryKey: ["sessions", "live-one", viewedSessionId],
     queryFn: () => api.sessions.liveOne(viewedSessionId as string),
     enabled: !!viewedSessionId,
     retry: false,
   }).data;
-  const sessions = useMemo(
-    () =>
-      viewedSession ? [viewedSession, ...(summary.data?.sessions ?? [])] : summary.data?.sessions,
-    [viewedSession, summary.data],
-  );
+  const viewedSideSession = useQuery({
+    queryKey: ["sessions", "live-one", viewedSideSessionId],
+    queryFn: () => api.sessions.liveOne(viewedSideSessionId as string),
+    enabled: !!viewedSideSessionId && viewedSideSessionId !== viewedSessionId,
+    retry: false,
+  }).data;
+  const sessions = useMemo(() => {
+    const extra = [viewedSession, viewedSideSession].filter(
+      (session): session is NonNullable<typeof session> => Boolean(session),
+    );
+    return extra.length ? [...extra, ...(summary.data?.sessions ?? [])] : summary.data?.sessions;
+  }, [viewedSession, viewedSideSession, summary.data]);
   const [expanded, setExpanded] = useState(false);
   const [showRead, setShowRead] = useState(false);
   const [needsYou, setNeedsYou] = useState(false);
@@ -149,32 +178,41 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   const [pulse, setPulse] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const feed = useRef(new NotificationFeed());
-  // Completion IDs already settled for the open view; the inbox refetch catches up.
+  const soundedGroups = useRef(new Set<string>());
   const acknowledged = useRef(new Set<string>());
   const acknowledge = useRef<(items: readonly OrcNotification[]) => void>(() => {});
+  const activeThreadId = pageOpen ? (pageTab.thread?.id ?? null) : null;
+  const activeThreadSourceId = pageOpen ? (pageTab.thread?.sourceId ?? null) : null;
+  const sideThreadId = sideOpen ? (sideTab.thread?.id ?? null) : null;
+  const sideThreadSourceId = sideOpen ? (sideTab.thread?.sourceId ?? null) : null;
   const delivery = useRef({
     location,
-    tabs,
-    activeKey,
+    activeThreadId,
+    activeThreadSourceId,
+    sideThreadId,
+    sideThreadSourceId,
     requests: requests.data,
     sessions,
   });
   delivery.current = {
     location,
-    tabs,
-    activeKey,
+    activeThreadId,
+    activeThreadSourceId,
+    sideThreadId,
+    sideThreadSourceId,
     requests: requests.data,
     sessions,
   };
   const notificationProject = projectScope === "all" ? undefined : projectScope;
   const query = useInfiniteQuery({
-    queryKey: ["notifications", { showRead, project: notificationProject ?? "all" }],
+    queryKey: ["notifications", { showRead, needsYou, project: notificationProject ?? "all" }],
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
       api.notifications.list({
         limit: PAGE_SIZE,
         offset: pageParam,
-        unread: !showRead,
+        unread: !showRead && !needsYou,
+        ...(needsYou ? { action: true } : {}),
         ...(notificationProject ? { project_id: notificationProject } : {}),
       }),
     getNextPageParam: (last, _pages, offset) => (last.has_more ? offset + PAGE_SIZE : undefined),
@@ -191,11 +229,15 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     ],
     [query.data],
   );
+  const snoozed = useMemo(() => query.data?.pages[0]?.snoozed ?? [], [query.data]);
   const unread = query.data?.pages[0]?.unread ?? 0;
   useEffect(() => {
     document.title = unread ? `(${unread}) Notifications · ORC` : "ORC";
   }, [unread]);
-  const refresh = () => client.invalidateQueries({ queryKey: ["notifications"] });
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["notifications"] });
+    void client.invalidateQueries({ queryKey: ["human-requests"] });
+  };
   const update = useMutation({
     mutationFn: ({ id, ...change }: { id: string; read?: boolean; dismissed?: boolean }) =>
       api.notifications.update(id, change),
@@ -209,10 +251,36 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
       void refresh();
     },
   });
+  const snoozeRequestMutation = useMutation({
+    mutationFn: ({
+      id,
+      version,
+      choice,
+    }: {
+      id: string;
+      version: number;
+      choice: Omit<HumanRequestSnoozeInput, "version">;
+    }) => api.humanRequests.snooze(id, { version, ...choice }),
+    onSuccess: (_data, variables) => {
+      setSelected((current) => (current === variables.id ? null : current));
+      void refresh();
+    },
+  });
+  const unsnoozeRequestMutation = useMutation({
+    mutationFn: ({ id, version }: { id: string; version?: number }) =>
+      api.humanRequests.unsnooze(id, version),
+    onSuccess: () => {
+      void refresh();
+    },
+  });
   acknowledge.current = (settled) => {
     for (const item of settled)
       update.mutate(
-        { id: item.id, read: true, dismissed: true },
+        {
+          id: item.id,
+          read: true,
+          ...(item.level === "done" && !item.requires_action ? { dismissed: true } : {}),
+        },
         { onError: () => acknowledged.current.delete(item.id) },
       );
   };
@@ -232,27 +300,54 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   useEffect(() => {
     const latest = query.data?.pages[0]?.notifications;
     if (!latest) return;
+    const pending = new Set(
+      latest
+        .filter((item) => !item.read_at && item.requires_action)
+        .map((item) => item.session_id ?? item.source_id),
+    );
+    for (const key of soundedGroups.current)
+      if (!pending.has(key)) soundedGroups.current.delete(key);
     feed.current.update(latest, Date.now());
   }, [query.data]);
 
-  const activeThreadId = tabs.find((tab) => tab.key === activeKey)?.thread?.id ?? null;
-  const activeThreadSourceId = tabs.find((tab) => tab.key === activeKey)?.thread?.sourceId ?? null;
-  // A completion for the chat or session already on screen is settled instead of
-  // waiting unread in the bell; the visible conversation is the acknowledgement.
+  const [focused, setFocused] = useState(
+    () => document.visibilityState !== "hidden" && document.hasFocus(),
+  );
   useEffect(() => {
-    if (document.visibilityState === "hidden" || !document.hasFocus()) return;
+    const onFocus = () => setFocused(document.visibilityState !== "hidden" && document.hasFocus());
+    window.addEventListener("blur", onFocus);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("blur", onFocus);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, []);
+  const { mutate: readSession } = useMutation({
+    mutationFn: api.notifications.markSessionRead,
+    onSuccess: () => client.invalidateQueries({ queryKey: ["notifications"] }),
+  });
+  useEffect(() => {
+    if (!focused) return;
+    for (const id of new Set([activeThreadId, sideThreadId, viewedSessionId, viewedSideSessionId]))
+      if (id) readSession(id);
+  }, [activeThreadId, sideThreadId, viewedSessionId, viewedSideSessionId, focused, readSession]);
+  useEffect(() => {
+    if (!focused) return;
     const view = {
       active: true,
       pathname: location.pathname,
       search: location.search,
       chatThreadId: activeThreadId,
       threadSourceId: activeThreadSourceId,
+      sideChatThreadId: sideThreadId,
+      sideThreadSourceId: sideThreadSourceId,
       sessions,
       requests: requests.data,
     };
     const settled = items.filter(
       (item) =>
-        item.level === "done" &&
         !item.read_at &&
         !item.dismissed_at &&
         !acknowledged.current.has(item.id) &&
@@ -262,50 +357,69 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     for (const item of settled) acknowledged.current.add(item.id);
     acknowledge.current(settled);
   }, [
+    focused,
     items,
     location.pathname,
     location.search,
     activeThreadId,
     activeThreadSourceId,
+    sideThreadId,
+    sideThreadSourceId,
     sessions,
     requests.data,
   ]);
 
   useEffect(() => {
+    let lastSound = 0;
+    const sounded = soundedGroups.current;
     const timer = window.setInterval(() => {
       const state = delivery.current;
-      const incoming = feed.current.flush(Date.now(), (item) => {
+      const batch = feed.current.flush(Date.now(), (item) => {
         if (document.visibilityState === "hidden" || !document.hasFocus()) return false;
         return notificationInView(item, {
           active: true,
           pathname: state.location.pathname,
           search: state.location.search,
-          chatThreadId: state.tabs.find((tab) => tab.key === state.activeKey)?.thread?.id ?? null,
-          threadSourceId:
-            state.tabs.find((tab) => tab.key === state.activeKey)?.thread?.sourceId ?? null,
+          chatThreadId: state.activeThreadId,
+          threadSourceId: state.activeThreadSourceId,
+          sideChatThreadId: state.sideThreadId,
+          sideThreadSourceId: state.sideThreadSourceId,
           sessions: state.sessions,
           requests: state.requests ?? undefined,
         });
       });
-      if (!incoming.length) return;
+      if (!batch.length) return;
+      const groups = new Map<string, OrcNotification>();
+      for (const item of batch) {
+        const key = item.session_id ?? item.source_id;
+        if (!groups.has(key) || item.requires_action) groups.set(key, item);
+      }
+      const incoming = [...groups.values()];
       setPulse((current) => current + 1);
       setAnnouncement(
         incoming.length > 1 ? `${incoming.length} new notifications` : (incoming[0]?.title ?? ""),
       );
-      const prefs = getNotificationPrefs();
+      const settings = getNotificationPrefs();
       if (
-        prefs.sound &&
-        incoming.some(
+        settings.sound &&
+        Date.now() - lastSound >= 15000 &&
+        batch.some(
           (item) =>
             item.level === "needs-you" &&
-            (!item.project_id || !prefs.mutedProjects.includes(item.project_id)),
+            (!item.project_id || !settings.mutedProjects.includes(item.project_id)) &&
+            (item.type === "human.request" || !sounded.has(item.session_id ?? item.source_id)),
         )
-      )
-        playNeedsYouSound(prefs.volume);
+      ) {
+        lastSound = Date.now();
+        playNeedsYouSound(settings.volume);
+      }
+      for (const item of batch)
+        if (item.requires_action) sounded.add(item.session_id ?? item.source_id);
       for (const item of incoming)
         desktopBridge()?.notify?.({
           title: item.title,
           body: item.body || labels[item.type] || "Update",
+          group: item.session_id ?? item.source_id,
           level: item.level,
           path: item.path,
           id: item.id,
@@ -424,6 +538,8 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     close: () => setExpanded(false),
     phone,
     items,
+    snoozed,
+    requests: requests.data ?? [],
     loading: query.isPending,
     error: query.error?.message ?? null,
     refresh,
@@ -435,10 +551,17 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     setSelected,
     drafts,
     onDraft,
-    busy: update.isPending,
-    mutationError: update.error?.message ?? markAll.error?.message ?? null,
+    busy: update.isPending || snoozeRequestMutation.isPending || unsnoozeRequestMutation.isPending,
+    mutationError:
+      update.error?.message ??
+      markAll.error?.message ??
+      snoozeRequestMutation.error?.message ??
+      unsnoozeRequestMutation.error?.message ??
+      null,
     setRead: (id, read) => update.mutate({ id, read }),
     dismiss: (id) => update.mutate({ id, dismissed: true }),
+    snoozeRequest: (id, version, choice) => snoozeRequestMutation.mutate({ id, version, choice }),
+    unsnoozeRequest: (id, version) => unsnoozeRequestMutation.mutate({ id, version }),
     markAllRead: () => {
       setSelected(null);
       // Only what the scoped inbox shows, so another project's unread items survive.
@@ -468,6 +591,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
         >
           <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-surface-high px-3 py-2">
             <h2 className="min-w-0 flex-1 text-sm font-medium">Notifications</h2>
+            <NotificationSoundToggle />
             <Button
               size="sm"
               variant="ghost"
@@ -506,6 +630,11 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
   const center = useNotificationCenter();
   const projects = useProjects();
   const selectedDetails = useRef<HTMLDivElement>(null);
+  const selectedGroup = useRef<{
+    id: string;
+    items: OrcNotification[];
+    index: number;
+  } | null>(null);
   const [mode, setMode] = useState<"latest" | "project">(() => {
     try {
       return localStorage.getItem(GROUP_MODE_KEY) === "project" ? "project" : "latest";
@@ -524,16 +653,38 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
   const shown = center.needsYou
     ? center.items.filter((item) => item.requires_action)
     : center.items;
+  const snoozedItems = center.needsYou ? [] : center.snoozed;
   // Updates from one session/request collapse into a quiet summary row.
   const groups = useMemo(() => {
     const map = new Map<string, OrcNotification[]>();
     for (const item of shown) {
-      const list = map.get(item.source_id);
+      const list = map.get(item.session_id ?? item.source_id);
       if (list) list.push(item);
-      else map.set(item.source_id, [item]);
+      else map.set(item.session_id ?? item.source_id, [item]);
     }
-    return [...map.values()];
-  }, [shown]);
+    const next = [...map.values()];
+    const index = next.findIndex((group) =>
+      group.some((item) => item.type === "human.request" && item.source_id === center.selected),
+    );
+    if (center.selected && index >= 0) {
+      selectedGroup.current = { id: center.selected, items: next[index], index };
+    } else if (
+      center.selected &&
+      selectedGroup.current?.id === center.selected &&
+      !snoozedItems.some((item) => item.source_id === center.selected)
+    ) {
+      // Marking the open request read must not remount its card and discard menus or drafts.
+      const retained = selectedGroup.current;
+      next.splice(
+        Math.min(retained.index, next.length),
+        0,
+        retained.items.map((item) => ({ ...item, read_at: item.read_at ?? Date.now() })),
+      );
+    } else {
+      selectedGroup.current = null;
+    }
+    return next;
+  }, [shown, center.selected, snoozedItems]);
   const sections = useMemo(() => {
     if (mode === "latest") return [{ id: "all", name: null as string | null, groups }];
     const map = new Map<string, { id: string; name: string; groups: OrcNotification[][] }>();
@@ -556,7 +707,12 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
   // fallback slot; return focus to the answer so an in-progress draft keeps typing.
   useEffect(() => {
     if (!center.selected) return;
-    if (shown.some((item) => item.type === "human.request" && item.source_id === center.selected))
+    if (
+      shown.some((item) => item.type === "human.request" && item.source_id === center.selected) ||
+      snoozedItems.some(
+        (item) => item.type === "human.request" && item.source_id === center.selected,
+      )
+    )
       return;
     if (document.activeElement && document.activeElement !== document.body) return;
     document
@@ -564,7 +720,7 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
         `[data-testid="attention-request-${center.selected}"] [data-testid="attention-answer"]`,
       )
       ?.focus();
-  }, [center.selected, shown]);
+  }, [center.selected, shown, snoozedItems]);
   const chip =
     "max-md:min-h-11 pointer-coarse:min-h-11 rounded-md aria-pressed:bg-surface-highest aria-pressed:text-on-surface";
   return (
@@ -638,15 +794,19 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
             </Button>
           </p>
         )}
-        {!center.loading && !center.error && shown.length === 0 && !center.selected && (
-          <p data-testid="notifications-empty" className="py-5 text-sm text-outline">
-            {center.needsYou
-              ? "Nothing needs you right now."
-              : center.showRead
-                ? "No notifications."
-                : "No unread notifications."}
-          </p>
-        )}
+        {!center.loading &&
+          !center.error &&
+          shown.length === 0 &&
+          snoozedItems.length === 0 &&
+          !center.selected && (
+            <p data-testid="notifications-empty" className="py-5 text-sm text-outline">
+              {center.needsYou
+                ? "Nothing needs you right now."
+                : center.showRead
+                  ? "No notifications."
+                  : "No unread notifications."}
+            </p>
+          )}
         {sections.map((section) => (
           <section key={section.id} aria-label={section.name ?? "Latest notifications"}>
             {section.name && (
@@ -657,15 +817,36 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
             )}
             {section.groups.map((group) => (
               <NotificationGroup
-                key={group[0].source_id}
+                key={group[0].session_id ?? group[0].source_id}
                 items={group}
                 onOpenRequest={onOpenRequest}
               />
             ))}
           </section>
         ))}
+        {snoozedItems.length > 0 && (
+          <section
+            data-testid="notifications-snoozed-section"
+            aria-label="Snoozed notifications"
+            className="mt-2 border-t border-border pt-2"
+          >
+            <h2 className="flex items-center gap-1.5 px-1 py-1 text-xs font-medium text-outline">
+              <Clock aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Snoozed</span>
+              <span data-testid="notifications-snoozed-count">{snoozedItems.length}</span>
+            </h2>
+            {snoozedItems.map((item) => (
+              <SnoozedNotificationRow key={item.id} item={item} onOpenRequest={onOpenRequest} />
+            ))}
+          </section>
+        )}
         {center.selected &&
-          !shown.some(
+          !groups.some((group) =>
+            group.some(
+              (item) => item.type === "human.request" && item.source_id === center.selected,
+            ),
+          ) &&
+          !snoozedItems.some(
             (item) => item.type === "human.request" && item.source_id === center.selected,
           ) && (
             <div ref={selectedDetails} className="py-2">
@@ -719,6 +900,14 @@ function NotificationGroup({
   const selectedHere = items.some(
     (item) => item.type === "human.request" && item.source_id === center.selected,
   );
+  if (center.needsYou)
+    return (
+      <>
+        {items.map((item) => (
+          <NotificationRow key={item.id} item={item} onOpenRequest={onOpenRequest} />
+        ))}
+      </>
+    );
   if (items.length === 1) return <NotificationRow item={latest} onOpenRequest={onOpenRequest} />;
   const expanded = open || selectedHere;
   const unread = items.filter((item) => !item.read_at).length;
@@ -883,10 +1072,98 @@ function NotificationRow({
   );
 }
 
+function SnoozedNotificationRow({
+  item,
+  onOpenRequest,
+}: {
+  item: OrcNotification;
+  onOpenRequest?: (id: string) => void;
+}) {
+  const center = useNotificationCenter();
+  const expandedHere = center.selected === item.source_id;
+  const request = center.requests.find((entry) => entry.id === item.source_id);
+  const until = item.snooze_until ?? request?.snooze_until ?? null;
+  const open = () => {
+    if (onOpenRequest) onOpenRequest(item.source_id);
+    else center.setSelected(expandedHere ? null : item.source_id);
+  };
+  return (
+    <div
+      data-testid="snoozed-notification-item"
+      data-notification-id={item.id}
+      data-source-id={item.source_id}
+      className="border-b border-border py-1.5 last:border-b-0"
+    >
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          {!expandedHere ? (
+            <RequestDetails
+              id={item.source_id}
+              summary={item.title}
+              expanded={false}
+              borderless
+              onToggle={open}
+              onNavigate={() => {
+                center.setSelected(null);
+                center.close();
+              }}
+              drafts={center.drafts}
+              onDraft={center.onDraft}
+            />
+          ) : (
+            <RequestDetails
+              key={item.source_id}
+              id={item.source_id}
+              summary={item.title}
+              expanded
+              borderless
+              onToggle={() => center.setSelected(null)}
+              onNavigate={() => {
+                center.setSelected(null);
+                center.close();
+              }}
+              drafts={center.drafts}
+              onDraft={center.onDraft}
+            />
+          )}
+          {until !== null && !request && (
+            <span
+              data-testid="notification-snoozed-until"
+              className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"
+            >
+              <Clock className="size-3 shrink-0" aria-hidden="true" />
+              Snoozed until {formatSnoozeUntil(until)}
+            </span>
+          )}
+        </div>
+        {!expandedHere && (
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            data-testid="notification-wake-now"
+            disabled={center.busy}
+            className="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
+            onClick={() => center.unsnoozeRequest(item.source_id, request?.version)}
+          >
+            <BellRing className="size-3.5" aria-hidden="true" />
+            Wake now
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Desktop keeps direct icon actions; phones get one named row menu (44px target). */
 function NotificationRowActions({ item }: { item: OrcNotification }) {
   const center = useNotificationCenter();
   const [open, setOpen] = useState(false);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const pendingRequest =
+    item.type === "human.request"
+      ? center.requests.find((entry) => entry.id === item.source_id && entry.status === "pending")
+      : undefined;
   const act = (run: () => void) => {
     if (center.selected === item.source_id) center.setSelected(null);
     run();
@@ -894,6 +1171,27 @@ function NotificationRowActions({ item }: { item: OrcNotification }) {
   if (!center.phone)
     return (
       <div className="flex shrink-0">
+        {pendingRequest && (
+          <SnoozeMenu
+            align="end"
+            disabled={center.busy}
+            onSelect={(choice) =>
+              center.snoozeRequest(pendingRequest.id, pendingRequest.version, choice)
+            }
+            trigger={
+              <Button
+                size="icon"
+                variant="ghost"
+                data-testid="notification-snooze"
+                aria-label="Snooze request"
+                title="Snooze"
+                disabled={center.busy}
+              >
+                <Clock className="size-4" />
+              </Button>
+            }
+          />
+        )}
         <Button
           size="icon"
           variant="ghost"
@@ -917,45 +1215,71 @@ function NotificationRowActions({ item }: { item: OrcNotification }) {
       </div>
     );
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          size="icon"
-          variant="ghost"
-          data-testid="notification-actions"
-          aria-label={`Actions for ${item.title}`}
-          className="min-h-11 min-w-11 shrink-0"
-        >
-          <MoreHorizontal className="size-4" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-44 p-1" aria-label={`Actions for ${item.title}`}>
-        <button
-          type="button"
-          data-testid="notification-mark-read"
-          className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface"
-          onClick={() => {
-            setOpen(false);
-            act(() => center.setRead(item.id, !item.read_at));
-          }}
-        >
-          <Check className="size-4" />
-          {item.read_at ? "Mark unread" : "Mark read"}
-        </button>
-        <button
-          type="button"
-          data-testid="notification-dismiss"
-          className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface"
-          onClick={() => {
-            setOpen(false);
-            act(() => center.dismiss(item.id));
-          }}
-        >
-          <X className="size-4" />
-          Dismiss
-        </button>
-      </PopoverContent>
-    </Popover>
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            size="icon"
+            variant="ghost"
+            data-testid="notification-actions"
+            aria-label={`Actions for ${item.title}`}
+            className="min-h-11 min-w-11 shrink-0"
+          >
+            <MoreHorizontal className="size-4" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-44 p-1" aria-label={`Actions for ${item.title}`}>
+          {pendingRequest && (
+            <button
+              type="button"
+              data-testid="notification-snooze"
+              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface"
+              onClick={() => {
+                setOpen(false);
+                setSnoozeOpen(true);
+              }}
+            >
+              <Clock className="size-4" />
+              Snooze
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="notification-mark-read"
+            className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface"
+            onClick={() => {
+              setOpen(false);
+              act(() => center.setRead(item.id, !item.read_at));
+            }}
+          >
+            <Check className="size-4" />
+            {item.read_at ? "Mark unread" : "Mark read"}
+          </button>
+          <button
+            type="button"
+            data-testid="notification-dismiss"
+            className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface"
+            onClick={() => {
+              setOpen(false);
+              act(() => center.dismiss(item.id));
+            }}
+          >
+            <X className="size-4" />
+            Dismiss
+          </button>
+        </PopoverContent>
+      </Popover>
+      {pendingRequest && (
+        <SnoozeMenu
+          open={snoozeOpen}
+          onOpenChange={setSnoozeOpen}
+          disabled={center.busy}
+          onSelect={(choice) =>
+            center.snoozeRequest(pendingRequest.id, pendingRequest.version, choice)
+          }
+        />
+      )}
+    </>
   );
 }
 
@@ -963,6 +1287,7 @@ function RequestDetails({
   id,
   summary,
   expanded,
+  borderless = false,
   onToggle,
   drafts,
   onDraft,
@@ -971,6 +1296,7 @@ function RequestDetails({
   id: string;
   summary: string;
   expanded: boolean;
+  borderless?: boolean;
   onToggle: () => void;
   drafts: Record<string, RequestDraft>;
   onDraft: (id: string, update: Partial<RequestDraft>) => void;
@@ -1003,8 +1329,10 @@ function RequestDetails({
     <RequestCard
       request={value}
       expanded={expanded}
+      borderless={borderless}
       onToggle={onToggle}
       onNavigate={onNavigate}
+      onSnoozed={expanded ? onToggle : undefined}
       draft={drafts[id]}
       onDraftChange={(update) =>
         onDraft(id, {
@@ -1057,6 +1385,25 @@ export function AgentNotificationBell() {
           {center.unread > 99 ? "99+" : center.unread}
         </span>
       )}
+    </Button>
+  );
+}
+
+export function NotificationSoundToggle() {
+  const prefs = useNotificationPrefs();
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      data-testid="notification-mute"
+      aria-label={prefs.sound ? "Mute notifications" : "Enable notification sound"}
+      title={prefs.sound ? "Mute notifications" : "Enable notification sound"}
+      onClick={() => {
+        if (!prefs.sound) unlockNotificationSound();
+        setNotificationPrefs({ sound: !prefs.sound });
+      }}
+    >
+      {prefs.sound ? <Volume2 /> : <VolumeX />}
     </Button>
   );
 }

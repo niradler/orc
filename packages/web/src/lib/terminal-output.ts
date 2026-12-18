@@ -65,7 +65,6 @@ export function flushOutputBuffer(
   write(data);
 }
 
-/** One write per frame; flushes now when the burst is large or frames are paused. */
 export function queueOutputChunk(
   buffer: OutputBuffer,
   chunk: Uint8Array,
@@ -73,18 +72,18 @@ export function queueOutputChunk(
   frames: OutputFrameScheduler = defaultFrames,
   flushBytes: number = OUTPUT_FLUSH_BYTES,
 ): void {
-  buffer.pendingOutput.push(chunk);
-  buffer.pendingBytes += chunk.length;
-  if (buffer.pendingBytes >= flushBytes || frames.paused()) {
-    flushOutputBuffer(buffer, write, frames);
-    return;
-  }
-  if (buffer.outputFrame === null) {
+  if (buffer.outputFrame === null && !frames.paused()) {
+    write(chunk);
     buffer.outputFrame = frames.schedule(() => {
       buffer.outputFrame = null;
       flushOutputBuffer(buffer, write, frames);
     });
+    return;
   }
+  buffer.pendingOutput.push(chunk);
+  buffer.pendingBytes += chunk.length;
+  if (buffer.pendingBytes >= flushBytes || frames.paused())
+    flushOutputBuffer(buffer, write, frames);
 }
 
 /** Drop queued chunks; a reconnect replays scrollback instead. */

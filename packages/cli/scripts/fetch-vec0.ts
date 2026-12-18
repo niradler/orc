@@ -1,7 +1,7 @@
 /**
  * Fetches the sqlite-vec loadable extension for a compile target so the standalone binary can
  * embed it. The platform package version and its sha512 integrity come from bun.lock, so the
- * bytes are the ones a source install of @orc/knowledge would load.
+ * bytes are the ones a source install of @orcai/knowledge would load.
  * Output: packages/cli/dist/native/<platform>/vec0.<ext>
  */
 import { createHash } from "node:crypto";

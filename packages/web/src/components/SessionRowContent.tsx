@@ -22,6 +22,21 @@ export const sessionRowClass = "group flex min-w-0 items-center rounded-md";
 export const sessionRowButtonClass =
   "flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left disabled:opacity-60 max-sm:min-h-11 pointer-coarse:min-h-11";
 
+export function AutomaticSessionIcon() {
+  return (
+    <ActionHelp label="Started automatically by a job, flow or channel">
+      <span
+        role="img"
+        aria-label="Automatically started session"
+        data-testid="automatic-session"
+        className="inline-flex shrink-0 text-muted-foreground"
+      >
+        <Bot size={15} aria-hidden="true" />
+      </span>
+    </ActionHelp>
+  );
+}
+
 export const MODE_ICONS = {
   default: ShieldQuestionMark,
   acceptEdits: ShieldCheck,
@@ -62,7 +77,7 @@ export function SubagentChip({ count }: { count: number | undefined }): ReactNod
         role="img"
         aria-label={label}
         data-testid="chat-session-subagent-count"
-        className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-outline"
+        className="inline-flex shrink-0 items-center gap-0.5 text-xs text-outline"
       >
         <Bot size={11} aria-hidden="true" />
         {count}
@@ -85,7 +100,7 @@ export function SessionRunChip({
         <span
           data-testid="chat-session-waiting"
           data-label={full}
-          className="max-w-full shrink-0 truncate text-warning"
+          className="min-w-0 truncate text-warning"
         >
           {waitingLabel(session.waiting_for)}
         </span>
@@ -117,6 +132,7 @@ export function SessionRowContent({
   mode,
   model,
   badge,
+  details,
 }: {
   agent: string;
   title: ReactNode;
@@ -127,20 +143,31 @@ export function SessionRowContent({
   mode?: string | null;
   model?: string;
   badge?: ReactNode;
+  details?: ReactNode;
 }): ReactNode {
+  const stateBadge = (
+    <StateBadge
+      state={state}
+      compact={compact}
+      context={compact ? agent || undefined : undefined}
+      testId={stateTestId}
+    />
+  );
   return (
     <>
-      <AgentIcon
-        agent={agent}
-        title={agentDisplayName(agent)}
-        data-testid="chat-session-provider"
-        data-provider={agent || "unknown"}
-        className="size-5 shrink-0 text-muted-foreground"
-      />
+      <ActionHelp label={`${agentDisplayName(agent)} session`}>
+        <AgentIcon
+          agent={agent}
+          data-testid="chat-session-provider"
+          data-provider={agent || "unknown"}
+          className="size-5 shrink-0 text-muted-foreground"
+        />
+      </ActionHelp>
       {mode || model || badge ? (
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px]">{title}</span>
-          <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            {details}
             <SessionModeIcon mode={mode} />
             {model && (
               <span data-testid="chat-session-run" className="min-w-0 truncate">
@@ -154,12 +181,8 @@ export function SessionRowContent({
         <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
       )}
       {marker}
-      <StateBadge
-        state={state}
-        compact={compact}
-        context={compact ? agent || undefined : undefined}
-        testId={stateTestId}
-      />
+      {!(mode || model || badge) && details}
+      {stateBadge}
     </>
   );
 }

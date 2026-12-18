@@ -5,15 +5,14 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { loadConfig, OrcConfigSchema, resetConfig } from "@orc/core/config";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+import { loadConfig, OrcConfigSchema, resetConfig } from "@orcai/core/config";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { z } from "zod";
 import { createApp } from "../server.js";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
@@ -31,7 +30,7 @@ import {
   terminalSocketTarget,
   terminalWebsocket,
 } from "../terminals/ws.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 class FakePty implements PtyHandle {
   pid = 7;
@@ -129,14 +128,16 @@ beforeAll(async () => {
   );
 });
 
-afterAll(() => {
+afterAll(async () => {
   getTerminalManager().shutdown();
   setTerminalManager(null);
   process.env.PATH = originalPath;
   delete process.env.ORC_TERMINALS_ENABLED;
   teardownTestApp();
   resetConfig();
-  rmSync(root, { recursive: true, force: true });
+  // Executed probe binaries can keep Windows handles open past exit under
+  // load; Bun ignores rmSync maxRetries, so retry EBUSY explicitly.
+  await removeTempTree(root);
 });
 
 describe("per-terminal hosts", () => {
@@ -421,7 +422,7 @@ describe("POST /terminals", () => {
       null,
       "Protect isolated terminal fixture",
     );
-    loadConfig({ rules: { enabled: true } });
+    loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
     try {
       const before = ptys.length;
       for (const body of [
@@ -455,8 +456,42 @@ describe("POST /terminals", () => {
       await req(app, "DELETE", `/terminals/${(await shell.json()).id}`);
     } finally {
       store.revert(revision.id, "End isolated terminal fixture");
-      loadConfig({ rules: { enabled: false } });
+      loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
       await req(app, "DELETE", `/terminals/${terminal.id}`);
+    }
+  });
+  test("a revision whose rules are all disabled does not block agent terminals", async () => {
+    const store = new RuleStore(getSqlite());
+    const revision = store.activate(
+      {
+        workspace: root,
+        project_id: null,
+        rules: [
+          {
+            id: "dormant",
+            kind: "event",
+            enabled: false,
+            reason: "Dormant fixture",
+            scope: { agents: "all", events: ["pre_tool"] },
+            filter: {
+              match: "all",
+              conditions: [{ predicate: { field: "tool", operator: "in", value: ["Bash"] } }],
+            },
+            target: { type: "block" },
+          },
+        ],
+      },
+      store.history(root).find((revision) => revision.current)?.id ?? null,
+      "Dormant terminal fixture",
+    );
+    loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
+    try {
+      const res = await req(app, "POST", "/terminals", { kind: "claude", cwd: root });
+      expect(res.status).toBe(201);
+      await req(app, "DELETE", `/terminals/${(await res.json()).id}`);
+    } finally {
+      store.revert(revision.id, "End dormant terminal fixture");
+      loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
     }
   });
   test("rejects unknown package configuration before spawning a PTY", async () => {
@@ -483,6 +518,19 @@ describe("POST /terminals", () => {
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body).toMatchObject({ kind: "shell", cwd: root, status: "running" });
+    await req(app, "DELETE", `/terminals/${body.id}`);
+  });
+
+  test("starts in the project's folder when only the project is given", async () => {
+    const scope = join(root, "project-default");
+    mkdirSync(scope, { recursive: true });
+    const project = await (
+      await req(app, "POST", "/projects", { name: "terminal-default", scope })
+    ).json();
+    const res = await req(app, "POST", "/terminals", { kind: "shell", project_id: project.id });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body).toMatchObject({ cwd: scope, project_id: project.id });
     await req(app, "DELETE", `/terminals/${body.id}`);
   });
 
@@ -688,6 +736,11 @@ describe("control frame parsing", () => {
       rows: 30,
     });
     expect(parseControl('{"type":"stop"}')).toEqual({ type: "stop" });
+    expect(parseControl('{"type":"ping"}')).toEqual({ type: "ping" });
+    expect(parseControl('{"type":"reply","data":"\\u001b[1;1R"}')).toEqual({
+      type: "reply",
+      data: "\x1b[1;1R",
+    });
   });
 
   test.each([
@@ -701,6 +754,11 @@ describe("control frame parsing", () => {
     '{"type":"resize","cols":100,"rows":30,"x":1}',
     '{"type":"stop","force":true}',
     '{"type":"other"}',
+    '{"type":"ping","x":1}',
+    '{"type":"reply"}',
+    '{"type":"reply","data":""}',
+    '{"type":"reply","data":1}',
+    `{"type":"reply","data":"${"x".repeat(4097)}"}`,
   ])("is not a control frame: %s", (text) => {
     expect(parseControl(text)).toBeNull();
   });
@@ -732,25 +790,30 @@ describe("terminal WebSocket", () => {
     server.stop(true);
   });
 
-  function connect(id: string, ticket: string) {
+  function connect(id: string, ticket: string, since?: number) {
+    const query = since === undefined ? "" : `&since=${since}`;
     const ws = new WebSocket(
-      `ws://127.0.0.1:${server.port}/api/terminals/${id}/ws?ticket=${ticket}`,
+      `ws://127.0.0.1:${server.port}/api/terminals/${id}/ws?ticket=${ticket}${query}`,
     );
     ws.binaryType = "arraybuffer";
     const binary: string[] = [];
     const text: string[] = [];
+    const errors: string[] = [];
     ws.onmessage = (e) => {
       if (typeof e.data === "string") text.push(e.data);
       else binary.push(new TextDecoder().decode(e.data as ArrayBuffer));
     };
     const opened = new Promise<boolean>((resolve) => {
       ws.onopen = () => resolve(true);
-      ws.onerror = () => resolve(false);
+      ws.onerror = (event) => {
+        errors.push(event.message);
+        resolve(false);
+      };
     });
     const closed = new Promise<void>((resolve) => {
       ws.onclose = () => resolve();
     });
-    return { ws, binary, text, opened, closed };
+    return { ws, binary, text, errors, opened, closed };
   }
 
   const until = async (check: () => boolean) => {
@@ -788,8 +851,13 @@ describe("terminal WebSocket", () => {
 
     const one = connect(info.id, manager.mintTicket(info.id).ticket);
     expect(await one.opened).toBe(true);
+    await until(() => one.text.includes('{"type":"replay-end"}'));
     pty.emit("prompt> ");
     await until(() => one.binary.join("") === "prompt> ");
+    expect(one.text.map((frame) => JSON.parse(frame))).toEqual([
+      { type: "replay", start: 0, reset: true },
+      { type: "replay-end" },
+    ]);
 
     // Keystrokes are binary frames; text frames are control messages only.
     one.ws.send(new TextEncoder().encode("ls\r"));
@@ -808,33 +876,164 @@ describe("terminal WebSocket", () => {
     // A text frame that is not a control message is dropped, not written to the shell.
     one.ws.send("ls -la\r");
     one.ws.send('{"type":"resize","cols":"wide","rows":25}');
-    await new Promise((r) => setTimeout(r, 50));
+    // A pong confirms the server has processed both preceding frames.
+    one.ws.send('{"type":"ping"}');
+    await until(() => one.text.includes('{"type":"pong"}'));
     expect(pty.written).toHaveLength(2);
     expect(pty.sizes).toEqual([[90, 25]]);
 
     one.ws.close();
     await one.closed;
-    await new Promise((r) => setTimeout(r, 30));
     expect(pty.killed).toBe(0);
     expect(manager.get(info.id).status).toBe("running");
 
     pty.emit("while away");
     const two = connect(info.id, manager.mintTicket(info.id).ticket);
-    expect(await two.opened).toBe(true);
+    expect({ opened: await two.opened, errors: two.errors }).toEqual({ opened: true, errors: [] });
     await until(() => two.binary.join("") === "prompt> while away");
     // The scrollback is marked as history, so the client can mute terminal replies to it.
-    await until(() => two.text.length > 0);
-    expect(JSON.parse(two.text[0] as string)).toEqual({ type: "replay-end" });
+    await until(() => two.text.length > 1);
+    expect(JSON.parse(two.text[1] as string)).toEqual({ type: "replay-end" });
 
     two.ws.send('{"type":"stop"}');
-    await until(() => two.text.length > 1);
-    expect(JSON.parse(two.text[1] as string)).toEqual({
+    await until(() => two.text.length > 2);
+    expect(JSON.parse(two.text[2] as string)).toEqual({
       type: "exit",
       code: 137,
     });
     expect(pty.killed).toBe(1);
     expect(manager.get(info.id).status).toBe("exited");
     two.ws.close();
+    manager.remove(info.id);
+  });
+
+  test("a reconnect from a retained revision receives only the bytes it missed", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    pty.emit("seen ");
+    const one = connect(info.id, manager.mintTicket(info.id).ticket);
+    expect(await one.opened).toBe(true);
+    await until(() => one.binary.join("") === "seen ");
+    one.ws.close();
+    await one.closed;
+    pty.emit("missed");
+    const two = connect(info.id, manager.mintTicket(info.id).ticket, 5);
+    expect(await two.opened).toBe(true);
+    await until(() => two.text.length === 2);
+    expect(two.binary.join("")).toBe("missed");
+    expect(JSON.parse(two.text[0] as string)).toEqual({ type: "replay", start: 5, reset: false });
+    two.ws.close();
+    manager.remove(info.id);
+  });
+
+  test("one viewer answers terminal queries until it detaches, and a ping gets a pong", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const one = connect(info.id, manager.mintTicket(info.id).ticket);
+    const two = connect(info.id, manager.mintTicket(info.id).ticket);
+    expect(await one.opened).toBe(true);
+    expect(await two.opened).toBe(true);
+    await until(() => one.text.length === 2 && two.text.length === 2);
+    const reply = (ws: WebSocket, data: string) => ws.send(JSON.stringify({ type: "reply", data }));
+    reply(two.ws, "two-first");
+    reply(one.ws, "one-ignored");
+    reply(two.ws, "two-again");
+    await until(() => pty.written.length === 2);
+    two.ws.close();
+    await two.closed;
+    await new Promise((r) => setTimeout(r, 30));
+    reply(one.ws, "one-now");
+    await until(() => pty.written.length === 3);
+    expect(pty.written).toEqual(["two-first", "two-again", "one-now"]);
+    one.ws.send('{"type":"ping"}');
+    await until(() => one.text.includes('{"type":"pong"}'));
+    one.ws.close();
+    manager.remove(info.id);
+  });
+
+  function slowViewer(terminalId: string) {
+    const frames: string[] = [];
+    const state = { buffered: 0 };
+    const data: TerminalSocketData = { terminalId, since: null, sent: 0, lagging: false };
+    const ws = {
+      data,
+      getBufferedAmount: () => state.buffered,
+      sendBinary: (bytes: Uint8Array) => {
+        frames.push(new TextDecoder().decode(bytes));
+        return bytes.length;
+      },
+      send: (text: string) => {
+        frames.push(text);
+        return text.length;
+      },
+      close: () => {},
+    } as unknown as Parameters<NonNullable<typeof terminalWebsocket.open>>[0];
+    terminalWebsocket.open?.(ws);
+    return { ws, data, frames, state };
+  }
+
+  test("a viewer that falls behind skips live output and catches up with only what it missed", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const viewer = slowViewer(info.id);
+    pty.emit("one");
+    viewer.state.buffered = 8 * 1024 * 1024;
+    pty.emit("x".repeat(70_000));
+    pty.emit("tail");
+    manager.stop(info.id);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(viewer.frames).toEqual([
+      '{"type":"replay","start":0,"reset":true}',
+      '{"type":"replay-end"}',
+      "one",
+    ]);
+    expect(viewer.data.lagging).toBe(true);
+    viewer.state.buffered = 0;
+    terminalWebsocket.drain?.(viewer.ws);
+    expect(viewer.frames.slice(3)).toEqual([
+      '{"type":"replay","start":70003,"reset":true}',
+      "tail",
+      '{"type":"replay-end"}',
+      '{"type":"exit","code":137}',
+    ]);
+    expect(viewer.data).toMatchObject({ lagging: false, sent: 70_007 });
+    terminalWebsocket.close?.(viewer.ws, 1000, "");
+    manager.remove(info.id);
+  });
+
+  test("a lagging viewer whose missed bytes are retained gets exactly those bytes", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const viewer = slowViewer(info.id);
+    pty.emit("one");
+    viewer.state.buffered = 8 * 1024 * 1024;
+    pty.emit("two");
+    pty.emit("three");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(viewer.frames).toHaveLength(3);
+    viewer.state.buffered = 0;
+    terminalWebsocket.drain?.(viewer.ws);
+    expect(viewer.frames.slice(3)).toEqual([
+      '{"type":"replay","start":3,"reset":false}',
+      "twothree",
+      '{"type":"replay-end"}',
+    ]);
+    pty.emit("live");
+    await until(() => viewer.frames.length > 6);
+    expect(viewer.frames.at(-1)).toBe("live");
+    terminalWebsocket.close?.(viewer.ws, 1000, "");
     manager.remove(info.id);
   });
 
@@ -1014,7 +1213,7 @@ describe("worktree terminals and /git/worktrees", () => {
       null,
       "Isolated derived workspace regression",
     );
-    loadConfig({ rules: { enabled: true } });
+    loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
     try {
       expect(store.active(repo)).toHaveLength(0);
       const before = ptys.length;
@@ -1032,7 +1231,7 @@ describe("worktree terminals and /git/worktrees", () => {
       expect(await git(["worktree", "list", "--porcelain"], repo)).toBe(directories);
     } finally {
       store.revert(revision.id, "End isolated derived workspace fixture");
-      loadConfig({ rules: { enabled: false } });
+      loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
     }
   });
 
@@ -1105,6 +1304,43 @@ test("native terminal provider environment and model stay out of metadata and pl
     ).toBe(400);
   } finally {
     loadConfig(previous);
+  }
+});
+
+test("should apply OpenCode 2 terminal options in a private server without changing defaults", async () => {
+  const binary = join(binDir, process.platform === "win32" ? "opencode.cmd" : "opencode");
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  try {
+    writeFileSync(
+      binary,
+      process.platform === "win32"
+        ? "@echo opencode v2.4.1\r\n"
+        : "#!/bin/sh\necho 'opencode v2.4.1'\n",
+    );
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ theme: "dark", model: "old/model" });
+    const input = {
+      kind: "opencode",
+      host: null,
+      cwd: root,
+      model: "provider/new",
+      permissionMode: "plan",
+    };
+    const response = await req(app, "POST", "/terminals", input);
+    expect(response.status).toBe(201);
+    await req(app, "DELETE", `/terminals/${(await response.json()).id}`);
+    const pty = ptys.at(-1);
+    expect(pty?.argv.slice(1)).toEqual(["--standalone"]);
+    expect(JSON.parse(pty?.options.env.OPENCODE_CONFIG_CONTENT ?? "{}")).toEqual({
+      theme: "dark",
+      model: "provider/new",
+      default_agent: "plan",
+    });
+    process.env.OPENCODE_CONFIG_CONTENT = "invalid";
+    expect((await req(app, "POST", "/terminals", input)).status).toBe(400);
+  } finally {
+    installFakeBinary("opencode");
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
   }
 });
 

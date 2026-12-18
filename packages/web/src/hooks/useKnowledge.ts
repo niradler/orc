@@ -1,4 +1,4 @@
-import type { KbCommentStatus, KbDigest, KbSearchRequest } from "@orc/core/kb";
+import type { KbCommentStatus, KbDigest, KbSearchRequest } from "@orcai/core/kb";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 

@@ -8,11 +8,14 @@ import {
 import { attachTerminalTextInput, type TerminalTextInput } from "@/lib/terminal-input";
 import { isMacPlatform, resolveTerminalKey } from "@/lib/terminal-keys";
 import {
+  type Cell,
   cellAt,
   createWheelSteps,
   cursorMoveKeys,
   isPlainClick,
-  wheelReport,
+  MouseButton,
+  mouseButton,
+  mouseReport,
   wheelTarget,
 } from "@/lib/terminal-mouse";
 import {
@@ -48,10 +51,13 @@ export interface TerminalRuntime {
   disposed: boolean;
   /** The server is still replaying scrollback; the terminal's replies to it are history, not input. */
   replaying: boolean;
-  /** Set around a synchronous `term.write` of replayed data so ghostty's replies are dropped. */
-  muteReplies: boolean;
+  /** Set around a synchronous `term.write`: what ghostty emits meanwhile is a reply, not input. */
+  writing: boolean;
+  revision: number | null;
+  pendingInput: string;
   attempts: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
+  heartbeat: ReturnType<typeof setInterval> | null;
   resizeTimer: ReturnType<typeof setTimeout> | null;
   canvasObserver: ResizeObserver | null;
   pendingOutput: Uint8Array[];
@@ -109,6 +115,8 @@ const DEFAULT_FONT_FAMILY = [
 ].join(", ");
 export const TERMINAL_FONT_KEY = "orc_terminal_font";
 const MAX_BACKOFF_MS = 10_000;
+const MAX_PENDING_INPUT = 64 * 1024;
+const HEARTBEAT_MS = 10_000;
 // Dragging the side panel fires a fit per frame; a TUI redrawing for every one of them
 // interleaves with typed input, so only the settled size is sent.
 const RESIZE_SETTLE_MS = 120;
@@ -166,13 +174,12 @@ function scheduleResize(runtime: TerminalRuntime): void {
   runtime.resizeTimer = setTimeout(() => sendResize(runtime), RESIZE_SETTLE_MS);
 }
 
-/** ghostty answers queries inside write(), so replies to replayed history are muted. */
 function writeOutput(runtime: TerminalRuntime, data: Uint8Array): void {
-  runtime.muteReplies = runtime.replaying;
+  runtime.writing = true;
   try {
     writeTerminalOutput(runtime.term, data);
   } finally {
-    runtime.muteReplies = false;
+    runtime.writing = false;
   }
   runtime.textLayer.schedule();
 }
@@ -229,9 +236,12 @@ export function createRuntime(
     exitSeen: false,
     disposed: false,
     replaying: false,
-    muteReplies: false,
+    writing: false,
+    revision: null,
+    pendingInput: "",
     attempts: 0,
     retryTimer: null,
+    heartbeat: null,
     resizeTimer: null,
     canvasObserver: null,
     pendingOutput: [],
@@ -249,9 +259,15 @@ export function createRuntime(
   // Keystrokes go out as binary frames; text frames are reserved for control messages.
   const encoder = new TextEncoder();
   term.onData((data) => {
-    if (runtime.muteReplies) return;
     const socket = runtime.socket;
-    if (socket && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+    const open = socket !== null && socket.readyState === WebSocket.OPEN;
+    if (runtime.writing) {
+      if (open && !runtime.replaying) socket.send(JSON.stringify({ type: "reply", data }));
+      return;
+    }
+    if (open) socket.send(encoder.encode(data));
+    else if (!runtime.exitSeen && runtime.pendingInput.length + data.length <= MAX_PENDING_INPUT)
+      runtime.pendingInput += data;
   });
   term.onResize(() => scheduleResize(runtime));
 
@@ -260,14 +276,25 @@ export function createRuntime(
     if (event.type !== "keydown") return false;
     const action = resolveTerminalKey(event, mac, term.hasSelection());
     if (action === "pass") return false;
-    if (action === "copy" || action === "copy-and-clear") {
+    if (action === "copy") {
       const text = term.getSelection();
+      // Copying keeps the selection so the next chord or drag still sees it.
       if (text) void copyText(text).then(() => focusRuntime(runtime));
-      if (action === "copy-and-clear") term.clearSelection();
     }
     if (action === "select-all") term.selectAll();
     return true;
   });
+
+  // Ctrl+X belongs to the shell. A native cut on the mirrored textarea would delete the
+  // line and mirror the deletion to the PTY as backspaces, so no cut may ever land here.
+  element.addEventListener(
+    "cut",
+    (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
 
   // Ghostty makes its root a focusable contenteditable, and only taps on the canvas focus
   // the hidden input. A tap on the padding or the slack below the last row focused the root,
@@ -275,7 +302,26 @@ export function createRuntime(
   element.addEventListener("focus", (event) => {
     if (event.target === element) focusRuntime(runtime);
   });
+  element.addEventListener(
+    "paste",
+    (event) => {
+      const text = event.clipboardData?.getData("text/plain");
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (text) term.paste(text.split("\x1b").join(""));
+    },
+    true,
+  );
+  const reportFocus = (event: FocusEvent, report: string) => {
+    if (!runtime.opened || element.contains(event.relatedTarget as Node | null)) return;
+    if (!term.hasFocusEvents()) return;
+    const socket = runtime.socket;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(encoder.encode(report));
+  };
+  element.addEventListener("focusin", (event) => reportFocus(event, "\x1b[I"));
+  element.addEventListener("focusout", (event) => reportFocus(event, "\x1b[O"));
   attachClickToMove(runtime, encoder);
+  attachMouseReports(runtime, encoder);
   attachWheelInput(runtime, encoder);
   attachTextLayer(runtime);
   attachTerminalTouchScroll(
@@ -457,7 +503,7 @@ const DEC_ALTERNATE_SCROLL = 1007;
 // round(deltaY / 33) arrow keys per event. Codex tracks the mouse and reads arrows as prompt
 // history, and a touch swipe moves a few pixels per event, which rounded to no keys at all.
 function attachWheelInput(runtime: TerminalRuntime, encoder: TextEncoder): void {
-  const { element, term } = runtime;
+  const { term } = runtime;
   const steps = createWheelSteps();
   term.attachCustomWheelEventHandler((event) => {
     const target = wheelTarget({
@@ -473,27 +519,104 @@ function attachWheelInput(runtime: TerminalRuntime, encoder: TextEncoder): void 
     if (target === "arrows") {
       step = `\x1b${term.getMode(DEC_APPLICATION_CURSOR) ? "O" : "["}${count < 0 ? "A" : "B"}`;
     } else {
-      const box = element.querySelector("canvas")?.getBoundingClientRect();
-      // A wheel over the padding still belongs to the nearest cell.
-      const cell = box
-        ? cellAt(
-            {
-              left: box.left,
-              top: box.top,
-              width: box.width,
-              height: box.height,
-              cols: term.cols,
-              rows: term.rows,
-            },
-            Math.min(Math.max(event.clientX, box.left), box.right - 1),
-            Math.min(Math.max(event.clientY, box.top), box.bottom - 1),
-          )
-        : null;
-      step = wheelReport(count < 0, cell ?? { col: 0, row: 0 }, term.getMode(DEC_SGR_MOUSE));
+      const button = count < 0 ? MouseButton.WheelUp : MouseButton.WheelDown;
+      step = mouseReport(
+        mouseButton(button, false, event),
+        pointerCell(runtime, event.clientX, event.clientY),
+        term.getMode(DEC_SGR_MOUSE),
+      );
     }
     if (step) socket.send(encoder.encode(step.repeat(Math.abs(count))));
     return true;
   });
+}
+
+function pointerCell(runtime: TerminalRuntime, x: number, y: number): Cell {
+  const { element, term } = runtime;
+  const box = element.querySelector("canvas")?.getBoundingClientRect();
+  const cell =
+    box &&
+    cellAt(
+      {
+        left: box.left,
+        top: box.top,
+        width: box.width,
+        height: box.height,
+        cols: term.cols,
+        rows: term.rows,
+      },
+      Math.min(Math.max(x, box.left), box.right - 1),
+      Math.min(Math.max(y, box.top), box.bottom - 1),
+    );
+  return cell ?? { col: 0, row: 0 };
+}
+
+const DEC_BUTTON_MOTION = 1002;
+const DEC_ANY_MOTION = 1003;
+
+function attachMouseReports(runtime: TerminalRuntime, encoder: TextEncoder): void {
+  const { frame, element, term } = runtime;
+  let held: MouseButton | null = null;
+  let lastCell = "";
+  const tracking = (event: MouseEvent) =>
+    runtime.opened &&
+    !event.shiftKey &&
+    element.contains(event.target as Node) &&
+    term.hasMouseTracking();
+  const report = (event: MouseEvent, button: MouseButton, motion: boolean, release = false) => {
+    const socket = runtime.socket;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    const cell = pointerCell(runtime, event.clientX, event.clientY);
+    const key = `${cell.col},${cell.row}`;
+    if (motion && key === lastCell) return;
+    lastCell = key;
+    const text = mouseReport(
+      mouseButton(button, motion, event),
+      cell,
+      term.getMode(DEC_SGR_MOUSE),
+      release,
+    );
+    if (text) socket.send(encoder.encode(text));
+  };
+  const onMove = (event: MouseEvent) => {
+    if (held !== null && (term.getMode(DEC_BUTTON_MOTION) || term.getMode(DEC_ANY_MOTION)))
+      report(event, held, true);
+  };
+  const onUp = (event: MouseEvent) => {
+    if (held === null || event.button !== held) return;
+    report(event, held, false, true);
+    held = null;
+    document.removeEventListener("mousemove", onMove, true);
+    document.removeEventListener("mouseup", onUp, true);
+  };
+  frame.addEventListener(
+    "mousedown",
+    (event) => {
+      if (held !== null || event.button > MouseButton.Right || !tracking(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      focusRuntime(runtime);
+      held = event.button;
+      lastCell = "";
+      report(event, held, false);
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+    },
+    true,
+  );
+  frame.addEventListener("mousemove", (event) => {
+    if (held === null && tracking(event) && term.getMode(DEC_ANY_MOTION))
+      report(event, MouseButton.None, true);
+  });
+  frame.addEventListener(
+    "contextmenu",
+    (event) => {
+      if (!tracking(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
 }
 
 // Ghostty redraws every opened terminal on every animation frame, visible or not. Keeping
@@ -544,6 +667,7 @@ export function mountRuntime(runtime: TerminalRuntime, container: HTMLElement, f
   } else {
     resumeRendering(runtime.term);
   }
+  runtime.fit.fit();
   requestAnimationFrame(() => {
     if (runtime.disposed || runtime.frame.parentElement !== container) return;
     runtime.fit.fit();
@@ -589,6 +713,7 @@ export async function connectRuntime(
   try {
     const { ticket } = await api.terminals.ticket(runtime.id);
     url = terminalSocketUrl(runtime.id, ticket);
+    if (runtime.revision !== null) url += `&since=${runtime.revision}`;
   } catch {
     runtime.connecting = false;
     scheduleReconnect(runtime, callbacks);
@@ -601,25 +726,60 @@ export async function connectRuntime(
   socket.binaryType = "arraybuffer";
   runtime.socket = socket;
 
+  let heard = Date.now();
+  let pinged = 0;
+  const closed = () => {
+    if (runtime.heartbeat) clearInterval(runtime.heartbeat);
+    runtime.heartbeat = null;
+    if (runtime.socket === socket) runtime.socket = null;
+    if (runtime.disposed || runtime.exitSeen) return;
+    scheduleReconnect(runtime, callbacks);
+  };
+
   socket.onopen = () => {
     runtime.attempts = 0;
-    // Leftover chunks would duplicate the scrollback the server replays on connect.
-    clearOutputBuffer(runtime);
-    runtime.replaying = true;
-    if (runtime.everConnected) runtime.term.reset();
     runtime.everConnected = true;
     callbacks.onState(runtime.id, "connected");
     sendResize(runtime);
+    if (runtime.pendingInput) {
+      socket.send(new TextEncoder().encode(runtime.pendingInput));
+      runtime.pendingInput = "";
+    }
+    heard = Date.now();
+    runtime.heartbeat = setInterval(() => {
+      const now = Date.now();
+      if (pinged && now - pinged >= HEARTBEAT_MS) {
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.close();
+        closed();
+      } else if (!pinged && now - heard >= HEARTBEAT_MS) {
+        pinged = now;
+        socket.send(JSON.stringify({ type: "ping" }));
+      }
+    }, HEARTBEAT_MS / 2);
   };
 
   socket.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
     if (runtime.disposed) return;
+    heard = Date.now();
+    pinged = 0;
     if (typeof event.data !== "string") {
+      runtime.revision = (runtime.revision ?? 0) + event.data.byteLength;
       queueOutput(runtime, new Uint8Array(event.data));
       return;
     }
     const control = parseControlFrame(event.data);
-    if (control?.type === "replay-end") {
+    if (control?.type === "replay") {
+      const start = control.start ?? 0;
+      if (control.reset || start !== runtime.revision) {
+        clearOutputBuffer(runtime);
+        if (runtime.revision !== null) runtime.term.reset();
+      }
+      runtime.revision = start;
+      runtime.replaying = true;
+      if (control.modes) writeOutput(runtime, new TextEncoder().encode(control.modes));
+    } else if (control?.type === "replay-end") {
       // The last replayed chunk must land before replies stop being muted.
       flushTerminalOutput(runtime);
       runtime.replaying = false;
@@ -631,17 +791,20 @@ export async function connectRuntime(
     }
   };
 
-  socket.onclose = () => {
-    if (runtime.socket === socket) runtime.socket = null;
-    if (runtime.disposed || runtime.exitSeen) return;
-    scheduleReconnect(runtime, callbacks);
-  };
+  socket.onclose = closed;
 }
 
-function parseControlFrame(text: string): { type?: string } | null {
+interface ControlFrame {
+  type?: string;
+  start?: number;
+  reset?: boolean;
+  modes?: string;
+}
+
+function parseControlFrame(text: string): ControlFrame | null {
   try {
     const parsed: unknown = JSON.parse(text);
-    return parsed && typeof parsed === "object" ? (parsed as { type?: string }) : null;
+    return parsed && typeof parsed === "object" ? (parsed as ControlFrame) : null;
   } catch {
     return null;
   }
@@ -653,6 +816,8 @@ export function disposeRuntime(runtime: TerminalRuntime): void {
   runtime.retryTimer = null;
   if (runtime.resizeTimer) clearTimeout(runtime.resizeTimer);
   runtime.resizeTimer = null;
+  if (runtime.heartbeat) clearInterval(runtime.heartbeat);
+  runtime.heartbeat = null;
   clearOutputBuffer(runtime);
   if (runtime.onVisibilityChange) {
     document.removeEventListener("visibilitychange", runtime.onVisibilityChange);

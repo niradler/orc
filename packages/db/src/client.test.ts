@@ -3,8 +3,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { KB_DIGEST_TEMPLATE, LEARNINGS_DESCRIPTION } from "@orcai/core/kb";
 import { stopChangeTracking } from "./changes.js";
 import { createDb, getSqlite } from "./client.js";
+import { projectLearnings } from "./kb.js";
 import * as schema from "./schema.js";
 
 const tempDirs: string[] = [];
@@ -26,6 +28,134 @@ afterEach(async () => {
 }, 15_000);
 
 describe("createDb", () => {
+  test("hides historical runner sessions once and preserves a manual restore on restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orc-session-visibility-"));
+    tempDirs.push(dir);
+    const path = join(dir, "legacy.db");
+    const legacy = getSqlite(createDb(path));
+    try {
+      legacy.exec(`
+        DROP TRIGGER automatic_session_insert;
+        DROP TRIGGER automatic_session_update;
+        DROP TRIGGER IF EXISTS orc_change_gateway_sessions_UPDATE;
+        ALTER TABLE gateway_sessions DROP COLUMN automatic;
+        INSERT INTO gateway_sessions(id, chat_id, backend, mode, runtime_session_id) VALUES
+          ('session', '__live-sessions__', 'codex', 'direct', 'native'),
+          ('run', '__task-loop__', 'codex', 'agent:codex', 'native');
+      `);
+    } finally {
+      stopChangeTracking(legacy);
+      legacy.close();
+    }
+    for (const hidden of [1, 0]) {
+      const db = getSqlite(createDb(path));
+      try {
+        expect(
+          db
+            .query(
+              "SELECT automatic, hidden_at IS NOT NULL AS hidden FROM gateway_sessions WHERE id='session'",
+            )
+            .get(),
+        ).toEqual({ automatic: 1, hidden });
+        db.exec("UPDATE gateway_sessions SET hidden_at=NULL WHERE id='session'");
+      } finally {
+        stopChangeTracking(db);
+        db.close();
+      }
+    }
+  });
+
+  test("upgrades legacy Learnings once and preserves a later re-enable on restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orc-kb-starters-"));
+    tempDirs.push(dir);
+    const path = join(dir, "legacy.db");
+    const legacy = getSqlite(createDb(path));
+    try {
+      legacy.exec(`
+        ALTER TABLE kb_starters RENAME TO unused_starters;
+        CREATE TABLE kb_starters (scope_key TEXT PRIMARY KEY, kb_id TEXT, created_at INTEGER NOT NULL);
+      `);
+      for (const [id, created] of [
+        ["auto", 1001],
+        ["later", 90000],
+      ] as const) {
+        legacy.query("INSERT INTO projects(id,name) VALUES (?,?)").run(id, id);
+        legacy
+          .query(`INSERT INTO knowledge_bases(id,name,description,project_id,created_at,updated_at)
+          VALUES (?, 'Learnings', ?, ?, 1000, 1000)`)
+          .run(id, LEARNINGS_DESCRIPTION, id);
+        legacy.query("INSERT INTO kb_starters VALUES (?,?,1000)").run(id, id);
+        legacy
+          .query(`INSERT INTO jobs(id,project_id,name,description,command,trigger_type,cron_expr,enabled,timeout_secs,created_at,updated_at)
+          VALUES (?, ?, ?, 'Digest for knowledge base "Learnings"', ?, 'cron', '0 3 * * *', 1, 1800, ?, ?)`)
+          .run(id, id, `kb-digest:${id}`, `__orc_kb_digest__:${id}`, created, created);
+        legacy
+          .query(`INSERT INTO kb_digests(kb_id,instructions,backend,job_id,created_at,updated_at)
+          VALUES (?, ?, 'claude', ?, ?, ?)`)
+          .run(id, KB_DIGEST_TEMPLATE, id, created, created);
+      }
+    } finally {
+      stopChangeTracking(legacy);
+      legacy.close();
+    }
+    for (const enabled of [0, 1]) {
+      const db = getSqlite(createDb(path));
+      try {
+        expect(projectLearnings(db, "auto")).toEqual({ id: "auto", enabled });
+        expect(projectLearnings(db, "later")).toEqual({ id: "later", enabled: 1 });
+        expect(db.query("SELECT name FROM knowledge_bases ORDER BY id").all()).toEqual([
+          { name: "auto learnings" },
+          { name: "later learnings" },
+        ]);
+        if (!enabled) db.exec("UPDATE jobs SET enabled=1 WHERE id='auto'");
+      } finally {
+        stopChangeTracking(db);
+        db.close();
+      }
+    }
+  });
+
+  test("migrates manual task links and keeps managed run ownership", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orc-session-meta-"));
+    tempDirs.push(dir);
+    const path = join(dir, "legacy.db");
+    const legacy = getSqlite(createDb(path));
+    try {
+      legacy.exec(`
+        INSERT INTO tasks(id, title) VALUES ('task', 'Task');
+        INSERT INTO gateway_sessions(id, chat_id, backend, mode, task_id) VALUES
+          ('session', '__live-sessions__', 'codex', 'terminal', 'task'),
+          ('run', '__task-loop__', 'codex', 'agent:codex', 'task');
+      `);
+    } finally {
+      stopChangeTracking(legacy);
+      legacy.close();
+    }
+    const migrated = getSqlite(createDb(path));
+    try {
+      expect(migrated.query("SELECT * FROM session_meta").all()).toEqual([
+        { session_id: "session", kind: "task", target_id: "task" },
+      ]);
+      expect(migrated.query("SELECT id, task_id FROM gateway_sessions ORDER BY id").all()).toEqual([
+        { id: "run", task_id: "task" },
+        { id: "session", task_id: null },
+      ]);
+      expect(migrated.query("PRAGMA foreign_key_check").all()).toEqual([]);
+      migrated.exec("DELETE FROM session_meta WHERE session_id = 'session'");
+    } finally {
+      stopChangeTracking(migrated);
+      migrated.close();
+    }
+    const reopened = getSqlite(createDb(path));
+    try {
+      expect(reopened.query("SELECT * FROM session_meta").all()).toEqual([]);
+      expect(reopened.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    } finally {
+      stopChangeTracking(reopened);
+      reopened.close();
+    }
+  });
+
   test("repairs legacy task search duplicates and missing entries across repeated opens", () => {
     const dir = mkdtempSync(join(tmpdir(), "orc-task-search-"));
     tempDirs.push(dir);

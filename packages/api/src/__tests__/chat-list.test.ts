@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { getSqlite } from "@orc/db/client";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -23,10 +23,12 @@ test("authenticated chat listing exposes only summary identity for flat history 
     JSON.stringify({
       config: {
         agent: "claude",
+        model: "default",
         system: "Private instructions",
         agentOptions: { token: "Private token" },
       },
       runtimeId: "native-id",
+      runtimeModel: "qwen4-max",
       sourceId: "source-id",
       cwd: "/private",
       host: "remote-a",
@@ -49,6 +51,8 @@ test("authenticated chat listing exposes only summary identity for flat history 
         waitingChildren: 0,
         agent: "claude",
         runtimeId: "native-id",
+        runtimeModel: "qwen4-max",
+        model: "default",
         sourceId: "source-id",
         host: "remote-a",
         projectId: null,
@@ -63,6 +67,8 @@ test("authenticated chat listing exposes only summary identity for flat history 
         waitingChildren: 0,
         agent: null,
         runtimeId: null,
+        runtimeModel: null,
+        model: null,
         sourceId: null,
         host: null,
         projectId: null,
@@ -77,6 +83,8 @@ test("authenticated chat listing exposes only summary identity for flat history 
         waitingChildren: 0,
         agent: null,
         runtimeId: null,
+        runtimeModel: null,
+        model: null,
         sourceId: null,
         host: null,
         projectId: null,
@@ -119,4 +127,47 @@ test("every saved chat is listed, not only the newest hundred", async () => {
   for (let index = 0; index < 105; index++) insert.run(crypto.randomUUID(), `Chat ${index}`, index);
   const body = await (await req(app, "GET", "/chat/threads")).json();
   expect(body.threads).toHaveLength(105);
+});
+
+test("process-only native discoveries are identifiable until their transcript is indexed", async () => {
+  const sqlite = getSqlite();
+  const insert = sqlite.query(`INSERT INTO gateway_sessions
+    (id, chat_id, backend, mode, runtime_session_id, title, status, created_at, transcript_path)
+    VALUES (?, '__live-sessions__', ?, 'direct', ?, ?, ?, 1790000000, ?)`);
+  insert.run(
+    "claude-process",
+    "claude",
+    "claude-process-native",
+    "Discovered Claude",
+    "idle",
+    null,
+  );
+  insert.run(
+    "codex-recorded",
+    "codex",
+    "codex-recorded-native",
+    "Indexed Codex",
+    "stopped",
+    "/fixtures/codex.jsonl",
+  );
+  insert.run(
+    "cursor-recorded",
+    "cursor",
+    "cursor-recorded-native",
+    "Cursor history",
+    "stopped",
+    null,
+  );
+  const response = await req(app, "GET", "/sessions/live?active=false");
+  expect(response.status).toBe(200);
+  const { sessions } = await response.json();
+  expect(sessions.find((row: { id: string }) => row.id === "claude-process")).toHaveProperty(
+    "transcript_pending",
+    true,
+  );
+  for (const id of ["codex-recorded", "cursor-recorded"]) {
+    const row = sessions.find((row: { id: string }) => row.id === id);
+    expect(row).toBeDefined();
+    expect(row).not.toHaveProperty("transcript_pending");
+  }
 });

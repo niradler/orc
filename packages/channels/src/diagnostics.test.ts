@@ -27,7 +27,7 @@ test("polling failure and recovery persist safe JSON log entries without repeati
   const program = `
     import { Database } from 'bun:sqlite';
     import { ChannelService } from ${JSON.stringify(new URL("./service.ts", import.meta.url).href)};
-    import { ChannelStore } from '@orc/db/channels';
+    import { ChannelStore } from '@orcai/db/channels';
     let report;
     const service = new ChannelService(new ChannelStore(new Database(':memory:')), () => ({
       identity: async () => ({id:'bot',name:'bot'}), send: async () => '1', edit: async () => {},
@@ -49,6 +49,7 @@ test("polling failure and recovery persist safe JSON log entries without repeati
       ...process.env,
       HOME: home,
       USERPROFILE: home,
+      ORC_HOME: join(home, ".orc"),
       ORC_LOG_DIR: home,
       ORC_LOG_FILE: "1",
       ORC_LOG_LEVEL: "info",

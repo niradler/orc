@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { agentHomes } from "@orc/core/provider-service";
-import { getDb } from "@orc/db/client";
-import { gateway_sessions } from "@orc/db/schema";
+import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { agentHomes } from "@orcai/core/provider-service";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { LIVE_CHAT_ID, oneLine } from "./common.js";
 import { piSessionRoots } from "./pi.js";
@@ -25,8 +25,8 @@ const RG_LOCATIONS = [
   "/opt/homebrew/bin/rg",
   "/usr/local/bin/rg",
   "/usr/bin/rg",
-  join(homedir(), ".cargo", "bin", "rg"),
-  join(homedir(), ".local", "bin", "rg"),
+  join(userHome(), ".cargo", "bin", "rg"),
+  join(userHome(), ".local", "bin", "rg"),
 ];
 
 export function findRg(locations: string[] = RG_LOCATIONS): string | null {
@@ -159,14 +159,31 @@ export async function searchSessions(opts: {
     return h;
   };
 
+  const chatTitled = new Set(
+    getSqlite()
+      .query<{ title: string; sourceId: string | null; runtimeId: string | null }, []>(
+        `SELECT title, json_extract(data, '$.sourceId') AS sourceId,
+          json_extract(data, '$.runtimeId') AS runtimeId
+        FROM chat_threads WHERE json_valid(data)`,
+      )
+      .all()
+      .filter((thread) => thread.title.toLowerCase().includes(needle))
+      .flatMap((thread) => [thread.sourceId, thread.runtimeId].filter((ref) => ref !== null)),
+  );
   for (const row of dbRows) {
-    const fields: [string, string | null, number][] = [
-      ["title", row.display_title ?? row.title, 5],
-      ["summary", row.summary, 3],
-      ["directory", row.cwd, 1],
+    const matches: [string, boolean, number][] = [
+      [
+        "title",
+        chatTitled.has(row.id) ||
+          chatTitled.has(row.runtime_session_id ?? "") ||
+          !!(row.display_title ?? row.title)?.toLowerCase().includes(needle),
+        5,
+      ],
+      ["summary", !!row.summary?.toLowerCase().includes(needle), 3],
+      ["directory", !!row.cwd?.toLowerCase().includes(needle), 1],
     ];
-    for (const [name, value, weight] of fields) {
-      if (value?.toLowerCase().includes(needle)) {
+    for (const [name, matched, weight] of matches) {
+      if (matched) {
         const h = hit(row);
         h.score += weight;
         h.matched.push(name);

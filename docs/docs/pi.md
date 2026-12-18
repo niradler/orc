@@ -1,85 +1,44 @@
-# Pi and porc
+# Connect Pi to ORC
 
-[Pi](https://pi.dev) is a terminal coding agent. `@orc/pi`, called **porc**, makes ORC the
-engine of a Pi setup. Memories, skills, project context, cron jobs and rules all live in ORC
-and are used from Pi. porc does not touch Pi's models or providers.
+Install `@orcai/pi` to connect Pi to ORC for project context, memories, skills, tasks, jobs and rules. Pi's models and provider credentials remain configured in Pi.
 
-## Install
+## Install and start
 
-```bash
-pi install npm:@orc/pi
+Install the extension, open a repository, then run `/orc` in Pi. ORC must be running and the `orc` executable must be on `PATH`.
+
+```sh
+pi install npm:@orcai/pi
 ```
 
-Start Pi in a repository and run `/orc`. ORC must be running, and `orc` must be on `PATH`.
+## Use ORC from Pi
 
-## What you get
+The extension detects the ORC project for the current folder or prompts you to choose one. Ask naturally to save a memory, schedule a job or add a rule. It asks before creating a job or activating a rule. ORC rules must be enabled in Settings.
 
-| Piece      | Behavior                                                                                                      |
-| ---------- | ------------------------------------------------------------------------------------------------------------- |
-| `orc` tool | Context, memories, skills, projects, jobs, rules, and any ORC tool through `search` → `describe` → `invoke`   |
-| Recall     | A small hidden hint of relevant ORC memories and skills per prompt; nothing is preloaded                      |
-| Rules      | ORC rules for the workspace run on Pi `tool_call`, `tool_result` and `input` through `orc rules hook pi`      |
-| Projects   | Detects the ORC project for `cwd`, including nested folders, or asks you to pick one: existing, new or global |
-| Theme      | `porc` and `porc-light`, matching `DESIGN.md`; apply with `/orc-theme`                                        |
+| Request | Action | Confirmation |
+| --- | --- | --- |
+| remember … | `memory_create` | None |
+| schedule … | `job_create` | Asks first |
+| block … | `rule_add` | Asks first |
 
-Rules fail closed: if the rules plan cannot be loaded because ORC is offline or the fetch
-failed, blocking events (`tool_call`, `input`) still run the hook against the local ORC
-database, exactly like the Claude and Codex adapters. The plan refreshes at least every
-30 seconds during a session, so rules activated later apply without restarting Pi.
+ORC stores memories and skills centrally, so other connected agents can use them. Pi also loads local skills from `.agents/skills`, `.pi/skills` and `~/.pi/agent/skills`; local skills win when names conflict. See [Skills](./skills.md).
 
-Memories and skills you create from Pi are written to ORC, so other agents and the UI see
-them. Pi still loads local skills from `.agents/skills`, `.pi/skills` and
-`~/.pi/agent/skills`, and local skills win on name clashes. ORC skills are fetched on
-demand and never copied to disk, so there is nothing to sync. Pi sessions are already read
-by ORC's session archive.
-
-While Pi is open, porc registers the session in `~/.orc/live-sessions` with Pi's process id,
-so ORC shows it as running or idle, refuses session messages while it is open, and refuses
-chat turns while it runs a turn. It shows as ended when Pi exits or its process dies.
-
-## Ask for it in chat
-
-```text
-remember that staging deploys need a feature flag
-schedule a dependency audit every Monday at 9
-block the agent from running ssh
-```
-
-These map to:
-
-| Request    | Action                                                      | Confirmation |
-| ---------- | ----------------------------------------------------------- | ------------ |
-| remember … | `memory_create`                                             | none         |
-| schedule … | `job_create`: a cron job that runs Pi in the current folder | asks first   |
-| block …    | `rule_add`: activates a new rule revision for the workspace | asks first   |
-
-A rule applies to every agent ORC governs. ORC rules must be enabled in Settings.
+Long-running ORC operations can continue as durable tasks. Use `task_start`, then check with `task_status` and `task_result`; use `task_cancel` to cancel active work. This avoids blocking a Pi turn while a job or session wait completes.
 
 ## Configure
 
-User config lives at `~/.pi/agent/porc.json`. Project config lives at `.pi/porc.json`, and
-porc reads it only after Pi trusts the project. The full option and environment variable
-reference is in the
-[package README](https://github.com/niradler/orc/tree/master/packages/pi#readme).
+User settings are in `~/.pi/agent/porc.json`; project settings are in `.pi/porc.json`. Project settings apply after Pi trusts the folder. See the [package README](https://github.com/niradler/orc/tree/master/packages/pi#readme) for environment overrides.
 
-| Key                          | Default                                         | Purpose                                             |
-| ---------------------------- | ----------------------------------------------- | --------------------------------------------------- |
-| `apiBase`                    | `~/.orc/config.json` or `http://127.0.0.1:7700` | ORC API origin                                      |
-| `secretEnv`                  | —                                               | Environment variable that holds the API secret      |
-| `project`                    | detected                                        | Fixed ORC project                                   |
-| `autoProject` / `askProject` | `true` / `true`                                 | Detect the project, and prompt when none matches    |
-| `autoContext`                | `true`                                          | Inject the context index once per session           |
-| `rules`                      | `true`                                          | Enforce ORC rules in Pi                             |
-| `transport`                  | `stdio`                                         | `stdio` runs `orc mcp`; `http` uses `<apiBase>/mcp` |
-| `recall.*`                   | 4 memories, 3 skills, 900 chars                 | Per-prompt hint budget                              |
+| Key | Default | Purpose |
+| --- | --- | --- |
+| `apiBase` | `~/.orc/config.json` or `http://127.0.0.1:7700` | ORC API origin |
+| `secretEnv` | — | Environment variable holding the API secret |
+| `project` | Detected | Fixed ORC project |
+| `autoProject` / `askProject` | `true` / `true` | Detect project and prompt if none matches |
+| `autoContext` | `true` | Load context index once per session |
+| `rules` | `true` | Enforce ORC rules in Pi |
+| `transport` | `stdio` | `stdio` runs `orc mcp`; `http` uses `<apiBase>/mcp` |
+| `recall.*` | 4 memories, 3 skills, 900 chars | Per-prompt hint budget |
 
-## Commands
+Available commands include `/orc`, `/orc-context`, `/orc-project`, `/orc-skills`, `/orc-remember`, `/orc-doctor`, `/orc-theme` and `/orc-reload`. Session flags include `--porc-api-base`, `--porc-project`, `--porc-no-context`, `--porc-no-recall` and `--porc-no-rules`.
 
-`/orc`, `/orc-context`, `/orc-project [name|new|global|auto|reset]`, `/orc-skills`,
-`/orc-remember name | when | content`, `/orc-doctor`, `/orc-theme`, `/orc-reload`.
-
-Session flags: `--porc-api-base`, `--porc-project`, `--porc-no-context`,
-`--porc-no-recall`, `--porc-no-rules`.
-
-For the MCP and skills setup shared with other agents, see
-[Connect agents](./connect-agents.md).
+See [Connect agents](./connect-agents.md) for shared MCP setup.

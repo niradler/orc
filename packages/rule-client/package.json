@@ -1,6 +1,6 @@
 {
-  "name": "@orc/rule-client",
-  "version": "0.1.70",
+  "name": "@orcai/rule-client",
+  "version": "0.1.84",
   "description": "Shared ORC rule-hook client for coding agents: one generic adapter factory, per-agent native event maps",
   "type": "module",
   "license": "MIT",
@@ -30,7 +30,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "clean": "rm -rf dist"
   },
   "devDependencies": {

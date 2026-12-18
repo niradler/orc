@@ -1,4 +1,4 @@
-import { createLogger } from "@orc/core/logger";
+import { createLogger } from "@orcai/core/logger";
 
 const logger = createLogger("task-service:notify");
 

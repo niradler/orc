@@ -1,23 +1,26 @@
 import { basename, dirname } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ChatModelSchema, ChatPermissionModeSchema } from "@orc/core/chat";
-import { agentForSessionBackend } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { ChatModelSchema, ChatPermissionModeSchema } from "@orcai/core/chat";
+import { TERMINAL_LAUNCH_SUPPORT } from "@orcai/core/chat-options";
+import { agentForSessionBackend } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   createHostFolder,
   execHostFor,
   LOCAL_HOST,
   listHostDirectories,
-} from "@orc/core/exec-host";
-import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
-import { jobShellArgv } from "@orc/core/job-settings";
-import { AgentSetupSchema } from "@orc/core/package-launch";
-import { ProviderIdSchema } from "@orc/core/providers";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions } from "@orc/db/schema";
+} from "@orcai/core/exec-host";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
+import { jobShellArgv } from "@orcai/core/job-settings";
+import { AgentSetupSchema } from "@orcai/core/package-launch";
+import { SecretRefsMapSchema } from "@orcai/core/project-secrets";
+import { ProviderIdSchema } from "@orcai/core/providers";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
+import { RuleStore } from "@orcai/db/rules";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, eq } from "drizzle-orm";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
@@ -48,6 +51,7 @@ import {
 } from "../terminals/service.js";
 import {
   projectById,
+  projectFolderOn,
   projectWorkspaceConfig,
   resolveProjectForPath,
   workspaceLaunch,
@@ -147,6 +151,10 @@ const createTerminalRoute = createRoute({
             permissionMode: ChatPermissionModeSchema.optional().openapi({
               description:
                 "Fresh agent terminals only. Mapped to the CLI's own flags; a mode the CLI lacks is rejected.",
+            }),
+            secret_refs: SecretRefsMapSchema.optional().openapi({
+              description:
+                "Opt-in project secret references (ENV_VAR -> project/<name>) injected into the launched process.",
             }),
           }),
         },
@@ -351,7 +359,11 @@ app.openapi(createTerminalRoute, async (c) => {
   let deps = await launchDeps(config, host);
   const checkRules = (cwd: string | undefined | null): void => {
     if (!config.rules.enabled) return;
-    if (new RuleStore(getSqlite()).active(cwd ?? deps.home).length)
+    if (
+      new RuleStore(getSqlite())
+        .active(cwd ?? deps.home)
+        .some((revision) => revision.policy?.rules.some((rule) => rule.enabled))
+    )
       throw new ValidationError(
         "Protected workspace requires the Claude SDK adapter; native agent terminals have unverified hook coverage",
       );
@@ -469,9 +481,16 @@ app.openapi(createTerminalRoute, async (c) => {
       deps,
     );
     if (handoff && launch.kind === "codex" && launch.cwd) launch.argv.push("--cd", launch.cwd);
+    const movedMode = handoff
+      ? ChatPermissionModeSchema.safeParse(row.permission_mode).data
+      : undefined;
+    const permissionMode =
+      movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode)
+        ? movedMode
+        : undefined;
     const resumedLaunch = await launchOnHost(
       host,
-      configureProviderLaunch(launch, body.providerId ?? launch.kind, true),
+      configureProviderLaunch(launch, body.providerId ?? launch.kind, true, { permissionMode }),
     );
     const concurrent = forking ? null : manager.findByLiveSession(row.id);
     if (concurrent) {
@@ -515,8 +534,9 @@ app.openapi(createTerminalRoute, async (c) => {
     deps,
     host.kind === "ssh",
   );
+  const requestedCwd = body.cwd?.trim() ? body.cwd : projectFolderOn(body.project_id, host);
   const launch = configureProviderLaunch(
-    await buildLaunch({ kind, cwd: body.cwd }, deps),
+    await buildLaunch({ kind, cwd: requestedCwd }, deps),
     body.dev ? undefined : body.providerId,
     false,
     options,
@@ -527,19 +547,24 @@ app.openapi(createTerminalRoute, async (c) => {
   }
   manager.assertCapacity();
   const cwd = await prepareSessionDirectory(
-    { cwd: body.cwd, worktree: body.worktree },
+    { cwd: requestedCwd, worktree: body.worktree },
     { ...sessionDirDeps(deps, host), validateDirectory: checkPlannedRules },
   );
   if (launch.kind !== "shell") checkRules(cwd);
   const workspace = await workspaceLaunch(host, cwd, body.project_id);
   const project = body.project_id ? projectById(body.project_id) : resolveProjectForPath(cwd);
+  const injectedSecrets = resolveExplicitSecretRefs(
+    getSqlite(),
+    project?.id ?? workspace.projectId,
+    body.secret_refs,
+  );
   const devScript = project ? projectWorkspaceConfig(project).dev_script?.trim() : null;
   if (body.dev && !devScript)
     throw new ValidationError("This project has no dev script. Add one in project settings.");
   const withWorkspace: typeof launch = {
     ...launch,
     cwd,
-    env: { ...launch.env, ...workspace.env },
+    env: { ...launch.env, ...workspace.env, ...injectedSecrets.env },
     ...(body.dev && devScript ? { argv: jobShellArgv(undefined, devScript, deps.platform) } : {}),
   };
   const name =

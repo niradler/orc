@@ -1,6 +1,6 @@
 {
-  "name": "@orc/mcp",
-  "version": "0.1.70",
+  "name": "@orcai/mcp",
+  "version": "0.1.84",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
@@ -14,24 +14,28 @@
     "start": "bun run src/index.ts",
     "typecheck": "tsc --noEmit",
     "build": "bun build src/index.ts src/code-worker.ts --outdir dist --target bun --define ORC_NPM_BUNDLE:true",
-    "test": "bun test --max-concurrency=1",
+    "test": "bun test --parallel=1 --max-concurrency=1",
     "clean": "rm -rf dist"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/knowledge": "workspace:*",
-    "@orc/runner": "workspace:*",
-    "@orc/task-service": "workspace:*",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/knowledge": "workspace:*",
+    "@orcai/runner": "workspace:*",
+    "@orcai/task-service": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "quickjs-emscripten-core": "^0.32.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/channels": "workspace:*",
-    "@orc/api": "workspace:*"
+    "@modelcontextprotocol/client": "2.5.0",
+    "@orcai/pi": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/channels": "workspace:*",
+    "@orcai/api": "workspace:*"
   }
 }

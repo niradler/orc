@@ -1,9 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { TaskLinkTypeSchema } from "@orc/core/types";
-import { getDb } from "@orc/db/client";
-import { task_links, tasks } from "@orc/db/schema";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { TaskLinkTypeSchema } from "@orcai/core/types";
+import { getDb } from "@orcai/db/client";
+import { task_links, tasks } from "@orcai/db/schema";
 import { and, eq, or } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
 

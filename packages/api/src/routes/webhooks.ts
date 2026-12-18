@@ -1,10 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { decryptSecret, encryptSecret } from "@orc/core/secrets";
-import { getDb, getSqlite } from "@orc/db/client";
+import { getChannelService } from "@orcai/channels";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
+import { getDb, getSqlite } from "@orcai/db/client";
 import {
   job_runs,
   jobs,
@@ -12,9 +13,10 @@ import {
   webhook_delivery_runs,
   webhook_subscriptions,
   webhooks,
-} from "@orc/db/schema";
-import { withTx } from "@orc/db/tx";
-import { executeJob } from "@orc/runner/executor";
+} from "@orcai/db/schema";
+import { withTx } from "@orcai/db/tx";
+import { executeJob } from "@orcai/runner/executor";
+import { dispatchFlowTarget } from "@orcai/runner/factory-jobs";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
@@ -344,9 +346,49 @@ export function createWebhooksRouter() {
   return app;
 }
 
-export function createWebhookPublicRouter() {
+export function createWebhookPublicRouter(channelService = getChannelService) {
   const app = createRouter();
   app.use("/webhooks/*", bodyLimit({ maxSize: MAX_BYTES }));
+  app.openAPIRegistry.registerPath({
+    method: "post",
+    path: "/webhooks/github-channels/{id}",
+    tags: ["Channels"],
+    summary: "Receive a signed GitHub comment delivery",
+    security: [],
+    request: {
+      params: z.object({ id: z.string() }),
+      headers: z.object({
+        "x-github-event": z.string(),
+        "x-github-delivery": z.string(),
+        "x-hub-signature-256": z.string(),
+      }),
+    },
+    responses: {
+      202: {
+        description: "Delivery authenticated. Accepted is true when a new comment is queued.",
+        content: { "application/json": { schema: z.object({ accepted: z.boolean() }) } },
+      },
+      400: { description: "Invalid delivery" },
+      401: { description: "Invalid signature" },
+      404: { description: "Unknown or disabled GitHub channel webhook" },
+      413: { description: "Payload too large" },
+      503: { description: "Channel unavailable or inbox full" },
+    },
+  });
+  app.post("/webhooks/github-channels/:id", async (c) => {
+    const id = c.req.param("id");
+    const event = c.req.header("x-github-event");
+    const delivery = c.req.header("x-github-delivery");
+    if (!event || event.length > 128 || !delivery || delivery.length > 128)
+      return c.json({ accepted: false }, 400);
+    const result = channelService().receiveGitHubWebhook(
+      id,
+      event,
+      c.req.header("x-hub-signature-256"),
+      new Uint8Array(await c.req.arrayBuffer()),
+    );
+    return c.json({ accepted: result.accepted }, result.status);
+  });
   // Documented only: a validated body would be re-serialized and break HMAC verification.
   app.openAPIRegistry.registerPath({
     method: "post",
@@ -439,6 +481,12 @@ export function createWebhookPublicRouter() {
           (action !== null && subscription.actions.includes(action))),
     );
     const accepted = targets.length > 0;
+    if (
+      targets.some(({ job }) => job.action?.type === "flow") &&
+      (!externalId?.trim() || externalId.length > 256)
+    ) {
+      throw new ValidationError("A flow webhook requires a delivery ID of 1 to 256 characters");
+    }
     const now = new Date();
     const delivery = {
       id: ulid(),
@@ -455,6 +503,7 @@ export function createWebhookPublicRouter() {
       updated_at: now,
     };
     const executions = targets.map((target) => ({ ...target, runId: ulid() }));
+    const deferred = executions.filter(({ job }) => job.action?.type !== "flow");
     const runIds = executions.map((target) => target.runId);
     try {
       withTx((tx) => {
@@ -473,10 +522,19 @@ export function createWebhookPublicRouter() {
           tx.insert(webhook_delivery_runs)
             .values({ delivery_id: delivery.id, job_id: target.job.id, job_run_id: runId })
             .run();
+          if (target.job.action?.type === "flow") {
+            const key = createHash("sha256")
+              .update(JSON.stringify([hook.id, delivery.delivery_key, target.job.id]))
+              .digest("hex");
+            dispatchFlowTarget(target.job, runId, { payload, key: `webhook:${key}` });
+          }
         }
         if (accepted)
           tx.update(webhook_deliveries)
-            .set({ job_run_id: runIds[0] })
+            .set({
+              job_run_id: runIds[0],
+              ...(deferred.length ? {} : { status: "success" as const }),
+            })
             .where(eq(webhook_deliveries.id, delivery.id))
             .run();
       });
@@ -486,56 +544,57 @@ export function createWebhookPublicRouter() {
       throw error;
     }
     if (!accepted) return c.json({ accepted: false, delivery_id: delivery.id }, 202);
-    void Promise.allSettled(
-      executions.map((target) =>
-        executeJob({
-          jobId: target.job.id,
-          runId: target.runId,
-          triggerBy: `webhook:${hook.id}`,
-          input: {
-            stdin: text,
-            env: {
-              ORC_WEBHOOK_ID: hook.id,
-              ORC_WEBHOOK_DELIVERY_ID: delivery.id,
-              ORC_WEBHOOK_PROVIDER: hook.provider,
-              ORC_WEBHOOK_EVENT: event,
-              ORC_WEBHOOK_ACTION: action ?? "",
-              ORC_WEBHOOK_REPOSITORY: repository ?? "",
+    if (deferred.length)
+      void Promise.allSettled(
+        deferred.map((target) =>
+          executeJob({
+            jobId: target.job.id,
+            runId: target.runId,
+            triggerBy: `webhook:${hook.id}`,
+            input: {
+              stdin: text,
+              env: {
+                ORC_WEBHOOK_ID: hook.id,
+                ORC_WEBHOOK_DELIVERY_ID: delivery.id,
+                ORC_WEBHOOK_PROVIDER: hook.provider,
+                ORC_WEBHOOK_EVENT: event,
+                ORC_WEBHOOK_ACTION: action ?? "",
+                ORC_WEBHOOK_REPOSITORY: repository ?? "",
+              },
             },
-          },
-        }),
-      ),
-    )
-      .then(async (results) => {
-        const runs = getSqlite()
-          .query<{ status: string; error_msg: string | null }, [string]>(
-            "SELECT r.status,r.error_msg FROM job_runs r JOIN webhook_delivery_runs d ON d.job_run_id=r.id WHERE d.delivery_id=?",
-          )
-          .all(delivery.id);
-        const failed =
-          results.some((result) => result.status === "rejected") ||
-          runs.some((run) => run.status !== "success");
-        await getDb()
-          .update(webhook_deliveries)
-          .set({
-            status: failed ? "failed" : "success",
-            error: failed
-              ? runs
-                  .map((run) => run.error_msg)
-                  .filter(Boolean)
-                  .join("; ")
-                  .slice(0, 2000) || "One or more jobs failed"
-              : null,
-            updated_at: new Date(),
-          })
-          .where(eq(webhook_deliveries.id, delivery.id));
-      })
-      .catch((error) =>
-        logger.error("Could not finish webhook delivery", {
-          error: String(error),
-          delivery_id: delivery.id,
-        }),
-      );
+          }),
+        ),
+      )
+        .then(async (results) => {
+          const runs = getSqlite()
+            .query<{ status: string; error_msg: string | null }, [string]>(
+              "SELECT r.status,r.error_msg FROM job_runs r JOIN webhook_delivery_runs d ON d.job_run_id=r.id WHERE d.delivery_id=?",
+            )
+            .all(delivery.id);
+          const failed =
+            results.some((result) => result.status === "rejected") ||
+            runs.some((run) => run.status !== "success");
+          await getDb()
+            .update(webhook_deliveries)
+            .set({
+              status: failed ? "failed" : "success",
+              error: failed
+                ? runs
+                    .map((run) => run.error_msg)
+                    .filter(Boolean)
+                    .join("; ")
+                    .slice(0, 2000) || "One or more jobs failed"
+                : null,
+              updated_at: new Date(),
+            })
+            .where(eq(webhook_deliveries.id, delivery.id));
+        })
+        .catch((error) =>
+          logger.error("Could not finish webhook delivery", {
+            error: String(error),
+            delivery_id: delivery.id,
+          }),
+        );
     return c.json(
       { accepted: true, delivery_id: delivery.id, run_id: runIds[0], run_ids: runIds },
       202,

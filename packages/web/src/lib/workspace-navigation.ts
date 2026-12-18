@@ -29,6 +29,7 @@ export const WORKSPACE_SECTIONS = [
     pages: [
       { id: "knowledge", label: "Knowledge base", path: "/knowledge/base" },
       { id: "memories", label: "Memories", path: "/knowledge/memories" },
+      { id: "scratchpads", label: "Scratchpads", path: "/knowledge/scratchpads" },
     ],
   },
   {
@@ -46,7 +47,7 @@ export const WORKSPACE_SECTIONS = [
       { id: "packages", label: "Packages", path: "/packages" },
       { id: "agents", label: "Agents", path: "/packages/agents" },
       { id: "rules", label: "Rules", path: "/rules" },
-      { id: "scratchpads", label: "Scratchpads", path: "/scratchpad" },
+      { id: "flows", label: "Flows", path: "/flows" },
     ],
   },
   {
@@ -62,15 +63,24 @@ export function pathMatches(pathname: string, path: string) {
 }
 
 /** Carry global workspace state, without leaking a page's filters into another feature. */
-export function workspaceDestination(path: string, projectId: string, currentSearch: string) {
+export function workspaceDestination(
+  path: string,
+  projectId: string,
+  currentSearch: string,
+  currentPathname = "",
+) {
   const [pathname, destinationSearch = ""] = path.split("?", 2);
   const query = new URLSearchParams(destinationSearch);
   query.set("project", projectId);
   const current = new URLSearchParams(currentSearch);
   if (current.get("chat") === "open") {
     query.set("chat", "open");
-    const thread = current.get("chatThread");
-    if (thread) query.set("chatThread", thread);
+    const fromChatPage = currentPathname === "/chat" || current.get("chat") === "full";
+    const sideThread = fromChatPage ? current.get("sideChatThread") : current.get("chatThread");
+    if (sideThread) {
+      if (pathname === "/chat") query.set("sideChatThread", sideThread);
+      else query.set("chatThread", sideThread);
+    }
   }
   return `${pathname}?${query}`;
 }
@@ -83,11 +93,12 @@ export function workspaceSection(pathname: string) {
 
 /** Header-reachable pages that are not sidebar destinations (like chat). */
 const STANDALONE_PAGES = [
+  { id: "flow-run", label: "Flow run", path: "/flows/runs" },
   { id: "notifications", label: "Notifications", path: "/notifications" },
 ] as const;
 
 export function workspacePage(pathname: string) {
-  const pages = workspaceSection(pathname)?.pages ?? STANDALONE_PAGES;
+  const pages = [...(workspaceSection(pathname)?.pages ?? []), ...STANDALONE_PAGES];
   return pages
     .slice()
     .reverse()

@@ -1,6 +1,8 @@
-import { changes } from "@orc/core/changes";
-import type { ExecHost } from "@orc/core/exec-host";
-import { createLogger } from "@orc/core/logger";
+import { changes } from "@orcai/core/changes";
+import { type ExecHost, hostAlias, resolveProjectHost } from "@orcai/core/exec-host";
+import { createJobOutputRedactor } from "@orcai/core/job-environment";
+import { createLogger } from "@orcai/core/logger";
+import { getRegisteredSecrets, redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import {
   ensureWorkspaceEnvironment,
   parseWorkspaceEnvironment,
@@ -11,15 +13,16 @@ import {
   workspacePortEnv,
   worktreeDir,
   worktreeRoot,
-} from "@orc/core/workspace-environment";
-import { getSqlite } from "@orc/db/client";
-import type { projects } from "@orc/db/schema";
+} from "@orcai/core/workspace-environment";
+import { getSqlite } from "@orcai/db/client";
+import { resolveProjectSecretEnv } from "@orcai/db/project-secrets";
+import type { projects } from "@orcai/db/schema";
 import {
   clearWorkspacePreview,
   setWorkspacePreview,
   workspaceEnvironmentByPath,
   workspaceEnvironmentStore,
-} from "@orc/db/workspaces";
+} from "@orcai/db/workspaces";
 import type { TerminalInfo } from "../terminals/manager.js";
 
 const logger = createLogger("api:workspaces");
@@ -71,6 +74,15 @@ export function projectById(projectId: string): WorkspaceProject | null {
   return row ? (row as unknown as WorkspaceProject) : null;
 }
 
+export function projectFolderOn(
+  projectId: string | null | undefined,
+  host: ExecHost,
+): string | undefined {
+  const project = projectId ? projectById(projectId) : null;
+  if (!project?.scope || project.status !== "active") return undefined;
+  return resolveProjectHost(project.host) === hostAlias(host) ? project.scope : undefined;
+}
+
 export function projectWorkspaceConfig(project: WorkspaceProject): WorkspaceEnvironment {
   return parseWorkspaceEnvironment(project.workspace);
 }
@@ -109,11 +121,17 @@ export async function workspaceLaunch(
 
   const config = projectWorkspaceConfig(project);
   const resolved = resolveWorkspaceEnvironment(config);
+  const withProjectSecrets = resolveProjectSecretEnv(getSqlite(), project.id, resolved.env);
+  const secrets = [...new Set([...resolved.secrets, ...withProjectSecrets.secrets])];
+  const redact = (text: string): string => {
+    const redactor = createJobOutputRedactor([...secrets, ...getRegisteredSecrets()]);
+    return redactRegisteredSecrets(redactor.write(text) + redactor.finish(), secrets);
+  };
   const worktree = worktreeDir(cwd);
   const launch: WorkspaceLaunch = {
     projectId: project.id,
     worktreePath: worktree,
-    env: resolved.env,
+    env: withProjectSecrets.env,
     previewUrl: null,
     setup: null,
     warning: null,
@@ -128,8 +146,8 @@ export async function workspaceLaunch(
       path,
       // Ports stay stable for the main checkout, but its setup is the developer's own.
       workspace: worktree ? config : { ...config, setup_script: null },
-      redact: resolved.redact,
-      env: resolved.env,
+      redact,
+      env: withProjectSecrets.env,
     });
   } catch (error) {
     logger.error(`Workspace environment failed for ${path}: ${String(error)}`);
@@ -148,7 +166,7 @@ export async function workspaceLaunch(
       ORC_PROJECT_ID: project.id,
       ORC_WORKSPACE: path,
       ...(worktree ? { ORC_WORKTREE: worktree } : {}),
-      ...resolved.env,
+      ...withProjectSecrets.env,
     },
     previewUrl: record.preview_url,
     setup: record,

@@ -43,6 +43,7 @@ export type PackageDomain = {
   hasTestScript: boolean;
   /** The package's test script pins --max-concurrency=1; per-file runs must honor it too. */
   serialTests: boolean;
+  testTimeout?: string;
 };
 
 export type DomainSelection = {
@@ -92,11 +93,14 @@ export function readPackageDomains(root: string): PackageDomain[] {
     const manifest = readManifest(root, folder);
     if (!manifest.name) throw new Error(`packages/${folder}/package.json has no name`);
     const testScript = manifest.scripts?.test;
+    const testTimeout =
+      typeof testScript === "string" ? testScript.match(/--timeout[= ](\d+)/)?.[1] : undefined;
     domains.push({
       name: manifest.name,
       folder,
       hasTestScript: typeof testScript === "string",
       serialTests: typeof testScript === "string" && testScript.includes("--max-concurrency=1"),
+      ...(testTimeout ? { testTimeout } : {}),
     });
   }
   return domains;

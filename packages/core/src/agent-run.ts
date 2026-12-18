@@ -39,20 +39,45 @@ const permissionRank: Record<AgentPermission, number> = {
   auto: 3,
 };
 
+export function permissionModeRank(mode: string | null | undefined): number {
+  const known = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"].indexOf(
+    mode ?? "default",
+  );
+  if (known >= 0) return known;
+  if (mode?.includes("danger-full-access")) return 4;
+  if (mode?.includes("read-only")) return mode.startsWith("never") ? 0 : 1;
+  return mode?.startsWith("never") ? 3 : 1;
+}
+
 export function optionsExceedPermissions(
   options: ChatAgentOptions | undefined,
   permissions: AgentPermission,
 ): boolean {
   if (!options) return false;
+  const args = options.runtime === "acpx" || options.runtime === "codex" ? options.args : [];
+  const loosened = (pattern: RegExp) => args.some((arg) => pattern.test(arg));
+  const mode = options.runtime === "claude-sdk" ? options.options.permissionMode : undefined;
   const granted: AgentPermission | null =
-    (options.runtime === "claude-sdk" && options.options.permissionMode === "bypassPermissions") ||
-    (options.runtime === "acpx" && options.args.includes("--approve-all"))
+    mode === "bypassPermissions" ||
+    mode === "auto" ||
+    loosened(/^--(approve-all|permission-policy|policy)\b/) ||
+    (options.runtime === "codex" &&
+      loosened(
+        /approval_policy="?never|danger-full-access|dangerously-bypass|^--full-auto$|^--yolo$/,
+      ))
       ? "auto"
-      : (options.runtime === "claude-sdk" && options.options.permissionMode === "acceptEdits") ||
-          (options.runtime === "acpx" && options.args.includes("--approve-reads"))
+      : mode === "acceptEdits" || loosened(/^--approve-reads\b/)
         ? "accept_edits"
         : null;
   return granted !== null && permissionRank[granted] > permissionRank[permissions];
+}
+
+export function optionsExceedRank(options: ChatAgentOptions | undefined, rank: number): boolean {
+  if (rank >= 4) return false;
+  return optionsExceedPermissions(
+    options,
+    rank >= 2 ? "accept_edits" : rank === 1 ? "ask" : "read_only",
+  );
 }
 
 export function agentRunSessionOptions(

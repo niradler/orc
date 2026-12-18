@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CHAT_QUESTION_DISMISS_ANSWER } from "@orc/core/chat";
+import { CHAT_QUESTION_DISMISS_ANSWER } from "@orcai/core/chat";
 import { acpElicitationForm, elicitationForm } from "../elicitation.js";
 
 test("should translate primitive MCP forms into real questions and typed native content", () => {
@@ -69,6 +69,35 @@ test("should map ACP single-select labels to their const values", () => {
   expect(form.content({ target: ["Remote host"] })).toEqual({ target: "remote-value" });
   expect(() => form.content({ target: ["Not an option"] })).toThrow("Invalid form answer");
   expect(() => form.content({})).toThrow("Missing form answer");
+});
+
+test("allowOther sends a typed answer as a single choice's value instead of rejecting it", () => {
+  const raw = {
+    mode: "form",
+    message: "Choose a web search provider",
+    requestedSchema: {
+      type: "object",
+      required: ["provider"],
+      properties: {
+        provider: {
+          type: "string",
+          title: "provider",
+          oneOf: [
+            { const: "exa", title: "Exa" },
+            { const: "tavily", title: "Tavily" },
+          ],
+        },
+      },
+    },
+  };
+  const strict = acpElicitationForm("request", raw);
+  expect(() => strict.content({ provider: ["we have mcp tools"] })).toThrow("Invalid form answer");
+  const allowOther = acpElicitationForm("request", raw, { allowOther: true });
+  expect(allowOther.content({ provider: ["we have mcp tools"] })).toEqual({
+    provider: "we have mcp tools",
+  });
+  // A matching choice still maps to its const value.
+  expect(allowOther.content({ provider: ["Tavily"] })).toEqual({ provider: "tavily" });
 });
 
 test("should convert ACP multi-select, free text and custom answers", () => {

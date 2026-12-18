@@ -13,11 +13,11 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { CODING_AGENTS } from "./coding-agents.js";
 import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
 import { ConflictError, OrcError, ValidationError } from "./errors.js";
+import { orcHome, userHome } from "./home.js";
 import { ulid } from "./ids.js";
 import { createLogger } from "./logger.js";
 
@@ -85,6 +85,8 @@ export interface HostSpawnOptions {
 }
 
 export interface HostExecOptions {
+  /** Stop the local process or transport. The remote command may still have effects. */
+  signal?: AbortSignal | undefined;
   passEnv?: readonly string[] | undefined;
   cwd?: string | undefined;
   env?: Record<string, string> | undefined;
@@ -183,6 +185,22 @@ export function hostAlias(host: ExecHost): string | null {
   return host.kind === "ssh" ? host.alias : null;
 }
 
+export function resolveProjectHost(
+  projectHost: string | null | undefined,
+  config: OrcConfig = loadConfig(),
+): string | null {
+  if (projectHost === "local") return null;
+  if (projectHost) return projectHost;
+  return hostAlias(resolveExecHost(config));
+}
+
+export function projectHostKey(
+  projectHost: string | null | undefined,
+  config: OrcConfig = loadConfig(),
+): string {
+  return resolveProjectHost(projectHost, config) ?? "local";
+}
+
 export function hostPlatform(host: ExecHost): NodeJS.Platform {
   return host.kind === "ssh" ? "linux" : process.platform;
 }
@@ -250,7 +268,7 @@ export function forwardedEnv(
 }
 
 function sshDir(): string {
-  return join(homedir(), ".orc", "ssh");
+  return join(userHome(), ".orc", "ssh");
 }
 
 // Windows OpenSSH has no ControlMaster: orc keeps a plain tunnel process and runs each command
@@ -877,6 +895,7 @@ export async function hostExec(
   argv: readonly string[],
   opts: HostExecOptions = {},
 ): Promise<ExecResult> {
+  opts.signal?.throwIfAborted();
   const input =
     opts.input === undefined
       ? "ignore"
@@ -886,6 +905,7 @@ export async function hostExec(
   if (host.kind === "local") {
     return collect(
       Bun.spawn([...argv], {
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
         env: { ...process.env, ...opts.env },
         stdin: input,
@@ -899,7 +919,9 @@ export async function hostExec(
   if (opts.passEnv !== undefined) {
     const prepared = await prepareSshSpawn(host, opts);
     try {
+      opts.signal?.throwIfAborted();
       const proc = Bun.spawn(prepared.argv(argv, opts.cwd), {
+        ...(opts.signal ? { signal: opts.signal } : {}),
         env: process.env,
         stdin: input,
         stdout: "pipe",
@@ -918,6 +940,7 @@ export async function hostExec(
   try {
     for (let attempt = 1; ; attempt++) {
       await commandSetup(host, deadline);
+      opts.signal?.throwIfAborted();
       const generation = masterGenerations.get(host.alias);
       const withEnv = opts.env
         ? ["env", ...Object.entries(opts.env).map(([k, v]) => `${k}=${v}`), ...argv]
@@ -938,6 +961,7 @@ export async function hostExec(
         command.splice(1, 0, "-E", diagnosticsPath);
         result = await collect(
           Bun.spawn(command, {
+            ...(opts.signal ? { signal: opts.signal } : {}),
             env: process.env,
             stdin: input,
             stdout: "pipe",
@@ -946,6 +970,7 @@ export async function hostExec(
             ...(remainingTimeoutMs !== undefined ? { timeout: remainingTimeoutMs } : {}),
           }),
         );
+        opts.signal?.throwIfAborted();
         diagnostics = readFileSync(diagnosticsPath, "utf8");
       } finally {
         unlinkSync(diagnosticsPath);
@@ -1156,13 +1181,30 @@ export async function hostBinary(host: ExecHost, name: string): Promise<string |
 
 export async function expandHostPath(host: ExecHost, path: string): Promise<string> {
   if (path !== "~" && !path.startsWith("~/")) return path;
-  if (host.kind === "local") return path === "~" ? homedir() : join(homedir(), path.slice(2));
+  if (host.kind === "local") return path === "~" ? userHome() : join(userHome(), path.slice(2));
   const { home } = await probeHost(host);
   return path === "~" ? home : `${home}/${path.slice(2)}`;
 }
 
 export async function hostHome(host: ExecHost): Promise<string> {
-  return host.kind === "local" ? homedir() : (await probeHost(host)).home;
+  return host.kind === "local" ? userHome() : (await probeHost(host)).home;
+}
+
+/**
+ * A working folder that exists on the execution host. ORC's data home is
+ * container-local when ORC runs in Docker, so an SSH host cannot cd into a folder
+ * there (the Assistant's profile scope, or a job/digest pointed at it); such a
+ * folder resolves to the host home instead. The prefix heuristic cannot tell Docker
+ * from a native install, but the blast radius is confined to ORC's own data home.
+ */
+export async function hostWorkingDir(host: ExecHost, cwd: string): Promise<string> {
+  if (host.kind !== "ssh") return cwd;
+  const normalize = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const target = normalize(cwd);
+  const home = normalize(orcHome());
+  const containerLocal =
+    target === home || target.startsWith(`${home}/`) || target.startsWith(`${home}\\`);
+  return containerLocal ? hostHome(host) : cwd;
 }
 
 function pathCheckResult(host: SshExecHost, result: ExecResult): boolean {
@@ -1274,8 +1316,13 @@ const REMOTE_SQLITE_QUERY = `
 import json, os, pathlib, sqlite3, sys
 request = json.load(sys.stdin)
 path = os.path.expanduser(request["path"])
-uri = pathlib.Path(path).resolve().as_uri() + "?mode=ro"
-db = sqlite3.connect(uri, uri=True, timeout=2)
+uri = pathlib.Path(path).resolve().as_uri()
+try:
+  db = sqlite3.connect(uri + "?mode=ro", uri=True, timeout=2)
+  db.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+except sqlite3.OperationalError as error:
+  if "unable to open" not in str(error): raise
+  db = sqlite3.connect(uri + "?immutable=1", uri=True, timeout=2)
 db.row_factory = sqlite3.Row
 try:
   print(json.dumps([dict(row) for row in db.execute(request["sql"]).fetchall()]))
@@ -1402,12 +1449,21 @@ export async function hostSqliteQuery<T extends object>(
       sql,
     });
   }
-  return retryTransientSqlite(() => {
-    const db = new Database(target, { readonly: true });
+  const query = (file: string) => {
+    const db = new Database(file, { readonly: true });
     try {
       return db.query<T, []>(sql).all();
     } finally {
       db.close();
+    }
+  };
+  return retryTransientSqlite(() => {
+    try {
+      return query(target);
+    } catch (error) {
+      if ((error as { code?: string }).code !== "SQLITE_CANTOPEN" || !existsSync(target))
+        throw error;
+      return query(`file:${encodeURI(target).replace(/[?#]/g, encodeURIComponent)}?immutable=1`);
     }
   });
 }
@@ -1586,9 +1642,9 @@ export async function listHostEntries(
 }
 
 function expandSshPath(path: string): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/")) return join(homedir(), path.slice(2));
-  return isAbsolute(path) ? path : join(homedir(), ".ssh", path);
+  if (path === "~") return userHome();
+  if (path.startsWith("~/")) return join(userHome(), path.slice(2));
+  return isAbsolute(path) ? path : join(userHome(), ".ssh", path);
 }
 
 function includedFiles(pattern: string): string[] {
@@ -1638,7 +1694,7 @@ export function parseSshConfigHosts(
   return [...new Set(hosts)];
 }
 
-export function listSshConfigHosts(path = join(homedir(), ".ssh", "config")): string[] {
+export function listSshConfigHosts(path = join(userHome(), ".ssh", "config")): string[] {
   const seen = new Set<string>();
   const read = (file: string, depth: number): string[] => {
     if (depth > 8 || seen.has(file)) return [];

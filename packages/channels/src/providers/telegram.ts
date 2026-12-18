@@ -1,6 +1,6 @@
-import { ChannelBuiltinCommands, channelCommands } from "@orc/core/channels";
-import { ValidationError } from "@orc/core/errors";
-import { UPLOAD_MAX_BYTES } from "@orc/core/session-file-types";
+import { ChannelBuiltinCommands, channelCommands } from "@orcai/core/channels";
+import { ValidationError } from "@orcai/core/errors";
+import { UPLOAD_MAX_BYTES } from "@orcai/core/session-file-types";
 import {
   type ChannelProvider,
   downloadBounded,
@@ -168,9 +168,11 @@ export const telegram: ChannelProvider = {
         });
         let offset = Number(state?.loadCursor() ?? 0);
         const resumeCursor = offset > 0;
+        let failures = 0;
         loop = (async () => {
           while (!stopped) {
-            abort = new AbortController();
+            const current = new AbortController();
+            abort = current;
             try {
               const result = (await call(
                 token,
@@ -185,8 +187,9 @@ export const telegram: ChannelProvider = {
                     "message_reaction",
                   ],
                 },
-                AbortSignal.any([abort.signal, AbortSignal.timeout(35000)]),
+                AbortSignal.any([current.signal, AbortSignal.timeout(35000)]),
               )) as unknown as Array<Record<string, unknown>>;
+              failures = 0;
               failed("");
               for (const update of result) {
                 offset = Number(update.update_id) + 1;
@@ -256,7 +259,17 @@ export const telegram: ChannelProvider = {
               if (stopped) break;
               failed(error instanceof ProviderFailure ? error.message : "polling_failed");
               if (error instanceof ProviderFailure && error.message.includes("409")) break;
-              await Bun.sleep(3000);
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, Math.min(3000 * 2 ** failures++, 60_000));
+                current.signal.addEventListener(
+                  "abort",
+                  () => {
+                    clearTimeout(timer);
+                    resolve();
+                  },
+                  { once: true },
+                );
+              });
             }
           }
         })();

@@ -1,11 +1,26 @@
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { type LongTimeout, setLongTimeout } from "@orc/core/timers";
-import { checkpointWal, getDb, getSqlite } from "@orc/db/client";
-import { comments, job_runs, jobs } from "@orc/db/schema";
+import { loadConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { PICKUP_COMMAND } from "@orcai/core/job-actions";
+import { createLogger } from "@orcai/core/logger";
+import { type LongTimeout, setLongTimeout } from "@orcai/core/timers";
+import { checkpointWal, getDb, getSqlite } from "@orcai/db/client";
+import {
+  DEFAULT_DATABASE_SIZE_LIMIT_MB,
+  DEFAULT_REQUEST_RETENTION_DAYS,
+  databaseSizeBytes,
+  pruneRetention,
+} from "@orcai/db/retention";
+import { comments, job_runs, jobs } from "@orcai/db/schema";
 import { Cron } from "croner";
 import { desc, eq } from "drizzle-orm";
+import { failQueuedAgentRuns } from "./agent-slots.js";
 import { executeJob } from "./executor.js";
+import {
+  initializeTaskPickup,
+  recordedCycle,
+  stopTaskPickup,
+  triggerTaskCheck,
+} from "./flow-pickup.js";
 import { drainRuleActions, reconcileRuleActions } from "./rule-actions.js";
 import { startWatcher, stopWatcher } from "./watcher.js";
 
@@ -21,11 +36,15 @@ let ruleInterval: ReturnType<typeof setInterval> | null = null;
 const WAL_CHECKPOINT_INTERVAL_MS = 60 * 60 * 1000; // hourly
 
 const CIRCUIT_BREAKER_THRESHOLD = 3;
-const HISTORY_RETENTION_DAYS = 7;
+/** Finished job, flow and gateway history. Jobs keep their runs much longer than requests. */
+const DEFAULT_JOB_HISTORY_RETENTION_DAYS = 90;
 
 export async function startScheduler(): Promise<void> {
+  if (running) return;
+  await initializeTaskPickup();
   running = true;
   reconcileRuleActions();
+  failQueuedAgentRuns();
   ruleInterval = setInterval(() => {
     void drainRuleActions();
   }, 2000);
@@ -34,7 +53,15 @@ export async function startScheduler(): Promise<void> {
     where: eq(jobs.enabled, true),
   });
 
-  const knownTriggers = new Set(["cron", "one-shot", "watch", "webhook", "manual", "bridge-msg"]);
+  const knownTriggers = new Set([
+    "cron",
+    "one-shot",
+    "watch",
+    "webhook",
+    "task",
+    "manual",
+    "bridge-msg",
+  ]);
   const orphaned = allJobs.filter((j) => !knownTriggers.has(j.trigger_type));
   if (orphaned.length > 0) {
     logger.warn(
@@ -44,8 +71,7 @@ export async function startScheduler(): Promise<void> {
   }
 
   for (const job of allJobs) {
-    // Internal commands are managed by their own mechanisms (e.g. task loop), not the scheduler.
-    if (job.command.startsWith("__internal:")) continue;
+    if (job.command.startsWith("__internal:") && job.command !== PICKUP_COMMAND) continue;
     if (job.trigger_type === "cron" && job.cron_expr) {
       scheduleCronJob(job.id, job.name, job.cron_expr, job.settings?.timezone);
     } else if (job.trigger_type === "one-shot" && job.run_at) {
@@ -53,6 +79,7 @@ export async function startScheduler(): Promise<void> {
     }
   }
 
+  triggerTaskCheck();
   logger.info(
     `Scheduler started. ${activeCrons.size} cron + ${activeTimers.size} one-shot jobs scheduled.`,
   );
@@ -71,7 +98,26 @@ export async function startScheduler(): Promise<void> {
 export function pruneHistory(): void {
   try {
     const sqlite = getSqlite();
-    const cutoffTs = Math.floor((Date.now() - HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000) / 1000);
+    const preferences = loadConfig().preferences;
+    // A soft size cap: "warn" keeps normal windows and reports; "prune" drops
+    // the windows to zero for terminal rows so the database shrinks in one pass.
+    const sizeLimitMb = preferences.database_size_limit_mb ?? DEFAULT_DATABASE_SIZE_LIMIT_MB;
+    const sizeAction = preferences.database_size_action ?? "warn";
+    const sizeMb = databaseSizeBytes(sqlite) / (1024 * 1024);
+    const overLimit = sizeLimitMb > 0 && sizeMb > sizeLimitMb;
+    const pruneAll = overLimit && sizeAction === "prune";
+    if (overLimit)
+      logger.warn(
+        `Database is ${sizeMb.toFixed(1)} MB, over the ${sizeLimitMb} MB limit; ${
+          pruneAll ? "pruning all terminal history" : "warning only (database_size_action=warn)"
+        }`,
+      );
+    const jobDays = pruneAll
+      ? 0
+      : (preferences.job_history_retention_days ?? DEFAULT_JOB_HISTORY_RETENTION_DAYS);
+    const cutoffTs = Math.floor((Date.now() - jobDays * 24 * 60 * 60 * 1000) / 1000);
+    // Only finished runs are history; a long-running job must survive any cutoff.
+    const finishedRuns = "created_at < ? AND status IN ('success','failed','cancelled','skipped')";
 
     // Run as one transaction: nulling/deleting referrers and then the parent
     // rows must commit together. Otherwise a FK error on the parent delete
@@ -84,26 +130,30 @@ export function pruneHistory(): void {
       // but ended after it would otherwise dangle and trip the FK.
       sqlite
         .query(
-          "DELETE FROM sessions WHERE job_run_id IN (SELECT id FROM job_runs WHERE created_at < ?)",
+          `DELETE FROM sessions WHERE job_run_id IN (SELECT id FROM job_runs WHERE ${finishedRuns})`,
         )
         .run(cutoffTs);
 
       // Nullify the remaining FK refs to job_runs before deleting the runs.
       sqlite
         .query(
-          "UPDATE bridge_messages SET job_run_id = NULL WHERE job_run_id IN (SELECT id FROM job_runs WHERE created_at < ?)",
+          `UPDATE bridge_messages SET job_run_id = NULL WHERE job_run_id IN (SELECT id FROM job_runs WHERE ${finishedRuns})`,
         )
         .run(cutoffTs);
       sqlite
         .query(
-          "UPDATE bridge_permissions SET job_run_id = NULL WHERE job_run_id IN (SELECT id FROM job_runs WHERE created_at < ?)",
+          `UPDATE bridge_permissions SET job_run_id = NULL WHERE job_run_id IN (SELECT id FROM job_runs WHERE ${finishedRuns})`,
         )
         .run(cutoffTs);
 
       // Deleting job_runs cascades to job_run_logs.
-      const result = sqlite.query("DELETE FROM job_runs WHERE created_at < ?").run(cutoffTs);
+      const result = sqlite.query(`DELETE FROM job_runs WHERE ${finishedRuns}`).run(cutoffTs);
       if (result.changes > 0) {
-        logger.info(`Pruned ${result.changes} job runs older than ${HISTORY_RETENTION_DAYS} days`);
+        logger.info(
+          pruneAll
+            ? `Pruned ${result.changes} terminal job runs to stay under the size limit`
+            : `Pruned ${result.changes} job runs older than ${jobDays} days`,
+        );
       }
 
       // Finished flow runs accumulate one row per run plus one per node visit,
@@ -118,7 +168,9 @@ export function pruneHistory(): void {
         .run(cutoffTs);
       if (flowResult.changes > 0) {
         logger.info(
-          `Pruned ${flowResult.changes} finished flow runs older than ${HISTORY_RETENTION_DAYS} days`,
+          pruneAll
+            ? `Pruned ${flowResult.changes} finished flow runs to stay under the size limit`
+            : `Pruned ${flowResult.changes} finished flow runs older than ${jobDays} days`,
         );
       }
 
@@ -148,6 +200,25 @@ export function pruneHistory(): void {
     });
 
     prune();
+
+    // Terminal requests and MCP tasks are not tied to a job run; prune them in
+    // the same daily pass, then reclaim a bounded number of freed pages.
+    const retention = pruneRetention(sqlite, {
+      requestRetentionDays: pruneAll
+        ? 0
+        : (preferences.request_retention_days ?? DEFAULT_REQUEST_RETENTION_DAYS),
+    });
+    if (retention.human_requests || retention.mcp_tasks)
+      logger.info(
+        `Pruned ${retention.human_requests} terminal requests and ${retention.mcp_tasks} MCP tasks; reclaimed ${retention.vacuumed_pages} pages`,
+      );
+    if (overLimit) {
+      const remainingMb = databaseSizeBytes(sqlite) / (1024 * 1024);
+      logger.warn(
+        `Database is ${remainingMb.toFixed(1)} MB after cleanup (limit ${sizeLimitMb} MB); ` +
+          "pads, tasks, knowledge and memories are never deleted automatically",
+      );
+    }
   } catch (err) {
     logger.warn("Failed to prune job history", err);
   }
@@ -191,10 +262,11 @@ export function scheduleCronJob(
   }
 
   const cron = new Cron(expr, { protect: true, ...(timezone ? { timezone } : {}) }, async () => {
+    const scheduledFor = Math.floor(Date.now() / 1000);
     const db = getDb();
     const still = await db.query.jobs.findFirst({
       where: eq(jobs.id, jobId),
-      columns: { id: true, enabled: true },
+      columns: { id: true, enabled: true, command: true },
     });
     if (!still) {
       logger.warn(`Cron job ${name} no longer exists, unscheduling`);
@@ -204,7 +276,11 @@ export function scheduleCronJob(
     if (!still.enabled) return;
     logger.info(`Cron trigger: ${name}`);
     try {
-      await executeJob({ jobId, triggerBy: "cron" });
+      if (still.command === PICKUP_COMMAND) {
+        await recordedCycle();
+        return;
+      }
+      await executeJob({ jobId, triggerBy: "cron", scheduledFor });
     } catch (err) {
       logger.error(`Cron job failed: ${name}`, err);
     }
@@ -243,7 +319,11 @@ export function scheduleOneShotJob(
       }
       if (!still.enabled) return;
       logger.info(`One-shot trigger: ${name}`);
-      await executeJob({ jobId, triggerBy: "one-shot" });
+      await executeJob({
+        jobId,
+        triggerBy: "one-shot",
+        scheduledFor: Math.floor(runAt.getTime() / 1000),
+      });
     } catch (err) {
       logger.error(`One-shot job failed: ${name}`, err);
     }
@@ -268,7 +348,9 @@ export function unscheduleJob(jobId: string): void {
 export function syncJob(job: typeof jobs.$inferSelect): void {
   if (!running) return;
   unscheduleJob(job.id);
-  if (!job.enabled || job.command.startsWith("__internal:")) return;
+  if (!job.enabled || (job.command.startsWith("__internal:") && job.command !== PICKUP_COMMAND))
+    return;
+  if (job.command === PICKUP_COMMAND || job.trigger_type === "task") triggerTaskCheck();
   if (job.trigger_type === "cron" && job.cron_expr) {
     scheduleCronJob(job.id, job.name, job.cron_expr, job.settings?.timezone);
   } else if (job.trigger_type === "one-shot" && job.run_at) {
@@ -279,6 +361,7 @@ export function syncJob(job: typeof jobs.$inferSelect): void {
 }
 
 export function stopScheduler(): void {
+  stopTaskPickup();
   if (ruleInterval) clearInterval(ruleInterval);
   ruleInterval = null;
   running = false;

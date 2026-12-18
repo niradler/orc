@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { UnauthorizedError, ValidationError } from "@orc/core/errors";
+import { UnauthorizedError, ValidationError } from "@orcai/core/errors";
 import {
   HANDOFF_ID_PATTERN,
   MAX_HANDOFF_BYTES,
@@ -7,7 +7,7 @@ import {
   SessionHandoffInputSchema,
   SessionHandoffSchema,
   SessionHandoffUploadSchema,
-} from "@orc/core/session-handoff";
+} from "@orcai/core/session-handoff";
 import { getHandoffService, handoffDto } from "../handoffs/service.js";
 import { createRouter } from "../lib/router.js";
 

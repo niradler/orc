@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { getSqlite } from "@orc/db/client";
-import { workspaceEnvironmentByPath } from "@orc/db/workspaces";
+import { resetConfig } from "@orcai/core/config";
+import { getSqlite } from "@orcai/db/client";
+import { workspaceEnvironmentByPath } from "@orcai/db/workspaces";
 import type { createApp } from "../server.js";
 import { TerminalManager } from "../terminals/manager.js";
 import { getTerminalManager, setTerminalManager } from "../terminals/service.js";
@@ -177,9 +177,11 @@ describe("workspace launch environment", () => {
     expect(blocked.env.PORT).toBeUndefined();
     let shown = "";
     getTerminalManager().attach(blocked.id as string, {
+      replay: () => {},
       output: (data) => {
         shown += new TextDecoder().decode(data);
       },
+      replayed: () => {},
       exit: () => {},
     })();
     expect(shown).toContain("Workspace ports are unavailable: No free 10-port block above 65526");

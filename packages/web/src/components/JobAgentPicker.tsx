@@ -1,6 +1,6 @@
-import type { AgentPermission } from "@orc/core/agent-run";
-import type { ComposerProfile } from "@orc/core/chat";
-import type { JobAction } from "@orc/core/job-actions";
+import type { AgentPermission } from "@orcai/core/agent-run";
+import type { ComposerProfile } from "@orcai/core/chat";
+import type { JobAction } from "@orcai/core/job-actions";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { AgentModelPicker } from "@/components/AgentModelPicker";
@@ -9,6 +9,7 @@ import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
 import { useComposerPreferences, useEnabledAgents } from "@/hooks/useAgents";
 import { useSsh } from "@/hooks/useSsh";
 import { agentEffortChoices, effortFromOptions, liveEffortChoices } from "@/lib/composer-chips";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 
 /** Job permissions have no plan/default row; only the granting modes map. */
 function jobPermission(mode: ComposerProfile["permissionMode"]): AgentPermission | undefined {
@@ -35,8 +36,7 @@ export function JobAgentPicker({
   const catalog = useQuery({
     queryKey: ["job-models", agent, host === undefined ? ssh?.host : host, cwd],
     queryFn: () => api.chat.models(agent, undefined, host, cwd),
-    staleTime: 120000,
-    retry: false,
+    ...modelCatalogQuery,
   });
   const choices = new Map((catalog.data?.models ?? []).map((entry) => [entry.id, entry.label]));
   if (value.model && !choices.has(value.model)) choices.set(value.model, value.model);
@@ -97,7 +97,7 @@ export function JobAgentPicker({
       effort={selectedEffort}
       onEffort={(effort) => onChange({ ...value, effort })}
       hasEfforts={(model) => effortChoicesFor(agent, model).length > 0}
-      fetching={catalog.isFetching}
+      fetching={catalog.isFetching || catalog.data?.refreshing === true}
       modelsDisabled={fixed}
       warning={
         catalog.isError

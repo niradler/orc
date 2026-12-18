@@ -3,11 +3,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerBackend } from "@orc/agent-runtime";
-import { resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { projects, tasks } from "@orc/db/schema";
+import { registerBackend } from "@orcai/agent-runtime";
+import { resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { projects, tasks } from "@orcai/db/schema";
 import {
   drainPendingNodes,
   getLatestFlowRunForTask,
@@ -70,7 +70,8 @@ function nodeCwd(taskId: string, nodeId: string): string | undefined {
 async function finish(taskId: string, nodeId: string): Promise<void> {
   const cwd = await until(() => nodeCwd(taskId, nodeId), `${nodeId} running`);
   await reportNodeOutcome({ taskId, nodeId, outcome: "ok" });
-  gates.get(cwd)?.();
+  (await until(() => gates.get(cwd), `${nodeId} session`))();
+  gates.delete(cwd);
   await until(
     () =>
       getLatestFlowRunForTask(taskId)?.nodes.find((node) => node.node_id === nodeId)?.status ===

@@ -1,7 +1,7 @@
-import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orc/core/github-sync";
-import type { JobAction, WebhookSubscription } from "@orc/core/job-actions";
-import type { JobEnvironment, JobSettings } from "@orc/core/job-settings";
-import type { WorkspaceEnvironment, WorkspaceSetupStatus } from "@orc/core/workspace-settings";
+import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
+import type { JobAction, WebhookSubscription } from "@orcai/core/job-actions";
+import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
+import type { WorkspaceEnvironment, WorkspaceSetupStatus } from "@orcai/core/workspace-settings";
 
 export type {
   ChannelCondition,
@@ -15,9 +15,9 @@ export type {
   ChannelSend,
   ChannelTarget,
   ChannelView,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 
-export type { JobAction, WebhookSubscription } from "@orc/core/job-actions";
+export type { JobAction, WebhookSubscription } from "@orcai/core/job-actions";
 export type {
   NotificationDelivery,
   NotificationFilter,
@@ -25,23 +25,49 @@ export type {
   NotificationPage,
   NotificationUpdate,
   OrcNotification,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 export type {
   ArchiveSearchResult,
   ArchiveSession,
   ArchiveUpload,
   ArchiveUploadInput,
-} from "@orc/core/session-archive";
+} from "@orcai/core/session-archive";
 
-import type { components } from "./openapi.gen.js";
+import type { components, paths } from "./openapi.gen.js";
 
 export type ProjectPage = components["schemas"]["ProjectPage"];
+export type GithubIssueCreate = NonNullable<
+  paths["/api/github/new-issue"]["post"]["requestBody"]
+>["content"]["application/json"];
+export type GithubIssueCreated =
+  paths["/api/github/new-issue"]["post"]["responses"][201]["content"]["application/json"];
+export type GithubIssueRepositories =
+  paths["/api/github/issue-repositories"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueDiscussion =
+  paths["/api/github/issue-detail"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueRelated =
+  paths["/api/github/issue-detail/related"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueOptions =
+  paths["/api/github/issue-detail/options"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueEdit = NonNullable<
+  paths["/api/github/issue-detail"]["patch"]["requestBody"]
+>["content"]["application/json"];
+export type GithubIssueSearch =
+  paths["/api/github/issue-search"]["get"]["responses"][200]["content"]["application/json"];
+export type GithubIssueComment =
+  paths["/api/github/issue-detail/comment"]["post"]["responses"][201]["content"]["application/json"];
+export type LinkedPullStatus = components["schemas"]["LinkedPullStatus"];
+export type SessionArtifacts = components["schemas"]["SessionArtifacts"];
 export type JobPage = components["schemas"]["JobPage"];
+
+export type SetupStatus = components["schemas"]["SetupStatus"];
+export type SetupAgent = components["schemas"]["SetupAgent"];
+export type SetupProjectSuggestion = components["schemas"]["SetupProjectSuggestion"];
 
 export type PullReview = components["schemas"]["PullReview"];
 export type PullCommentInput = components["schemas"]["PullCommentInput"];
 
-export type { ScopeQuery } from "@orc/core/scope";
+export type { ScopeQuery } from "@orcai/core/scope";
 export type {
   Scratchpad,
   ScratchpadContentUrl,
@@ -49,21 +75,21 @@ export type {
   ScratchpadKind,
   ScratchpadListItem,
   ScratchpadUpdate,
-} from "@orc/core/scratchpad";
-export type { SkillUpdate } from "@orc/core/skill-update";
+} from "@orcai/core/scratchpad";
+export type { SkillUpdate } from "@orcai/core/skill-update";
 export type AuditEntry = components["schemas"]["AuditEntry"];
 export type SkillChange = components["schemas"]["SkillChange"];
 export type {
   SessionHandoff,
   SessionHandoffInput,
   SessionHandoffUpload,
-} from "@orc/core/session-handoff";
+} from "@orcai/core/session-handoff";
 export type {
   SessionMessage,
   SessionMessageCreate,
   SessionMessageResult,
-} from "@orc/core/session-messages";
-export type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
+} from "@orcai/core/session-messages";
+export type { SessionSend, SessionSendInput, SessionSendPreview } from "@orcai/core/session-send";
 export type {
   LocalSkill,
   LocalSkillAgentListing,
@@ -79,7 +105,7 @@ export type {
   SkillMatch,
   SkillSyncInput,
   SkillSyncResult,
-} from "@orc/core/skill-import-types";
+} from "@orcai/core/skill-import-types";
 
 export type TaskStatus =
   | "todo"
@@ -102,7 +128,14 @@ export type TaskLinkType =
   | "clones"
   | "subtask_of"
   | "parent_of";
-export type JobTriggerType = "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+export type JobTriggerType =
+  | "one-shot"
+  | "cron"
+  | "watch"
+  | "webhook"
+  | "task"
+  | "manual"
+  | "bridge-msg";
 export type JobStatus = "pending" | "running" | "success" | "failed" | "cancelled" | "skipped";
 export type JobOverlap = "skip" | "queue" | "kill";
 
@@ -251,12 +284,14 @@ export type LiveSession = {
   id: string;
   agent: string;
   session_id: string | null;
+  chat_thread_id?: string;
   parent_id?: string | null;
   spawned_from_id?: string | null;
   name: string | null;
   summary: string | null;
   tokens_used: number | null;
   tokens_estimated: boolean;
+  transcript_pending?: boolean;
   model?: string | null;
   permission_mode?: string | null;
   cwd: string | null;
@@ -273,6 +308,7 @@ export type LiveSession = {
   working_children?: number;
   /** Child sessions parked on a human question or approval. */
   waiting_children?: number;
+  automatic?: boolean;
   hidden?: boolean;
   renamed?: boolean;
   project_id: string | null;
@@ -330,6 +366,7 @@ export type SessionDetail = Session & {
 
 export type ProjectStatus = "active" | "archived" | "paused";
 export type Project = {
+  learnings_enabled?: boolean;
   github_sync?: GithubSyncConfig | null;
   github_sync_state?: GithubSyncState | null;
   upload_directory?: string | null;
@@ -338,11 +375,14 @@ export type Project = {
   description: string | null;
   status: ProjectStatus;
   scope: string | null;
+  host?: string | null;
   git_remote_url: string | null;
   tags: string[] | null;
   obsidian_path: string | null;
   max_workers: number | null;
   workspace: WorkspaceEnvironment;
+  archived_at?: string | null;
+  delete_after?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -511,7 +551,7 @@ export type {
   BrokenAgent,
   PackageFull,
   PackageMeta,
-} from "@orc/core/primitive-types";
+} from "@orcai/core/primitive-types";
 
 export type SkillVisibility = { hidden_builtins: string[]; hidden_skills: string[] };
 
@@ -579,12 +619,14 @@ export type CreateTaskLinkInput = {
 };
 
 export type CreateProjectInput = {
+  learnings_enabled?: boolean;
   github_sync?: { enabled: boolean; status_labels?: GithubSyncConfig["status_labels"] } | null;
   upload_directory?: string | null;
   name: string;
   description?: string;
   status?: ProjectStatus;
   scope?: string;
+  host?: string | null;
   git_remote_url?: string | null;
   tags?: string[];
   obsidian_path?: string;
@@ -593,12 +635,14 @@ export type CreateProjectInput = {
 };
 
 export type UpdateProjectInput = {
+  learnings_enabled?: boolean;
   github_sync?: { enabled: boolean; status_labels?: GithubSyncConfig["status_labels"] } | null;
   upload_directory?: string | null;
   name?: string;
   description?: string | null;
   status?: ProjectStatus;
   scope?: string | null;
+  host?: string | null;
   git_remote_url?: string | null;
   tags?: string[] | null;
   obsidian_path?: string | null;
@@ -613,9 +657,11 @@ export type ApiResult<T> = { data: T; error: null } | { data: null; error: ApiEr
 export type AgentBackendKind = "in-process" | "cli" | "http";
 
 export type AgentBackendInfo = {
-  capabilities: import("@orc/core/types").AgentCapabilities;
+  capabilities: import("@orcai/core/types").AgentCapabilities;
   name: string;
   kind: AgentBackendKind;
+  /** Whether sessions on this backend can enforce an explicit tool whitelist. */
+  tool_allowlist: boolean;
   available: boolean;
   error: string | null;
   requires: string;
@@ -683,6 +729,11 @@ export type FlowRun = {
   definition: Record<string, unknown> | null;
   nodes: FlowNodeRun[];
 };
+
+export type TaskFlowRunSummary = Pick<
+  FlowRun,
+  "id" | "task_id" | "flow_name" | "flow_source" | "status" | "started_at"
+> & { task_title: string };
 
 export type CreateFlowInput = {
   definition: Record<string, unknown>;

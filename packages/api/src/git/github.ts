@@ -1,9 +1,10 @@
-import { loadConfig } from "@orc/core/config";
-import { OrcError } from "@orc/core/errors";
-import { type ExecHost, resolveExecHost } from "@orc/core/exec-host";
-import { resolveGithubAuth } from "@orc/core/github-auth";
-import { type GitResult, gitRunner } from "@orc/core/session-dir";
-import { getDb } from "@orc/db/client";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError, OrcError, ValidationError } from "@orcai/core/errors";
+import { type ExecHost, resolveExecHost } from "@orcai/core/exec-host";
+import { resolveGithubAuth } from "@orcai/core/github-auth";
+import { githubIssueReference } from "@orcai/core/github-sync";
+import { type GitResult, gitRunner } from "@orcai/core/session-dir";
+import { getDb } from "@orcai/db/client";
 import { z } from "zod";
 import { gitStatus } from "./panel.js";
 import { knownWorktrees } from "./registry.js";
@@ -79,10 +80,14 @@ export async function githubAuth(
   return resolveGithubAuth(deps);
 }
 
-async function githubGet(path: string, token: string, deps: GithubDeps): Promise<unknown> {
+async function githubGet(
+  path: string,
+  token: string | undefined,
+  deps: GithubDeps,
+): Promise<unknown> {
   const response = await deps.fetch(`https://api.github.com${path}`, {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     },
@@ -100,6 +105,25 @@ async function githubGet(path: string, token: string, deps: GithubDeps): Promise
       503,
     );
   return response.json();
+}
+
+const GithubIssueDetails = IssueSchema.extend({
+  state: z.enum(["open", "closed"]),
+  state_reason: z.string().nullable().optional(),
+});
+
+export async function readGithubIssue(
+  url: string,
+  deps: GithubDeps = { run: gitRunner(resolveExecHost()), fetch, token: loadConfig().github.token },
+) {
+  const reference = githubIssueReference(url);
+  if (!reference) throw new ValidationError("Enter a GitHub issue URL");
+  const { token } = await githubAuth(deps);
+  const issue = GithubIssueDetails.parse(
+    await githubGet(`/repos/${reference.replace("#", "/issues/")}`, token, deps),
+  );
+  if (issue.pull_request !== undefined) throw new NotFoundError("GitHub issue", reference);
+  return { title: issue.title, state: issue.state, state_reason: issue.state_reason ?? null };
 }
 
 export async function readGithubCi(
@@ -290,10 +314,7 @@ export async function fetchGithubFeed(
   return feed;
 }
 
-export async function githubFeed(
-  projectId: string | undefined,
-  filter: "relevant" | "assigned" | "branches" | "all",
-): Promise<GithubFeed> {
+export async function githubScope(projectId: string | undefined) {
   const registry = await knownWorktrees(projectId);
   const tasks = (await getDb().query.tasks.findMany()).filter(
     (task) => !projectId || task.project_id === projectId,
@@ -313,6 +334,12 @@ export async function githubFeed(
       linked: previous?.linked ?? [],
     });
   }
+  for (const project of await getDb().query.projects.findMany()) {
+    if (projectId && project.id !== projectId) continue;
+    const name = project.git_remote_url && githubRemote(project.git_remote_url);
+    if (name && ![...repos.keys()].some((repo) => repo.toLowerCase() === name.toLowerCase()))
+      repos.set(name, { name, branches: [], linked: [] });
+  }
   for (const task of tasks)
     for (const link of [task.github_issue, task.github_pr]) {
       if (!link) continue;
@@ -322,6 +349,21 @@ export async function githubFeed(
       repo.linked.push(link);
       repos.set(name, repo);
     }
+  return {
+    repos,
+    tasks,
+    hostGit,
+    errors: registry.errors
+      .filter(({ cwd }) => !repos.size || cwd !== "Project repository")
+      .map((error) => ({ repo: error.cwd, error: error.error })),
+  };
+}
+
+export async function githubFeed(
+  projectId: string | undefined,
+  filter: "relevant" | "assigned" | "branches" | "all",
+): Promise<GithubFeed> {
+  const { repos, tasks, hostGit, errors } = await githubScope(projectId);
   const feed = await fetchGithubFeed([...repos.values()], filter, {
     run: hostGit,
     fetch,
@@ -331,12 +373,7 @@ export async function githubFeed(
     item.task_ids = tasks
       .filter((task) => task.github_issue === item.url || task.github_pr === item.url)
       .map((task) => task.id);
-  feed.errors.push(
-    ...registry.errors.map((error) => ({
-      repo: error.cwd,
-      error: error.error,
-    })),
-  );
+  feed.errors.push(...errors);
   return feed;
 }
 

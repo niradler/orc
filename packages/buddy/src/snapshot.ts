@@ -1,6 +1,6 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
-import type { LiveSession } from "@orc/sdk/types";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
+import type { LiveSession } from "@orcai/sdk/types";
 import {
   BUDDY_PROTOCOL_VERSION,
   type BuddyMood,
@@ -61,7 +61,7 @@ export function sessionWaiting(session: LiveSession): boolean {
 
 function projectName(projects: { id: string; name: string }[], id: string | null): string | null {
   if (!id) return null;
-  return projects.find((project) => project.id === id)?.name ?? null;
+  return truncate(projects.find((project) => project.id === id)?.name ?? id, 80);
 }
 
 function humanRequestItems(
@@ -70,17 +70,28 @@ function humanRequestItems(
 ): BuddyNeedsYou[] {
   const items: BuddyNeedsYou[] = [];
   for (const request of requests) {
-    if (request.status !== "pending") continue;
+    if (request.status !== "pending" || (request.snooze_until && request.snooze_until > Date.now()))
+      continue;
     const { input } = request;
     const project = projectName(projects, input.project_id);
     if (input.kind === "approval") {
+      const action = input.action;
+      const command = action?.input.command;
+      const supported =
+        action &&
+        typeof command === "string" &&
+        command.length > 0 &&
+        Object.keys(action.input).length === 1;
+      const hint = supported
+        ? `${action.host} ${action.cwd} | ${action.tool}: ${command}`
+        : "Open ORC for full action details";
       items.push({
         id: request.id,
         kind: "approval",
         title: truncate(input.title ?? "Approval needed", 200),
-        hint: truncate(input.prompt, 300),
+        hint: truncate(hint, 300),
         project,
-        actionable: true,
+        actionable: !!supported && hint.length <= 300 && (input.title?.length ?? 0) <= 200,
       });
     } else if (input.kind === "question") {
       items.push({
@@ -89,7 +100,12 @@ function humanRequestItems(
         title: truncate(input.title ?? "Question", 200),
         hint: truncate(input.prompt, 300),
         project,
-        actionable: input.choices.length > 0,
+        actionable:
+          !input.multi_select &&
+          input.choices.length > 0 &&
+          input.choices.length <= 20 &&
+          input.choices.every((c) => c.length <= 200) &&
+          input.prompt.length <= 300,
         ...(input.choices.length
           ? { choices: input.choices.slice(0, 20).map((choice) => truncate(choice, 200)) }
           : {}),
@@ -110,7 +126,12 @@ function chatItems(
     title: truncate(request.title, 200),
     hint: truncate(request.hint, 300),
     project: projectName(projects, request.projectId),
-    actionable: request.answerable,
+    actionable:
+      request.answerable &&
+      request.hint.length <= 300 &&
+      request.title.length <= 200 &&
+      request.choices.length <= 20 &&
+      request.choices.every((c) => c.length <= 200),
     ...(request.choices.length
       ? { choices: request.choices.slice(0, 20).map((choice) => truncate(choice, 200)) }
       : {}),

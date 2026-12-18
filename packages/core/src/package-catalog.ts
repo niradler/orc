@@ -7,10 +7,11 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { removeTreeBestEffort } from "./fs-cleanup.js";
+import { orcHome } from "./home.js";
 import { packageToolCommands, qualifyPackageCommand } from "./package-launch.js";
 import { createPackage, parseApmManifest, readPackage } from "./package-service.js";
 import { parsePluginManifest, validatePluginMcp } from "./plugin-service.js";
@@ -398,7 +399,7 @@ export function writePackageCommand(
   argv: string[],
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const root = join(homedir(), ".orc", "package-commands");
+  const root = join(orcHome(), "package-commands");
   if (existsSync(root) && lstatSync(root).isSymbolicLink())
     throw new ValidationError("Package command directory cannot be a symlink");
   mkdirSync(root, { recursive: true });

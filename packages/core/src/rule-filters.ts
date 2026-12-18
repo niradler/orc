@@ -64,6 +64,7 @@ export const RuleFilterSchema = z
         z
           .object({
             predicate: RulePredicateSchema,
+            and: RulePredicateSchema.optional(),
             negate: z.boolean().optional(),
           })
           .strict(),
@@ -90,7 +91,7 @@ function valueAt(event: unknown, field: string): unknown {
 
 export function matchesRuleFilter(filter: RuleFilter, event: unknown): boolean {
   if (!filter.conditions.length) return true;
-  const test = ({ predicate, negate }: RuleFilter["conditions"][number]): boolean => {
+  const holds = (predicate: RuleFilter["conditions"][number]["predicate"]): boolean => {
     const actual = valueAt(event, predicate.field);
     let matched = false;
     if (predicate.operator === "exists") matched = actual !== undefined && actual !== null;
@@ -109,6 +110,10 @@ export function matchesRuleFilter(filter: RuleFilter, event: unknown): boolean {
         else matched = text.endsWith(expected);
       }
     }
+    return matched;
+  };
+  const test = ({ predicate, and, negate }: RuleFilter["conditions"][number]): boolean => {
+    const matched = holds(predicate) && (!and || holds(and));
     return negate ? !matched : matched;
   };
   return filter.match === "all" ? filter.conditions.every(test) : filter.conditions.some(test);

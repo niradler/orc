@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { reserveLoopbackPort, withRunningApis } from "./api-fixture.js";
 import { stopOwnedProcess } from "./stop-process";
 import { resolveTestDatabasePath } from "./test-database.js";
@@ -76,8 +76,8 @@ type Shard = {
 };
 
 // Provider detection is PATH presence only (Bun.which), and the suite asserts the
-// controls for installed agents. Stub each agent binary this machine lacks so a
-// lean CI image exercises the same UI as a developer machine, without a login.
+// controls for installed agents. Every agent binary is stubbed so CI and developer
+// machines run the same deterministic flows, without a login or a real agent.
 const AGENT_BINARIES = ["codex", "claude", "cursor-agent", "gemini", "opencode"];
 
 function agentPath(home: string): string {
@@ -85,14 +85,10 @@ function agentPath(home: string): string {
   const stubDir = join(home, ".agent-stubs");
   const extension = process.platform === "win32" ? ".cmd" : "";
   const source = process.platform === "win32" ? "@echo 0.0.0\r\n" : "#!/bin/sh\necho 0.0.0\n";
-  let stubbed = false;
-  for (const binary of AGENT_BINARIES) {
-    if (Bun.which(binary, { PATH: inherited })) continue;
-    mkdirSync(stubDir, { recursive: true });
+  mkdirSync(stubDir, { recursive: true });
+  for (const binary of AGENT_BINARIES)
     writeFileSync(join(stubDir, `${binary}${extension}`), source, { mode: 0o755 });
-    stubbed = true;
-  }
-  return stubbed ? `${stubDir}${delimiter}${inherited}` : inherited;
+  return `${stubDir}${delimiter}${inherited}`;
 }
 
 function pathKey(): string {
@@ -117,6 +113,9 @@ async function createShard(index: number): Promise<Shard> {
     throw error;
   }
   const dbPath = explicitDb ?? join(home, "state.db");
+  const inherited = { ...process.env };
+  for (const key of ["ORC_RELEASE_APP", "ORC_RELEASE_WORKDIR", "ORC_LOG_FILE"])
+    delete inherited[key];
   return {
     reservation,
     port,
@@ -124,7 +123,7 @@ async function createShard(index: number): Promise<Shard> {
     home,
     api: undefined,
     env: {
-      ...process.env,
+      ...inherited,
       [pathKey()]: agentPath(home),
       HOME: home,
       USERPROFILE: home,
@@ -140,6 +139,13 @@ async function createShard(index: number): Promise<Shard> {
       ORC_API_PORT: port,
       ORC_DB_PATH: dbPath,
       ORC_KNOWLEDGE_ROOT: join(home, "knowledge"),
+      // The runner can itself be an ORC agent; keep its identity out of the fixture API.
+      ORC_HOME: join(home, ".orc"),
+      ORC_SESSION_ID: "",
+      CLAUDE_CODE_SESSION_ID: "",
+      ORC_API_BASE: `http://127.0.0.1:${port}`,
+      ORC_SUPERVISED_SERVER: "",
+      ORC_DESKTOP_LAUNCH_ID: "",
       ORC_API_SECRET: "dev",
       ORC_E2E_CHAT_MOCK: "1",
       ORC_E2E_GOAL_FIXTURE: "1",
@@ -149,7 +155,8 @@ async function createShard(index: number): Promise<Shard> {
       ORC_TERMINALS_ENABLED: "1",
       ORC_TERMINALS_ALLOW_WITHOUT_SECRET: "1",
       PW_NO_SERVER: "1",
-      PW_OUTPUT_DIR: join(import.meta.dir, "../test-results", `shard-${index + 1}`),
+      PW_OUTPUT_DIR: join(outputRoot, `shard-${index + 1}`),
+      ORC_WEB_DIST: webDist,
       PWTEST_CACHE_DIR: join(home, "playwright-transform-cache"),
     },
   };
@@ -166,6 +173,7 @@ async function runExit(
     env,
     stdout: "inherit",
     stderr: "inherit",
+    windowsHide: process.platform === "win32",
   });
   commands.add(proc);
   const timeout = setTimeout(() => void stopOwnedProcess(proc), timeoutMs);
@@ -189,6 +197,9 @@ if (count > 1 && playwrightArgs.some((argument) => argument.startsWith("--output
   );
 }
 const shards: Shard[] = [];
+const runRoot = realpathSync(mkdtempSync(join(tmpdir(), "orc-e2e-run-")));
+const webDist = join(runRoot, "dist");
+const outputRoot = join(import.meta.dir, "../test-results", basename(runRoot));
 
 async function cleanup(): Promise<void> {
   const failures: unknown[] = [];
@@ -224,6 +235,11 @@ async function cleanup(): Promise<void> {
       failures.push(error);
     }
   }
+  try {
+    await removeTree(runRoot);
+  } catch (error) {
+    failures.push(error);
+  }
   if (failures.length) throw new AggregateError(failures, "Browser fixture cleanup failed");
 }
 
@@ -244,7 +260,11 @@ try {
   if (!buildShard) throw new Error("No browser shard was created");
   // One production build is shared. Each shard then gets its own API and database
   // so browser workers do not write one SQLite file at the same time.
-  await run(["bun", "x", "vite", "build"], buildShard.env, 5 * 60_000);
+  await run(
+    ["bun", "x", "vite", "build", "--outDir", webDist, "--emptyOutDir"],
+    buildShard.env,
+    5 * 60_000,
+  );
   for (const shard of shards) {
     await shard.reservation.release();
     shard.api = Bun.spawn({
@@ -254,6 +274,7 @@ try {
       stdout: "inherit",
       stderr: "inherit",
       stdin: "ignore",
+      windowsHide: process.platform === "win32",
     });
   }
   await withRunningApis(
@@ -277,7 +298,12 @@ try {
             shards.length === 1
               ? playwrightArgs
               : [...playwrightArgs, `--shard=${index + 1}/${shards.length}`];
-          return runExit(["bun", "x", "playwright", "test", ...shardArgs], shard.env, 25 * 60_000);
+          const budgetMinutes = shards.length === 1 ? 50 : 25;
+          return runExit(
+            ["bun", "x", "playwright", "test", ...shardArgs],
+            { ...shard.env, PW_SUITE_TIMEOUT_MS: String((budgetMinutes - 2) * 60_000) },
+            budgetMinutes * 60_000,
+          );
         }),
       );
       if (results.some((code) => code !== 0)) exitCode = 1;

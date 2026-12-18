@@ -1,13 +1,21 @@
-import { CHAT_QUESTION_DISMISS_ANSWER, ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import {
+  CHAT_QUESTION_DISMISS_ANSWER,
+  ChatSettingsSchema,
+  type ChatThread,
+} from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatActions, openChatSettings, settingsSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
-for (const width of [390, 1440]) {
-  test(`chat answers approvals/questions and exposes quiet continuation icons at ${width}px`, async ({
-    page,
-    request,
-  }, testInfo) => {
+for (const { width, mainChat } of [
+  { width: 390, mainChat: false },
+  { width: 1440, mainChat: false },
+  { width: 1440, mainChat: true },
+]) {
+  const title = mainChat
+    ? "chat answers approvals/questions on the Chat page"
+    : `chat answers approvals/questions and exposes quiet continuation icons at ${width}px`;
+  test(title, async ({ page, request }, testInfo) => {
     const config = ChatSettingsSchema.parse({ agent: "codex", permissionMode: "default" });
     await request.patch("/api/settings", {
       headers: { Authorization: `Bearer ${API_SECRET}` },
@@ -58,7 +66,11 @@ for (const width of [390, 1440]) {
                   });
                   emit({
                     type: "permission_request",
-                    data: { requestId: "approval-1", tool: "command", command: "echo harmless" },
+                    data: {
+                      requestId: "approval-1",
+                      tool: `command_${"tool".repeat(60)}`,
+                      command: `echo harmless ${"/very-long-command-without-spaces".repeat(30)}`,
+                    },
                   });
                   emit({
                     type: "question_request",
@@ -67,9 +79,11 @@ for (const width of [390, 1440]) {
                       questions: [
                         {
                           id: "color",
-                          header: "Color",
-                          question: "Choose a color",
-                          options: [{ label: "Blue", description: "Use blue" }],
+                          header: "Color preference for the deployment preview environment",
+                          question: `Choose a color for deployment ${"preview-build-".repeat(12)}final.`,
+                          options: [
+                            { label: "Blue", description: `Use blue for ${"a".repeat(180)}.` },
+                          ],
                         },
                         {
                           id: "colors",
@@ -188,9 +202,12 @@ for (const width of [390, 1440]) {
       }),
     );
     await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await gotoView(page, "activity");
-    await page.goto("/?chat=open");
+    await page.goto(mainChat ? "/chat" : "/?chat=open");
+    if (mainChat) {
+      await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-chat-surface", "page");
+    }
     await openChatSettings(page, "customize");
     await page.getByTestId("chat-permission-mode").selectOption("bypassPermissions");
     await page.keyboard.press("Escape");
@@ -199,9 +216,64 @@ for (const width of [390, 1440]) {
     await expect(page.getByTestId("chat-permission").filter({ visible: true })).toContainText(
       "echo harmless",
     );
+    const permission = page.getByTestId("chat-permission").filter({ visible: true });
+    await expect
+      .poll(() => permission.evaluate((card) => card.scrollWidth - card.clientWidth))
+      .toBe(0);
+    const containment = await permission.evaluate((card) => {
+      const panel = card.closest('[data-testid="chat-panel"]');
+      if (!panel) throw new Error("Missing chat panel");
+      const composer = panel.querySelector('[data-testid="chat-input"]');
+      if (!composer) throw new Error("Missing composer");
+      const bounds = card.getBoundingClientRect();
+      const column = composer.getBoundingClientRect();
+      const panelBounds = panel.getBoundingClientRect();
+      return {
+        left: bounds.left,
+        right: bounds.right,
+        columnLeft: column.left,
+        columnRight: column.right,
+        panelLeft: panelBounds.left,
+        panelRight: panelBounds.right,
+      };
+    });
+    expect(containment.left).toBeGreaterThanOrEqual(containment.panelLeft);
+    expect(containment.right).toBeLessThanOrEqual(containment.panelRight);
+    expect(containment.left).toBeGreaterThanOrEqual(containment.columnLeft - 40);
+    expect(containment.right).toBeLessThanOrEqual(containment.columnRight + 40);
+    if (process.env.ORC_SCREENSHOT_DIR)
+      await page.screenshot({
+        path: `${process.env.ORC_SCREENSHOT_DIR}/approval-${width}-${mainChat ? "page" : "pane"}.png`,
+      });
+    const question = page.getByTestId("chat-question");
+    await expect(question).toBeVisible();
+    await expect
+      .poll(() => question.evaluate((form) => form.scrollWidth - form.clientWidth))
+      .toBe(0);
+    // Collapsing only folds the card: the request stays pending and the transcript is readable.
+    await page.getByTestId("chat-question-collapse").filter({ visible: true }).click();
+    await expect(page.getByTestId("chat-question-collapsed")).toBeVisible();
+    await expect(page.getByTestId("chat-question")).toBeHidden();
+    await expect(page.getByTestId("chat-question-expand")).toBeFocused();
+    // The bar and the expanded card sit below the transcript instead of over it.
+    const messagesBox = await page.getByTestId("chat-messages").boundingBox();
+    const barBox = await page.getByTestId("chat-question-collapsed").boundingBox();
+    expect(messagesBox && barBox && barBox.y >= messagesBox.y + messagesBox.height - 2).toBe(true);
+    expect(barBox?.width ?? 0).toBeLessThanOrEqual(messagesBox?.width ?? 0);
+    await page.screenshot({ path: testInfo.outputPath(`chat-question-collapsed-${width}.png`) });
+    await page.getByTestId("chat-question-expand").click();
     await expect(page.getByTestId("chat-question").filter({ visible: true })).toBeVisible();
+    await expect(page.getByTestId("chat-question-collapsed")).toHaveCount(0);
+    const expandedBox = await page.getByTestId("chat-question").boundingBox();
+    const expandedMessages = await page.getByTestId("chat-messages").boundingBox();
+    expect(
+      expandedMessages &&
+        expandedBox &&
+        expandedBox.y >= expandedMessages.y + expandedMessages.height - 2,
+    ).toBe(true);
+    expect(expandedBox?.width).toBe(barBox?.width);
     await expect(page.getByTestId("chat-send-outcome").filter({ visible: true })).toHaveText(
-      "command permission pending · sends queue",
+      `command_${"tool".repeat(60)} permission pending · sends queue`,
     );
     // A running turn owns the session: resuming it in a terminal waits for idle.
     await openChatActions(page);
@@ -210,11 +282,32 @@ for (const width of [390, 1440]) {
     ).toBeDisabled();
     await page.keyboard.press("Escape");
     await page.getByTestId("chat-permission-allow").filter({ visible: true }).click();
-    await page.getByTestId("chat-question-answer").filter({ visible: true }).first().fill("Blue");
+    await expect(page.getByTestId("chat-permission")).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath(`chat-question-expanded-${width}.png`) });
+    // Several questions become a tabbed wizard: one step at a time, answers kept.
+    await expect(page.getByTestId("chat-question-step")).toHaveText("Question 1 of 2");
+    await expect(page.getByTestId("chat-question-tab-0")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("chat-question-submit")).toBeDisabled();
+    await page.getByTestId("chat-question-answer").filter({ visible: true }).fill("Blue");
+    const next = page.getByTestId("chat-question-next");
+    await expect(next).toBeEnabled();
+    await next.click();
+    await expect(page.getByTestId("chat-question-step")).toHaveText("Question 2 of 2");
+    await expect(page.getByTestId("chat-question-tab-1")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("chat-question-next")).toHaveCount(0);
     const checkboxes = page.locator('input[type="checkbox"]').filter({ visible: true });
     await expect(checkboxes).toHaveCount(2);
     await checkboxes.nth(0).check();
     await checkboxes.nth(1).check();
+    // Tabs jump back and forth without losing the answers; arrows move between tabs.
+    await page.getByTestId("chat-question-tab-0").click();
+    await expect(page.getByTestId("chat-question-answer").filter({ visible: true })).toBeVisible();
+    await page.getByTestId("chat-question-tab-0").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByTestId("chat-question-tab-1")).toBeFocused();
+    await expect(page.getByTestId("chat-question-tab-1")).toHaveAttribute("aria-selected", "true");
+    await expect(checkboxes.nth(0)).toBeChecked();
+    await expect(checkboxes.nth(1)).toBeChecked();
     await page.screenshot({ path: testInfo.outputPath(`chat-question-${width}.png`) });
     await page.getByTestId("chat-question-submit").filter({ visible: true }).click();
     await expect(page.getByTestId("chat-input").filter({ visible: true })).toBeEnabled();
@@ -234,6 +327,12 @@ for (const width of [390, 1440]) {
     });
     // The answer recorded cleanly: no error banner behind the vanished form.
     await expect(page.getByTestId("chat-error")).toHaveCount(0);
+    if (mainChat) {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      return;
+    }
     await openChatActions(page);
     const toTerminal = page.getByTestId("chat-continue-terminal").filter({ visible: true });
     await expect(toTerminal).toHaveAttribute("aria-label", "Continue in terminal");
@@ -257,7 +356,9 @@ for (const width of [390, 1440]) {
       true,
     );
   });
+}
 
+for (const width of [390, 1440]) {
   test(`chat approvals allow for the session, deny with a reason and review a plan at ${width}px`, async ({
     page,
     request,
@@ -577,6 +678,34 @@ test("permission defaults persist through Settings reload", async ({ page }) => 
   await selector.selectOption("default");
   await page.getByTestId("chat-settings-save").click();
 });
+
+for (const width of [1440, 390]) {
+  test(`child session report policy persists through Settings reload at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    const auth = { Authorization: `Bearer ${API_SECRET}` };
+    const initial = (await (await request.get("/api/settings", { headers: auth })).json()) as {
+      chat?: { spawnNotify?: string };
+    };
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await gotoView(page, "settings");
+      await settingsSection(page, "chat");
+      await page.getByTestId("chat-spawn-notify").selectOption("final");
+      await page.getByTestId("chat-settings-save").click();
+      await expect(page.getByTestId("chat-settings-feedback")).toContainText("Chat defaults saved");
+      await page.reload();
+      await settingsSection(page, "chat");
+      await expect(page.getByTestId("chat-spawn-notify")).toHaveValue("final");
+    } finally {
+      await request.patch("/api/settings", {
+        headers: auth,
+        data: { chat: { ...initial.chat, spawnNotify: initial.chat?.spawnNotify } },
+      });
+    }
+  });
+}
 
 test("switching to an ACPX agent keeps its native permission policy", async ({ page, request }) => {
   await request.patch("/api/settings", {

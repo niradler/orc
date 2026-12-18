@@ -22,6 +22,11 @@ import {
 } from "./ci-domains.js";
 import { packageTestSteps, type Step, typecheckSteps } from "./ci-plan.js";
 import { gateEnv } from "./gate-env.js";
+import { hideConsoleWindows } from "./test-windows-hide";
+
+// The gate is often run by an agent from a process without a console; without
+// this every shell, daemon and browser child opens its own window.
+hideConsoleWindows();
 
 const args = process.argv.slice(2);
 const changedFlag = args.indexOf("--changed");
@@ -34,11 +39,14 @@ const wantsSanity = args.includes("--sanity");
 const steps: Step[] = [
   ["Lint", ["bun", "run", "lint"]],
   ["Biome check", ["bun", "x", "biome", "check", "./packages", "./scripts"]],
+  ["Docs screens referenced", ["bun", "scripts/docs-screens.ts"]],
+  ["Docs screens guard tests", ["bun", "test", "scripts/docs-screens.test.ts"]],
   ["Domain ownership", ["bun", "test", "scripts/ci-domains.test.ts"]],
   ["Push hook tests", ["bun", "test", "scripts/pre-push.test.ts"]],
   ["Dependency security regressions", ["bun", "test", "scripts/dependency-security.test.ts"]],
   ["Gate env isolation", ["bun", "test", "scripts/gate-env.test.ts"]],
   ["Test home isolation", ["bun", "test", "scripts/test-home-isolation.test.ts"]],
+  ["Docker entrypoint adoption", ["bun", "test", "scripts/docker-entrypoint.test.ts"]],
   ["Knip dependency hygiene", ["bun", "run", "knip:deps"]],
 ];
 

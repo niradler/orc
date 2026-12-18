@@ -1,13 +1,19 @@
 import { Portal } from "@radix-ui/react-tooltip";
 import {
   cloneElement,
+  createContext,
   type HTMLAttributes,
   type ReactElement,
+  type ReactNode,
+  useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+
+const NestedHelp = createContext<(() => void) | null>(null);
 
 /** Hover/focus explains an icon; a touch hold explains it without executing its action. */
 export function ActionHelp({
@@ -17,11 +23,16 @@ export function ActionHelp({
   touchHelp = true,
 }: {
   label: string;
-  description?: string;
+  description?: ReactNode;
   children: ReactElement<HTMLAttributes<HTMLElement>>;
   touchHelp?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const parent = useContext(NestedHelp);
+  useEffect(() => {
+    if (open) parent?.();
+  }, [parent, open]);
+  const closeOnChild = useCallback(() => setOpen(false), []);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const held = useRef(false);
   const start = useRef({ x: 0, y: 0 });
@@ -78,22 +89,24 @@ export function ActionHelp({
     },
   });
   return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip
-        open={open}
-        onOpenChange={(next) => setOpen(next && !window.matchMedia("(pointer: coarse)").matches)}
-      >
-        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-        <Portal>
-          <TooltipContent
-            data-testid="action-help-content"
-            collisionPadding={12}
-            className="max-w-72 text-sm leading-relaxed"
-          >
-            {description ?? label}
-          </TooltipContent>
-        </Portal>
-      </Tooltip>
-    </TooltipProvider>
+    <NestedHelp.Provider value={closeOnChild}>
+      <TooltipProvider delayDuration={200}>
+        <Tooltip
+          open={open}
+          onOpenChange={(next) => setOpen(next && !window.matchMedia("(pointer: coarse)").matches)}
+        >
+          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+          <Portal>
+            <TooltipContent
+              data-testid="action-help-content"
+              collisionPadding={12}
+              className="max-w-[min(20rem,calc(100vw-24px))] wrap-anywhere text-sm leading-relaxed"
+            >
+              {description ?? label}
+            </TooltipContent>
+          </Portal>
+        </Tooltip>
+      </TooltipProvider>
+    </NestedHelp.Provider>
   );
 }

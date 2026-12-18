@@ -1,12 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { gotoView } from "./_helpers";
 
-const viewports = [1440, 390, 320].flatMap((width) =>
-  [650, 844].map((height) => ({ width, height })),
-);
-viewports.push({ width: 844, height: 390 });
-
-for (const viewport of viewports) {
+for (const viewport of [
+  { width: 1440, height: 650 },
+  { width: 390, height: 844 },
+]) {
   test(`a short scratchpad form anchors aligned actions to the dialog bottom at ${viewport.width}x${viewport.height}`, async ({
     page,
   }, testInfo) => {

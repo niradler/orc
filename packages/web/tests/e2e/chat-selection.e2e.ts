@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 async function openChatWithReply(page: Page): Promise<{
@@ -8,7 +9,7 @@ async function openChatWithReply(page: Page): Promise<{
 }> {
   const prompt = "Respond after 100ms. Reply with exactly: SELECTION-SOURCE.";
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill(prompt);
   await page.getByTestId("chat-send-button").click();
   const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
@@ -98,7 +99,7 @@ test("creates a prefilled task linked to the session", async ({ page }) => {
   await page.getByTestId("chat-selection-task").click();
 
   await expect(page.getByTestId("task-title-input")).toHaveValue("SELECTION-SOURCE");
-  const body = await page.getByTestId("task-body-input").inputValue();
+  const body = await page.getByTestId("task-body-input-native").inputValue();
   expect(body).toContain("> SELECTION-SOURCE");
   expect(body).toContain(`Session: [${title}](/tasks?chat=full&chatThread=`);
   expect(body).toContain("· Codex · ");
@@ -142,11 +143,13 @@ test("offers the same actions in the message menu for keyboard use", async ({ pa
   await page.getByTestId("chat-input").fill("");
 
   const trigger = assistant.getByTestId("chat-message-selection-menu");
+  await expect(trigger).toHaveAttribute("data-can-pin", "true");
   await trigger.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByTestId("chat-message-selection-actions");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveCount(4);
+  await expect(menu.getByRole("menuitem")).toHaveCount(5);
+  await expect(menu.getByTestId("chat-message-pin")).toHaveText("Pin to Inspector");
   await page.keyboard.press("Enter");
 
   const draft = page.getByTestId("chat-input");
@@ -168,7 +171,7 @@ test("saves the selection to a linked scratchpad", async ({ page, request }) => 
   const link = page.getByTestId("chat-selection-saved-link");
   await expect(link).toHaveText("SELECTION-SOURCE");
   const href = await link.getAttribute("href");
-  expect(href).toMatch(/^\/scratchpad\/.+/);
+  expect(href).toMatch(/^\/knowledge\/scratchpads\/.+/);
 
   // The pad was created with the quote and source line, not an empty shell.
   const id = href?.split("/").pop() ?? "";
@@ -265,4 +268,33 @@ test.describe("touch", () => {
       expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(44);
     }
   });
+});
+
+test("completed replies keep local actions and inventory when the saved thread cannot refresh", async ({
+  page,
+}) => {
+  await page.goto("/tasks?chat=full");
+  let failed = 0;
+  await page.route(/\/api\/chat\/threads\/[^/?]+$/, (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    failed++;
+    return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
+  });
+  await page
+    .getByTestId("chat-input")
+    .fill("Respond after 100ms. Review https://example.org/review");
+  await page.getByTestId("chat-send-button").click();
+  const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+  await expect(assistant).toContainText("example.org");
+  await expect.poll(() => failed).toBeGreaterThan(0);
+  const menu = assistant.getByTestId("chat-message-selection-menu");
+  await expect(menu).toHaveAttribute("data-can-pin", "false");
+  await menu.click();
+  await expect(page.getByTestId("chat-message-selection-copy")).toBeVisible();
+  await expect(page.getByTestId("chat-message-pin")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+  await expect(page.getByTestId("inventory-item").filter({ hasText: "example.org" })).toContainText(
+    "2 references",
+  );
 });

@@ -1,5 +1,5 @@
-import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { readRegistrations } from "@orc/core/live-session";
+import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { readRegistrations } from "@orcai/core/live-session";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 
 export async function lifecycleRecords(
@@ -14,6 +14,7 @@ export async function lifecycleRecords(
         externalId: record.externalId,
         title: record.title,
         ...(record.cwd !== undefined ? { cwd: record.cwd } : {}),
+        ...(record.project !== undefined ? { project: record.project } : {}),
         ...(record.transcriptPath !== undefined ? { transcriptPath: record.transcriptPath } : {}),
         pid: record.pid,
         status: alive ? record.status : "stopped",
@@ -32,9 +33,9 @@ export function withLifecycle(
 ): SessionAdapter {
   return {
     ...adapter,
-    async list(known) {
+    async list(known, changed) {
       const records = new Map(
-        (await adapter.list(known)).map((record) => [record.externalId, record]),
+        (await adapter.list(known, changed)).map((record) => [record.externalId, record]),
       );
       for (const live of await lifecycleRecords(dir, runtime)) {
         if (live.backend !== adapter.backend) continue;

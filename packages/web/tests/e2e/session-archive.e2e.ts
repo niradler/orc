@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { ArchiveSearchResult } from "@orc/core/session-archive";
+import type { ArchiveSearchResult } from "@orcai/core/session-archive";
 import { expect } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import {
@@ -365,14 +365,6 @@ for (const agent of ["claude", "codex"] as const) {
     request,
     terminalIds,
   }) => {
-    const availability = await apiGet<{ ready: boolean; launchers: string[] }>(
-      request,
-      "/terminals",
-    );
-    test.skip(
-      !availability.ready || !availability.launchers.includes(agent),
-      `${agent} CLI and PTY required`,
-    );
     const git = async (...args: string[]) =>
       (await execute("git", args, { timeout: 30_000, windowsHide: true })).stdout.trim();
     // The run harness owns this home and removes it after the API and its children exit.

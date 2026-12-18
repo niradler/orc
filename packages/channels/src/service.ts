@@ -1,32 +1,45 @@
 import { createHash, randomUUID } from "node:crypto";
-import { changes } from "@orc/core/changes";
+import { resolveAssistantSettings } from "@orcai/core/assistant-runtime";
+import { changes } from "@orcai/core/changes";
 import {
   CHANNEL_ANY,
   type ChannelConnection,
   ChannelConnectionSchema,
   type ChannelInbound,
   type ChannelReceipt,
+  type ChannelRetryView,
   type ChannelRoute,
   type ChannelSend,
   ChannelSendSchema,
   type ChannelTarget,
   type ChannelView,
+  GitHubChannelRepositorySchema,
   targetAccepts,
-} from "@orc/core/channels";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
-import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orc/core/secrets";
-import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES, type UploadFile } from "@orc/core/session-file-types";
-import { ChannelStore } from "@orc/db/channels";
-import { getSqlite } from "@orc/db/client";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
+} from "@orcai/core/channels";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
+import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orcai/core/secrets";
+import {
+  UPLOAD_MAX_BYTES,
+  UPLOAD_MAX_FILES,
+  type UploadFile,
+} from "@orcai/core/session-file-types";
+import { ChannelStore } from "@orcai/db/channels";
+import { getSqlite } from "@orcai/db/client";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
 import {
   type ChannelTransport,
   ProviderFailure,
   type ProviderIdentity,
+  type SlackContextOptions,
   safeProviderCode,
   type TransportFactory,
 } from "./providers/base.js";
+import {
+  githubChannelComment,
+  githubWebhookEvents,
+  githubWebhookSignature,
+} from "./providers/github.js";
 import { channelProvider, createChannelTransport } from "./providers/registry.js";
 import { routeMessage } from "./routing.js";
 
@@ -66,7 +79,60 @@ function destinationChat(target: ChannelTarget, chat: string | undefined): strin
   return target.chat_id;
 }
 
+function inboundSenderKey(message: ChannelInbound) {
+  return JSON.stringify([message.connection, message.chat, message.thread, message.sender]);
+}
+
 export class ChannelService {
+  async readSlackContext(
+    message: ChannelInbound,
+    target: ChannelTarget,
+    route: ChannelRoute,
+    projectId: string | undefined,
+    options: SlackContextOptions,
+    routedMessage: ChannelInbound,
+  ) {
+    const live = this.live.get(message.connection);
+    if (!live?.transport.readSlackContext) return undefined;
+    const senderKey = inboundSenderKey(message);
+    const originalSenderKey = inboundSenderKey(routedMessage);
+    const epoch = this.turnEpoch.get(senderKey);
+    const originalEpoch = this.turnEpoch.get(originalSenderKey);
+    const authorized = () => {
+      const connection = this.connection(message.connection);
+      const recipient = connection.targets.find(
+        (candidate) =>
+          candidate.inbound &&
+          targetAccepts(candidate, routedMessage.chat, routedMessage.thread, routedMessage.sender),
+      );
+      if (
+        !connection.enabled ||
+        (connection.provider !== "slack" && connection.provider !== "slack-user") ||
+        this.live.get(message.connection) !== live ||
+        recipient?.id !== target.id ||
+        recipient.user_ids.includes(message.sender) !== target.user_ids.includes(message.sender) ||
+        (projectId !== undefined &&
+          recipient.project_ids.length &&
+          !recipient.project_ids.includes(projectId)) ||
+        !targetAccepts(recipient, message.chat, message.thread, message.sender)
+      )
+        return false;
+      const selected = routeMessage(connection.routes, routedMessage, new Date(), (candidate) =>
+        this.continues?.(candidate, routedMessage, recipient),
+      );
+      return !!selected && fingerprint(selected) === fingerprint(route);
+    };
+    if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
+    const context = await live.transport.readSlackContext(message, options);
+    if (
+      this.turnEpoch.get(senderKey) !== epoch ||
+      this.turnEpoch.get(originalSenderKey) !== originalEpoch
+    )
+      throw new DOMException("Channel turn stopped", "AbortError");
+    if (!authorized()) throw new ForbiddenError("Thread context is no longer authorized");
+    return context;
+  }
+
   async downloadAttachments(message: ChannelInbound, target: ChannelTarget): Promise<UploadFile[]> {
     const attachments = message.attachments ?? [];
     if (attachments.length > UPLOAD_MAX_FILES) throw new ValidationError("Attach at most 10 files");
@@ -109,22 +175,32 @@ export class ChannelService {
     { code: string; since: number; count: number }
   >();
   private readonly connectionFailures = new Map<string, string>();
+  private readonly restarts = new Map<string, { attempts: number; until: number }>();
+  private readonly forced = new Set<string>();
+  private readonly webhookDrains = new Set<string>();
   private readonly turns = new Map<string, Promise<void>>();
   private readonly turnEpoch = new Map<string, number>();
   private readonly pending = new Map<string, number>();
+  private readonly pendingThreadRoutes = new Map<string, { count: number; text: string }>();
   private readonly quotas = new Map<string, { until: number; count: number }>();
   private pendingTotal = 0;
   private stopped = false;
   private timer: ReturnType<typeof setInterval> | undefined;
   private reconciling: Promise<void> | undefined;
   handler: ChannelHandler | undefined;
-  control: ((message: ChannelInbound, target: ChannelTarget) => Promise<boolean>) | undefined;
+  control:
+    | ((message: ChannelInbound, target: ChannelTarget, claim?: () => boolean) => Promise<boolean>)
+    | undefined;
   unmatched: ((message: ChannelInbound, target: ChannelTarget) => Promise<void>) | undefined;
   followup: ((message: ChannelInbound) => boolean) | undefined;
+  continues:
+    | ((route: ChannelRoute, message: ChannelInbound, target: ChannelTarget) => string | undefined)
+    | undefined;
 
   constructor(
     readonly store: ChannelStore,
     private readonly factory: TransportFactory = createChannelTransport,
+    private readonly now = Date.now,
   ) {}
 
   connections(): ChannelConnection[] {
@@ -185,6 +261,8 @@ export class ChannelService {
   }
   async save(input: unknown): Promise<ChannelView> {
     const parsed = ChannelConnectionSchema.parse(input);
+    if (parsed.provider === "github" && parsed.config.repository)
+      parsed.config.repository = GitHubChannelRepositorySchema.parse(parsed.config.repository);
     const previous = this.connections().find((c) => c.id === parsed.id);
     if (previous && previous.provider !== parsed.provider)
       throw new ValidationError("A connection's provider cannot change");
@@ -220,6 +298,8 @@ export class ChannelService {
         !this.store.db.query("SELECT id FROM projects WHERE id=?").get(route.action.project_id)
       )
         throw new ValidationError("Route project does not exist");
+      else if (route.action.type === "agent" && route.action.instance_id)
+        resolveAssistantSettings(route.action.instance_id);
       else if (
         route.action.type === "job" &&
         !this.store.db.query("SELECT id FROM jobs WHERE id=?").get(route.action.job_id)
@@ -235,8 +315,15 @@ export class ChannelService {
         new NotificationDeliveryStore(this.store.db).syncDestinations(this.connections());
       })
       .immediate();
-    if (this.conflicts.has(parsed.id)) await this.stopConnection(parsed.id);
+    const live = this.live.get(parsed.id);
+    if (
+      live &&
+      (live.error || this.conflicts.has(parsed.id) || this.transportFailures.has(parsed.id))
+    )
+      this.forced.add(parsed.id);
     this.conflicts.delete(parsed.id);
+    this.transportFailures.delete(parsed.id);
+    this.restarts.delete(parsed.id);
     this.errors.delete(parsed.id);
     await this.reconcile();
     return this.list().find((c) => c.id === parsed.id) as ChannelView;
@@ -275,8 +362,11 @@ export class ChannelService {
     const live = this.live.get(id);
     if (!live) return;
     this.live.delete(id);
-    await live.transport.stop();
-    this.store.release(live.resource, this.owner);
+    try {
+      await live.transport.stop();
+    } finally {
+      this.store.release(live.resource, this.owner);
+    }
   }
   async reconcile(): Promise<void> {
     if (this.reconciling) {
@@ -290,6 +380,7 @@ export class ChannelService {
       this.reconciling = undefined;
     }
     this.publishStatus();
+    for (const connection of this.live.keys()) this.drainGitHubInbox(connection);
   }
   private publishStatus() {
     const status = JSON.stringify(this.list().map((c) => [c.id, c.status, c.error, c.identity]));
@@ -300,9 +391,31 @@ export class ChannelService {
   private async refresh() {
     if (this.stopped) return;
     this.store.prune();
-    for (const [key, quota] of this.quotas) if (quota.until <= Date.now()) this.quotas.delete(key);
+    for (const [key, quota] of this.quotas) if (quota.until <= this.now()) this.quotas.delete(key);
     const connections = this.connections();
     for (const [id, live] of this.live) {
+      if (this.forced.delete(id)) {
+        await this.stopConnection(id);
+        continue;
+      }
+      const failure = this.transportFailures.get(id);
+      const restart = this.restarts.get(id);
+      if (
+        failure &&
+        (failure.count >= 5 || this.now() - failure.since >= 60_000) &&
+        (!restart || this.now() >= restart.until)
+      ) {
+        logger.warn("Channel transport restarting", {
+          connection: id,
+          operation: "listen",
+          code: failure.code,
+          failures: failure.count,
+          attempt: this.backoff(id),
+        });
+        await this.stopConnection(id);
+        continue;
+      }
+      if (!failure && restart && this.now() >= restart.until) this.restarts.delete(id);
       const current = connections.find((c) => c.id === id);
       let unchanged = false;
       if (current) {
@@ -329,11 +442,15 @@ export class ChannelService {
     for (const c of connections.filter((c) => c.enabled)) {
       if (this.stopped) return;
       if (this.live.has(c.id) || this.conflicts.has(c.id)) continue;
+      const restart = this.restarts.get(c.id);
+      if (restart && this.connectionFailures.has(c.id) && this.now() < restart.until) continue;
       try {
         const credentials = this.credentials(c);
         const resource = fingerprint([
           c.provider,
-          credentials[channelProvider(c.provider).accountKey],
+          c.provider === "github"
+            ? c.config.repository
+            : credentials[channelProvider(c.provider).accountKey],
         ]);
         if ([...this.live.values()].some((live) => live.resource === resource))
           throw new ConflictError("This provider account is already connected");
@@ -380,7 +497,7 @@ export class ChannelService {
                 const safe = safeProviderCode(code);
                 if (previous?.code === safe) previous.count++;
                 else {
-                  this.transportFailures.set(c.id, { code: safe, since: Date.now(), count: 1 });
+                  this.transportFailures.set(c.id, { code: safe, since: this.now(), count: 1 });
                   logger.warn("Channel transport failed", {
                     connection: c.id,
                     provider: c.provider,
@@ -395,7 +512,7 @@ export class ChannelService {
                   operation: "listen",
                   code: previous.code,
                   failures: previous.count,
-                  duration_ms: Date.now() - previous.since,
+                  duration_ms: this.now() - previous.since,
                 });
                 this.transportFailures.delete(c.id);
               }
@@ -443,6 +560,8 @@ export class ChannelService {
             code,
           });
         this.connectionFailures.set(c.id, code);
+        const pause = this.restarts.get(c.id);
+        if (!pause || this.now() >= pause.until) this.backoff(c.id);
         this.errors.set(
           c.id,
           error instanceof ProviderFailure ||
@@ -453,6 +572,14 @@ export class ChannelService {
         );
       }
     }
+  }
+  private backoff(id: string) {
+    const attempts = (this.restarts.get(id)?.attempts ?? 0) + 1;
+    this.restarts.set(id, {
+      attempts,
+      until: this.now() + Math.min(60_000 * 2 ** (attempts - 1), 15 * 60_000),
+    });
+    return attempts;
   }
   private authorizedTarget(c: ChannelConnection, id: string, project?: string | null) {
     const target = c.targets.find((t) => t.id === id);
@@ -503,8 +630,9 @@ export class ChannelService {
       warnings: nativeContent ? [] : rendered.warnings,
     };
   }
-  private routeProject(route: ChannelRoute): string | undefined {
-    if (route.action.type === "agent") return route.action.project_id;
+  routeProject(route: ChannelRoute): string | undefined {
+    if (route.action.type === "agent")
+      return route.action.instance_id ? undefined : route.action.project_id;
     if (route.action.type !== "job") return undefined;
     return (
       this.store.db
@@ -512,7 +640,11 @@ export class ChannelService {
         .get(route.action.job_id)?.project_id ?? undefined
     );
   }
-  async send(raw: unknown, reply = false): Promise<ChannelReceipt & { warnings: string[] }> {
+  async send(
+    raw: unknown,
+    reply = false,
+    stillAllowed?: () => boolean,
+  ): Promise<ChannelReceipt & { warnings: string[] }> {
     if (this.stopped) throw new ConflictError("Channel runtime is stopping");
     const input = ChannelSendSchema.parse(raw);
     const c = this.connection(input.connection);
@@ -540,6 +672,8 @@ export class ChannelService {
       const transport = this.live.get(c.id)?.transport ?? this.factory(c, this.credentials(c));
       for (const payload of payloads) {
         if (this.stopped) throw new ConflictError("Channel runtime is stopping");
+        if (stillAllowed && !stillAllowed())
+          throw new ForbiddenError("Channel reply authorization changed");
         const current = this.connection(c.id);
         const permitted = this.authorizedTarget(current, target.id, input.project_id);
         if (
@@ -574,6 +708,13 @@ export class ChannelService {
       throw new ForbiddenError("Receipt belongs to another project");
     return receipt;
   }
+  async react(connection: string, chat: string, ts: string, name: string, on: boolean) {
+    const c = this.connection(connection);
+    const transport = this.live.get(c.id)?.transport;
+    if (!c.enabled || !transport?.react) return;
+    await transport.react(chat, ts, name, on);
+  }
+
   async edit(
     id: string,
     input: Pick<ChannelSend, "message" | "overrides" | "project_id" | "thread_id">,
@@ -632,6 +773,8 @@ export class ChannelService {
   }
   async beginPairing(id: string) {
     const c = this.connection(id);
+    if (c.provider === "github")
+      throw new ValidationError("Add the GitHub account ID as an approved sender instead");
     if (!c.enabled) throw new ValidationError("Enable this connection before pairing");
     const identity = await this.verify(id);
     const pairing = this.store.createPairing(id, c.revision);
@@ -668,9 +811,198 @@ export class ChannelService {
     await this.reconcile();
     return target;
   }
-  async receive(message: ChannelInbound): Promise<void> {
+  receiveGitHubWebhook(
+    id: string,
+    event: string,
+    signature: string | undefined,
+    body: Uint8Array,
+  ): { status: 202 | 400 | 401 | 404 | 503; accepted: boolean } {
+    const connection = this.connections().find((channel) => channel.id === id);
+    if (
+      !connection?.enabled ||
+      connection.provider !== "github" ||
+      connection.config.transport !== "webhook"
+    )
+      return { status: 404, accepted: false };
+    const secret = this.credentials(connection).webhook_secret;
+    if (!secret || !githubWebhookSignature(body, signature, secret))
+      return { status: 401, accepted: false };
+    if (!githubWebhookEvents.includes(event)) return { status: 202, accepted: false };
+    let payload: unknown;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(body));
+    } catch {
+      return { status: 400, accepted: false };
+    }
+    const live = this.live.get(id);
+    if (this.stopped || !this.handler || !live || live.error)
+      return { status: 503, accepted: false };
+    const message = githubChannelComment(
+      event,
+      payload,
+      id,
+      String(connection.config.repository),
+      live.identity,
+    );
+    if (
+      !message ||
+      !connection.targets.some(
+        (target) =>
+          target.inbound && targetAccepts(target, message.chat, message.thread, message.sender),
+      )
+    )
+      return { status: 202, accepted: false };
+    const queued = this.store.queueWebhookComment(message);
+    if (queued === "full") return { status: 503, accepted: false };
+    this.drainGitHubInbox(id);
+    return { status: 202, accepted: queued === "queued" };
+  }
+
+  acceptsGitHubIdentity(connection: ChannelConnection, message: ChannelInbound): boolean {
+    return (
+      connection.provider !== "github" ||
+      (connection.config.repository === message.chat &&
+        this.live.get(connection.id)?.identity.id === message.sender)
+    );
+  }
+
+  rememberGitHubRetry(
+    id: string,
+    route: ChannelRoute,
+    message: ChannelInbound,
+    target: ChannelTarget,
+    projectId: string,
+  ): boolean {
+    if (
+      !message.origin ||
+      route.action.type !== "agent" ||
+      route.action.project_id !== projectId ||
+      !target.user_ids.includes(message.sender) ||
+      this.connection(message.connection).provider !== "github"
+    )
+      return false;
+    this.store.rememberRetry(id, {
+      ...message,
+      retry: {
+        route_id: route.id,
+        target_id: target.id,
+        project_id: projectId,
+        revision: this.connection(message.connection).revision,
+      },
+    });
+    changes.publish("channels");
+    return true;
+  }
+
+  githubRetries(connectionId: string): ChannelRetryView[] {
+    if (this.connection(connectionId).provider !== "github") return [];
+    return this.store.retries(connectionId).flatMap(({ id, message, created_at }) =>
+      message.origin
+        ? [
+            {
+              id,
+              comment_url: message.origin.url,
+              preview: message.text.slice(0, 180),
+              created_at,
+            },
+          ]
+        : [],
+    );
+  }
+
+  retryGitHubComment(connectionId: string, id: string): void {
+    const connection = this.connection(connectionId);
+    const saved = this.store.retries(connectionId, id)[0];
+    if (!saved) throw new NotFoundError("Retry", id);
+    const live = this.live.get(connectionId);
+    if (
+      this.stopped ||
+      !this.handler ||
+      !connection.enabled ||
+      connection.provider !== "github" ||
+      !live ||
+      live.error
+    )
+      throw new ConflictError("GitHub must be connected before retrying");
+    const { message } = saved;
+    const validated = { ...message, is_followup: this.followup?.(message) ?? false };
+    const target = connection.targets.find(
+      (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
+    );
+    if (
+      live.identity.id !== message.sender ||
+      connection.config.repository !== message.chat ||
+      !target ||
+      !this.validRetry(validated, target, routeMessage(connection.routes, validated))
+    )
+      throw new ForbiddenError("The original GitHub recipient or rule is no longer allowed");
+    const queued = this.store.queueRetry(connectionId, id);
+    if (queued === "missing")
+      throw new ConflictError("This comment has already been queued for retry");
+    if (queued === "full")
+      throw new ConflictError("GitHub inbox is full. Try again after pending comments finish.");
+    this.drainGitHubInbox(connectionId);
+    changes.publish("channels");
+  }
+
+  private validRetry(
+    message: ChannelInbound,
+    target: ChannelTarget,
+    route: ChannelRoute | undefined,
+  ): boolean {
+    const retry = message.retry;
+    return (
+      !!retry &&
+      retry.revision === this.connection(message.connection).revision &&
+      target.id === retry.target_id &&
+      target.outbound &&
+      target.user_ids.includes(message.sender) &&
+      route?.id === retry.route_id &&
+      route.action.type === "agent" &&
+      route.action.project_id === retry.project_id &&
+      (!target.project_ids.length || target.project_ids.includes(retry.project_id))
+    );
+  }
+
+  private drainGitHubInbox(id: string): void {
+    if (this.stopped || !this.handler) return;
+    const connection = this.connections().find((channel) => channel.id === id);
+    const live = this.live.get(id);
+    if (!connection?.enabled || connection.provider !== "github" || !live || live.error) return;
+    for (const message of this.store.pendingWebhookComments(id)) {
+      const key = JSON.stringify([id, message.message_id]);
+      if (this.webhookDrains.has(key)) continue;
+      this.webhookDrains.add(key);
+      setTimeout(() => {
+        if (this.stopped || this.live.get(id) !== live) {
+          this.webhookDrains.delete(key);
+          return;
+        }
+        const dispatch =
+          (message.retry || connection.config.transport === "webhook") &&
+          message.chat === connection.config.repository &&
+          message.sender === live.identity.id;
+        void (dispatch ? this.receive(message, true) : Promise.resolve())
+          .then((result) => {
+            if (result !== "busy") {
+              this.store.claim(id, message.message_id);
+              this.store.finishWebhookComment(id, message.message_id);
+            }
+          })
+          .catch(() => {
+            logger.error("GitHub webhook comment failed", {
+              connection: id,
+              event: message.message_id,
+            });
+          })
+          .finally(() => this.webhookDrains.delete(key));
+      }, 0).unref();
+    }
+  }
+
+  async receive(message: ChannelInbound, durable = false): Promise<undefined | "busy"> {
     const c = this.connection(message.connection);
-    if (!c.enabled) return;
+    if (!c.enabled || !this.acceptsGitHubIdentity(c, message)) return;
     const pairing =
       message.kind === "message" &&
       message.is_direct &&
@@ -686,13 +1018,42 @@ export class ChannelService {
     const target = c.targets.find(
       (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
     );
-    if (!target || !message.message_id || !this.store.claim(c.id, message.message_id)) return;
+    if (!target || !message.message_id) return;
+    const claim = () => this.store.claim(c.id, message.message_id);
+    if (durable ? this.store.claimed(c.id, message.message_id) : !claim()) return;
     message.is_followup = this.followup?.(message) ?? false;
-    const conversation = JSON.stringify([c.id, message.chat, message.thread, message.sender]);
+    const conversation = inboundSenderKey(message);
     const epoch = this.turnEpoch.get(conversation) ?? 0;
-    if (await this.control?.(message, target)) return;
+    if (!message.retry && (await this.control?.(message, target, durable ? claim : undefined)))
+      return;
     if (epoch !== (this.turnEpoch.get(conversation) ?? 0)) return;
-    const route = routeMessage(c.routes, message);
+    const routedAt = new Date();
+    const shared = message.thread ?? message.root;
+    const threadKey = shared && JSON.stringify([c.id, message.chat, shared]);
+    const pendingRouteKey = (candidate: ChannelRoute, recipient: ChannelTarget) =>
+      JSON.stringify([
+        threadKey,
+        fingerprint(candidate),
+        recipient.user_ids.includes(message.sender) ? null : message.sender,
+      ]);
+    const selectRoute = (connection: ChannelConnection, recipient: ChannelTarget, queued = false) =>
+      routeMessage(
+        connection.routes,
+        message,
+        routedAt,
+        (candidate) =>
+          this.continues?.(candidate, message, recipient) ??
+          (queued &&
+          message.thread &&
+          message.kind === "message" &&
+          !message.event &&
+          !message.retry
+            ? this.pendingThreadRoutes.get(pendingRouteKey(candidate, recipient))?.text
+            : undefined),
+      );
+    if (message.thread && threadKey && this.turns.has(threadKey)) message.is_followup = true;
+    const route = selectRoute(c, target, true);
+    if (message.retry && !this.validRetry(message, target, route)) return;
     if (!route) {
       if (message.kind === "message") await this.unmatched?.(message, target);
       return;
@@ -703,56 +1064,75 @@ export class ChannelService {
       (project && target.project_ids.length && !target.project_ids.includes(project))
     )
       return;
-    const shared = message.thread ?? message.root;
-    const key =
-      route.action.type === "agent" && route.action.session === "thread" && shared
-        ? JSON.stringify([c.id, message.chat, shared])
-        : JSON.stringify([c.id, message.chat, message.thread, message.sender]);
+    const threadTurn =
+      route.action.type === "agent" &&
+      route.action.session !== "message" &&
+      (message.thread || route.action.session === "thread") &&
+      threadKey;
+    const key = threadTurn || conversation;
     const quotaKey = JSON.stringify([c.id, message.chat, message.sender]);
     let quota = this.quotas.get(quotaKey);
-    if (!quota || quota.until <= Date.now()) {
-      quota = { until: Date.now() + 60000, count: 0 };
+    const now = this.now();
+    if (!quota || quota.until <= now) {
+      quota = { until: now + 60000, count: 0 };
       this.quotas.set(quotaKey, quota);
     }
     if (
-      ++quota.count > 30 ||
+      quota.count >= 30 ||
       (this.pending.get(key) ?? 0) >= 10 ||
       this.pendingTotal >= 50 ||
       message.text.length > 100000
     ) {
+      if (durable) return "busy";
       this.errors.set(
         c.id,
         "Inbound rate or queue limit reached. Wait before sending more messages.",
       );
       return;
     }
+    quota.count++;
     this.pending.set(key, (this.pending.get(key) ?? 0) + 1);
+    const affinity = threadTurn && pendingRouteKey(route, target);
+    if (affinity) {
+      const pending = this.pendingThreadRoutes.get(affinity);
+      this.pendingThreadRoutes.set(affinity, {
+        count: (pending?.count ?? 0) + 1,
+        text: pending?.text ?? message.text,
+      });
+    }
     this.pendingTotal++;
     const previous = this.turns.get(key) ?? Promise.resolve();
+    let deferred = false;
     const next = previous
       .catch(() => {})
       .then(async () => {
+        if (durable && (this.stopped || !this.handler)) {
+          deferred = true;
+          return;
+        }
         const current = this.connection(c.id);
         const recipient = current.targets.find(
-          (t) =>
-            t.id === target.id &&
-            t.inbound &&
-            targetAccepts(t, message.chat, message.thread, message.sender),
+          (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
         );
-        const selected = current.routes.find((r) => r.id === route.id);
+        message.is_followup = this.followup?.(message) ?? false;
+        const selected = recipient && selectRoute(current, recipient);
         const selectedProject = selected && this.routeProject(selected);
         if (
           this.stopped ||
           epoch !== (this.turnEpoch.get(conversation) ?? 0) ||
           !current.enabled ||
-          !recipient ||
+          !this.acceptsGitHubIdentity(current, message) ||
+          recipient?.id !== target.id ||
+          current.revision !== c.revision ||
           !selected?.enabled ||
           fingerprint(selected) !== fingerprint(route) ||
+          (message.retry && !this.validRetry(message, recipient, selected)) ||
           (selectedProject &&
             recipient.project_ids.length &&
             !recipient.project_ids.includes(selectedProject))
         )
           return;
+        if (durable && !claim()) return;
         await this.handler?.(selected, message, recipient);
       });
     this.turns.set(key, next);
@@ -763,11 +1143,17 @@ export class ChannelService {
       const count = (this.pending.get(key) ?? 1) - 1;
       if (count) this.pending.set(key, count);
       else this.pending.delete(key);
+      if (affinity) {
+        const pending = this.pendingThreadRoutes.get(affinity);
+        if (pending && pending.count > 1) pending.count--;
+        else this.pendingThreadRoutes.delete(affinity);
+      }
       if (this.turns.get(key) === next) this.turns.delete(key);
     }
+    if (deferred) return "busy";
   }
   cancelPending(message: ChannelInbound): void {
-    const key = JSON.stringify([message.connection, message.chat, message.thread, message.sender]);
+    const key = inboundSenderKey(message);
     this.turnEpoch.set(key, (this.turnEpoch.get(key) ?? 0) + 1);
   }
 }

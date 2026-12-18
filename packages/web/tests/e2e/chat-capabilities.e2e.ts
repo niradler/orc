@@ -1,5 +1,5 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
-import type { AgentCapabilities } from "@orc/core/types";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { expect, type Page, test } from "@playwright/test";
 import { API_SECRET, gotoView } from "./_helpers";
 

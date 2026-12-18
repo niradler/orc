@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
-import { createOrcClient } from "@orc/sdk/client";
-import type { FlowRun } from "@orc/sdk/types";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { FlowRun } from "@orcai/sdk/types";
 import { Command } from "commander";
-import { isJson, jsonErr, jsonOut } from "../output.js";
+import { commandError, isJson, jsonErr, jsonOut } from "../output.js";
+import { resolveProject } from "./project.js";
 
 /** Report a failure the way task.ts does: non-zero exit, --json aware. */
 function fail(message: string): void {
@@ -12,7 +13,7 @@ function fail(message: string): void {
 }
 
 function color(text: string, code: string) {
-  return `\x1b[${code}m${text}\x1b[0m`;
+  return process.stdout.isTTY ? `\x1b[${code}m${text}\x1b[0m` : text;
 }
 
 const STATUS_COLOR: Record<string, string> = {
@@ -125,12 +126,15 @@ export function flowCommand() {
     .option("-q, --query <q>", "Keyword search")
     .option("--source <source>", "Filter by source (builtin|user|project)")
     .option("--reload", "Rescan the flow directories")
+    .option("-p, --project <name>", "Include flows from this project's folder")
     .action(async (opts) => {
       const client = createOrcClient();
+      const project = opts.project ? await resolveProject(client, { project: opts.project }) : null;
       const { data, error } = await client.flows.list({
         q: opts.query,
         source: opts.source,
         reload: opts.reload,
+        ...(project ? { project_id: project.id } : {}),
       });
       if (error) return fail(error.error);
       const flows = data?.flows ?? [];
@@ -154,9 +158,11 @@ export function flowCommand() {
   cmd
     .command("show <name>")
     .description("Show a flow definition")
-    .action(async (name: string) => {
+    .option("-p, --project <name>", "Include flows from this project's folder")
+    .action(async (name: string, opts: { project?: string }) => {
       const client = createOrcClient();
-      const { data, error } = await client.flows.read(name);
+      const project = opts.project ? await resolveProject(client, { project: opts.project }) : null;
+      const { data, error } = await client.flows.read(name, project?.id);
       if (error) return fail(error.error);
       if (!data) return fail("Flow not found.");
       if (isJson()) return jsonOut(data);
@@ -234,7 +240,7 @@ export function flowCommand() {
         try {
           definition = await readDefinition(opts);
         } catch (err) {
-          return console.error("Error:", err instanceof Error ? err.message : String(err));
+          return commandError("Error:", err instanceof Error ? err.message : String(err));
         }
       }
       const client = createOrcClient();

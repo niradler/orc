@@ -1,3 +1,4 @@
+import type { AgentCapabilities } from "@orcai/core/types";
 import { Check, Copy } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { agentDisplayName } from "@/components/AgentIcon";
@@ -5,6 +6,7 @@ import { ChatAgentOptionsEditor } from "@/components/ChatAgentOptionsEditor";
 import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";
 import { ChatSendModeSelect } from "@/components/ChatSendModeSelect";
 import { HelpPopover } from "@/components/HelpPopover";
+import { SessionProjectSelect } from "@/components/SessionProjectSelect";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
@@ -70,10 +72,13 @@ export function ChatConversationInfo({
             <dl data-testid="chat-session-info" className="space-y-3 text-sm wrap-break-word">
               <SettingsRow label="Agent">
                 <span data-testid="chat-settings-agent">{agentDisplayName(config.agent)}</span>
-                {config.model && (
+                {(thread?.runtimeModel || config.model) && (
                   <span data-testid="chat-settings-model" className="text-muted-foreground">
                     {" "}
-                    · {config.model}
+                    · {thread?.runtimeModel || config.model}
+                    {thread?.runtimeModel && config.model && thread.runtimeModel !== config.model
+                      ? ` (requested: ${config.model})`
+                      : ""}
                   </span>
                 )}
               </SettingsRow>
@@ -92,9 +97,7 @@ export function ChatConversationInfo({
               )}
               {thread && <SettingsRow label="Last activity">{when(thread.updatedAt)}</SettingsRow>}
               <SettingsRow label="Tools">
-                {config.mcp === "orc"
-                  ? "ORC MCP connection plus agent host configuration"
-                  : "Agent host configuration"}
+                <SessionTools tools={capabilities?.tools} started={!!thread} />
               </SettingsRow>
               {capabilities && (
                 <SettingsRow label="Capabilities">
@@ -119,9 +122,9 @@ export function ChatConversationInfo({
                   Identifiers
                 </h3>
                 <HelpPopover label="Session identifiers" testId="chat-session-ids-help">
-                  ORC chat ID names this conversation in ORC. The agent session ID is the coding
-                  agent's native session, used to resume it outside ORC. The resume session ID is
-                  the discovered ORC session this chat continues, when it was resumed.
+                  ORC chat ID names this conversation. The agent session ID is the coding agent's
+                  native session, used to resume outside ORC; the resume ID is the ORC session it
+                  continues.
                 </HelpPopover>
               </div>
               <dl className="space-y-2" data-testid="chat-session-ids">
@@ -148,6 +151,7 @@ export function ChatConversationInfo({
                 <span className="font-mono text-xs">{thread.cwd}</span>
               </p>
             )}
+            {thread && <SessionProjectSelect thread={thread} />}
             <ChatPermissionSelect
               config={config}
               onChange={(next) => void changePermissions(next)}
@@ -186,8 +190,8 @@ export function ChatConversationInfo({
                     </label>
                     <HelpPopover label="Agent browser control" testId="chat-browser-help">
                       {preview.browserControl.globallyEnabled
-                        ? "On by default. Agents in this chat can read, screenshot and interact with its browser, including signed-in pages. Changes apply immediately."
-                        : "Disabled globally in Settings → General → Browser. Enable global access there to allow browser control for this chat."}
+                        ? "Agents in this chat can read, screenshot and interact with its browser, including signed-in pages. Changes apply immediately."
+                        : "Disabled globally in Settings → General → Browser. Enable global access there first."}
                     </HelpPopover>
                   </div>
                   <input
@@ -279,4 +283,39 @@ function IdRow({
 function when(value: number | undefined): string {
   if (!value) return "—";
   return new Date(value).toLocaleString();
+}
+
+function SessionTools({ tools, started }: { tools: AgentCapabilities["tools"]; started: boolean }) {
+  if (!tools)
+    return (
+      <span className="text-muted-foreground">
+        {started ? "Not reported by this agent" : "Listed after your first message"}
+      </span>
+    );
+  const groups = [
+    ...(tools.builtin ? [{ name: "Built-in", tools: tools.builtin }] : []),
+    ...tools.mcp.filter((server) => server.tools.length),
+  ];
+  const idle = tools.mcp.filter((server) => !server.tools.length);
+  return (
+    <span data-testid="chat-session-tools" className="block max-h-72 space-y-1 overflow-y-auto">
+      {groups.map((group) => (
+        <details key={group.name} data-testid="chat-session-tool-group">
+          <summary className="cursor-pointer">
+            {group.name}
+            <span className="text-muted-foreground"> · {group.tools.length}</span>
+          </summary>
+          <span className="block pl-4 font-mono text-xs text-muted-foreground wrap-break-word">
+            {group.tools.join(", ")}
+          </span>
+        </details>
+      ))}
+      {idle.length > 0 && (
+        <span data-testid="chat-session-tools-idle" className="block text-muted-foreground">
+          No tools:{" "}
+          {idle.map((server) => `${server.name} (${server.status ?? "unknown"})`).join(", ")}
+        </span>
+      )}
+    </span>
+  );
 }

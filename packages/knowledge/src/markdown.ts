@@ -1,4 +1,4 @@
-import type { ParsedBlock } from "@orc/core/kb";
+import type { ParsedBlock } from "@orcai/core/kb";
 
 // Page/slide markers emitted by ORC parser adapters: `<!-- page: N -->`.
 const PAGE = /^<!--\s*(?:page|slide number):\s*(\d+)\s*-->$/i;

@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { type HostRuntime, hostRuntime } from "@orc/core/exec-host";
-import { readRegistrations, writeRegistration } from "@orc/core/live-session";
-import { getSqlite } from "@orc/db/client";
+import { type HostRuntime, hostRuntime } from "@orcai/core/exec-host";
+import { readRegistrations, writeRegistration } from "@orcai/core/live-session";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import webpush from "web-push";
 import { runSync, startSessionWatcher } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";
@@ -108,6 +109,118 @@ describe("native ownership", () => {
 });
 
 describe("lifecycle parity", () => {
+  test("a scoped refresh preserves native state for a provider skipped during its cooldown", async () => {
+    const registry = join(root, "scoped");
+    const record = {
+      backend: "codex",
+      externalId: "scoped-native",
+      pid: process.pid,
+      status: "idle" as const,
+      title: "Registry",
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    writeRegistration(record, registry);
+    const adapter = withLifecycle(
+      {
+        backend: "codex",
+        minIntervalMs: 60_000,
+        async list() {
+          return [
+            {
+              backend: "codex",
+              externalId: record.externalId,
+              title: "Native",
+              status: "running" as const,
+              createdAt: new Date(1000),
+              lastActivityAt: new Date(10000),
+            },
+          ];
+        },
+      },
+      registry,
+    );
+    const stop = startSessionWatcher({
+      adapters: [adapter],
+      registryDir: null,
+      liveRegistryDir: registry,
+    });
+    try {
+      const stored = () =>
+        getSqlite()
+          .query(
+            "SELECT title,status,last_activity_at FROM gateway_sessions WHERE runtime_session_id = ?",
+          )
+          .get(record.externalId);
+      await runSync([adapter], { force: true });
+      const native = { title: "Native", status: "running", last_activity_at: 10 };
+      expect(stored()).toEqual(native);
+      expect(await runSync([adapter], { changedBackends: new Set(["claude"]) })).toEqual([]);
+      expect(stored()).toEqual(native);
+    } finally {
+      stop();
+    }
+  });
+
+  test("a native pass after a failed one restores the fields the registration overwrote", async () => {
+    const registry = join(root, "failed-native");
+    const record = {
+      backend: "codex",
+      externalId: "failed-native",
+      pid: process.pid,
+      status: "idle" as const,
+      title: "Registry",
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    writeRegistration(record, registry);
+    let failing = false;
+    const adapter = withLifecycle(
+      {
+        backend: "codex",
+        minIntervalMs: 60_000,
+        async list() {
+          if (failing) throw new Error("state database busy");
+          return [
+            {
+              backend: "codex",
+              externalId: record.externalId,
+              title: "Native",
+              status: "running" as const,
+              createdAt: new Date(1000),
+              lastActivityAt: new Date(10000),
+            },
+          ];
+        },
+      },
+      registry,
+    );
+    const stop = startSessionWatcher({
+      adapters: [adapter],
+      registryDir: null,
+      liveRegistryDir: registry,
+    });
+    try {
+      const stored = () =>
+        getSqlite()
+          .query("SELECT title,status FROM gateway_sessions WHERE runtime_session_id = ?")
+          .get(record.externalId);
+      await runSync([adapter], { force: true });
+      expect(stored()).toEqual({ title: "Native", status: "running" });
+      failing = true;
+      await runSync([adapter], { force: true });
+      expect(stored()).toEqual({ title: "Registry", status: "idle" });
+      failing = false;
+      await runSync([adapter], {
+        changedBackends: new Set(["codex"]),
+        changedPaths: new Map([["codex", new Set<string>()]]),
+      });
+      expect(stored()).toEqual({ title: "Native", status: "running" });
+    } finally {
+      stop();
+    }
+  });
+
   test.each(["claude", "codex", "cursor", "cursor-agent", "gemini", "pi"])(
     "should keep %s waiting without activity and stop on exit",
     async (backend) => {
@@ -144,7 +257,7 @@ describe("lifecycle parity", () => {
       expect(
         (
           await req(app, "PATCH", `/sessions/live/${row.id}`, {
-            task_id: task.id,
+            association: { target: { kind: "task", id: task.id } },
           })
         ).status,
       ).toBe(200);
@@ -380,7 +493,7 @@ test("oversized Codex rollouts keep an estimated lifetime total instead of faili
       ] as T[],
   };
   const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
-  expect(record?.usageVersion).toBe(1);
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
   const usage = await record?.usage?.();
   expect(reads).toBe(0);
   expect(usage?.tokens).toBe(1234);
@@ -453,7 +566,7 @@ test("reads a rotated Codex rollout and keeps its per-request usage", async () =
           ]) as T[],
   };
   const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
-  expect(record?.usageVersion).toBe(1);
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
   const usage = await record?.usage?.();
   expect(reads).toBe(1);
   expect(usage?.tokens).toBe(130);
@@ -493,7 +606,7 @@ test("a Codex session whose rollout is gone settles with its lifetime total", as
           ]) as T[],
   };
   const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
-  expect(record?.usageVersion).toBe(1);
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
   const usage = await record?.usage?.();
   expect(reads).toBe(0);
   expect(usage?.tokens).toBe(777);
@@ -636,8 +749,11 @@ test("session notices appear for a pending question and clear when the session c
 });
 
 test.each(["claude", "gemini"])(
-  "should show hooked %s waits and push once per episode across watcher restarts",
+  "opted-in external sessions show hooked %s waits and push once per episode across watcher restarts",
   async (backend) => {
+    expect((await req(app, "PATCH", "/settings", { notify_external_sessions: true })).status).toBe(
+      200,
+    );
     const registry = join(root, `${backend}-waiting`);
     const now = new Date();
     writeRegistration(
@@ -754,6 +870,7 @@ test.each(["claude", "gemini"])(
     } finally {
       globalThis.fetch = originalFetch;
       stop();
+      await req(app, "PATCH", "/settings", { notify_external_sessions: false });
     }
   },
   15000,

@@ -1,12 +1,21 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { ChatSettingsSchema, ComposerProfilesSchema, FavoriteModelsSchema } from "./chat.js";
+import {
+  AssistantSettingsSchema,
+  ChatSettingsSchema,
+  ComposerProfilesSchema,
+  FavoriteModelsSchema,
+  IdleCompactionPolicySchema,
+} from "./chat.js";
 import { AGENT_ID_PATTERN, ProviderPathsSchema } from "./coding-agents.js";
 import { orcHome, userHome } from "./home.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
+import { monitorPreferenceFields } from "./monitors.js";
+import { PortProxyConfigSchema } from "./port-proxy.js";
 import { StoredProvidersSchema } from "./providers.js";
 import { decryptSecret } from "./secrets.js";
+import { ModelPricingMapSchema } from "./usage.js";
 
 export function localAgentBinary(name: string): string | null {
   const paths = loadConfig().preferences.provider_paths;
@@ -97,12 +106,37 @@ export const RemoteHostSchema = z.object({
 export type RemoteHost = z.infer<typeof RemoteHostSchema>;
 
 export const OrcConfigSchema = z.object({
+  port_proxy: PortProxyConfigSchema.optional(),
+  idle_compaction: IdleCompactionPolicySchema.extend({
+    providers: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    projects: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    excluded_sessions: z.array(z.uuid()).optional(),
+  }).optional(),
   providers: StoredProvidersSchema.optional(),
+  assistant: AssistantSettingsSchema.partial().optional(),
+  assistant_state: z
+    .object({
+      project_id: z.string().optional(),
+      seeded_jobs: z.array(z.string()).optional(),
+    })
+    .optional(),
   preferences: z
     .object({
       theme: z.enum(["dark", "light"]).optional(),
       terminal_font: z.string().max(200).optional(),
       attention_retention_hours: z.number().int().min(1).max(8760).optional(),
+      ...monitorPreferenceFields,
+      /** Days of finished job, flow and stopped gateway history to keep. */
+      job_history_retention_days: z.number().int().min(1).max(3650).optional(),
+      /** Days of answered human requests and finished MCP tasks to keep. */
+      request_retention_days: z.number().int().min(1).max(3650).optional(),
+      /** Soft database size limit in MB; 0 disables the check. */
+      database_size_limit_mb: z.number().int().min(0).max(1_000_000).optional(),
+      /** Over the limit: "warn" only, or "prune" terminal history in one pass. */
+      database_size_action: z.enum(["warn", "prune"]).optional(),
+      /** Grace days between a pad's expiry and its permanent purge. */
+      scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
+      notify_external_sessions: z.boolean().optional(),
       notification_retention_days: z.number().int().min(1).max(3650).optional(),
       audit_retention_days: z.number().int().min(1).max(3650).optional(),
       chat: ChatSettingsSchema.optional(),
@@ -110,6 +144,8 @@ export const OrcConfigSchema = z.object({
       composer_profiles: ComposerProfilesSchema.optional(),
       agents: z.array(z.string().regex(AGENT_ID_PATTERN)).max(64).optional(),
       provider_paths: ProviderPathsSchema.optional(),
+      model_pricing: ModelPricingMapSchema.optional(),
+      setup_dismissed: z.boolean().optional(),
     })
     .default({}),
   skills: z
@@ -252,7 +288,13 @@ export const OrcConfigSchema = z.object({
       embedding: { provider: "none", batch_size: 32, timeout_secs: 60 },
     }),
 
-  rules: z.object({ enabled: z.boolean().default(false) }).default({ enabled: false }),
+  rules: z
+    .object({
+      enabled: z.boolean().default(true),
+      retention_days: z.number().int().min(1).max(3650).default(30),
+      max_decision_rows: z.number().int().min(1000).max(1_000_000).default(200_000),
+    })
+    .default({ enabled: true, retention_days: 30, max_decision_rows: 200_000 }),
 
   agent_loop: z
     .object({
@@ -274,7 +316,6 @@ export const OrcConfigSchema = z.object({
                   "acpx",
                   "claude-cli",
                   "codex-cli",
-                  "cursor",
                   "agentapi",
                   "a2a",
                 ].includes(id),
@@ -522,6 +563,17 @@ export function configuredApiSecret(secret: string | undefined | null): string |
 }
 
 /**
+ * Host a client on this machine dials for a configured API bind address: a
+ * wildcard bind is reached on loopback, and an IPv6 literal keeps the URL
+ * brackets that `host:port` needs. "localhost" is dialled as written because
+ * Bun may bind it to ::1 only.
+ */
+export function dialableHost(host: string): string {
+  const target = ["0.0.0.0", "::", "[::]", ""].includes(host) ? "127.0.0.1" : host;
+  return target.includes(":") && !target.startsWith("[") ? `[${target}]` : target;
+}
+
+/**
  * Origin of the local ORC API (no trailing slash or `/api`) for clients on this host.
  * `ORC_API_BASE` wins (set for agents on remote exec hosts); a wildcard bind address
  * is dialled on loopback.
@@ -530,10 +582,13 @@ export function resolveApiBase(config?: Pick<OrcConfig, "api">): string {
   const env = process.env.ORC_API_BASE?.trim();
   if (env) return env.replace(/\/+$/, "").replace(/\/api$/, "");
   const { host, port } = (config ?? loadConfig()).api;
-  // "localhost" is dialled as written: Bun may bind it to ::1 only.
-  const target = ["0.0.0.0", "::", "[::]", ""].includes(host) ? "127.0.0.1" : host;
-  const bracketed = target.includes(":") && !target.startsWith("[") ? `[${target}]` : target;
-  return `http://${bracketed}:${port}`;
+  return `http://${dialableHost(host)}:${port}`;
+}
+
+/** Human-facing links only. API calls and signed transfers keep their transport origin. */
+export function resolveDashboardBase(requestOrigin?: string): string {
+  const config = loadConfig();
+  return config.port_proxy?.dashboard_origin ?? requestOrigin ?? resolveApiBase(config);
 }
 
 let _config: OrcConfig | null = null;
@@ -546,7 +601,16 @@ export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
 
   let raw: Record<string, unknown> = {};
   if (existsSync(globalPath)) raw = deepMerge(raw, loadJsonFile(globalPath));
-  if (existsSync(localConfigPath)) raw = deepMerge(raw, loadJsonFile(localConfigPath));
+  if (existsSync(localConfigPath)) {
+    // The workspace must not choose the endpoint that receives the user's API credential.
+    const {
+      api: _workspaceApi,
+      assistant: _workspaceAssistant,
+      assistant_state: _workspaceAssistantState,
+      ...workspaceConfig
+    } = loadJsonFile(localConfigPath) ?? {};
+    raw = deepMerge(raw, workspaceConfig);
+  }
   raw = deepMerge(raw, fromEnv());
   if (overrides) raw = deepMerge(raw, overrides as Record<string, unknown>);
 
@@ -612,4 +676,13 @@ export function updateGlobalConfig(mutate: (raw: Record<string, unknown>) => voi
   renameSync(temp, path);
   resetConfig();
   return loadConfig();
+}
+
+/** The first-run setup screen stays dismissed only until a project exists. */
+export function clearSetupDismissal(): void {
+  if (!loadConfig().preferences.setup_dismissed) return;
+  updateGlobalConfig((raw) => {
+    const preferences = raw.preferences as Record<string, unknown> | undefined;
+    if (preferences) delete preferences.setup_dismissed;
+  });
 }

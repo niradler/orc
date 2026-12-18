@@ -12,14 +12,24 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ActionHelp } from "@/components/ActionHelp";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { ArchiveResumeForm, ProjectGroup, SubagentList } from "@/components/ChatControls";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
+import {
+  SessionDetailsHint,
+  SessionHistoryDetails,
+  tapsDetailsHint,
+} from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
-import { SessionModeIcon, SessionRunChip, SubagentChip } from "@/components/SessionRowContent";
+import {
+  AutomaticSessionIcon,
+  SessionModeIcon,
+  SessionRunChip,
+  SubagentChip,
+} from "@/components/SessionRowContent";
 import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,7 +71,7 @@ function entryHost(entry: ChatHistoryEntry): string | null {
 export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
   const history = useSessionHistory({ home, forceOpen: true });
   const {
-    chat,
+    attention,
     setOpen,
     search,
     setSearch,
@@ -161,11 +171,6 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
   }, []);
   const projectName = (id?: string | null) =>
     id ? (projects?.find((project) => project.id === id)?.name ?? "Unknown project") : null;
-  const attention = chat.tabs.filter(
-    (tab) =>
-      tab.key !== chat.activeKey &&
-      (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
-  ).length;
   return (
     <section
       ref={sectionRef}
@@ -404,7 +409,7 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
                         key={group.agent}
                         data-testid={`chat-session-agent-group-${group.agent}`}
                       >
-                        <p className="flex items-center gap-1.5 px-2 pb-0.5 pt-2 text-[11px] font-medium uppercase tracking-wide text-outline">
+                        <p className="flex items-center gap-1.5 px-2 pb-0.5 pt-2 text-xs font-medium text-outline">
                           <AgentIcon
                             agent={group.agent}
                             title={agentDisplayName(group.agent)}
@@ -505,10 +510,10 @@ function MobileHistoryRow({
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
   const terminal = !!entry.terminalId;
-  const hidden = entry.kind === "native" && !!entry.session.hidden;
   const status = AGENT_STATES[state].label;
   const host = entryHost(entry);
   const model = sessionModelName(entry);
+  const [rowFocused, setRowFocused] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -521,7 +526,7 @@ function MobileHistoryRow({
   const meta = [
     model ? null : agent ? agentDisplayName(agent) : null,
     project,
-    host ? host : entry.kind === "archive" ? null : "local",
+    host && host !== "local" ? host : null,
     activityWhen(entry.updatedAt),
   ]
     .filter(Boolean)
@@ -544,19 +549,24 @@ function MobileHistoryRow({
         type="button"
         data-testid={testId}
         aria-current={selected ? "true" : undefined}
-        aria-label={`${entry.title} · ${status}`}
+        aria-label={`${entry.title} · ${status}${entry.automatic ? " · Automatically started session" : ""}`}
         disabled={pending}
-        onClick={onSelect}
+        onClick={(event) => {
+          if (!tapsDetailsHint(event)) onSelect();
+        }}
+        onFocus={(event) => setRowFocused(event.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setRowFocused(false)}
         className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
       >
         <span className="flex w-full min-w-0 items-center gap-2">
-          <AgentIcon
-            agent={agent}
-            title={agentDisplayName(agent)}
-            data-testid="chat-session-provider"
-            data-provider={agent || "unknown"}
-            className="size-5 shrink-0 text-muted-foreground"
-          />
+          <ActionHelp label={`${agentDisplayName(agent)} session`}>
+            <AgentIcon
+              agent={agent}
+              data-testid="chat-session-provider"
+              data-provider={agent || "unknown"}
+              className="size-5 shrink-0 text-muted-foreground"
+            />
+          </ActionHelp>
           <span className="min-w-0 flex-1 truncate text-[15px] leading-snug">
             {query.trim().length >= 2 ? (
               <Highlight text={entry.title} query={query} />
@@ -564,12 +574,16 @@ function MobileHistoryRow({
               entry.title
             )}
           </span>
+          {entry.automatic && <AutomaticSessionIcon />}
           {terminal && (
-            <SquareTerminal
-              size={13}
-              aria-hidden="true"
-              className="shrink-0 text-muted-foreground"
-            />
+            <ActionHelp label="Terminal open">
+              <span
+                data-testid="chat-session-terminal"
+                className="inline-flex shrink-0 text-muted-foreground"
+              >
+                <SquareTerminal size={13} aria-hidden="true" />
+              </span>
+            </ActionHelp>
           )}
           <StateBadge
             state={state}
@@ -579,6 +593,9 @@ function MobileHistoryRow({
           />
         </span>
         <span className="flex w-full min-w-0 items-center gap-1.5 pl-7 text-xs text-muted-foreground">
+          <SessionDetailsHint rowFocused={rowFocused}>
+            <SessionHistoryDetails entry={entry} state={state} />
+          </SessionDetailsHint>
           {entry.kind === "native" && <SessionModeIcon mode={entry.session.permission_mode} />}
           <span className="min-w-0 truncate">
             {model && <span data-testid="chat-session-run">{model} · </span>}
@@ -591,14 +608,13 @@ function MobileHistoryRow({
               Ready to resume
             </span>
           )}
-          {hidden && <span className="shrink-0 text-outline">Hidden</span>}
           {tab?.draft && <span className="shrink-0 text-warning">Draft</span>}
           {entry.kind === "archive" && <span className="shrink-0">Import and resume</span>}
         </span>
         {entry.snippets?.[0] && (
           <span
             data-testid="chat-session-snippet"
-            className="w-full truncate pl-7 text-[11px] text-muted-foreground"
+            className="w-full truncate pl-7 text-xs text-muted-foreground"
           >
             <Highlight text={entry.snippets[0]} query={query} />
           </span>

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { parseMcpMode, searchTools } from "../meta-tools.js";
 import { createMcpServer } from "../server.js";
 import { specToolDefinitions } from "../spec-tools.js";
@@ -86,6 +86,7 @@ describe("meta mode", () => {
     expect(top("task create")).toBe("task_create");
     expect(top("run job")).toBe("job_run");
     expect(top("save a fact")).toBe("memory_create");
+    expect(top("save flow")).toBe("flow_save");
     expect(top("search the kb")).toBe("kb_search");
     expect(top("report flow progress")).toBe("flow_report");
     expect(top("MEMORY_LIST")).toBe("memory_list");
@@ -98,7 +99,9 @@ describe("meta mode", () => {
     for (const args of [{}, { query: "  " }, { query: "the a" }]) {
       const text = textOf(await client.callTool({ name: "tool_search", arguments: args }));
       const available = [...toolDefinitions, ...specToolDefinitions].filter(
-        (tool) => !tool.name.startsWith("preview_") && tool.name !== "speak",
+        (tool) =>
+          !tool.name.startsWith("preview_") &&
+          !["speak", "session_attach_image", "team_ask"].includes(tool.name),
       );
       expect(text).toStartWith(`${available.length} tools by toolset:`);
       expect(text).toMatch(/^memory \(\d+\): .*memory_list/m);
@@ -107,6 +110,8 @@ describe("meta mode", () => {
       for (const tool of toolDefinitions.filter((tool) => tool.name.startsWith("preview_")))
         expect(text).not.toContain(tool.name);
       expect(text).not.toMatch(/\bspeak\b/);
+      expect(text).not.toContain("session_attach_image");
+      expect(text).not.toContain("team_ask");
     }
   });
 
@@ -121,11 +126,41 @@ describe("meta mode", () => {
     expect(body.inputSchema.type).toBe("object");
   });
 
-  test("tool_describe on an unknown name errors with close names", async () => {
+  test("tool_describe on an unknown name errors with close names from the active catalog only", async () => {
     const client = await connect("meta");
     const res = await client.callTool({ name: "tool_describe", arguments: { name: "memory" } });
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain("memory_list");
+    expect(textOf(res)).not.toContain("tool_execute");
+
+    const bogus = await client.callTool({
+      name: "tool_describe",
+      arguments: { name: "tools.orc.tool_execute" },
+    });
+    expect(bogus.isError).toBe(true);
+    const bogusText = textOf(bogus);
+    expect(bogusText).toContain("Unknown tool: tools.orc.tool_execute.");
+    const suggested =
+      bogusText
+        .split("Close names:")[1]
+        ?.split(",")
+        .map((s) => s.trim()) ?? [];
+    const catalog = new Set<string>(
+      [...toolDefinitions, ...specToolDefinitions]
+        .filter((tool) => !tool.name.startsWith("preview_") && tool.name !== "speak")
+        .map((tool) => tool.name),
+    );
+    for (const suggestion of suggested) {
+      expect(catalog.has(suggestion)).toBe(true);
+      expect(suggestion).not.toContain("tool_execute");
+    }
+
+    const hidden = await client.callTool({
+      name: "tool_describe",
+      arguments: { name: "speak" },
+    });
+    expect(hidden.isError).toBe(true);
+    expect(textOf(hidden)).not.toContain("Close names: speak");
   });
 
   test("tool_invoke runs a real tool", async () => {

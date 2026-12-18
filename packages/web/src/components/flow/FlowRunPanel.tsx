@@ -71,25 +71,40 @@ function Chip({ children, className }: { children: React.ReactNode; className?: 
 
 interface FlowRunPanelProps {
   taskId: string;
+  runId?: string;
+  hideEmpty?: boolean;
+  inline?: boolean;
 }
 
-export function FlowRunPanel({ taskId }: FlowRunPanelProps) {
-  const { data: run, isLoading } = useTaskFlow(taskId);
+export function FlowRunPanel({ taskId, runId, hideEmpty, inline = false }: FlowRunPanelProps) {
+  const { data: run, isLoading, error } = useTaskFlow(taskId, runId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   if (isLoading) {
     return <div className="font-body text-sm text-outline">Loading flow…</div>;
   }
   if (!run) {
+    if (error)
+      return (
+        <p role="alert" className="text-error">
+          Task flow unavailable. {error.message}
+        </p>
+      );
+    if (hideEmpty) return null;
     return (
       <div className="font-body text-sm text-outline" data-testid="flow-run-empty">
-        No flow has run on this task yet.
+        {runId
+          ? `Flow run ${runId} is unavailable.`
+          : inline
+            ? `No flow run for task ${taskId}.`
+            : "No flow has run on this task yet."}
       </div>
     );
   }
 
   return (
     <FlowRunBody
+      inline={inline}
       run={run}
       taskId={taskId}
       selectedNodeId={selectedNodeId}
@@ -99,11 +114,13 @@ export function FlowRunPanel({ taskId }: FlowRunPanelProps) {
 }
 
 function FlowRunBody({
+  inline,
   run,
   taskId,
   selectedNodeId,
   onSelectNode,
 }: {
+  inline: boolean;
   run: FlowRun;
   taskId: string;
   selectedNodeId: string | null;
@@ -117,14 +134,18 @@ function FlowRunBody({
   const [viewingFlow, setViewingFlow] = useState(false);
 
   const flowVars = Object.entries(run.vars).filter(([k]) => !RESERVED_VARS.has(k));
+  const metricVars = new Set(run.nodes.map((node) => `${node.node_id}_metric`));
+  const metrics = flowVars.filter(
+    ([key, value]) => metricVars.has(key) && typeof value === "number",
+  );
 
   return (
-    <div className="space-y-4" data-testid="flow-run-panel" data-flow-status={run.status}>
+    <div className="min-w-0 space-y-4" data-testid="flow-run-panel" data-flow-status={run.status}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           {/* An inline (flow_source "task") definition has no named flow to open;
               its graph is the one drawn below. */}
-          {run.flow_source === "task" ? (
+          {inline || run.flow_source === "task" ? (
             <span
               className="font-body text-sm text-on-surface truncate"
               data-testid="flow-run-name"
@@ -144,7 +165,12 @@ function FlowRunBody({
           <Chip>{run.flow_source}</Chip>
           <Chip className={RUN_STATUS_COLORS[run.status]}>{run.status}</Chip>
         </div>
-        {run.status === "running" && (
+        {inline && (
+          <Link to={`/tasks/${taskId}`} className="text-xs text-primary hover:underline">
+            Open task
+          </Link>
+        )}
+        {!inline && run.status === "running" && (
           <Button
             variant="ghost"
             data-testid="flow-halt-button"
@@ -189,7 +215,7 @@ function FlowRunBody({
         </div>
       )}
 
-      {waiting && (
+      {!inline && waiting && (
         <HumanGateForm
           taskId={taskId}
           nodeRun={waiting}
@@ -204,6 +230,19 @@ function FlowRunBody({
 
       <Ledger run={run} selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} />
 
+      {inline && metrics.length > 0 && (
+        <div className="space-y-1" data-testid="flow-run-metrics">
+          <div className="font-label text-xs font-medium text-outline">Latest recorded metrics</div>
+          <div className="flex flex-wrap gap-1">
+            {metrics.map(([key, value]) => (
+              <Chip key={key}>
+                {key.slice(0, -"_metric".length)} {JSON.stringify(value)}
+              </Chip>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-x-4 gap-y-1">
         <RunFact label="Executions">
           {run.node_executions}
@@ -216,7 +255,7 @@ function FlowRunBody({
         <RunFact label="Ended">{formatUnixTime(run.ended_at)}</RunFact>
       </div>
 
-      {flowVars.length > 0 && (
+      {!inline && flowVars.length > 0 && (
         <div className="space-y-1" data-testid="flow-run-vars">
           <div className="font-label text-xs font-medium text-outline">Run vars</div>
           <div className="flex flex-wrap gap-1">
@@ -257,7 +296,7 @@ function FlowRunBody({
 function RunFact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-0.5">
-      <div className="font-label text-[10px] font-medium text-outline">{label}</div>
+      <div className="font-label text-xs font-medium text-outline">{label}</div>
       <div className="font-body text-sm text-on-surface-variant">{children}</div>
     </div>
   );
@@ -424,7 +463,7 @@ function NodeDetail({ definition, nodeId }: { definition: FlowGraphDefinition; n
       )}
       {outgoing.length > 0 && (
         <div className="space-y-0.5">
-          <div className="font-label text-[10px] font-medium text-outline">
+          <div className="font-label text-xs font-medium text-outline">
             Outgoing edges (first match wins)
           </div>
           {outgoing.map(({ edge, index }, i) => (
@@ -481,26 +520,26 @@ function Ledger({
               }`}
             >
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-label text-[10px] text-outline">{index + 1}</span>
+                <span className="font-label text-xs text-outline">{index + 1}</span>
                 <span className="font-body text-sm text-on-surface">{nodeRun.node_id}</span>
-                <span className="font-label text-[10px] text-outline">
+                <span className="font-label text-xs text-outline">
                   visit {nodeRun.attempt}
                   {nodeRun.retry > 0 ? ` · retry ${nodeRun.retry}` : ""}
                 </span>
                 <span
-                  className={`font-label text-[10px]  ${
+                  className={`font-label text-xs  ${
                     NODE_STATUS_COLORS[nodeRun.status] ?? "text-outline"
                   }`}
                 >
                   {nodeRun.status.replace(/_/g, " ")}
                 </span>
                 {nodeRun.outcome && (
-                  <span className="font-label text-[10px] text-primary">→ {nodeRun.outcome}</span>
+                  <span className="font-label text-xs text-primary">→ {nodeRun.outcome}</span>
                 )}
                 {/* A queued or parked node has no started_at, so fall back to
                     when the row was written - the same COALESCE the runner uses
                     to decide how long a gate has been waiting. */}
-                <span className="font-label text-[10px] text-outline ml-auto">
+                <span className="font-label text-xs text-outline ml-auto">
                   {formatDuration(nodeRun.started_at ?? nodeRun.created_at, nodeRun.ended_at)}
                   {nodeRun.started_at === null && isLive(nodeRun.status) ? " waiting" : ""}
                 </span>

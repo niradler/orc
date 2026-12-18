@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";
@@ -371,6 +372,28 @@ describe("transcript and search routes", () => {
     expect(body.total).toBe(5);
     expect(body.matches).toEqual([1]);
     expect(body.turns[1].blocks[0].text).toContain("needle-abc");
+  });
+
+  test("a job session reads the transcript of its discovered twin", async () => {
+    const db = getSqlite();
+    db.exec("SAVEPOINT job_session");
+    try {
+      db.run(
+        "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,runtime_session_id) VALUES('jobtwn','claude','job','/tmp','Job run','__task-loop__','stopped','worker',?)",
+        [CLAUDE_ID],
+      );
+      const res = await req(app, "GET", "/sessions/live/jobtwn/transcript");
+      expect(res.status).toBe(200);
+      expect((await res.json()).total).toBe(5);
+      const search = "/sessions/live/search?q=needle-abc";
+      expect((await (await req(app, "GET", search)).json()).hits).toEqual([]);
+      const included = await req(app, "GET", `${search}&include_hidden=true`);
+      expect((await included.json()).hits).toMatchObject([
+        { session_id: CLAUDE_ID, automatic: true, hidden: true },
+      ]);
+    } finally {
+      db.exec("ROLLBACK TO job_session; RELEASE job_session");
+    }
   });
 
   test("a session with no transcript is a 404", async () => {

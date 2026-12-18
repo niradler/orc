@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { resetConfig, updateGlobalConfig } from "@orcai/core/config";
 import {
+  discoverAgentCommands,
+  discoverAgentModels,
   informativeDescription,
   parseAgentCommands,
   parseAgentModels,
@@ -166,6 +172,7 @@ describe("native model discovery", () => {
       {
         id: "gpt-6.1-sol",
         label: "GPT-6.1-Sol",
+        isDefault: true,
         description: "Latest workhorse model for coding and everyday work.",
         efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
       },
@@ -200,7 +207,7 @@ describe("native model discovery", () => {
   });
 
   test("Codex initializes and pages model/list without starting any turns", async () => {
-    const script = `let initialized=false;for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="initialized")initialized=true;else if(m.method==="model/list"&&initialized&&m.params.includeHidden===false)console.log(JSON.stringify({id:m.id,result:{data:[{model:m.params.cursor?"second":"first",displayName:"Native model"}],nextCursor:m.params.cursor?null:"page2"}}));else throw Error("Unexpected inference or invalid handshake");}}`;
+    const script = `let initialized=false;for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="initialized")initialized=true;else if(m.method==="model/list"&&initialized&&m.params.includeHidden===false)console.log(JSON.stringify({id:m.id,result:{data:[{model:m.params.cursor?"second":"first",displayName:"Native model"}],nextCursor:m.params.cursor?null:"page2"}}));else if(m.method==="config/read")console.log(JSON.stringify({id:m.id,result:{config:{}}}));else throw Error("Unexpected inference or invalid handshake");}}`;
     expect(
       await readAgentModelCatalog(
         "codex",
@@ -214,16 +221,66 @@ describe("native model discovery", () => {
     ]);
   }, 20_000);
 
-  test("Claude returns initialization model metadata without a user message", async () => {
-    const script = `for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));if(m.type!=="control_request"||m.request.subtype!=="initialize")throw Error("Unexpected user prompt");console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"sonnet",displayName:"Sonnet"}]}}}));}`;
-    expect(
-      await readAgentModelCatalog(
-        "claude",
+  test("Codex marks the model its config selects as the default", async () => {
+    const codex = (config: string, list: string) =>
+      `for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="model/list")console.log(JSON.stringify({id:m.id,result:{data:${list}}}));else if(m.method==="config/read")console.log(JSON.stringify({id:m.id,${config}}));}}`;
+    const list = JSON.stringify([
+      { model: "luna", displayName: "Luna", isDefault: true },
+      { model: "astra", displayName: "Astra" },
+    ]);
+    const read = (config: string) =>
+      readAgentModelCatalog(
+        "codex",
         { kind: "local" },
-        [process.execPath, "-e", script],
+        [process.execPath, "-e", codex(config, list)],
         process.cwd(),
-      ),
-    ).toEqual([{ id: "sonnet", label: "Sonnet" }]);
+      );
+    expect(await read(`result:{config:{model:"astra"}}`)).toEqual([
+      { id: "luna", label: "Luna" },
+      { id: "astra", label: "Astra", isDefault: true },
+    ]);
+    expect(await read(`result:{config:{model:"custom"}}`)).toEqual([
+      { id: "custom", label: "custom", isDefault: true },
+      { id: "luna", label: "Luna" },
+      { id: "astra", label: "Astra" },
+    ]);
+    expect(await read(`result:{config:{}}`)).toEqual([
+      { id: "luna", label: "Luna", isDefault: true },
+      { id: "astra", label: "Astra" },
+    ]);
+    expect(await read(`error:{code:-32601,message:"unknown method"}`)).toEqual([
+      { id: "luna", label: "Luna", isDefault: true },
+      { id: "astra", label: "Astra" },
+    ]);
+  }, 20_000);
+
+  test("Claude returns initialization model metadata without a user message", async () => {
+    // Ambient endpoint config would inject extra models into the exact catalog assertion.
+    const catalogEnvKeys = [
+      "ANTHROPIC_MODEL",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ];
+    const originalCatalogEnv = catalogEnvKeys.map((key) => [key, process.env[key]] as const);
+    for (const key of catalogEnvKeys) delete process.env[key];
+    try {
+      const script = `for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));if(m.type!=="control_request"||m.request.subtype!=="initialize")throw Error("Unexpected user prompt");console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"sonnet",displayName:"Sonnet"}]}}}));}`;
+      expect(
+        await readAgentModelCatalog(
+          "claude",
+          { kind: "local" },
+          [process.execPath, "-e", script],
+          process.cwd(),
+        ),
+      ).toEqual([{ id: "sonnet", label: "Sonnet" }]);
+    } finally {
+      for (const [key, value] of originalCatalogEnv) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   }, 20_000);
 
   test("early exit and excessive protocol output fail cleanly", async () => {
@@ -278,4 +335,106 @@ describe("native model discovery", () => {
       ),
     ).rejects.toThrow("could not list its models");
   }, 20_000);
+
+  test("custom Anthropic endpoint strips Opus marketing labels and surfaces ANTHROPIC_MODEL", () => {
+    const rawCatalog = [
+      {
+        value: "default",
+        displayName: "Default (recommended)",
+        description: "Opus 4.7 · Most capable for complex work",
+      },
+      {
+        value: "opus",
+        displayName: "Opus",
+        description: "Opus 4.7 · Most capable for complex work",
+      },
+      {
+        value: "sonnet",
+        displayName: "Sonnet",
+        description: "Sonnet 4.6 · Best for everyday tasks",
+      },
+      {
+        value: "haiku",
+        displayName: "Haiku",
+        description: "Haiku 4.5 · Fastest for quick answers",
+      },
+    ];
+    const models = parseAgentModels(rawCatalog, "claude", {
+      ANTHROPIC_BASE_URL: "https://coding-intl.dashscope.aliyuncs.com/apps/anthropic",
+      ANTHROPIC_MODEL: "qwen4-max",
+    });
+    expect(models.some((m) => m.id === "qwen4-max" && m.label === "qwen4-max")).toBe(true);
+    const defaultEntry = models.find((m) => m.id === "default");
+    expect(defaultEntry?.label).toBe("Default (qwen4-max)");
+    expect(defaultEntry?.description).not.toContain("Opus");
+    expect(models.some((m) => /opus|sonnet|haiku/i.test(m.label))).toBe(false);
+  });
+
+  test("custom Anthropic endpoint preserves explicitly mapped tier overrides honestly", () => {
+    const rawCatalog = [
+      { value: "default", displayName: "Default", description: "Opus 4.7" },
+      { value: "opus", displayName: "Opus", description: "Opus 4.7" },
+      { value: "haiku", displayName: "Haiku", description: "Haiku 4.5" },
+    ];
+    const models = parseAgentModels(rawCatalog, "claude", {
+      ANTHROPIC_BASE_URL: "https://proxy.example.com/anthropic",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5",
+    });
+    expect(models.find((m) => m.id === "glm-5")).toBeDefined();
+    expect(models.find((m) => m.id === "opus")?.label).toBe("glm-5 (opus)");
+    expect(models.find((m) => m.id === "haiku")).toBeUndefined();
+  });
 });
+
+test("Codex model and command discovery use the same provider context", async () => {
+  const previousHome = process.env.ORC_HOME;
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-catalog-"));
+  const home = join(cwd, "provider-home");
+  writeFileSync(
+    join(cwd, "app-server"),
+    `import { createInterface } from 'node:readline';
+const emit = x => console.log(JSON.stringify(x));
+for await (const line of createInterface({input:process.stdin})) {
+ const m=JSON.parse(line);
+ if (m.method==='initialize') emit({id:m.id,result:{}});
+ if (m.method==='config/read') emit({id:m.id,result:{config:{}}});
+ if (m.method==='model/list' || m.method==='skills/list') {
+  if (process.env.CODEX_HOME !== ${JSON.stringify(home)} || !process.argv.includes('features.shell_tool=true')) {emit({id:m.id,error:{message:'Wrong provider context'}});continue;}
+  emit({id:m.id,result:{data:m.method==='model/list' ? [{model:'configured-native-model'}] : [{cwd:${JSON.stringify(cwd)},skills:[{name:'configured-command',description:'Configured skill',path:'/fixture/SKILL.md',enabled:true}]}]}});
+ }
+}`,
+  );
+  try {
+    process.env.ORC_HOME = join(cwd, "orc-state");
+    resetConfig();
+    updateGlobalConfig((raw) => {
+      raw.providers = {
+        default_id: "fixture-codex",
+        instances: [
+          {
+            id: "fixture-codex",
+            name: "Fixture Codex",
+            agent: "codex",
+            enabled: true,
+            executable: process.execPath,
+            home,
+            model: "",
+            environment: [],
+            options: { runtime: "codex", args: ["-c", "features.shell_tool=true"] },
+          },
+        ],
+      };
+    });
+    expect(
+      await discoverAgentModels("codex", { kind: "local" }, cwd, "fixture-codex"),
+    ).toContainEqual(expect.objectContaining({ id: "configured-native-model" }));
+    expect(
+      await discoverAgentCommands("codex", { kind: "local" }, cwd, "fixture-codex"),
+    ).toContainEqual(expect.objectContaining({ name: "configured-command" }));
+  } finally {
+    if (previousHome === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = previousHome;
+    resetConfig();
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+}, 20_000);

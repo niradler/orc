@@ -1,15 +1,15 @@
-import { hostAlias, resolveExecHost } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import type { GatewayMode, GatewayPlatform } from "@orc/core/types";
-import { getDb } from "@orc/db/client";
+import { hostAlias, resolveExecHost } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import type { GatewayMode, GatewayPlatform } from "@orcai/core/types";
+import { getDb } from "@orcai/db/client";
 import {
   bridge_chats,
   bridge_messages,
   bridge_permissions,
   gateway_sessions,
   job_runs,
-} from "@orc/db/schema";
-import { and, desc, eq, inArray } from "drizzle-orm";
+} from "@orcai/db/schema";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 export async function getOrCreateChat(input: {
   platform: GatewayPlatform;
@@ -86,10 +86,11 @@ export async function appendMessage(input: {
   gatewaySessionId?: string | undefined;
   threadId?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
-}): Promise<void> {
+}): Promise<string> {
   const db = getDb();
+  const id = ulid();
   await db.insert(bridge_messages).values({
-    id: ulid(),
+    id,
     chat_id: input.chatKey,
     direction: input.direction,
     role: input.role,
@@ -100,6 +101,11 @@ export async function appendMessage(input: {
     metadata: input.metadata,
     created_at: new Date(),
   });
+  return id;
+}
+
+export async function updateMessageMetadata(id: string, metadata: Record<string, unknown>) {
+  await getDb().update(bridge_messages).set({ metadata }).where(eq(bridge_messages.id, id));
 }
 
 export async function listRecentMessages(chatKey: string, gatewaySessionId?: string, limit = 12) {
@@ -112,7 +118,7 @@ export async function listRecentMessages(chatKey: string, gatewaySessionId?: str
         )
       : eq(bridge_messages.chat_id, chatKey),
     limit,
-    orderBy: [desc(bridge_messages.created_at)],
+    orderBy: [desc(bridge_messages.created_at), sql`rowid DESC`],
   });
 }
 
@@ -159,7 +165,7 @@ export async function getActiveGatewaySession(chatKey: string) {
     const current = await db.query.gateway_sessions.findFirst({
       where: eq(gateway_sessions.id, chat.session_id),
     });
-    if (current) return current;
+    if (current?.chat_id === chatKey) return current;
   }
   return db.query.gateway_sessions.findFirst({
     where: eq(gateway_sessions.chat_id, chatKey),
@@ -259,7 +265,7 @@ export async function listReviewTargets() {
   return db.query.bridge_chats.findMany({
     where: and(
       eq(bridge_chats.authorized, true),
-      inArray(bridge_chats.platform, ["telegram", "slack", "slack-user"]),
+      inArray(bridge_chats.platform, ["telegram", "slack", "slack-user", "github"]),
     ),
     orderBy: [desc(bridge_chats.updated_at)],
   });
@@ -278,14 +284,6 @@ export async function listGatewayRunLinks(jobRunId: string) {
     where: eq(job_runs.id, jobRunId),
     limit: 1,
   });
-}
-
-export async function assignTaskToSession(sessionId: string, taskId: string): Promise<void> {
-  const db = getDb();
-  await db
-    .update(gateway_sessions)
-    .set({ task_id: taskId, updated_at: new Date() })
-    .where(eq(gateway_sessions.id, sessionId));
 }
 
 export async function updateChatProject(chatKey: string, projectId: string | null): Promise<void> {

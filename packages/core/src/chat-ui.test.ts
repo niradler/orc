@@ -45,6 +45,23 @@ const single = (type: string, props: unknown) =>
   parse({ root: "a", elements: { a: { type, props } } });
 
 describe("parseChatUiSpec", () => {
+  test("FlowPreview binds to exactly one draft, factory run or task", () => {
+    expect(single("FlowPreview", { draftId: "d1" }).ok).toBe(true);
+    expect(single("FlowPreview", { runId: "r1" }).ok).toBe(true);
+    expect(single("FlowPreview", { taskId: "t1" }).ok).toBe(true);
+    for (const props of [
+      {},
+      { draftId: "d1", runId: "r1" },
+      { draftId: "d1", taskId: "t1" },
+      { runId: "r1", taskId: "t1" },
+      { draftId: "../d1" },
+      { runId: "r1", definition: {} },
+    ])
+      expect(single("FlowPreview", props).ok).toBe(false);
+    expect(chatUiCatalogText("lean")).toContain("FlowPreview {");
+    expect(chatUiCatalogText("lean")).toContain("runId is for Assistant factory runs only");
+  });
+
   test("should reject malformed elements, cycles, missing children and executable watchers", () => {
     for (const element of [
       null,
@@ -349,6 +366,27 @@ describe("wave 2 presentational components", () => {
       error: "Spec exceeds 200 elements",
     });
   });
+});
+
+test("live presentation bindings validate resolved values without changing action or markup targets", () => {
+  const spec = (type: string, props: Record<string, unknown>) =>
+    JSON.stringify({ root: "v", source: { padId: "abc123" }, elements: { v: { type, props } } });
+  const source = spec("Progress", { value: { $state: "/live/percent" } });
+  expect(
+    parseChatUiSpec(spec("Progress", { value: { $state: "progress" } }), { progress: 65 }).ok,
+  ).toBe(true);
+  expect(parseChatUiSpec(source)).toMatchObject({ ok: false, padId: "abc123" });
+  const data = { live: { percent: 65 } };
+  expect(parseChatUiSpec(source, data)).toMatchObject({
+    ok: true,
+    spec: { elements: { v: { props: { value: 65 } } } },
+  });
+  for (const invalid of [{}, { live: { percent: "65" } }, { live: { percent: 101 } }])
+    expect(parseChatUiSpec(source, invalid).ok).toBe(false);
+  expect(
+    parseChatUiSpec(spec("Html", { html: { $state: "/page" } }), { page: "<b>hi</b>" }).ok,
+  ).toBe(false);
+  expect(parseChatUiSpec(spec("Button", { label: "go" }), data).ok).toBe(false);
 });
 
 describe("chatUiCatalogText", () => {

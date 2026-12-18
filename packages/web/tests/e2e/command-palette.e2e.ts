@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { SETTINGS_GROUP_IDS, SETTINGS_GROUPS } from "../../src/lib/settings-navigation";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import { API_SECRET, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
@@ -159,4 +160,28 @@ test("palette actions save tasks, switch scope and open terminal setup", async (
   await input.press("Enter");
   await expect(page.getByTestId("terminal-launch-menu")).toBeVisible();
   await expect(page).not.toHaveURL(/new=1/);
+});
+
+test("command palette opens every settings group", async ({ page }) => {
+  await page.addInitScript(
+    (secret) =>
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
+    API_SECRET,
+  );
+  await gotoView(page, "tasks");
+  await page.getByTestId("command-palette-open").click();
+  const input = page.getByTestId("command-palette-input");
+  for (const id of SETTINGS_GROUP_IDS) {
+    const group = SETTINGS_GROUPS.find((item) => item.id === id);
+    if (!group) throw new Error(`Settings group ${id} has no label`);
+    await input.fill(`${group.label} settings`);
+    await expect(page.locator(`[data-command-id="settings-${id}"]`)).toBeVisible();
+  }
+  await input.fill("Port proxy settings");
+  await page.locator('[data-command-id="settings-port-proxy"]').click();
+  await expect(page).toHaveURL(/\/settings\?.*settingsSection=port-proxy/);
+  await expect(page.getByTestId("settings-section-port-proxy")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 });

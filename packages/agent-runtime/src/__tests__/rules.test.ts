@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { HumanRequestSchema } from "@orc/core/human-requests";
-import { RuleAskUserSchema } from "@orc/core/rule-types";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { resetConfig } from "@orcai/core/config";
+import { HumanRequestSchema } from "@orcai/core/human-requests";
+import { RuleAskUserSchema } from "@orcai/core/rule-types";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { sessionRules } from "../rules.js";
 import {
   createRulesHook,
@@ -221,6 +221,118 @@ test("sessions created before policy activation pick it up; unsupported adapters
   store.revert(revision.id, "Human revert");
   expect(opts.ruleGuard?.evaluate({ ...event, id: "after-revert" }).decision).toBe("abstain");
   expect((await sessionRules("codex-cli", { cwd: root })).ruleGap).toBeUndefined();
+});
+
+const fakeOpenCodeCache = new Map<string, string>();
+function fakeOpenCode(version: string): string {
+  const cached = fakeOpenCodeCache.get(version);
+  if (cached) return cached;
+  // An extensionless sh script is not executable on Windows; compile a real
+  // binary there, matching the mock-peer fixtures.
+  const source = join(root, `opencode-${version}.ts`);
+  writeFileSync(
+    source,
+    `#!/usr/bin/env bun\nif (process.argv.includes("--version")) console.log(${JSON.stringify(version)});\n`,
+    { mode: 0o755 },
+  );
+  let executable = source;
+  if (process.platform === "win32") {
+    executable = join(root, `opencode-${version}.exe`);
+    Bun.spawnSync([process.execPath, "build", source, "--compile", "--outfile", executable], {
+      timeout: 30_000,
+    });
+  }
+  fakeOpenCodeCache.set(version, executable);
+  return executable;
+}
+
+test("opencode sessions get the baseline in the permission shape of the installed OpenCode", async () => {
+  const workspace = join(root, "opencode-versions");
+  mkdirSync(workspace, { recursive: true });
+  const v1 = await sessionRules("opencode", {
+    cwd: workspace,
+    providerExecutable: fakeOpenCode("1.19.5"),
+  });
+  const v1Content = JSON.parse(v1.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  expect(v1Content.permissions).toBeUndefined();
+  expect(v1Content.permission.bash["sudo *"]).toBe("ask");
+  const v2 = await sessionRules("opencode", {
+    cwd: workspace,
+    providerExecutable: fakeOpenCode("2.3.0"),
+  });
+  const v2Content = JSON.parse(v2.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  expect(v2Content.permission).toBeUndefined();
+  expect(v2Content.permissions).toContainEqual({
+    action: "shell",
+    resource: "sudo *",
+    effect: "ask",
+  });
+});
+
+test("opencode sessions get ORC's session config and fail loudly when enforcement cannot run", async () => {
+  const workspace = join(root, "opencode-session");
+  mkdirSync(workspace, { recursive: true });
+  const providerExecutable = fakeOpenCode("2.3.0");
+  const baseline = await sessionRules("opencode", { cwd: workspace, providerExecutable });
+  expect(baseline.ruleGap).toBeUndefined();
+  const content = JSON.parse(baseline.env?.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+    permissions?: unknown[];
+    plugins?: unknown[];
+  };
+  expect(content.permissions?.length).toBeGreaterThan(0);
+  expect(content.plugins).toBeUndefined();
+  expect(baseline.env?.ORC_DB_PATH).toBe(process.env.ORC_DB_PATH as string);
+
+  const store = new RuleStore(getSqlite());
+  const revision = store.activate(
+    {
+      workspace,
+      project_id: null,
+      rules: [
+        {
+          id: "open-code-shell",
+          kind: "event",
+          enabled: true,
+          reason: "No shell",
+          scope: { agents: ["opencode"], events: ["pre_tool"] },
+          filter: {
+            match: "all",
+            conditions: [{ predicate: { field: "tool", operator: "in", value: ["bash"] } }],
+          },
+          target: { type: "block" },
+        },
+      ],
+    },
+    null,
+    "OpenCode enforcement",
+  );
+  // The test database is in-memory, so no child process could read it. A
+  // protected session must refuse to start rather than fall back to advisory.
+  const previousPlugin = process.env.ORC_OPENCODE_PLUGIN;
+  process.env.ORC_OPENCODE_PLUGIN = join(root, "missing-opencode-plugin");
+  try {
+    await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
+      "ORC_OPENCODE_PLUGIN",
+    );
+  } finally {
+    if (previousPlugin === undefined) delete process.env.ORC_OPENCODE_PLUGIN;
+    else process.env.ORC_OPENCODE_PLUGIN = previousPlugin;
+  }
+  await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
+    "in-memory rule database",
+  );
+  store.revert(revision.id, "Test cleanup");
+
+  // A readable policy is required before OpenCode can be made safe: a storage
+  // failure must refuse the session instead of returning an advisory gap.
+  getSqlite().exec("ALTER TABLE rule_heads RENAME COLUMN revision_id TO broken_head");
+  try {
+    await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
+      "could not read them",
+    );
+  } finally {
+    getSqlite().exec("ALTER TABLE rule_heads RENAME COLUMN broken_head TO revision_id");
+  }
 });
 
 test("SDK pre-tool callback fails closed on evaluator errors and malformed input", async () => {

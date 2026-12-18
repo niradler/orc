@@ -1,12 +1,13 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { openChatSettings } from "./_chat-ui";
 import { repoRoot } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 // Docs screenshots for the chat session surfaces. Set ORC_CAPTURE_CHAT_SCREENS=1
-// to refresh docs/public/screens; otherwise the shots stay in the test output.
+// to refresh docs/public/screens.
 const CAPTURE = process.env.ORC_CAPTURE_CHAT_SCREENS === "1";
+test.skip(!CAPTURE, "docs capture");
 
 /** The session page reads the same payload as the chat analytics route. */
 function analyticsFixture(now: number) {
@@ -41,6 +42,17 @@ function analyticsFixture(now: number) {
         toolCalls: 2,
         toolFailures: 0,
         responseChars: 220,
+        model: "claude-sonnet-4-5",
+        usage: {
+          input: 12_400,
+          output: 6_240,
+          cacheRead: 68_100,
+          cacheWrite: 3_072,
+          reasoning: 1_200,
+          total: 91_012,
+        },
+        costUsd: 0.1808,
+        usageSource: "recorded",
       },
       {
         index: 2,
@@ -50,9 +62,81 @@ function analyticsFixture(now: number) {
         toolCalls: 3,
         toolFailures: 1,
         responseChars: 118,
+        model: "claude-opus-4-1",
+        usage: {
+          input: 8_580,
+          output: 9_820,
+          cacheRead: 74_200,
+          cacheWrite: 2_048,
+          reasoning: 1_500,
+          total: 96_148,
+        },
+        costUsd: 1.1274,
+        usageSource: "recorded",
       },
     ],
     turnTimelineTruncated: false,
+    usage: {
+      totals: {
+        input: 20_980,
+        output: 16_060,
+        cacheRead: 142_300,
+        cacheWrite: 5_120,
+        reasoning: 2_700,
+        total: 187_160,
+      },
+      attributed: {
+        input: 20_980,
+        output: 16_060,
+        cacheRead: 142_300,
+        cacheWrite: 5_120,
+        reasoning: 2_700,
+        total: 187_160,
+      },
+      unattributed: null,
+      unattributedRequests: 0,
+      cacheHitRate: 142_300 / (20_980 + 142_300 + 5_120),
+      cacheSavingsUsd: 1.1757,
+      totalCostUsd: 1.3082,
+      costComplete: true,
+      usageSource: "recorded",
+      byModel: [
+        {
+          model: "claude-opus-4-1",
+          turns: 1,
+          requests: 6,
+          usage: {
+            input: 8_580,
+            output: 9_820,
+            cacheRead: 74_200,
+            cacheWrite: 2_048,
+            reasoning: 1_500,
+            total: 96_148,
+          },
+          costUsd: 1.1274,
+          cacheHitRate: 74_200 / (8_580 + 74_200 + 2_048),
+          cacheSavingsUsd: 0.994,
+          usageSource: "recorded",
+        },
+        {
+          model: "claude-sonnet-4-5",
+          turns: 1,
+          requests: 6,
+          usage: {
+            input: 12_400,
+            output: 6_240,
+            cacheRead: 68_100,
+            cacheWrite: 3_072,
+            reasoning: 1_200,
+            total: 91_012,
+          },
+          costUsd: 0.1808,
+          cacheHitRate: 68_100 / (12_400 + 68_100 + 3_072),
+          cacheSavingsUsd: 0.1817,
+          usageSource: "recorded",
+        },
+      ],
+    },
     context: {
       backend: "claude",
       model: "claude-sonnet-4-5",
@@ -101,9 +185,7 @@ for (const width of [1440, 390]) {
     const suffix = width === 1440 ? "desktop" : "phone";
     const shot = async (name: string) => {
       await page.screenshot({
-        path: CAPTURE
-          ? `${repoRoot()}/docs/public/screens/${name}-${suffix}.png`
-          : testInfo.outputPath(`${name}-${suffix}.png`),
+        path: `${repoRoot()}/docs/public/screens/${name}-${suffix}.png`,
         animations: "disabled",
       });
     };

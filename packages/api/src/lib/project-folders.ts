@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
-import { findSkillDirs } from "@orc/core/skill-bundle";
-import { projectSkillFolders } from "@orc/core/skill-local-import";
-import { getSqlite } from "@orc/db/client";
+import { findSkillDirs } from "@orcai/core/skill-bundle";
+import { projectSkillFolders } from "@orcai/core/skill-local-import";
+import { getSqlite } from "@orcai/db/client";
 
 export type ProjectFolder = { agent: string; label: string; dir: string; skills: number };
 export type ProjectRoot = {

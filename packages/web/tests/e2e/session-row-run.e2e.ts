@@ -112,9 +112,46 @@ for (const width of [1440, 390]) {
     ).toHaveCount(0);
     if (width < 640)
       expect((await rowButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await rowButton.hover();
+    await expect(page.getByTestId("session-history-details")).toHaveCount(0);
+    const hint = rowButton.getByTestId("chat-session-details");
+    const modelBox = await rowButton.getByTestId("chat-session-run").boundingBox();
+    const hintBox = await hint.boundingBox();
+    expect(modelBox && hintBox).toBeTruthy();
+    if (modelBox && hintBox) {
+      expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(modelBox.x);
+      expect(
+        Math.abs(hintBox.y + hintBox.height / 2 - (modelBox.y + modelBox.height / 2)),
+      ).toBeLessThan(4);
+    }
+    await hint.hover();
+    const details = page.getByTestId("session-history-details");
+    await expect(details).toBeVisible();
+    await expect(details).toContainText("Created");
+    await expect(details).toContainText("/fixture/run");
+    await expect(details).toContainText("Opus 5.5");
+    await expect(details).not.toContainText("Host");
+    await expect(details).not.toContainText("Not recorded");
+    const detailsBounds = await details.boundingBox();
+    expect(detailsBounds?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect((detailsBounds?.x ?? 0) + (detailsBounds?.width ?? width + 1)).toBeLessThanOrEqual(
+      width,
+    );
     if (process.env.ORC_SCREENSHOT_DIR)
       await page.screenshot({
         path: `${process.env.ORC_SCREENSHOT_DIR}/session-row-run-${width}.png`,
       });
+    const active = await withRun.getAttribute("data-active");
+    await details.click();
+    await expect(withRun).toHaveAttribute("data-active", active ?? "false");
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
+    await rowButton.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("session-history-details")).toBeVisible();
+    expect(
+      await rowButton.evaluate((el) => el.querySelectorAll("[aria-label^='About']").length),
+    ).toBe(0);
   });
 }

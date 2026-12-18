@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import type { HumanRequest } from "@orc/core/human-requests";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { type BuddyTransport, runBridge } from "./bridge.js";
 import type { BuddyApi, ChatWaitingEntry } from "./orc.js";
 import { sseStream } from "./orc.js";
@@ -82,15 +82,18 @@ function approval(id: string): HumanRequest {
       project_id: "p1",
       kind: "approval",
       title: "Approve Bash",
-      prompt: "rm -rf /tmp/foo",
+      prompt: "Run tests?",
+      action: { tool: "Bash", input: { command: "bun test" }, cwd: "/demo", host: "local" },
       choices: [],
       choice_descriptions: {},
       multi_select: false,
+      deliver_to_session: false,
       notify: [],
       expires_in_seconds: 86400,
     },
     status: "pending",
     delivery_error: null,
+    snooze_until: null,
     version: 1,
     response: null,
     created_at: NOW,
@@ -141,6 +144,35 @@ afterEach(() => {
 const settle = () => Bun.sleep(30);
 
 describe("runBridge", () => {
+  test("rejects out-of-project actions, hidden notification IDs and display-only questions", async () => {
+    mockFetch();
+    const transport = fakeTransport();
+    const other = approval("foreign");
+    other.input.project_id = "p2";
+    const question = approval("multi");
+    question.input = {
+      ...question.input,
+      kind: "question",
+      multi_select: true,
+      choices: ["A", "B"],
+    };
+    const { api, calls } = fakeApi({
+      sessions: [],
+      notifications: { notifications: [], unread: 0, has_more: false },
+      humanRequests: [other, question],
+      waiting: [],
+    });
+    const bridge = await runBridge({ api, transport, projectId: "p1" });
+    transport.emit({ cmd: "respond", id: "foreign", decision: "approve" });
+    transport.emit({ cmd: "answer", id: "multi", choice: "A" });
+    transport.emit({ cmd: "read", id: "hidden" });
+    await settle();
+    expect(calls.respondHuman).not.toHaveBeenCalled();
+    expect(calls.markRead).not.toHaveBeenCalled();
+    expect(transport.sent.filter((x) => (x as { ok?: boolean }).ok === false)).toHaveLength(3);
+    expect(bridge.snapshot()?.tokens_today).toBeNull();
+    await bridge.stop();
+  });
   test("sends an initial snapshot and keepalives refresh t", async () => {
     mockFetch();
     const transport = fakeTransport();
@@ -234,7 +266,6 @@ describe("runBridge", () => {
     expect(calls.respondHuman).toHaveBeenCalledWith("req2", {
       kind: "question",
       answer: "No",
-      selected_choices: ["No"],
     });
     transport.emit({ cmd: "answer", id: "req2", choice: "Maybe" });
     await settle();
@@ -248,7 +279,13 @@ describe("runBridge", () => {
     const transport = fakeTransport();
     const { api, calls } = fakeApi({
       sessions: [],
-      notifications: { notifications: [], unread: 0, has_more: false },
+      notifications: {
+        notifications: [
+          { id: "n9", title: "Update", created_at: NOW, read_at: null, dismissed_at: null },
+        ],
+        unread: 0,
+        has_more: false,
+      },
       humanRequests: [],
       waiting: [],
     });

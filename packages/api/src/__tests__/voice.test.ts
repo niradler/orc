@@ -6,8 +6,8 @@ import {
   type AgentSession,
   createBackend,
   registerBackend,
-} from "@orc/agent-runtime";
-import { resetConfig } from "@orc/core/config";
+} from "@orcai/agent-runtime";
+import { resetConfig } from "@orcai/core/config";
 import { handleVoiceUpgrade, type VoiceSocketData, voiceWebsocket } from "../voice.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 

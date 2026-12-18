@@ -3,11 +3,15 @@ export const SETTINGS_GROUP_IDS = [
   "servers",
   "hosts",
   "agents",
+  "assistant",
+  "team",
   "connections",
   "knowledge",
+  "secrets",
   "notifications",
   "usage",
   "security",
+  "port-proxy",
   "about",
 ] as const;
 
@@ -54,6 +58,18 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     domain: "workspace",
   },
   {
+    id: "assistant",
+    label: "Assistant",
+    description: "Provider, model and session handoff",
+    domain: "workspace",
+  },
+  {
+    id: "team",
+    label: "Team",
+    description: "Assistant access, trusted peers and connections",
+    domain: "workspace",
+  },
+  {
     id: "connections",
     label: "Connections",
     description: "Channels, APIs and MCP servers",
@@ -63,6 +79,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     id: "knowledge",
     label: "Knowledge",
     description: "Parsing, embeddings and retrieval defaults",
+    domain: "workspace",
+  },
+  {
+    id: "secrets",
+    label: "Secrets",
+    description: "Encrypted project secrets and references",
     domain: "workspace",
   },
   {
@@ -81,6 +103,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     id: "security",
     label: "Security",
     description: "Sign-in, session lifetime and API tokens",
+    domain: "system",
+  },
+  {
+    id: "port-proxy",
+    label: "Port proxy",
+    description: "Dev previews, allowed ports and expiry limits",
     domain: "system",
   },
   {
@@ -120,6 +148,7 @@ const SETTINGS_TARGETS: Record<string, SettingsTarget> = {
   channels: { group: "connections", connectionTab: "channels" },
   integrations: { group: "connections", connectionTab: "integrations" },
   knowledge: { group: "knowledge" },
+  secrets: { group: "secrets" },
   notifications: { group: "notifications" },
   attention: { group: "notifications" },
   usage: { group: "usage" },

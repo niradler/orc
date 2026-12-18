@@ -1,4 +1,4 @@
-import type { Scratchpad } from "@orc/core/scratchpad";
+import type { Scratchpad } from "@orcai/core/scratchpad";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { useInvalidateScratchpads } from "@/hooks/useScratchpads";

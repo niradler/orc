@@ -208,7 +208,7 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("form-step-back").click();
     expect(writes).toEqual({ posts: 0, patches: 0 });
     await expect(page.getByTestId("task-title-input")).toHaveValue(title);
-    await expect(page.getByTestId("task-body-input")).toHaveValue(
+    await expect(page.getByTestId("task-body-input-native")).toHaveValue(
       "Acceptance checks survive step navigation.",
     );
     await page.getByTestId("form-step-advanced").click();

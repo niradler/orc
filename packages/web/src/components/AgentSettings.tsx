@@ -1,24 +1,26 @@
-import { ChatAgentOptionsSchema, chatRuntime } from "@orc/core/chat-options";
+import { ChatAgentOptionsSchema, chatRuntime } from "@orcai/core/chat-options";
 import {
   agentLabel,
   CODING_AGENTS,
-  chatRuntimeFor,
   supportsManualCompaction,
   supportsModelDiscovery,
-} from "@orc/core/coding-agents";
-import { ulid } from "@orc/core/ids";
+  usesDirectAcp,
+} from "@orcai/core/coding-agents";
+import { ulid } from "@orcai/core/ids";
 import {
   type ProviderProfile,
   type ProviderSettings,
   ProviderSettingsSchema,
+  providerCompactionRange,
   providerSecretName,
-} from "@orc/core/providers";
+} from "@orcai/core/providers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Plus, X } from "lucide-react";
+import { Copy, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { AgentIcon } from "@/components/AgentIcon";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -27,6 +29,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CHAT_PREFERENCES_KEY } from "@/hooks/chat-contract";
 import { PROVIDER_SETTINGS_KEY, useProviders, WORKSPACE_PREFERENCES_KEY } from "@/hooks/useAgents";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
+
+function nativeConfigAgent(agent: string): boolean {
+  return agent === "opencode" || agent === "cursor";
+}
 
 function optionsText(profile: ProviderProfile): string {
   return JSON.stringify(
@@ -48,7 +55,7 @@ function accountSlug(value: string): string {
   );
 }
 function homeFor(agent: string, value: string): string | null {
-  if (agent !== "claude" && agent !== "codex") return null;
+  if (!["claude", "codex", "pi", "cursor"].includes(agent)) return null;
   return `~/.orc/agents/${agent}/${accountSlug(value)}`;
 }
 export function AgentSettings() {
@@ -61,6 +68,7 @@ export function AgentSettings() {
   const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
   const [environmentKeys, setEnvironmentKeys] = useState<Record<string, string[]>>({});
   const [newOpen, setNewOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [name, setName] = useState("");
   const [agent, setAgent] = useState("claude");
   const [custom, setCustom] = useState("");
@@ -70,6 +78,9 @@ export function AgentSettings() {
   const profile =
     settings?.providers.find((item) => item.id === (editing || settings.default_provider_id)) ??
     settings?.providers[0];
+  const compactionRange = profile && providerCompactionRange(profile.agent);
+  const compactionLabel =
+    profile?.agent === "opencode" ? "Compaction buffer (tokens)" : "Auto-compact after (tokens)";
   const selectedButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (profile?.id)
@@ -118,7 +129,7 @@ export function AgentSettings() {
     : null;
   const quotas = useQuery({
     queryKey: ["usage-quotas"],
-    queryFn: api.settings.usageQuotas,
+    queryFn: () => api.settings.usageQuotas(),
     enabled: false,
   });
   const quota = quotas.data?.accounts.find(
@@ -133,9 +144,20 @@ export function AgentSettings() {
       ? "CLAUDE_CONFIG_DIR"
       : profile?.agent === "codex"
         ? "CODEX_HOME"
-        : null;
+        : profile?.agent === "pi"
+          ? "PI_CODING_AGENT_DIR"
+          : profile?.agent === "cursor"
+            ? "CURSOR_CONFIG_DIR"
+            : null;
   const suggestedHome = profile ? homeFor(profile.agent, profile.name) : null;
-  const defaultHome = profile?.agent === "claude" ? "~/.claude" : "~/.codex";
+  const defaultHome =
+    profile?.agent === "claude"
+      ? "~/.claude"
+      : profile?.agent === "pi"
+        ? "~/.pi/agent"
+        : profile?.agent === "cursor"
+          ? "~/.cursor"
+          : "~/.codex";
   const identity =
     account?.status === "signed_in"
       ? [account.label ?? "Signed in", account.plan, account.organization]
@@ -148,8 +170,8 @@ export function AgentSettings() {
     queryKey: ["provider-models", profile?.id, query.data?.revision],
     queryFn: () =>
       api.chat.models(profile?.agent ?? "codex", undefined, undefined, undefined, profile?.id),
-    enabled: false,
-    retry: false,
+    enabled: !!profile && !dirty && supportsModelDiscovery(profile.agent),
+    ...modelCatalogQuery,
   });
   function patch(change: Partial<ProviderProfile>, rowKeys?: string[]): void {
     if (!settings || !profile) return;
@@ -209,6 +231,24 @@ export function AgentSettings() {
     setSeparate(false);
     save.reset();
   }
+  function removeProvider(): void {
+    if (!settings || !profile || settings.providers.length <= 1) return;
+    const id = profile.id;
+    const remaining = settings.providers.filter((item) => item.id !== id);
+    const nextDefault =
+      settings.default_provider_id === id
+        ? (remaining.find((item) => item.enabled) ?? remaining[0]).id
+        : settings.default_provider_id;
+    const without = <T,>(record: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
+    save.reset();
+    setDraft({ ...settings, providers: remaining, default_provider_id: nextDefault });
+    setOptionDrafts(without);
+    setOptionErrors(without);
+    setEnvironmentKeys(without);
+    setEditing(nextDefault);
+    setDeleteOpen(false);
+  }
   function changeOptions(value: string): void {
     if (!profile) return;
     setOptionDrafts((current) => ({ ...current, [profile.id]: value }));
@@ -216,7 +256,10 @@ export function AgentSettings() {
       const raw = JSON.parse(value);
       const runtime = chatRuntime(profile.agent);
       const options = ChatAgentOptionsSchema.parse(
-        runtime === "claude-sdk" || runtime === "pi" || runtime === "opencode"
+        runtime === "claude-sdk" ||
+          runtime === "pi" ||
+          runtime === "opencode" ||
+          runtime === "cursor"
           ? { runtime, options: raw }
           : { runtime, args: raw },
       );
@@ -340,7 +383,7 @@ export function AgentSettings() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm">{item.name}</span>
                     {["claude", "codex"].includes(item.agent) && (
-                      <span className="block truncate text-[11px] text-muted-foreground">
+                      <span className="block truncate text-xs text-muted-foreground">
                         {accountFor(item.id)?.label ??
                           (accountFor(item.id)?.status === "signed_out"
                             ? "Not signed in"
@@ -394,7 +437,7 @@ export function AgentSettings() {
                   <span className="text-xs text-muted-foreground">
                     {supportsManualCompaction(profile.agent)
                       ? "native"
-                      : chatRuntimeFor(profile.agent) === "opencode"
+                      : usesDirectAcp(profile.agent)
                         ? "acp"
                         : "acpx"}
                   </span>
@@ -435,9 +478,8 @@ export function AgentSettings() {
                   <div className="flex items-center gap-1">
                     <Label htmlFor="provider-home">Config directory</Label>
                     <HelpPopover label="Config directory" testId="provider-home-help">
-                      The CLI's own configuration and session directory. Point each profile at a
-                      different directory to use a separate account; ORC reads the login from there
-                      and never stores or changes credentials. Leave blank for the host default.
+                      The CLI's own configuration and session directory. Use one per account; ORC
+                      reads the login but never stores credentials. Blank uses the host default.
                     </HelpPopover>
                   </div>
                   <Button
@@ -470,7 +512,7 @@ export function AgentSettings() {
                 )}
                 {account?.sign_in_command && (
                   <div className="flex items-start gap-2">
-                    <code className="min-w-0 flex-1 break-all rounded bg-surface-highest px-2 py-1 font-mono text-[11px]">
+                    <code className="min-w-0 flex-1 break-all rounded bg-surface-highest px-2 py-1 font-mono text-xs">
                       {account.sign_in_command}
                     </code>
                     <Button
@@ -492,7 +534,7 @@ export function AgentSettings() {
                 </p>
               </div>
             )}
-            {["claude", "codex", "opencode", "pi"].includes(profile.agent) && (
+            {["claude", "codex", "opencode", "cursor", "pi"].includes(profile.agent) && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1">
@@ -540,7 +582,13 @@ export function AgentSettings() {
                 list="provider-model-choices"
                 disabled={busy}
                 onFocus={() => {
-                  if (!dirty && supportsModelDiscovery(profile.agent)) void catalog.refetch();
+                  if (
+                    !dirty &&
+                    supportsModelDiscovery(profile.agent) &&
+                    !catalog.isFetching &&
+                    (catalog.isStale || catalog.isError)
+                  )
+                    void catalog.refetch();
                 }}
                 onChange={(event) => patch({ model: event.target.value })}
               />
@@ -551,6 +599,11 @@ export function AgentSettings() {
                   </option>
                 ))}
               </datalist>
+              {(catalog.isFetching || catalog.data?.refreshing) && !catalog.data?.models.length && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Loading models…
+                </p>
+              )}
               {(catalog.data?.warning || catalog.isError) && (
                 <p role="status" className="text-xs text-muted-foreground">
                   {catalog.data?.warning ?? "Models could not be loaded. Enter a custom model ID."}
@@ -689,33 +742,36 @@ export function AgentSettings() {
               </div>
               <div className="space-y-2 border-t border-border pt-3">
                 <div className="flex items-center gap-1">
-                  <Label htmlFor={profile.agent === "opencode" ? undefined : "provider-options"}>
-                    {profile.agent === "opencode"
-                      ? "OpenCode configuration"
+                  <Label
+                    htmlFor={nativeConfigAgent(profile.agent) ? undefined : "provider-options"}
+                  >
+                    {nativeConfigAgent(profile.agent)
+                      ? `${agentLabel(profile.agent)} configuration`
                       : "Chat launch options (JSON)"}
                   </Label>
                   <HelpPopover
                     label={
-                      profile.agent === "opencode"
-                        ? "OpenCode configuration"
+                      nativeConfigAgent(profile.agent)
+                        ? `${agentLabel(profile.agent)} configuration`
                         : "Chat launch options"
                     }
                     testId="provider-options-help"
                   >
-                    {profile.agent === "opencode"
-                      ? "Configure custom providers and model options in OpenCode on the execution host. Use Default model above for a provider/model override, or leave it blank for OpenCode's default. Environment overrides apply to ACP and model discovery. ACPX launch flags do not apply to OpenCode."
-                      : chatRuntime(profile.agent) === "claude-sdk"
-                        ? 'Claude SDK options, for example {"effort":"high","maxTurns":20}.'
-                        : chatRuntime(profile.agent) === "pi"
-                          ? 'Pi options, for example {"thinkingLevel":"high","autoCompaction":true}. Queue mode, auto-retry and auto-compaction changes are saved to Pi\'s own settings on the execution host; thinking level is session-only.'
-                          : chatRuntime(profile.agent) === "codex"
-                            ? 'Codex arguments, for example ["-c","model_reasoning_effort=\\"high\\""].'
-                            : 'ACPX arguments, for example ["--timeout","120"].'}{" "}
-                    Session options override these defaults. These options apply to chat, not native
-                    terminal launches.
+                    {profile.agent === "cursor"
+                      ? "Cursor takes no ORC launch options: effort, context window and fast mode are part of the exact model id above, and the chat permission mode picks Agent or Plan. Environment rows apply to ACP and model discovery."
+                      : profile.agent === "opencode"
+                        ? "Configure providers and models in OpenCode on the host. Default model above overrides provider/model; env overrides apply to ACP and model discovery."
+                        : chatRuntime(profile.agent) === "claude-sdk"
+                          ? 'Claude SDK options, for example {"effort":"high","maxTurns":20}.'
+                          : chatRuntime(profile.agent) === "pi"
+                            ? 'Example: {"thinkingLevel":"high","autoCompaction":true}. Queue, retry and compaction live in Pi\'s host settings; thinking level is session-only.'
+                            : chatRuntime(profile.agent) === "codex"
+                              ? 'Codex arguments, for example ["-c","model_reasoning_effort=\\"high\\""].'
+                              : 'ACPX arguments, for example ["--timeout","120"].'}{" "}
+                    Session options override these defaults, for chat only — not terminal launches.
                   </HelpPopover>
                 </div>
-                {profile.agent !== "opencode" && (
+                {!nativeConfigAgent(profile.agent) && (
                   <Textarea
                     id="provider-options"
                     data-testid="provider-options"
@@ -734,13 +790,40 @@ export function AgentSettings() {
                 )}
               </div>
             </details>
-            <div className="flex items-center gap-1 border-t border-border pt-3">
-              <h3 className="text-sm font-medium">Context compaction</h3>
-              <HelpPopover label="Context compaction" testId="provider-compact-help">
-                {supportsManualCompaction(profile.agent)
-                  ? "Compact an idle conversation from its actions or send /compact. Automatic compaction stays under the agent's control."
-                  : "Manual compaction is not available through this adapter."}
-              </HelpPopover>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <div className="flex items-center gap-1">
+                <Label htmlFor={compactionRange ? "provider-compaction-tokens" : undefined}>
+                  {compactionRange ? compactionLabel : "Context compaction"}
+                </Label>
+                <HelpPopover label="Context compaction" testId="provider-compact-help">
+                  {profile.agent === "opencode"
+                    ? "Tokens OpenCode keeps free before it compacts. A larger buffer compacts earlier. Leave blank to use your OpenCode config."
+                    : compactionRange
+                      ? "Set the context size for provider-managed compaction. The model’s context limit and the provider’s reserved headroom also apply. Leave blank to use the provider’s default."
+                      : supportsManualCompaction(profile.agent)
+                        ? "Compact an idle conversation from its actions or send /compact. Automatic compaction uses the agent’s own configuration."
+                        : "Manual compaction is not available through this adapter."}
+                </HelpPopover>
+              </div>
+              {compactionRange && (
+                <Input
+                  id="provider-compaction-tokens"
+                  data-testid="provider-compaction-tokens"
+                  type="number"
+                  min={compactionRange.min}
+                  max={compactionRange.max}
+                  value={profile.context_compaction_tokens ?? ""}
+                  placeholder="Provider default"
+                  disabled={busy}
+                  className="min-h-11 w-full sm:w-48"
+                  onChange={(event) =>
+                    patch({
+                      context_compaction_tokens:
+                        event.target.value === "" ? undefined : event.target.valueAsNumber,
+                    })
+                  }
+                />
+              )}
             </div>
             {["claude", "codex"].includes(profile.agent) && (
               <details className="space-y-2 border-t border-border pt-3">
@@ -778,6 +861,24 @@ export function AgentSettings() {
                 )}
               </details>
             )}
+            <div className="flex items-center gap-1 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="provider-delete"
+                disabled={busy || settings.providers.length <= 1}
+                onClick={() => setDeleteOpen(true)}
+                className="text-error"
+              >
+                <Trash2 size={14} />
+                Delete provider
+              </Button>
+              <HelpPopover label="Delete provider" testId="provider-delete-help">
+                Removes this provider and its saved secrets when you save changes. Existing
+                conversations keep their provider; new sessions need another one.
+              </HelpPopover>
+            </div>
           </div>
         </div>
       )}
@@ -864,7 +965,7 @@ export function AgentSettings() {
                     {item.label}
                     {supportsManualCompaction(item.id)
                       ? ""
-                      : chatRuntimeFor(item.id) === "opencode"
+                      : usesDirectAcp(item.id)
                         ? " (acp)"
                         : " (acpx)"}
                   </option>
@@ -884,7 +985,7 @@ export function AgentSettings() {
                 />
               </div>
             )}
-            {["claude", "codex"].includes(agent) && (
+            {["claude", "codex", "pi", "cursor"].includes(agent) && (
               <div className="space-y-1">
                 <label className="flex min-h-11 items-center gap-2 text-sm">
                   <input
@@ -909,6 +1010,25 @@ export function AgentSettings() {
           </div>
         </DialogContent>
       </Dialog>
+      {settings && profile && (
+        <ConfirmDialog
+          open={deleteOpen}
+          title="Delete provider"
+          description={`Remove "${profile.name}" and its saved secrets? Existing conversations keep this provider; new sessions need another one.${
+            settings.default_provider_id === profile.id
+              ? ` The default moves to "${
+                  (
+                    settings.providers.find((item) => item.id !== profile.id && item.enabled) ??
+                    settings.providers.find((item) => item.id !== profile.id)
+                  )?.name
+                }".`
+              : ""
+          } Save changes to apply.`}
+          confirmLabel="Delete"
+          onConfirm={removeProvider}
+          onCancel={() => setDeleteOpen(false)}
+        />
+      )}
     </section>
   );
 }

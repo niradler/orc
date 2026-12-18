@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { changes } from "@orc/core/changes";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { changes } from "@orcai/core/changes";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { maintainNotifications } from "../notifications.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import {
   API_BASE,
@@ -20,11 +21,8 @@ async function seedSession(
   agent: string,
   summary: string,
 ): Promise<string> {
-  const { result } = await apiPost<{ result: string }>(request, "/mcp/tool", {
-    name: "session_log",
-    args: { agent, summary },
-  });
-  return result.replace("Session logged: ", "").trim();
+  const { id } = await apiPost<{ id: string }>(request, "/sessions", { agent, summary });
+  return id;
 }
 
 test.describe("@sanity critical flows", () => {
@@ -50,10 +48,8 @@ test.describe("@sanity critical flows", () => {
       API_SECRET,
     );
     await page.goto("/");
+    await openChatSurface(page);
     const panel = page.getByTestId("chat-panel");
-    const openButton = page.getByTestId("chat-open-button");
-    await expect(panel.or(openButton).first()).toBeVisible();
-    if (!(await panel.isVisible())) await openButton.click();
     const marker = "PW-SANITY-OK";
     const input = page.getByTestId("chat-input");
     await input.fill(ask(marker));
@@ -135,7 +131,7 @@ test.describe("@sanity critical flows", () => {
       await page.getByTestId("kb-name-input").fill(name);
       await page.getByTestId("kb-create-submit").click();
       await expect(page.getByTestId("kb-overview-name")).toHaveText(name);
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await page.getByTestId("kb-doc-title-input").fill("Sanity note");
       await page.getByTestId("kb-doc-content-input").fill(`Look for ${needle} in this note.`);
       await page.getByTestId("kb-doc-create-submit").click();
@@ -155,6 +151,50 @@ test.describe("@sanity critical flows", () => {
         console.error(error);
       }
     }
+  });
+
+  test("first-run setup detects agents and creates a suggested project", async ({ page }) => {
+    // Mock the fresh-workspace world so the flow does not depend on the host's
+    // installed agents or on the shared e2e database having zero projects.
+    await page.route("**/api/setup", (route) =>
+      route.fulfill({
+        json: {
+          agents: [
+            {
+              agent: "claude",
+              label: "Claude Code",
+              installed: true,
+              path: "/bin/claude",
+              version: "2.0.0",
+              signed_in: true,
+              account_label: null,
+              fix: null,
+            },
+          ],
+          suggestions: [
+            {
+              path: "C:/dev/demo",
+              name: "demo",
+              agents: ["claude"],
+              sessions: 4,
+              last_activity_at: new Date().toISOString(),
+            },
+          ],
+          default_agent: "claude",
+        },
+      }),
+    );
+    await page.route("**/api/projects*", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { projects: [], offset: 0, limit: 100, next_offset: null } })
+        : route.fulfill({ status: 201, json: { id: "p-demo", name: "demo", status: "active" } }),
+    );
+    await gotoView(page, "activity");
+    await expect(page.getByTestId("first-run-setup")).toBeVisible();
+    await expect(page.getByTestId("first-run-agent-claude")).toBeVisible();
+    await expect(page.getByTestId("first-run-suggestion-0")).toContainText("demo");
+    await page.getByTestId("first-run-create").click();
+    await expect(page.getByTestId("first-run-suggestion-created-0")).toBeVisible();
   });
 
   test.describe("phone", () => {

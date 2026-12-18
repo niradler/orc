@@ -49,7 +49,14 @@ test("should autofill an explicit template, save unchanged, customize its patter
   expect(await check("python delete.py")).toBe("abstain");
   await row.getByTestId("event-rule-edit").click();
   await page.getByTestId("rule-filter-value").nth(1).fill("\\brm\\s+-(?:rf|fr)\\b");
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/rules") &&
+      response.request().method() !== "GET" &&
+      response.ok(),
+  );
   await page.getByTestId("event-rule-save").click();
+  await saved;
   await expect(page.getByTestId("rule-editor-panel")).toHaveCount(0);
   expect(await check("rm -fr build")).toBe("deny");
   await page.reload();

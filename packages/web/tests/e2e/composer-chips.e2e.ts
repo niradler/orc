@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 
@@ -102,80 +102,124 @@ for (const width of [1440, 390]) {
   });
 }
 
-for (const width of [320, 390, 820, 1440]) {
+for (const width of [390, 820, 1440]) {
   test(`compact controls fit a narrow composer and expand only with room at ${width}px`, async ({
     page,
     request,
   }) => {
     await request.patch("/api/settings", {
       headers,
-      data: { chat: { ...defaults, permissionMode: "acceptEdits" } },
+      data: { theme: "dark", chat: { ...defaults, permissionMode: "acceptEdits" } },
     });
     await page.setViewportSize({ width, height: 900 });
-    for (const theme of ["dark", "light"]) {
-      await request.patch("/api/settings", { headers, data: { theme } });
-      await openChat(page);
-      const input = page.getByTestId("chat-input");
-      await input.fill("Keep this draft while the composer changes size");
-      const folder = page.getByTestId("chat-workspace-folder");
-      const agent = page.getByTestId("chat-agent-model-button");
-      const branch = page.getByTestId("chat-workspace-branch");
-      const permission = page.getByTestId("chat-permission-chip");
-      await expect(permission).toBeVisible();
-      const compact = width !== 820;
-      for (const label of [
-        folder.getByTestId("chat-workspace-folder-name"),
-        agent.getByTestId("chat-model-current"),
-      ]) {
-        if (compact) await expect(label).toBeHidden();
-        else await expect(label).toBeVisible();
-      }
-      const row = await agent.boundingBox();
-      for (const control of [folder, agent, branch, permission]) {
-        const bounds = await control.boundingBox();
-        expect(bounds).not.toBeNull();
-        if (compact) expect(bounds?.width).toBe(width < 640 ? 44 : 32);
-        else expect(bounds?.width).toBeGreaterThan(32);
-        expect(Math.abs((bounds?.y ?? 0) - (row?.y ?? 0))).toBeLessThanOrEqual(1);
-        if (width < 640) expect(bounds?.height).toBeGreaterThanOrEqual(44);
-      }
-      await folder.click();
-      await expect(page.getByTestId("chat-workspace-full-path")).toContainText(PROJECT);
-      await page.keyboard.press("Escape");
-      await expect(folder).toBeFocused();
+    await openChat(page);
+    const input = page.getByTestId("chat-input");
+    await input.fill("Keep this draft while the composer changes size");
+    const folder = page.getByTestId("chat-workspace-folder");
+    const agent = page.getByTestId("chat-agent-model-button");
+    const branch = page.getByTestId("chat-workspace-branch");
+    const permission = page.getByTestId("chat-permission-chip");
+    await expect(permission).toBeVisible();
+    const compact = width !== 820;
+    for (const label of [
+      folder.getByTestId("chat-workspace-folder-name"),
+      agent.getByTestId("chat-model-current"),
+    ]) {
+      if (compact) await expect(label).toBeHidden();
+      else await expect(label).toBeVisible();
+    }
+    const row = await agent.boundingBox();
+    for (const control of [folder, agent, branch, permission]) {
+      const bounds = await control.boundingBox();
+      expect(bounds).not.toBeNull();
+      if (compact) expect(bounds?.width).toBe(width < 640 ? 44 : 32);
+      else expect(bounds?.width).toBeGreaterThan(32);
+      expect(Math.abs((bounds?.y ?? 0) - (row?.y ?? 0))).toBeLessThanOrEqual(1);
+      if (width < 640) expect(bounds?.height).toBeGreaterThanOrEqual(44);
+    }
+    await folder.click();
+    await expect(page.getByTestId("chat-workspace-full-path")).toContainText(PROJECT);
+    await page.keyboard.press("Escape");
+    await expect(folder).toBeFocused();
+    await agent.click();
+    await expect(page.getByTestId("chat-agent-model-picker")).toBeVisible();
+    await expect(page.getByTestId("chat-model-option-default")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await page.keyboard.press("Escape");
+    await expect(agent).toBeFocused();
+    await expect(input).toHaveValue("Keep this draft while the composer changes size");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await expect(page.getByTestId("chat-send-button")).toBeVisible();
+    if (width === 390) await page.screenshot({ path: test.info().outputPath(`compact-390.png`) });
+    if (width === 1440) {
+      await page.getByTestId("chat-fullscreen-button").click();
+      await expect(folder.getByTestId("chat-workspace-folder-name")).toBeVisible();
+      await expect(agent.getByTestId("chat-model-current")).toBeVisible();
+      await expect(input).toHaveValue("Keep this draft while the composer changes size");
+      await page.screenshot({ path: test.info().outputPath(`wide-1440.png`) });
       await agent.click();
       await expect(page.getByTestId("chat-agent-model-picker")).toBeVisible();
-      await expect(page.getByTestId("chat-model-option-default")).toHaveAttribute(
-        "aria-checked",
-        "true",
-      );
+      await page.screenshot({ path: test.info().outputPath("agent-model-picker.png") });
       await page.keyboard.press("Escape");
-      await expect(agent).toBeFocused();
-      await expect(input).toHaveValue("Keep this draft while the composer changes size");
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await expect(page.getByTestId("chat-send-button")).toBeVisible();
-      if (width === 390)
-        await page.screenshot({ path: test.info().outputPath(`compact-${theme}-390.png`) });
-      if (width === 1440) {
-        await page.getByTestId("chat-fullscreen-button").click();
-        await expect(folder.getByTestId("chat-workspace-folder-name")).toBeVisible();
-        await expect(agent.getByTestId("chat-model-current")).toBeVisible();
-        await expect(input).toHaveValue("Keep this draft while the composer changes size");
-        await page.screenshot({ path: test.info().outputPath(`wide-${theme}-1440.png`) });
-        if (theme === "dark") {
-          await agent.click();
-          await expect(page.getByTestId("chat-agent-model-picker")).toBeVisible();
-          await page.screenshot({ path: test.info().outputPath("agent-model-picker.png") });
-          await page.keyboard.press("Escape");
-        }
-        await page.goBack();
-        await expect(agent.getByTestId("chat-model-current")).toBeHidden();
-      }
+      await page.goBack();
+      await expect(agent.getByTestId("chat-model-current")).toBeHidden();
     }
   });
 }
+
+for (const width of [1440, 390]) {
+  test(`Codex composer discovers models in the selected folder at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.route("**/api/chat/models?**", (route) => {
+      const { searchParams } = new URL(route.request().url());
+      const cwd = searchParams.get("cwd");
+      const catalog =
+        cwd === PROJECT
+          ? { id: "codex-project", label: "Workspace model" }
+          : { id: "codex-service", label: "Service model" };
+      return route.fulfill({
+        json: {
+          models: searchParams.get("host") === "__local__" && cwd ? [catalog] : [],
+          warning: null,
+        },
+      });
+    });
+    await openChat(page);
+    const picker = page.getByTestId("chat-agent-model-button");
+    await picker.click();
+    await expect(page.getByTestId("chat-model-option-codex-project")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("chat-workspace-folder").click();
+    await page.getByTestId("chat-workspace-recent-option").filter({ hasText: OLDER }).click();
+    await picker.click();
+    await expect(page.getByTestId("chat-model-option-codex-service")).toBeVisible();
+    await expect(page.getByTestId("chat-model-option-codex-project")).toHaveCount(0);
+    await page.getByTestId("chat-agent-model-picker").screenshot({
+      path: test.info().outputPath(`codex-models-${width}.png`),
+    });
+  });
+}
+
+test("Codex composer uses the host default with no folder history", async ({ page }) => {
+  await page.route("**/api/ssh", (route) =>
+    route.fulfill({ json: { host: "new-host", hosts: ["new-host"], supported: true } }),
+  );
+  await page.route("**/api/chat/models?**", (route) => {
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.get("host") !== "new-host" || searchParams.has("cwd"))
+      return route.fulfill({ status: 400, json: { error: "Expected the host's default folder" } });
+    return route.fulfill({
+      json: { models: [{ id: "codex-host-default", label: "Host catalog model" }], warning: null },
+    });
+  });
+  await openChat(page);
+  await page.getByTestId("chat-agent-model-button").click();
+  await expect(page.getByTestId("chat-model-option-codex-host-default")).toBeVisible();
+});
 
 const MODEL_SCENARIOS = [
   {

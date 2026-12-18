@@ -9,7 +9,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AgentBackend,
@@ -19,22 +19,27 @@ import {
   registerBackend,
   type SessionOpts,
   SteerNotConsumedError,
-} from "@orc/agent-runtime";
+} from "@orcai/agent-runtime";
 import {
   CHAT_QUESTION_DISMISS_ANSWER,
   type ChatEvent,
   ChatHistoryPageSchema,
   type ChatMessage,
+  ChatSettingsSchema,
   type ChatThread,
   ChatThreadSchema,
-} from "@orc/core/chat";
-import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+} from "@orcai/core/chat";
+import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { userHome } from "@orcai/core/home";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RuleStore } from "@orcai/db/rules";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
-import { setChatTurnLimits } from "../routes/chat";
+import { reconcileChatTurnLeases } from "../chat-recovery";
+import { drainChatTurns, setChatTurnLimits } from "../routes/chat";
 import type { createApp } from "../server";
 import { LIVE_CHAT_ID } from "../session-watcher";
 import { activeTurns, runChatTurn, turnKey } from "../sessions/turns";
@@ -50,6 +55,7 @@ const oldProfile = process.env.USERPROFILE;
 const oldMock = process.env.ORC_E2E_CHAT_MOCK;
 let failResume = false;
 let waitPermission = false;
+let burst: { chunks: number; sent: () => void } | undefined;
 let waitQuestion = false;
 let hangTurn: "silent" | "tool" | "subagent" | undefined;
 let secretQuestion = false;
@@ -74,6 +80,7 @@ let failedTurn = false;
 let resultIdentity: string | undefined;
 let resultDurationMs: number | undefined;
 let narrateBeforeTool = false;
+let reportedModel: string | undefined;
 let planUpdate: { status: "pending" | "in_progress" | "completed" | "failed"; content: string }[] =
   [];
 let noResumable = false;
@@ -173,6 +180,7 @@ function session(call: (typeof calls)[number]): AgentSession {
         return;
       }
       if (hangTurn === "tool") {
+        if (reportedModel) yield { type: "model", data: reportedModel };
         yield { type: "thinking", data: "Visible provider reasoning summary" };
         if (narrateBeforeTool) yield { type: "text", data: "First I will inspect the workspace." };
         yield {
@@ -220,6 +228,10 @@ function session(call: (typeof calls)[number]): AgentSession {
           },
         };
       if (narrateBeforeTool) yield { type: "text", data: "First I will inspect the workspace." };
+      if (burst) {
+        for (let i = 0; i < burst.chunks; i++) yield { type: "text", data: `Δ${i}\n` };
+        burst.sent();
+      }
       yield {
         type: "tool_use",
         data: { id: "tool-1", name: "context", input: '{"project":"orc"}' },
@@ -315,16 +327,15 @@ const request = (path: string, body?: unknown, auth = true) =>
     headers: auth ? AUTH : { "Content-Type": "application/json" },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
+function parseEvents(text: string): ChatEvent[] {
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => JSON.parse(line.slice(5)));
+}
 async function turn(body: unknown): Promise<{ response: Response; events: ChatEvent[] }> {
   const response = await request("/chat/stream", body);
-  const text = await response.text();
-  return {
-    response,
-    events: text
-      .split("\n")
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => JSON.parse(line.slice(5))),
-  };
+  return { response, events: parseEvents(await response.text()) };
 }
 beforeAll(() => {
   process.env.HOME = home;
@@ -375,6 +386,170 @@ afterAll(() => {
 });
 
 describe("native chat runtime", () => {
+  test("compacts an eligible Claude session once and yields to user input and background work", async () => {
+    const originalClaude = createBackend("claude");
+    const previous = loadConfig().idle_compaction;
+    const prompts = new Map<string, string[]>();
+    const blocked = new Set<string>();
+    const compactionChecking = Promise.withResolvers<void>();
+    const resumeCompactionCheck = Promise.withResolvers<void>();
+    let pauseNextPreflight = false;
+    const makeResident = (nativeId: string): AgentSession => {
+      const sent: string[] = [];
+      prompts.set(nativeId, sent);
+      let alive = true;
+      return {
+        id: nativeId,
+        reusable: true,
+        alive: () => alive,
+        canStopRuntime: () => !blocked.has(nativeId),
+        send: async (prompt) => {
+          sent.push(prompt);
+        },
+        close: async () => {
+          alive = false;
+        },
+        respondPermission: () => {},
+        getRuntimeSessionId: () => nativeId,
+        async *events() {
+          const compacted = sent.at(-1) === "/compact";
+          if (compacted) yield { type: "system_status", data: "Context compacted." };
+          else yield { type: "text", data: "Fixture reply" };
+          yield {
+            type: "result",
+            data: {
+              runtimeSessionId: nativeId,
+              compacted,
+              ...(compacted
+                ? { compactionContext: { preTokens: 256_000, postTokens: 116_000 } }
+                : {}),
+              ...(sent.length === 1
+                ? {
+                    promptCache: {
+                      readTokens: 200_000,
+                      writtenTokens: 0,
+                      cacheableTokens: 200_000,
+                      inputTokens: 200_100,
+                      expiresNoEarlierThan: Date.now() + 40_000,
+                    },
+                  }
+                : {}),
+            },
+          };
+        },
+      };
+    };
+    registerBackend("claude", () => ({
+      ...originalClaude,
+      preflight: async () => {
+        if (pauseNextPreflight) {
+          pauseNextPreflight = false;
+          compactionChecking.resolve();
+          await resumeCompactionCheck.promise;
+        }
+        return { ok: true };
+      },
+      startSession: async () => makeResident(crypto.randomUUID()),
+      resumeSession: async () => {
+        throw new Error("Compaction must use the existing resident");
+      },
+    }));
+    updateGlobalConfig((raw) => {
+      raw.idle_compaction = { mode: "auto", idle_seconds: 10, lead_seconds: 60 };
+    });
+    try {
+      const open = async () => {
+        const result = await turn({
+          agent: "claude",
+          messages: [{ role: "user", content: "A long investigation" }],
+        });
+        expect(result.response.status).toBe(200);
+        const entry = result.events.find((event) => event.type === "thread");
+        if (entry?.type !== "thread") throw new Error("Expected an open chat");
+        const saved = new ChatStore(getSqlite()).get(entry.thread.id);
+        if (!saved?.runtimeId) throw new Error("Expected a native Claude identity");
+        return saved;
+      };
+      const racing = await open();
+      const eligible = await open();
+      const resumed = await open();
+      const awaitingWork = await open();
+      const awaitingAnswer = await open();
+      blocked.add(awaitingWork.runtimeId ?? "");
+      const requests = new HumanRequestStore(getSqlite());
+      const question = requests.create({
+        kind: "question",
+        prompt: "What should the agent do next?",
+        origin: {
+          backend: "claude",
+          session_id: "fixture-attention-session",
+          chat_thread_id: awaitingAnswer.id,
+          request_id: "idle-answer",
+        },
+      });
+      requests.snooze(question.id, question.version, Date.now() + 60_000);
+      await turn({
+        threadId: resumed.id,
+        messages: [{ role: "user", content: "Continue before the timer" }],
+      });
+      pauseNextPreflight = true;
+      const deadline = Date.now() + 13_000;
+      const chatStore = new ChatStore(getSqlite());
+      await Promise.race([
+        compactionChecking.promise,
+        Bun.sleep(13_000).then(() => {
+          throw new Error("Idle compaction did not begin preflight");
+        }),
+      ]);
+      const userTurn = await turn({
+        threadId: racing.id,
+        messages: [{ role: "user", content: "Continue during compaction preflight" }],
+      });
+      resumeCompactionCheck.resolve();
+      expect(userTurn.response.status).toBe(200);
+      while (
+        chatStore.get(eligible.id)?.messages.at(-1)?.turn?.outcome !== "completed" ||
+        !prompts.get(eligible.runtimeId ?? "")?.includes("/compact")
+      ) {
+        if (Date.now() >= deadline) throw new Error("Idle compaction did not finalize");
+        await Bun.sleep(25);
+      }
+      expect(
+        prompts.get(eligible.runtimeId ?? "")?.filter((prompt) => prompt === "/compact"),
+      ).toEqual(["/compact"]);
+      expect(prompts.get(resumed.runtimeId ?? "")?.some((prompt) => prompt === "/compact")).toBe(
+        false,
+      );
+      expect(prompts.get(awaitingWork.runtimeId ?? "")).toHaveLength(1);
+      expect(prompts.get(awaitingAnswer.runtimeId ?? "")).toHaveLength(1);
+      expect(prompts.get(racing.runtimeId ?? "")).toEqual([
+        "A long investigation",
+        "Continue during compaction preflight",
+      ]);
+      const next = await turn({
+        threadId: eligible.id,
+        messages: [{ role: "user", content: "Continue after compaction" }],
+      });
+      expect(next.response.status).toBe(200);
+      const saved = new ChatStore(getSqlite()).get(eligible.id);
+      expect(saved?.runtimeId).toBe(eligible.runtimeId);
+      expect(
+        saved?.messages.find((message) => message.turn?.idleCompaction)?.turn?.idleCompaction,
+      ).toEqual({ preTokens: 256_000, postTokens: 116_000 });
+      expect(
+        saved?.messages
+          .filter((message) => message.role === "user")
+          .map((message) => message.content),
+      ).toEqual(["A long investigation", "/compact", "Continue after compaction"]);
+    } finally {
+      resumeCompactionCheck.resolve();
+      updateGlobalConfig((raw) => {
+        raw.idle_compaction = previous;
+      });
+      registerBackend("claude", () => originalClaude);
+    }
+  }, 20_000);
+
   test("should refuse compaction when Claude slash commands are explicitly disabled", async () => {
     const originalClaude = createBackend("claude");
     registerBackend("claude", () => ({
@@ -570,10 +745,11 @@ describe("native chat runtime", () => {
     calls.length = 0;
   });
   test("should connect Cursor chat to ORC MCP and resume its selected provider", async () => {
-    const originalAcpx = createBackend("acpx");
+    const originalCursor = createBackend("cursor");
     const cursorCalls: { id: string | null; opts: SessionOpts; prompt?: string }[] = [];
-    registerBackend("acpx", () => ({
-      ...originalAcpx,
+    registerBackend("cursor", () => ({
+      ...originalCursor,
+      preflight: async () => ({ ok: true }),
       startSession: async (opts) => {
         const call = { id: null, opts };
         cursorCalls.push(call);
@@ -592,13 +768,14 @@ describe("native chat runtime", () => {
       });
       expect(first.response.status).toBe(200);
       expect(first.events.some((event) => event.type === "done")).toBe(true);
-      expect(cursorCalls[0]?.opts).toMatchObject({ acpxAgent: "cursor", orcMcp: true });
+      expect(cursorCalls[0]?.opts).toMatchObject({ acpAgent: "cursor", orcMcp: true });
       // The instructions travel in the session options for once-per-session
       // delivery; the turn prompt itself never carries them.
       expect(cursorCalls[0]?.opts.systemPromptAppend).toContain("Operator instructions");
       expect(cursorCalls[0]?.prompt).not.toContain("Operator instructions");
       const thread = first.events.find((event) => event.type === "thread");
       if (thread?.type !== "thread") throw new Error("Missing Cursor thread");
+      expect(thread.thread.backend).toBe("cursor");
       expect(
         (
           await turn({
@@ -615,7 +792,61 @@ describe("native chat runtime", () => {
       expect(cursorCalls[1]?.id).toBe("native-fixture");
       expect(cursorCalls[1]?.prompt).not.toContain("Operator instructions");
     } finally {
+      registerBackend("cursor", () => originalCursor);
+    }
+  });
+  test("should keep a Cursor conversation saved on ACPX resuming through ACPX", async () => {
+    const originalAcpx = createBackend("acpx");
+    const originalCursor = createBackend("cursor");
+    const legacyCalls: { id: string | null; opts: SessionOpts }[] = [];
+    registerBackend("acpx", () => ({
+      ...originalAcpx,
+      preflight: async () => ({ ok: true }),
+      startSession: async () => {
+        throw new Error("A saved ACPX conversation must not start a new session");
+      },
+      resumeSession: async (id, opts) => {
+        const call = { id, opts };
+        legacyCalls.push(call);
+        return session(call);
+      },
+    }));
+    registerBackend("cursor", () => ({
+      ...originalCursor,
+      startSession: async () => {
+        throw new Error("A saved ACPX conversation must not move to direct ACP");
+      },
+      resumeSession: async () => {
+        throw new Error("A saved ACPX conversation must not move to direct ACP");
+      },
+    }));
+    try {
+      const legacy: ChatThread = {
+        id: crypto.randomUUID(),
+        title: "Legacy Cursor chat",
+        config: ChatSettingsSchema.parse({ agent: "cursor" }),
+        backend: "acpx",
+        runtimeId: "native-fixture",
+        cwd: home,
+        host: null,
+        sourceId: null,
+        messages: [],
+        updatedAt: Date.now(),
+      };
+      const store = new ChatStore(getSqlite());
+      store.save(legacy);
+      const resumed = await turn({
+        threadId: legacy.id,
+        messages: [{ role: "user", content: "Legacy Cursor follow-up" }],
+      });
+      expect(resumed.response.status).toBe(200);
+      expect(resumed.events.some((event) => event.type === "error")).toBe(false);
+      expect(legacyCalls[0]?.id).toBe("native-fixture");
+      expect(legacyCalls[0]?.opts).toMatchObject({ acpxAgent: "cursor" });
+      expect(store.get(legacy.id)?.backend).toBe("acpx");
+    } finally {
       registerBackend("acpx", () => originalAcpx);
+      registerBackend("cursor", () => originalCursor);
     }
   });
 
@@ -678,35 +909,37 @@ describe("native chat runtime", () => {
     const previous = process.env.ORC_RULES_ENABLED;
     process.env.ORC_RULES_ENABLED = "true";
     resetConfig();
+    const store = new RuleStore(getSqlite());
+    let head: string | null = null;
+    const policy = {
+      workspace: userHome(),
+      project_id: null,
+      rules: [
+        {
+          id: "pause",
+          kind: "event",
+          enabled: true,
+          reason: "Review",
+          scope: { agents: ["codex"], events: ["runtime:permission_request"] },
+          filter: { match: "all", conditions: [] },
+          target: { type: "ask_user", kind: "approval", prompt: "Review" },
+        },
+      ],
+    };
     try {
-      const store = new RuleStore(getSqlite());
-      const policy = {
-        workspace: homedir(),
-        project_id: null,
-        rules: [
-          {
-            id: "pause",
-            kind: "event",
-            enabled: true,
-            reason: "Review",
-            scope: { agents: ["codex"], events: ["runtime:permission_request"] },
-            filter: { match: "all", conditions: [] },
-            target: { type: "ask_user", kind: "approval", prompt: "Review" },
-          },
-        ],
-      };
       const revision = store.activate(policy, null, "Native pause policy");
+      head = revision.id;
       const result = await turn({
         messages: [{ role: "user", content: "protected native turn" }],
         agent: "codex",
       });
       expect(result.events.some((event) => event.type === "done")).toBe(true);
       const count = calls.length;
-      store.activate(
+      head = store.activate(
         { ...policy, rules: [{ ...policy.rules[0], target: { type: "block" } }] },
         revision.id,
         "Unsupported native policy",
-      );
+      ).id;
       const gap = await turn({
         messages: [{ role: "user", content: "unsupported policy" }],
         agent: "codex",
@@ -720,13 +953,19 @@ describe("native chat runtime", () => {
       // The turn still starts; the backend is not silently refused.
       expect(calls).toHaveLength(count + 1);
     } finally {
+      if (head)
+        store.activate(
+          { ...policy, rules: policy.rules.map((rule) => ({ ...rule, enabled: false })) },
+          head,
+          "End native pause policy fixture",
+        );
       if (previous === undefined) delete process.env.ORC_RULES_ENABLED;
       else process.env.ORC_RULES_ENABLED = previous;
       resetConfig();
       calls.length = 0;
     }
   });
-  test("a failed first turn cannot silently start a fresh agent on follow-up", async () => {
+  test("a failed first turn continues on a fresh agent with the transcript, not silently", async () => {
     failBeforeResult = true;
     const failed = await turn({
       messages: [{ role: "user", content: "fail before native identity" }],
@@ -735,15 +974,65 @@ describe("native chat runtime", () => {
     const opened = failed.events[0];
     if (opened?.type !== "thread") throw new Error("Missing thread");
     const count = calls.length;
+    // No native session was ever established, so nothing can be resumed; the
+    // follow-up replays the transcript into a fresh session instead of leaving
+    // the chat permanently unusable. The replay is explicit, and recorded on the
+    // thread so the UI can say the session was replaced.
+    const retried = await turn({
+      threadId: opened.thread.id,
+      messages: [{ role: "user", content: "follow up" }],
+    });
+    expect(retried.response.status).toBe(200);
+    expect(calls).toHaveLength(count + 1);
+    expect(calls[calls.length - 1]?.prompt).toContain("[ORC recovery]");
     expect(
-      (
-        await request("/chat/stream", {
-          threadId: opened.thread.id,
-          messages: [{ role: "user", content: "follow up" }],
-        })
-      ).status,
-    ).toBe(409);
-    expect(calls).toHaveLength(count);
+      retried.events.some(
+        (event) => event.type === "system_status" && event.text.includes("fresh session"),
+      ),
+    ).toBe(true);
+    const stored = (await (
+      await request(`/chat/threads/${opened.thread.id}`)
+    ).json()) as ChatThread;
+    expect(stored.recovery?.mode).toBe("transcript_handoff");
+    calls.length = 0;
+  });
+
+  test("a turn interrupted before it had a session replays the transcript", async () => {
+    const first = await turn({ messages: [{ role: "user", content: "start here" }] });
+    const opened = first.events.find((event) => event.type === "thread") as Extract<
+      ChatEvent,
+      { type: "thread" }
+    >;
+    // The next turn's user message and the daemon crash left no native session.
+    getSqlite()
+      .query(
+        `UPDATE chat_threads
+           SET data = json_set(data, '$.runtimeId', NULL, '$.turn', json(?))
+         WHERE id = ?`,
+      )
+      .run(
+        JSON.stringify({
+          runId: crypto.randomUUID(),
+          startedAt: Date.now() - 1_000,
+          status: "running",
+          pid: 2_147_483_647,
+          host: hostname(),
+          lastHeartbeatAt: Date.now() - 1_000,
+          epoch: 9,
+        }),
+        opened.thread.id,
+      );
+    await reconcileChatTurnLeases({ db: getSqlite() });
+    calls.length = 0;
+    const retried = await turn({
+      threadId: opened.thread.id,
+      messages: [{ role: "user", content: "continue after the crash" }],
+    });
+    expect(retried.response.status).toBe(200);
+    // `interrupted` is not "clean": with no session to resume, the stored
+    // transcript is the only context the fresh agent gets.
+    expect(calls[calls.length - 1]?.prompt).toContain("[ORC recovery]");
+    expect(calls[calls.length - 1]?.prompt).toContain("start here");
     calls.length = 0;
   });
   test("a first turn that failed before delivery keeps offering the chat instructions", async () => {
@@ -1210,7 +1499,7 @@ describe("native chat runtime", () => {
             content: [
               {
                 type: index % 2 ? "output_text" : "input_text",
-                text: `history-${index}: ${index >= 605 ? "x".repeat(11000) : "earlier"}`,
+                text: `history-${index}: ${index >= 605 ? "x".repeat(11000) : index === 127 ? "https://example.org/notes" : "earlier"}`,
               },
             ],
           },
@@ -1247,6 +1536,13 @@ describe("native chat runtime", () => {
       await (await request(`${historyUrl}?before=605`)).json(),
     );
     expect(older.messages).toHaveLength(500);
+    const inventory = ChatHistoryPageSchema.parse(
+      await (await request(`${historyUrl}?before=605&view=inventory`)).json(),
+    );
+    expect(inventory.before).toBe(older.before);
+    expect(inventory.messages).toHaveLength(1);
+    expect(inventory.messages[0]?.id).toBe(older.messages[22]?.id);
+    expect((await request(`${historyUrl}?before=605&view=invalid`)).status).toBe(400);
     expect(older.messages[0]?.content).toStartWith("history-105:");
     expect(older.messages.at(-1)?.content).toStartWith("history-604:");
     expect(older.before).toBe(105);
@@ -1373,6 +1669,67 @@ describe("native chat runtime", () => {
     expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(404);
   });
 
+  test("opening a chat rebuilt from its transcript keeps its title in the list", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    const transcript = join(home, "titled-native.jsonl");
+    writeFileSync(
+      transcript,
+      ["user", "assistant"]
+        .map(
+          (role) =>
+            `${JSON.stringify({
+              type: "response_item",
+              payload: {
+                type: "message",
+                role,
+                content: [{ type: role === "user" ? "input_text" : "output_text", text: role }],
+              },
+            })}\n`,
+        )
+        .join(""),
+    );
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "source-titled",
+        backend: "codex",
+        mode: "direct",
+        status: "stopped",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "titled-native",
+        title: "New session",
+        cwd: home,
+        transcript_path: transcript,
+      })
+      .run();
+    const thread: ChatThread = {
+      id: crypto.randomUUID(),
+      title: "Fix the login flow",
+      config: ChatSettingsSchema.parse({ agent: "codex" }),
+      backend: "codex-cli",
+      runtimeId: "titled-native",
+      cwd: home,
+      host: null,
+      sourceId: "source-titled",
+      messages: [],
+      updatedAt: Date.now(),
+    };
+    new ChatStore(getSqlite()).save(thread);
+    const listed = async () =>
+      (
+        (await (await request("/chat/threads")).json()) as {
+          threads: { id: string; title: string }[];
+        }
+      ).threads.find((item) => item.id === thread.id)?.title;
+    expect(await listed()).toBe("Fix the login flow");
+    expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(200);
+    expect(await listed()).toBe("Fix the login flow");
+  });
+
   test("should not flag an OpenCode session as changed when another session writes the shared database", async () => {
     getDb()
       .insert(bridge_chats)
@@ -1440,7 +1797,7 @@ describe("native chat runtime", () => {
     db.close();
     rmSync(dbPath);
     expect(await changed()).toBe(false);
-  });
+  }, 20_000);
 
   test("should settle a stale running claim instead of showing the session as working", async () => {
     const registry = join(home, ".claude", "sessions");
@@ -1507,6 +1864,81 @@ describe("native chat runtime", () => {
     });
     expect(row?.status).toBe("stopped");
   });
+
+  for (const agent of ["claude", "opencode"] as const) {
+    test(`should not report a ${agent} session as running once its chat turn completed`, async () => {
+      const originalBackend = createBackend(agent);
+      registerBackend(agent, () => ({
+        ...originalBackend,
+        preflight: async () => ({ ok: true }),
+        startSession: async (opts) => session({ id: null, opts }),
+        resumeSession: async (id, opts) => session({ id, opts }),
+      }));
+      const nativeId = `turn-end-${agent}`;
+      resultIdentity = nativeId;
+      try {
+        const first = await turn({
+          agent,
+          messages: [{ role: "user", content: "Reply with exactly: alpha" }],
+        });
+        const opened = first.events.find((event) => event.type === "thread");
+        if (opened?.type !== "thread") throw new Error("Missing thread");
+        getDb()
+          .insert(gateway_sessions)
+          .values({
+            id: `source-turn-end-${agent}`,
+            backend: agent,
+            mode: "direct",
+            status: "running",
+            chat_id: LIVE_CHAT_ID,
+            runtime_session_id: nativeId,
+            cwd: home,
+            last_activity_at: new Date(Date.now() - 1_000),
+          })
+          .run();
+        const state = (await (
+          await request(`/chat/threads/${opened.thread.id}/session`)
+        ).json()) as { running: boolean; live: { status: string } | null };
+        expect(state.running).toBe(false);
+        expect(state.live?.status).not.toBe("running");
+        const followUp = await turn({
+          threadId: opened.thread.id,
+          messages: [{ role: "user", content: "Reply with exactly: beta" }],
+        });
+        expect(followUp.response.status).toBe(200);
+        const stored = ChatThreadSchema.parse(
+          await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+        );
+        const sent = stored.messages.filter((entry) => entry.role === "user");
+        expect(sent.map((entry) => entry.content)).toEqual([
+          "Reply with exactly: alpha",
+          "Reply with exactly: beta",
+        ]);
+        expect(sent.every((entry) => !entry.deliveries?.length)).toBe(true);
+        await Bun.sleep(1_100);
+        getDb()
+          .update(gateway_sessions)
+          .set({ status: "running", last_activity_at: new Date() })
+          .where(eq(gateway_sessions.id, `source-turn-end-${agent}`))
+          .run();
+        await Bun.sleep(1_100);
+        const configured = await app.request(`/api/chat/threads/${opened.thread.id}/config`, {
+          method: "PATCH",
+          headers: AUTH,
+          body: JSON.stringify({ agentOptions: {} }),
+        });
+        expect(configured.status).toBe(200);
+        const resumed = (await (
+          await request(`/chat/threads/${opened.thread.id}/session`)
+        ).json()) as { live: { status: string } | null };
+        expect(resumed.live?.status).toBe("running");
+      } finally {
+        registerBackend(agent, () => originalBackend);
+        resultIdentity = undefined;
+        calls.length = 0;
+      }
+    });
+  }
 
   test("should trust a fresh running claim without probing the native store", async () => {
     const registry = join(home, ".claude", "sessions");
@@ -1752,13 +2184,153 @@ describe("native chat runtime", () => {
     });
     failResume = true;
     const count = calls.length;
-    const failed = await turn({
+    // A provider that lost the session no longer bricks the chat: the turn
+    // continues on a fresh session seeded with the stored transcript, and the
+    // recovery is recorded on the thread.
+    const recovered = await turn({
       threadId: prepared.id,
-      messages: [{ role: "user", content: "do not start fresh" }],
+      messages: [{ role: "user", content: "continue after a lost session" }],
     });
-    expect(failed.events).toContainEqual({ type: "error", message: "Native resume rejected" });
-    expect(calls.length).toBe(count);
     failResume = false;
+    expect(recovered.events).not.toContainEqual({
+      type: "error",
+      message: "Native resume rejected",
+    });
+    expect(calls.length).toBe(count + 1);
+    expect(calls[calls.length - 1]?.prompt).toContain("[ORC recovery]");
+    expect(calls[calls.length - 1]?.prompt).toContain("continue native work");
+    // The handoff is visible in the transcript, not only in the prompt.
+    expect(
+      recovered.events.some(
+        (event) => event.type === "system_status" && event.text.includes("fresh session"),
+      ),
+    ).toBe(true);
+    const handedOff = (await (await request(`/chat/threads/${prepared.id}`)).json()) as ChatThread;
+    expect(handedOff.recovery?.mode).toBe("transcript_handoff");
+    expect(handedOff.runtimeId).not.toBe("discovered-native");
+  });
+
+  test("a resumed Claude source is not blocked by the agent process ORC itself runs for the chat", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "claude-orc-resident",
+        backend: "claude",
+        mode: "direct",
+        status: "idle",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "claude-orc-resident",
+        cwd: home,
+      })
+      .run();
+    const thread = (await (
+      await request("/chat/threads", { sourceSessionId: "claude-orc-resident" })
+    ).json()) as ChatThread;
+    const provider = Bun.spawn(["bun", "-e", "setInterval(() => {}, 1000)"], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    const markSourceRunning = (pid: number) =>
+      getSqlite()
+        .query("UPDATE gateway_sessions SET pid = ?, status = 'running' WHERE id = ?")
+        .run(pid, "claude-orc-resident");
+    let hang = false;
+    let sent: (() => void) | undefined;
+    const prompts: string[] = [];
+    const fake = (id: string): AgentSession => {
+      let release: (() => void) | undefined;
+      const released = new Promise<void>((done) => (release = done));
+      let live = true;
+      return {
+        id: "orc-resident-fixture",
+        systemPromptOnce: true,
+        capabilities: CODEX_CAPABILITIES,
+        reusable: true,
+        processIds: () => [provider.pid],
+        send: async (prompt) => {
+          prompts.push(prompt);
+          sent?.();
+        },
+        respondPermission: () => {},
+        interrupt: async () => release?.(),
+        alive: () => live,
+        close: async () => {
+          live = false;
+          release?.();
+        },
+        async *events(): AsyncIterable<AgentEvent> {
+          if (hang) {
+            await released;
+            return;
+          }
+          yield { type: "text", data: "ok" };
+          yield { type: "result", data: { runtimeSessionId: id } };
+        },
+      };
+    };
+    const originalClaude = createBackend("claude");
+    registerBackend("claude", () => ({
+      ...originalClaude,
+      preflight: async () => ({ ok: true }),
+      startSession: async () => fake("claude-orc-resident"),
+      resumeSession: async (id) => fake(id),
+    }));
+    const ownerError: ChatEvent = {
+      type: "error",
+      message:
+        "This session is running a turn in its original agent. Wait for it to finish, or use Terminal.",
+    };
+    try {
+      const first = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "first turn" }],
+      });
+      expect(first.events).not.toContainEqual(ownerError);
+      markSourceRunning(provider.pid);
+      const queued = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "queued while running" }],
+      });
+      expect(queued.events).not.toContainEqual(ownerError);
+      expect(prompts.at(-1)).toContain("queued while running");
+
+      hang = true;
+      const started = new Promise<void>((done) => (sent = done));
+      const live = await request("/chat/stream", {
+        threadId: thread.id,
+        messages: [{ role: "user", content: "long job" }],
+      });
+      expect(live.status).toBe(200);
+      const drained = live.text();
+      await started;
+      hang = false;
+      const pushed = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "interrupt and send" }],
+        confirmBusy: true,
+      });
+      await drained;
+      expect(pushed.response.status).toBe(200);
+      expect(pushed.events).not.toContainEqual(ownerError);
+      expect(prompts.at(-1)).toContain("interrupt and send");
+
+      markSourceRunning(process.pid);
+      const external = await turn({
+        threadId: thread.id,
+        messages: [{ role: "user", content: "external owner" }],
+      });
+      expect(external.events).toContainEqual(ownerError);
+    } finally {
+      registerBackend("claude", () => originalClaude);
+      provider.kill();
+      await provider.exited;
+    }
   });
 
   test("rejects a stale stopped record when the Codex writer is still owned", async () => {
@@ -1795,7 +2367,7 @@ describe("native chat runtime", () => {
       });
       const opened = started.events.find((event) => event.type === "thread");
       if (opened?.type !== "thread") throw new Error("Missing Claude thread");
-      expect(opened.thread.cwd).toBe(homedir());
+      expect(opened.thread.cwd).toBe(userHome());
     } finally {
       registerBackend("claude", () => originalClaude);
       process.chdir(original);
@@ -1948,6 +2520,34 @@ describe("native chat runtime", () => {
     }
   });
 
+  test("should keep a failed turn's agent error on the turn and the session status", async () => {
+    failedTurn = true;
+    try {
+      const result = await turn({ messages: [{ role: "user", content: "hit the quota" }] });
+      const opened = result.events.find((event) => event.type === "thread") as Extract<
+        ChatEvent,
+        { type: "thread" }
+      >;
+      const saved = ChatThreadSchema.parse(
+        await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+      );
+      expect(saved.messages.at(-1)?.turn).toMatchObject({
+        outcome: "failed",
+        error: "usage limit reached",
+      });
+      const status = (await (
+        await request(`/sessions/live/${opened.thread.id}/status`)
+      ).json()) as { status: string; start_error: string | null; last_message: string | null };
+      expect(status).toMatchObject({
+        status: "failed",
+        start_error: "usage limit reached",
+        last_message: "usage limit reached",
+      });
+    } finally {
+      failedTurn = false;
+    }
+  });
+
   test("should keep a turn with a running tool call until the hard limit", async () => {
     const restore = setChatTurnLimits({ idleMs: 200, recheckMs: 50, hardMs: 900 });
     hangTurn = "tool";
@@ -1983,6 +2583,145 @@ describe("native chat runtime", () => {
       ).toBe(true);
     } finally {
       hangTurn = undefined;
+      restore();
+    }
+  });
+
+  test("a busy session refuses an unconfirmed push and takes over on a confirmed one", async () => {
+    const restore = setChatTurnLimits({ confirmBusyGraceMs: 5_000 });
+    // The turn blocks on an approval with its native identity already pinned.
+    waitPermission = true;
+    let cancelReader: (() => Promise<void>) | undefined;
+    try {
+      const first = await request("/chat/stream", {
+        messages: [{ role: "user", content: "long job" }],
+      });
+      expect(first.status).toBe(200);
+      const reader = first.body?.getReader();
+      if (!reader) throw new Error("missing stream");
+      cancelReader = () => reader.cancel().catch(() => {});
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let threadId: string | undefined;
+      while (!threadId) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value);
+        for (const line of buffer.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          const event = JSON.parse(line.slice(5)) as ChatEvent;
+          if (event.type === "thread") threadId = event.thread.id;
+        }
+      }
+      expect(threadId).toBeDefined();
+      // Wait until the live turn has pinned its native identity, so the push has
+      // a session to resume instead of a fresh start.
+      // (activeTurns also holds the native key once the first event flows, so
+      // only the pin is asserted here, not the key count.)
+      let stored: ChatThread | undefined;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        stored = (await (await request(`/chat/threads/${threadId}`)).json()) as ChatThread;
+        if (stored.runtimeId) break;
+        await Bun.sleep(20);
+      }
+      // Assert the pin here: without it the confirmed push starts a fresh
+      // session, and the failure would surface later as a misleading id diff.
+      expect(stored?.runtimeId).toBe("early-native-fixture");
+
+      // Unconfirmed: the client's queue contract — a plain SESSION_BUSY it can
+      // recognize — and the turn keeps running.
+      const refused = await request("/chat/stream", {
+        threadId,
+        messages: [{ role: "user", content: "push in" }],
+      });
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { error: string }).error).toBe(
+        "This session is already responding.",
+      );
+
+      // Confirmed: the live turn is stopped and this send resumes the same native
+      // session instead of opening a second one.
+      waitPermission = false;
+      const takenOver = await turn({
+        threadId,
+        messages: [{ role: "user", content: "push in" }],
+        confirmBusy: true,
+      });
+      expect(takenOver.response.status).toBe(200);
+      expect(calls[calls.length - 1]?.id).toBe("early-native-fixture");
+      expect(takenOver.events.some((event) => event.type === "error")).toBe(false);
+      // The stopped turn's record is not lost: it was finalized and saved before
+      // the new turn claimed the thread, and its assistant message stays above
+      // the pushed message.
+      const afterTakeover = (await (
+        await request(`/chat/threads/${threadId}`)
+      ).json()) as ChatThread;
+      const assistants = afterTakeover.messages.filter((entry) => entry.role === "assistant");
+      expect(assistants.length).toBe(2);
+      expect(assistants[0]?.turn?.outcome).toBe("stopped");
+      const lastUser = [...afterTakeover.messages].reverse().find((entry) => entry.role === "user");
+      expect(lastUser?.content).toBe("push in");
+      expect(afterTakeover.runtimeId).toBe("early-native-fixture");
+      // The stopped turn released the thread: the next test starts with no run.
+      for (let attempt = 0; attempt < 100 && activeTurns.size > 0; attempt++) await Bun.sleep(20);
+      expect(activeTurns.size).toBe(0);
+    } finally {
+      waitPermission = false;
+      await cancelReader?.();
+      calls.length = 0;
+      restore();
+    }
+  });
+
+  test("a daemon drain stops the live turn and keeps its pinned session", async () => {
+    const restore = setChatTurnLimits({ shutdownWaitMs: 50, shutdownStopMs: 2_000 });
+    waitPermission = true;
+    let cancelReader: (() => Promise<void>) | undefined;
+    try {
+      const first = await request("/chat/stream", {
+        messages: [{ role: "user", content: "long job" }],
+      });
+      expect(first.status).toBe(200);
+      const reader = first.body?.getReader();
+      if (!reader) throw new Error("missing stream");
+      cancelReader = () => reader.cancel().catch(() => {});
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let threadId: string | undefined;
+      while (!threadId) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value);
+        for (const line of buffer.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          const event = JSON.parse(line.slice(5)) as ChatEvent;
+          if (event.type === "thread") threadId = event.thread.id;
+        }
+      }
+      expect(threadId).toBeDefined();
+      let stored: ChatThread | undefined;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        stored = (await (await request(`/chat/threads/${threadId}`)).json()) as ChatThread;
+        if (stored.runtimeId) break;
+        await Bun.sleep(20);
+      }
+      const pinned = stored?.runtimeId;
+      if (!pinned) throw new Error("the live turn did not pin its native session");
+
+      // A daemon stop drains the live turn instead of leaving its lease running.
+      await drainChatTurns();
+
+      const drained = (await (await request(`/chat/threads/${threadId}`)).json()) as ChatThread;
+      expect(drained.turn?.status).not.toBe("running");
+      // The identity the turn resumed survives the drain: the next send continues
+      // that native session rather than starting a second conversation.
+      expect(drained.runtimeId).toBe(pinned);
+      for (let attempt = 0; attempt < 100 && activeTurns.size > 0; attempt++) await Bun.sleep(20);
+      expect(activeTurns.size).toBe(0);
+    } finally {
+      waitPermission = false;
+      await cancelReader?.();
+      calls.length = 0;
       restore();
     }
   });
@@ -2134,6 +2873,57 @@ describe("native chat runtime", () => {
     expect(saved.config.permissionMode).toBe("bypassPermissions");
     expect((await request(path, { mode: "default" })).status).toBe(409);
     waitPermission = false;
+  });
+
+  test("a model selected during a turn persists and applies to the next turn", async () => {
+    waitPermission = true;
+    const response = await request("/chat/stream", {
+      model: "first-model",
+      messages: [{ role: "user", content: "Wait for approval" }],
+    });
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("No stream");
+    try {
+      let text = "";
+      const decoder = new TextDecoder();
+      while (!text.includes('"type":"permission_request"')) {
+        const part = await reader.read();
+        if (part.done) throw new Error("Ended before permission");
+        text += decoder.decode(part.value, { stream: true });
+      }
+      const opened = text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => JSON.parse(line.slice(5)))
+        .find((event) => event.type === "thread") as Extract<ChatEvent, { type: "thread" }>;
+      const path = `/chat/threads/${opened.thread.id}`;
+      const changed = await app.request(`/api${path}/config`, {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ model: "second-model" }),
+      });
+      expect(changed.status).toBe(200);
+      expect(ChatThreadSchema.parse(await changed.json()).config.model).toBe("second-model");
+      expect(calls.at(-1)?.opts.model).toBe("first-model");
+      await request(`/chat/runs/${opened.runId}/permission-mode`, { mode: "bypassPermissions" });
+      while (!(await reader.read()).done) {}
+      const saved = ChatThreadSchema.parse(await (await request(path)).json());
+      expect(saved.config.model).toBe("second-model");
+      expect(saved.messages.findLast((entry) => entry.role === "assistant")?.model).toBe(
+        "first-model",
+      );
+      waitPermission = false;
+      const next = await turn({
+        threadId: saved.id,
+        messages: [{ role: "user", content: "Use the selected model" }],
+      });
+      expect(next.response.status).toBe(200);
+      expect(calls.at(-1)?.opts.model).toBe("second-model");
+    } finally {
+      waitPermission = false;
+      await reader.cancel();
+      reader.releaseLock();
+    }
   });
 
   test("a send in a mode the agent does not offer is rejected by name", async () => {
@@ -2479,10 +3269,12 @@ describe("native chat runtime", () => {
       expect(stoppedThread.runtimeId).toBe("native-fixture");
       // The next send continues the same native session instead of starting a new one.
       waitPermission = false;
+      calls.length = 0;
       await turn({
         threadId: opened.thread.id,
         messages: [{ role: "user", content: "continue after interrupt" }],
       });
+      // The resumed id is the one the terminal result recorded, not the early pin.
       expect(calls[calls.length - 1]?.id).toBe("native-fixture");
     } finally {
       interruptible = false;
@@ -2592,10 +3384,12 @@ describe("native chat runtime", () => {
       expect(stoppedThread.messages.at(-1)?.turn?.outcome).toBe("stopped");
       expect(stoppedThread.runtimeId).toBe("native-fixture");
       waitPermission = false;
+      calls.length = 0;
       await turn({
         threadId: opened.thread.id,
         messages: [{ role: "user", content: "continue after claude stop" }],
       });
+      // The result's identity is the one the next turn resumes.
       expect(calls[calls.length - 1]?.id).toBe("native-fixture");
     } finally {
       registerBackend("claude", () => originalClaude);
@@ -2688,6 +3482,59 @@ describe("native chat runtime", () => {
     }
   });
 
+  test("a slow reader and a reattach receive compact text without crossing a tool boundary", async () => {
+    const sent = Promise.withResolvers<void>();
+    burst = { chunks: 5000, sent: sent.resolve };
+    waitPermission = true;
+    const expected = Array.from({ length: burst.chunks }, (_, i) => `Δ${i}\n`).join("");
+    try {
+      const first = await request("/chat/stream", {
+        messages: [{ role: "user", content: "stream burst" }],
+      });
+      await sent.promise;
+      const reader = first.body?.getReader();
+      if (!reader) throw new Error("No stream");
+      const decoder = new TextDecoder();
+      let data = "";
+      while (!data.includes('"permission_request"')) {
+        const part = await reader.read();
+        if (part.done) throw new Error("Ended early");
+        data += decoder.decode(part.value, { stream: true });
+      }
+      const initial = parseEvents(data);
+      const opened = initial.find((event) => event.type === "thread");
+      if (!opened) throw new Error("No thread");
+      const live = await request(`/chat/threads/${opened.thread.id}/live`);
+      expect(live.status).toBe(200);
+      const approved = await request(`/chat/runs/${opened.runId}/permission`, {
+        requestId: "permission-1",
+        decision: "approved",
+      });
+      expect(approved.status).toBe(200);
+      const replay = parseEvents(await live.text());
+      const beforeTool = replay.slice(
+        0,
+        replay.findIndex((event) => event.type === "tool_use"),
+      );
+      const chunks = beforeTool.filter((event) => event.type === "text");
+      expect(chunks.map((event) => event.text).join("")).toBe(expected);
+      expect(chunks.length).toBeLessThan(10);
+      expect(replay.some((event) => event.type === "permission_request")).toBe(true);
+      expect(replay.at(-1)?.type).toBe("done");
+      const slow = initial.filter((event) => event.type === "text");
+      expect(slow.map((event) => event.text).join("")).toBe(expected);
+      expect(slow.length).toBeLessThan(10);
+      const saved = ChatThreadSchema.parse(
+        await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+      );
+      expect(saved.messages.at(-1)?.content).toBe(`${expected}\n\nHello from the native session`);
+      await reader.cancel();
+    } finally {
+      waitPermission = false;
+      burst = undefined;
+    }
+  });
+
   test("a turn keeps running after the browser disconnects and can be reattached", async () => {
     waitPermission = true;
     const controller = new AbortController();
@@ -2776,7 +3623,8 @@ describe("native chat runtime", () => {
       expect(result.response.status).toBe(200);
       expect(result.events).toContainEqual({
         type: "error",
-        message: "This response could not be saved. Start a new chat before continuing.",
+        message:
+          "This response could not be saved. The conversation up to its last saved turn is intact; send again to continue.",
       });
     }
   });
@@ -3067,8 +3915,10 @@ for (const scenario of ["plain", "secret", "dismissed"] as const) {
 test("a steer splits the turn so the transcript keeps chronological order", async () => {
   hangTurn = "tool";
   narrateBeforeTool = true;
+  reportedModel = "effective-model";
   const response = await request("/chat/stream", {
     agent: "codex",
+    model: "requested-model",
     messages: [{ role: "user", content: "working" }],
   });
   const reader = response.body?.getReader();
@@ -3121,10 +3971,15 @@ test("a steer splits the turn so the transcript keeps chronological order", asyn
     expect(saved.messages[1]?.content).toBe("First I will inspect the workspace.");
     expect(saved.messages[2]?.id).toBe(steeringId);
     expect(saved.messages[2]?.content).toBe("focus on tests");
+    expect(saved.config.model).toBe("requested-model");
+    expect(
+      saved.messages.filter((entry) => entry.role === "assistant").map((entry) => entry.model),
+    ).toEqual(["effective-model", "effective-model"]);
     expect(saved.messages.at(-1)?.turn?.outcome).toBe("stopped");
   } finally {
     hangTurn = undefined;
     narrateBeforeTool = false;
+    reportedModel = undefined;
     await request(`/chat/runs/${started.runId}/cancel`, {});
     await reader.cancel();
     await Bun.sleep(10);

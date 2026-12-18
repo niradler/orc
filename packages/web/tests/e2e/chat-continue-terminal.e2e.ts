@@ -1,4 +1,4 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
 import { openChatActions } from "./_chat-ui";
 import { gotoView } from "./_helpers";

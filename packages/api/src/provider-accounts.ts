@@ -1,13 +1,14 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { userHome } from "@orcai/core/home";
 import {
   agentHomeVariable,
+  expandAgentHome,
   providerConfiguredHome,
   providerEffectiveHome,
   storedProviderProfiles,
-} from "@orc/core/provider-service";
-import type { ProviderAccount, ProviderProfile } from "@orc/core/providers";
+} from "@orcai/core/provider-service";
+import type { ProviderAccount, ProviderProfile } from "@orcai/core/providers";
 
 type Identity = {
   status: ProviderAccount["status"];
@@ -21,6 +22,7 @@ type Dependencies = {
   read: (path: string) => Promise<string>;
   home: string;
   platform: NodeJS.Platform;
+  env: Record<string, string | undefined>;
 };
 
 const signedOut = (message: string | null = null): Identity => ({
@@ -50,11 +52,12 @@ export async function readClaudeIdentity(
   profile: ProviderProfile,
   dependencies: Dependencies,
 ): Promise<Identity> {
-  const configHome = providerEffectiveHome(profile) ?? join(dependencies.home, ".claude");
   // Without CLAUDE_CONFIG_DIR Claude keeps the account block in ~/.claude.json;
   // with it, the file lives inside that directory. The default ~/.claude home is
   // not itself a CLAUDE_CONFIG_DIR override.
-  const configuredHome = providerConfiguredHome(profile) ?? process.env.CLAUDE_CONFIG_DIR;
+  const configuredHome =
+    providerConfiguredHome(profile) ?? expandAgentHome(dependencies.env.CLAUDE_CONFIG_DIR);
+  const configHome = configuredHome ?? join(dependencies.home, ".claude");
   const accountPath = configuredHome
     ? join(configHome, ".claude.json")
     : join(dependencies.home, ".claude.json");
@@ -90,7 +93,10 @@ export async function readCodexIdentity(
   profile: ProviderProfile,
   dependencies: Dependencies,
 ): Promise<Identity> {
-  const home = providerEffectiveHome(profile) ?? join(dependencies.home, ".codex");
+  const home =
+    providerConfiguredHome(profile) ??
+    expandAgentHome(dependencies.env.CODEX_HOME) ??
+    join(dependencies.home, ".codex");
   let auth: Record<string, unknown>;
   try {
     auth = JSON.parse(await dependencies.read(join(home, "auth.json"))) as Record<string, unknown>;
@@ -122,6 +128,64 @@ export async function readCodexIdentity(
   };
 }
 
+export async function readPiIdentity(
+  profile: ProviderProfile,
+  dependencies: Dependencies,
+): Promise<Identity> {
+  const home =
+    providerConfiguredHome(profile) ??
+    expandAgentHome(dependencies.env.PI_CODING_AGENT_DIR) ??
+    join(dependencies.home, ".pi", "agent");
+  let auth: unknown;
+  try {
+    auth = JSON.parse(await dependencies.read(join(home, "auth.json")));
+  } catch {
+    return signedOut("No readable Pi login in this config directory.");
+  }
+  const providers = auth && typeof auth === "object" ? Object.keys(auth) : [];
+  if (!providers.length) return signedOut("Pi has no stored login here.");
+  return {
+    status: "signed_in",
+    label: null,
+    organization: null,
+    plan: text(providers.join(", ")),
+    message: null,
+  };
+}
+
+export async function readCursorIdentity(
+  profile: ProviderProfile,
+  dependencies: Dependencies,
+): Promise<Identity> {
+  const home =
+    providerConfiguredHome(profile) ??
+    expandAgentHome(dependencies.env.CURSOR_CONFIG_DIR) ??
+    (dependencies.env.XDG_CONFIG_HOME
+      ? join(dependencies.env.XDG_CONFIG_HOME, "cursor")
+      : join(dependencies.home, ".cursor"));
+  let config: Record<string, unknown>;
+  try {
+    config = JSON.parse(await dependencies.read(join(home, "cli-config.json"))) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return signedOut("No readable Cursor login in this config directory.");
+  }
+  const auth =
+    config.authInfo && typeof config.authInfo === "object"
+      ? (config.authInfo as Record<string, unknown>)
+      : null;
+  if (!auth) return signedOut("Cursor has no stored account here yet.");
+  return {
+    status: "signed_in",
+    label: text(auth.email) ?? text(auth.displayName),
+    organization: text(auth.teamName),
+    plan: null,
+    message: null,
+  };
+}
+
 /** Single-quoted shell literal: neither POSIX sh nor PowerShell expands anything inside. */
 function shellLiteral(value: string, platform: NodeJS.Platform): string {
   return platform === "win32"
@@ -136,7 +200,7 @@ export function signInCommand(
 ): string | null {
   const variable = agentHomeVariable(profile.agent);
   if (!variable || !providerConfiguredHome(profile)) return null;
-  const command = profile.agent === "claude" ? "claude" : "codex";
+  const command = profile.agent === "cursor" ? "cursor-agent login" : profile.agent;
   const quoted = shellLiteral(home, platform);
   return platform === "win32"
     ? `$env:${variable}=${quoted}; ${command}`
@@ -153,7 +217,11 @@ export function readProviderAccounts(dependencies: Dependencies = defaultDepende
           ? await readClaudeIdentity(profile, dependencies)
           : profile.agent === "codex"
             ? await readCodexIdentity(profile, dependencies)
-            : signedOut("Account identity is not available for this adapter.");
+            : profile.agent === "pi"
+              ? await readPiIdentity(profile, dependencies)
+              : profile.agent === "cursor"
+                ? await readCursorIdentity(profile, dependencies)
+                : signedOut("Account identity is not available for this adapter.");
       return {
         provider_id: profile.id,
         name: profile.name,
@@ -182,5 +250,10 @@ export function withDuplicates(accounts: ProviderAccount[]): ProviderAccount[] {
 }
 
 function defaultDependencies(): Dependencies {
-  return { read: (path) => readFile(path, "utf8"), home: homedir(), platform: process.platform };
+  return {
+    read: (path) => readFile(path, "utf8"),
+    home: userHome(),
+    platform: process.platform,
+    env: process.env,
+  };
 }

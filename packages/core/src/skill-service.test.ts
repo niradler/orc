@@ -206,7 +206,7 @@ describe("scanSkills", () => {
   test("finds built-in skills", () => {
     const skills = scanSkills();
     const names = skills.filter((s) => s.source === "builtin").map((s) => s.name);
-    expect(names).toEqual(["orc-platform", "orc-sdlc"]);
+    expect(names).toEqual(["memory-digest", "orc-assistant", "orc-platform", "orc-sdlc"]);
   });
 
   test("built-in skills have source=builtin", () => {
@@ -392,9 +392,9 @@ describe("listSkills", () => {
       "dashboard",
       "links",
     ]) {
-      expect(listSkills({ source: "builtin", q, reload: true }).map((s) => s.name)).toEqual([
-        "orc-platform",
-      ]);
+      expect(listSkills({ source: "builtin", q, reload: true }).map((s) => s.name)).toEqual(
+        q === "memory" ? ["memory-digest", "orc-platform"] : ["orc-platform"],
+      );
     }
   });
   test("returns all skills", () => {
@@ -454,10 +454,24 @@ describe("listSkills", () => {
       rmSync(previous, { recursive: true, force: true });
     }
   });
-  test("reload rebuilds cache", () => {
-    const before = listSkills({ reload: true });
-    const after = listSkills({ reload: true });
-    expect(before.length).toBe(after.length);
+  test("should rebuild cached metadata from its own changed skill", () => {
+    const name = `reload-proof-${process.pid}`;
+    const root = join(getUserSkillsDir(), name);
+    const content = (description: string) =>
+      `---\nname: ${name}\ndescription: ${description}\n---\nBody`;
+    try {
+      createSkill(name, content("Before reload"));
+      expect(listSkills({ reload: true }).find((skill) => skill.name === name)?.description).toBe(
+        "Before reload",
+      );
+      writeFileSync(join(root, "SKILL.md"), content("After reload"));
+      expect(listSkills({ reload: true }).find((skill) => skill.name === name)?.description).toBe(
+        "After reload",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      reloadCache();
+    }
   });
 });
 

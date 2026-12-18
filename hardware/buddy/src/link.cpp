@@ -1,0 +1,246 @@
+#include "link.h"
+#include <NimBLEDevice.h>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/gcm.h>
+
+namespace {
+constexpr char serviceId[] = "7857e861-08df-4c18-a9c6-77db6b951501";
+constexpr char channelId[] = "7857e861-08df-4c18-a9c6-77db6b951502";
+constexpr char helloId[] = "7857e861-08df-4c18-a9c6-77db6b951503";
+Preferences prefs;
+uint8_t key[32];
+bool paired = false;
+NimBLECharacteristic *channel, *hello;
+WiFiServer server(7718, 1);
+WiFiClient client;
+uint32_t lastWifi;
+QueueHandle_t queue;
+struct Packet {
+  uint16_t size;
+  uint8_t bytes[512];
+};
+String encode(const uint8_t *src, size_t n) {
+  size_t len = 0;
+  auto data = std::unique_ptr<uint8_t[]>(new uint8_t[4 * ((n + 2) / 3) + 1]);
+  if (mbedtls_base64_encode(data.get(), 4 * ((n + 2) / 3) + 1, &len, src, n))
+    return "";
+  return String((char *)data.get());
+}
+struct Reader {
+  String line;
+  bool dropped = false;
+  bool push(char c) {
+    if (c == '\n') {
+      bool ready = !dropped && line.length();
+      dropped = false;
+      if (!ready)
+        line = "";
+      return ready;
+    }
+    if (line.length() >= 90000)
+      dropped = true;
+    if (!dropped && c != '\r')
+      line += c;
+    return false;
+  }
+} usb;
+
+// Authenticate the connection challenge, direction and ordered frame number.
+// A fresh host nonce binds replies to this connection even with a spoofed
+// peripheral.
+struct Session {
+  Reader reader;
+  String challenge, host;
+  uint32_t rx = 0, tx = 0;
+  void reset(String nonce) {
+    reader = Reader();
+    challenge = nonce;
+    host = "";
+    rx = tx = 0;
+  }
+  void feed(char c, Link link) {
+    if (!reader.push(c))
+      return;
+    String line = std::move(reader.line);
+    if (!paired || challenge.isEmpty() || line.length() < 65 || line[24] != ':')
+      return;
+    String peer = line.substring(0, 24);
+    if (host.length() && host != peer)
+      return;
+    size_t n = 0;
+    auto buf = std::unique_ptr<uint8_t[]>(new uint8_t[line.length()]);
+    if (mbedtls_base64_decode(buf.get(), line.length(), &n,
+                              (uint8_t *)line.c_str() + 25,
+                              line.length() - 25) ||
+        n <= 28 || n > 65564)
+      return;
+    String aad = challenge + ":" + peer + ":in:" + String(rx);
+    mbedtls_gcm_context ctx;
+    mbedtls_gcm_init(&ctx);
+    auto plain = std::unique_ptr<uint8_t[]>(new uint8_t[n - 28 + 1]);
+    int result = mbedtls_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 256);
+    if (!result)
+      result = mbedtls_gcm_auth_decrypt(
+          &ctx, n - 28, buf.get(), 12, (uint8_t *)aad.c_str(), aad.length(),
+          buf.get() + n - 16, 16, buf.get() + 12, plain.get());
+    mbedtls_gcm_free(&ctx);
+    if (result)
+      return;
+    plain[n - 28] = 0;
+    rx++;
+    host = peer;
+    if (link == WIFI)
+      lastWifi = millis();
+    receiveLine(String((char *)plain.get()), link);
+  }
+  void send(const String &line, Link link) {
+    if (!paired || !host.length())
+      return;
+    String aad = challenge + ":" + host + ":out:" + String(tx);
+    size_t n = line.length();
+    auto buf = std::unique_ptr<uint8_t[]>(new uint8_t[n + 28]);
+    esp_fill_random(buf.get(), 12);
+    mbedtls_gcm_context ctx;
+    mbedtls_gcm_init(&ctx);
+    int result = mbedtls_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 256);
+    if (!result)
+      result = mbedtls_gcm_crypt_and_tag(
+          &ctx, MBEDTLS_GCM_ENCRYPT, n, buf.get(), 12, (uint8_t *)aad.c_str(),
+          aad.length(), (uint8_t *)line.c_str(), buf.get() + 12, 16,
+          buf.get() + 12 + n);
+    mbedtls_gcm_free(&ctx);
+    if (result)
+      return;
+    tx++;
+    String wire = encode(buf.get(), n + 28) + "\n";
+    if (link == WIFI) {
+      client.print(wire);
+      return;
+    }
+    for (size_t i = 0; i < wire.length(); i += 20) {
+      channel->notify((const uint8_t *)wire.c_str() + i,
+                      std::min(size_t(20), wire.length() - i));
+      delay(10);
+    }
+  }
+} ble, wifi;
+String nonce() {
+  uint8_t bytes[16];
+  esp_fill_random(bytes, sizeof(bytes));
+  return encode(bytes, sizeof(bytes));
+}
+class Callbacks : public NimBLEServerCallbacks,
+                  public NimBLECharacteristicCallbacks {
+  void onConnect(NimBLEServer *) override {
+    String challenge = nonce();
+    Packet p = {};
+    memcpy(p.bytes, challenge.c_str(), 24);
+    xQueueReset(queue);
+    xQueueSend(queue, &p, 0);
+    hello->setValue(challenge.c_str());
+  }
+  void onWrite(NimBLECharacteristic *c) override {
+    auto value = c->getValue();
+    if (!value.size() || value.size() > 512)
+      return;
+    Packet p = {};
+    p.size = value.size();
+    memcpy(p.bytes, value.data(), p.size);
+    xQueueSend(queue, &p, pdMS_TO_TICKS(200));
+  }
+} callbacks;
+} // namespace
+const char *linkName(Link l) {
+  return l == USB ? "USB" : l == BLE ? "BLE" : "WiFi";
+}
+String stationAddress() {
+  return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "";
+}
+bool pairDevice(JsonObjectConst config) {
+  const char *k = config["key"] | "";
+  uint8_t decoded[32];
+  size_t len = 0;
+  if (strlen(k) != 44 ||
+      mbedtls_base64_decode(decoded, 32, &len, (const uint8_t *)k, 44) ||
+      len != 32)
+    return false;
+  String name = config["ssid"] | "", password = config["pass"] | "";
+  if (name.length() > 32 || password.length() > 63 ||
+      (name.length() && password.length() < 8))
+    return false;
+  if (prefs.putBytes("key", decoded, 32) != 32)
+    return false;
+  prefs.putString("ssid", name);
+  prefs.putString("pass", password);
+  return true;
+}
+void beginLinks() {
+  prefs.begin("orc-buddy", false);
+  paired =
+      prefs.getBytesLength("key") == 32 && prefs.getBytes("key", key, 32) == 32;
+  if (!paired)
+    return;
+  queue = xQueueCreate(16, sizeof(Packet));
+  NimBLEDevice::init("ORC Buddy");
+  auto *s = NimBLEDevice::createServer();
+  s->setCallbacks(&callbacks, false);
+  auto *service = s->createService(serviceId);
+  channel = service->createCharacteristic(
+      channelId, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY);
+  channel->setCallbacks(&callbacks);
+  hello = service->createCharacteristic(helloId, NIMBLE_PROPERTY::READ);
+  service->start();
+  auto *ad = NimBLEDevice::getAdvertising();
+  ad->addServiceUUID(serviceId);
+  ad->setScanResponse(true);
+  ad->start();
+  String name = prefs.getString("ssid", "");
+  if (name.length()) {
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(name.c_str(), prefs.getString("pass", "").c_str());
+    server.begin();
+  }
+}
+void reply(Link link, const String &line) {
+  if (link == USB)
+    Serial.println(line);
+  else
+    (link == BLE ? ble : wifi).send(line, link);
+}
+void pollLinks() {
+  for (int i = 0; i < 4096 && Serial.available(); i++) {
+    if (usb.push(Serial.read())) {
+      receiveLine(usb.line, USB);
+      usb.line = "";
+    }
+  }
+  if (!paired)
+    return;
+  Packet p;
+  for (int i = 0; i < 16 && xQueueReceive(queue, &p, 0) == pdTRUE; i++) {
+    if (!p.size)
+      ble.reset(String((char *)p.bytes));
+    for (int j = 0; j < p.size; j++)
+      ble.feed(p.bytes[j], BLE);
+  }
+  if (WiFi.status() != WL_CONNECTED)
+    return;
+  if (!client.connected()) {
+    client = server.available();
+    if (!client)
+      return;
+    wifi.reset(nonce());
+    client.println(wifi.challenge);
+    lastWifi = millis();
+  }
+  if (millis() - lastWifi > 30000) {
+    client.stop();
+    return;
+  }
+  for (int i = 0; i < 4096 && client.available(); i++)
+    wifi.feed(client.read(), WIFI);
+}

@@ -1,15 +1,18 @@
 import type { Database } from "bun:sqlite";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { GitRemoteUrlSchema } from "@orc/core/git-remote";
+import { clearSetupDismissal } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ALIAS_PATTERN } from "@orcai/core/exec-host";
+import { GitRemoteUrlSchema } from "@orcai/core/git-remote";
 import {
   GithubSyncConfigSchema,
   GithubSyncStateSchema,
   githubRepository,
-} from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { UploadDirectorySchema } from "@orc/core/session-file-types";
+} from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { UploadDirectorySchema } from "@orcai/core/session-file-types";
+import { TtlDaysSchema } from "@orcai/core/ttl";
 import {
   defaultWorkspaceEnvironment,
   parseWorkspaceEnvironment,
@@ -17,26 +20,20 @@ import {
   storeWorkspaceEnvironment,
   type WorkspaceEnvironment,
   WorkspaceEnvironmentSchema,
-} from "@orc/core/workspace-environment";
-import { getDb, getSqlite } from "@orc/db/client";
-import { detachLegacyKnowledgeCollections, projectKbCount } from "@orc/db/kb";
-import { MemoryStore } from "@orc/db/memories";
-import { NotificationStore } from "@orc/db/notifications";
-import {
-  bridge_chats,
-  comments,
-  gateway_sessions,
-  jobs,
-  projects,
-  sessions,
-  tasks,
-} from "@orc/db/schema";
-import { withTx } from "@orc/db/tx";
-import { deleteProjectWorkspaceEnvironments } from "@orc/db/workspaces";
+} from "@orcai/core/workspace-environment";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { projectKbCount, projectLearnings } from "@orcai/db/kb";
+import { NotificationStore } from "@orcai/db/notifications";
+import { comments, projects } from "@orcai/db/schema";
+import { restoreTtl, scheduleTtl } from "@orcai/db/ttl";
+import { getKnowledgeService } from "@orcai/knowledge";
 import { and, desc, eq } from "drizzle-orm";
+import { withKbJobHooks } from "../kb-jobs.js";
 import { createRouter } from "../lib/router.js";
+import { projectSkillCount, purgeProject } from "../project-purge.js";
 import { reconcileSessionProjects } from "../session-watcher.js";
 import { invalidateProjectFolderCache } from "../sessions/common.js";
+import { kbContext } from "./knowledge.js";
 
 const app = createRouter();
 const logger = createLogger("api:projects");
@@ -56,6 +53,11 @@ export function reassignSessions(): void {
 
 const WorkspaceSchema = WorkspaceEnvironmentSchema;
 
+const ProjectHostSchema = z.string().trim().regex(ALIAS_PATTERN).openapi({
+  description:
+    'Execution host for this project: an SSH alias, "local" for this ORC server, or null to inherit Settings default.',
+});
+
 const ProjectSchema = z
   .object({
     id: z.string(),
@@ -63,7 +65,9 @@ const ProjectSchema = z
     description: z.string().nullable(),
     status: z.enum(["active", "archived", "paused"]),
     scope: z.string().nullable(),
+    host: ProjectHostSchema.nullable(),
     git_remote_url: z.string().nullable(),
+    learnings_enabled: z.boolean(),
     github_sync: GithubSyncConfigSchema.nullable(),
     github_sync_state: GithubSyncStateSchema.nullable(),
     tags: z.array(z.string()).nullable(),
@@ -71,6 +75,8 @@ const ProjectSchema = z
     max_workers: z.number().int().nullable(),
     upload_directory: z.string().nullable(),
     workspace: WorkspaceSchema,
+    archived_at: z.string().datetime().nullable(),
+    delete_after: z.string().datetime().nullable(),
     created_at: z.string().datetime(),
     updated_at: z.string().datetime(),
   })
@@ -86,7 +92,9 @@ const CreateProjectSchema = z
     description: z.string().optional(),
     status: z.enum(["active", "archived", "paused"]).optional().default("active"),
     scope: z.string().optional(),
+    host: ProjectHostSchema.nullable().optional(),
     git_remote_url: GitRemoteUrlSchema.optional(),
+    learnings_enabled: z.boolean().optional(),
     github_sync: GithubSyncConfigSchema.nullable().optional(),
     tags: z.array(z.string()).optional(),
     obsidian_path: z.string().optional(),
@@ -107,7 +115,9 @@ const UpdateProjectSchema = z
     description: z.string().nullable().optional(),
     status: z.enum(["active", "archived", "paused"]).optional(),
     scope: z.string().nullable().optional(),
+    host: ProjectHostSchema.nullable().optional(),
     git_remote_url: GitRemoteUrlSchema.optional(),
+    learnings_enabled: z.boolean().optional(),
     github_sync: GithubSyncConfigSchema.nullable().optional(),
     tags: z.array(z.string()).nullable().optional(),
     obsidian_path: z.string().optional(),
@@ -200,11 +210,36 @@ const deleteRoute = createRoute({
   method: "delete",
   path: "/projects/{id}",
   tags: ["Projects"],
-  summary: "Delete project",
+  summary: "Delete project (archive now, purge after ttl_days)",
+  description:
+    "Deleting archives the project and schedules permanent removal after ttl_days (default 30). " +
+    "PATCH status active before then restores it. ttl_days=0 purges immediately, which cannot be undone.",
+  request: {
+    params: z.object({ id: z.string() }),
+    query: z.object({ ttl_days: TtlDaysSchema }),
+  },
+  responses: {
+    202: {
+      description: "Archived; permanent deletion is scheduled",
+      content: { "application/json": { schema: ProjectSchema } },
+    },
+    204: { description: "Deleted immediately (ttl_days=0)" },
+    409: { description: "Project still owns knowledge bases or assigned skills" },
+  },
+});
+
+const restoreRoute = createRoute({
+  method: "post",
+  path: "/projects/{id}/restore",
+  tags: ["Projects"],
+  summary: "Restore an archived project and cancel its scheduled deletion",
   request: { params: z.object({ id: z.string() }) },
   responses: {
-    204: { description: "Deleted" },
-    409: { description: "Project still owns knowledge bases" },
+    200: {
+      description: "Restored",
+      content: { "application/json": { schema: ProjectSchema } },
+    },
+    404: { description: "Project not found" },
   },
 });
 
@@ -265,10 +300,14 @@ function prepareWorkspace(
 function toDto(p: typeof projects.$inferSelect) {
   return {
     ...p,
+    learnings_enabled: !!projectLearnings(getSqlite(), p.id)?.enabled,
+    host: p.host ?? null,
     max_workers: p.max_workers ?? null,
     upload_directory: p.upload_directory ?? null,
     git_remote_url: p.git_remote_url ?? null,
     workspace: publicWorkspaceEnvironment(p.workspace),
+    archived_at: p.archived_at?.toISOString() ?? null,
+    delete_after: p.delete_after?.toISOString() ?? null,
     created_at: p.created_at.toISOString(),
     updated_at: p.updated_at.toISOString(),
   };
@@ -277,6 +316,7 @@ function toDto(p: typeof projects.$inferSelect) {
 function rawToDto(row: Record<string, unknown>) {
   return {
     ...row,
+    learnings_enabled: !!projectLearnings(getSqlite(), String(row.id))?.enabled,
     tags: typeof row.tags === "string" ? JSON.parse(row.tags) : row.tags,
     github_sync:
       typeof row.github_sync === "string" ? JSON.parse(row.github_sync) : row.github_sync,
@@ -285,6 +325,10 @@ function rawToDto(row: Record<string, unknown>) {
         ? JSON.parse(row.github_sync_state)
         : row.github_sync_state,
     workspace: publicWorkspaceEnvironment(row.workspace),
+    archived_at:
+      row.archived_at == null ? null : new Date((row.archived_at as number) * 1000).toISOString(),
+    delete_after:
+      row.delete_after == null ? null : new Date((row.delete_after as number) * 1000).toISOString(),
     created_at: new Date((row.created_at as number) * 1000).toISOString(),
     updated_at: new Date((row.updated_at as number) * 1000).toISOString(),
   };
@@ -402,18 +446,20 @@ app.openapi(createRoute_, async (c) => {
   const now = new Date();
   const id = ulid();
 
-  await db.insert(projects).values({
+  const insert = db.insert(projects).values({
     id,
     name: body.name,
     description: body.description,
     status: body.status,
     scope: body.scope,
+    host: body.host,
     git_remote_url: body.git_remote_url,
     github_sync: body.github_sync,
     tags: body.tags,
     obsidian_path: body.obsidian_path,
     max_workers: body.max_workers,
     upload_directory: body.upload_directory,
+    archived_at: body.status === "archived" ? now : null,
     workspace: prepareWorkspace(
       body.workspace ?? defaultWorkspaceEnvironment(),
       defaultWorkspaceEnvironment(),
@@ -422,10 +468,20 @@ app.openapi(createRoute_, async (c) => {
     updated_at: now,
   });
 
+  const knowledge = body.learnings_enabled
+    ? withKbJobHooks(await getKnowledgeService())
+    : undefined;
+  getSqlite()
+    .transaction(() => {
+      insert.run();
+      knowledge?.enableLearnings(kbContext(c), id);
+    })
+    .immediate();
   const project = await db.query.projects.findFirst({
     where: eq(projects.id, id),
   });
   if (!project) throw new Error("Expected project to exist after write");
+  clearSetupDismissal();
   reassignSessions();
   return c.json(toDto(project), 201);
 });
@@ -450,15 +506,27 @@ app.openapi(updateRoute, async (c) => {
     nextRemote !== existing.git_remote_url;
   const mappingChanged =
     (body.scope !== undefined && body.scope !== existing.scope) ||
+    (body.host !== undefined && body.host !== existing.host) ||
     (body.name !== undefined && body.name !== existing.name) ||
+    (body.status !== undefined && body.status !== existing.status) ||
     (body.git_remote_url !== undefined && body.git_remote_url !== existing.git_remote_url);
-  await db
+  const update = db
     .update(projects)
     .set({
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.description !== undefined ? { description: body.description } : {}),
       ...(body.status !== undefined ? { status: body.status } : {}),
+      // Moving out of archived restores the project and cancels a scheduled deletion;
+      // archiving records when it happened (an existing schedule and date are left alone).
+      ...(body.status === "archived"
+        ? existing.status !== "archived"
+          ? { archived_at: new Date() }
+          : {}
+        : body.status !== undefined
+          ? { archived_at: null, delete_after: null }
+          : {}),
       ...(body.scope !== undefined ? { scope: body.scope } : {}),
+      ...(body.host !== undefined ? { host: body.host } : {}),
       ...(body.git_remote_url !== undefined ? { git_remote_url: body.git_remote_url } : {}),
       ...(body.github_sync !== undefined ? { github_sync: body.github_sync } : {}),
       ...(syncChanged ? { github_sync_state: null } : {}),
@@ -478,6 +546,18 @@ app.openapi(updateRoute, async (c) => {
     })
     .where(eq(projects.id, id));
 
+  const enabled = body.learnings_enabled;
+  if (enabled === undefined) update.run();
+  else {
+    const knowledge = withKbJobHooks(await getKnowledgeService());
+    getSqlite()
+      .transaction(() => {
+        update.run();
+        knowledge.setProjectLearnings(kbContext(c), id, enabled);
+      })
+      .immediate();
+  }
+
   const updated = await db.query.projects.findFirst({
     where: eq(projects.id, id),
   });
@@ -491,18 +571,15 @@ app.openapi(updateRoute, async (c) => {
 app.openapi(deleteRoute, async (c) => {
   const db = getDb();
   const { id } = c.req.valid("param");
+  const { ttl_days: ttlDays } = c.req.valid("query");
   const existing = await db.query.projects.findFirst({
     where: eq(projects.id, id),
   });
   if (!existing) throw new NotFoundError("Project", id);
-  // Knowledge bases are scoped deliberately; deleting the project must not silently re-scope them.
-  const sqlite = (db as unknown as { $client: Database }).$client;
-  const assignedSkills =
-    sqlite
-      .query<{ count: number }, [string]>(
-        "SELECT count(*) AS count FROM skill_projects WHERE project_id=?",
-      )
-      .get(id)?.count ?? 0;
+  // Knowledge bases and assigned skills are scoped deliberately; deleting the project
+  // must not silently re-scope them. The same guard runs again before the purge.
+  const sqlite = getSqlite();
+  const assignedSkills = projectSkillCount(sqlite, id);
   if (assignedSkills > 0)
     throw new ConflictError(`Project has ${assignedSkills} assigned skills; reassign them first`);
   const kbs = projectKbCount(sqlite, id);
@@ -510,28 +587,39 @@ app.openapi(deleteRoute, async (c) => {
     throw new ConflictError(
       `Project has ${kbs} knowledge base${kbs === 1 ? "" : "s"}; delete them first`,
     );
-  withTx((tx) => {
-    tx.update(tasks).set({ project_id: null }).where(eq(tasks.project_id, id)).run();
-    // Memories belong to one project, so they go with it (with their history and reads).
-    new MemoryStore(sqlite).removeProject(id);
-    // Scratchpads go with it too, through their ON DELETE CASCADE foreign key.
-    tx.update(jobs).set({ project_id: null }).where(eq(jobs.project_id, id)).run();
-    tx.update(sessions).set({ project_id: null }).where(eq(sessions.project_id, id)).run();
-    tx.update(gateway_sessions)
-      .set({ project_id: null })
-      .where(eq(gateway_sessions.project_id, id))
-      .run();
-    sqlite.query("UPDATE notifications SET project_id=NULL WHERE project_id=?").run(id);
-    tx.update(bridge_chats).set({ project_id: null }).where(eq(bridge_chats.project_id, id)).run();
-    detachLegacyKnowledgeCollections(sqlite, id);
-    deleteProjectWorkspaceEnvironments(sqlite, id);
-    tx.delete(comments)
-      .where(and(eq(comments.resource_type, "project"), eq(comments.resource_id, id)))
-      .run();
-    tx.delete(projects).where(eq(projects.id, id)).run();
-  }, db);
+  if (ttlDays === 0) {
+    purgeProject(id);
+    reassignSessions();
+    return new Response(null, { status: 204 });
+  }
+  const now = new Date();
+  scheduleTtl(sqlite, {
+    table: "projects",
+    id,
+    ttlDays,
+    now,
+    extra: { status: "archived", updated_at: Math.floor(now.getTime() / 1000) },
+  });
+  const scheduled = await db.query.projects.findFirst({ where: eq(projects.id, id) });
+  if (!scheduled) throw new Error("Expected project to exist after scheduling its deletion");
   reassignSessions();
-  return new Response(null, { status: 204 });
+  return c.json(toDto(scheduled), 202);
+});
+
+app.openapi(restoreRoute, async (c) => {
+  const db = getDb();
+  const { id } = c.req.valid("param");
+  const existing = await db.query.projects.findFirst({ where: eq(projects.id, id) });
+  if (!existing) throw new NotFoundError("Project", id);
+  restoreTtl(getSqlite(), {
+    table: "projects",
+    id,
+    extra: { status: "active", updated_at: Math.floor(Date.now() / 1000) },
+  });
+  const restored = await db.query.projects.findFirst({ where: eq(projects.id, id) });
+  if (!restored) throw new Error("Expected project to exist after restore");
+  reassignSessions();
+  return c.json(toDto(restored));
 });
 
 // --- Project Comments ---

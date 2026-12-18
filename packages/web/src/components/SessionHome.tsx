@@ -3,15 +3,16 @@ import {
   type ChatWorkspace,
   draftCheckoutId,
   nativeChatAgent,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import { Maximize2, Minimize2, PanelBottom, PanelRight, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type LiveSession, type Terminal } from "@/api/client";
+import { ApiError, api, type LiveSession, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { InspectorBrowser } from "@/components/inspector/InspectorBrowser";
 import { InspectorChangesHelp } from "@/components/inspector/InspectorChangesHelp";
 import { InspectorOverview } from "@/components/inspector/InspectorOverview";
+import { LinkedPullReview } from "@/components/inspector/InspectorPullRequests";
 import { InspectorTabs } from "@/components/inspector/InspectorTabs";
 import { SessionTerminalHeader } from "@/components/SessionTerminalHeader";
 import { FilePanel } from "@/components/terminals/FilePanel";
@@ -43,6 +44,8 @@ export interface SessionContext {
   host: string | null;
   session?: LiveSession;
   sourceId: string | null;
+  artifactSessionId?: string | null;
+  artifactThread?: ChatThread | null;
   /** The checkout Git acts on: a running terminal in the folder, or the chat
    *  session's own folder when no terminal is running. */
   gitCheckout?: Terminal;
@@ -127,6 +130,13 @@ export function useSessionContext(
     host,
     session,
     sourceId: liveId,
+    artifactSessionId: terminalId || view ? liveId : (chat.thread?.id ?? null),
+    artifactThread:
+      !terminalId && !view
+        ? chat.thread
+        : liveId && chat.thread?.sourceId === liveId
+          ? chat.thread
+          : null,
     gitCheckout:
       (terminal?.status === "running"
         ? terminal
@@ -167,7 +177,15 @@ export function useSessionLiveLink(home: SessionHomeNav, enabled: boolean) {
           go({ viewId: session.id, terminalId: null, liveId: null }, { replace: true });
           return;
         }
-        openThread(await api.chat.resume(liveId));
+        const thread = await api.chat.resume(liveId).catch((cause: unknown) => {
+          if (cause instanceof ApiError && cause.status === 404) return null;
+          throw cause;
+        });
+        if (!thread) {
+          go({ viewId: session.id, terminalId: null, liveId: null }, { replace: true });
+          return;
+        }
+        openThread(thread);
         go({ terminalId: null, liveId: null }, { replace: true });
       })
       .catch((cause) => {
@@ -352,7 +370,7 @@ export function SessionDrawer({
             onClick={() => void open()}
           >
             <SquareTerminal size={16} />
-            Open terminal
+            {pending ? "Opening…" : "Open terminal"}
           </Button>
           {error && (
             <p role="alert" className="text-error">
@@ -375,6 +393,8 @@ function InspectorBody({
   home: SessionHomeNav;
 }) {
   const git = context.gitCheckout;
+  const sessionId = context.artifactSessionId ?? context.sourceId;
+  const linkedPull = tab === "diff" && sessionId ? home.linkedPull : null;
   const preview = useDesktopPreview();
   const [, setParams] = useSearchParams();
   const browser = !!preview;
@@ -383,13 +403,14 @@ function InspectorBody({
       ? browser
         ? "browser"
         : "overview"
-      : tab !== "overview" && !git
+      : tab !== "overview" && !git && !linkedPull
         ? "overview"
         : tab;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <InspectorTabs
         git={!!git}
+        linkedReview={!!linkedPull}
         browser={browser}
         shown={shown}
         onSelect={(next) => home.go({ inspector: next }, { replace: true })}
@@ -405,7 +426,10 @@ function InspectorBody({
         // Container host: the git and files panels follow the inspector width,
         // the same compact layout the phone page and preview panel use.
         <div className="inspector-host flex min-h-0 flex-1 flex-col">
-          {shown === "diff" && git && (
+          {shown === "diff" && linkedPull && sessionId && (
+            <LinkedPullReview key={linkedPull} sessionId={sessionId} url={linkedPull} home={home} />
+          )}
+          {shown === "diff" && !linkedPull && git && (
             <GitPanelBody
               terminal={git}
               paneId={INSPECTOR_PANE_ID}
@@ -437,15 +461,23 @@ export function SessionInspector({
   home: SessionHomeNav;
   narrow: boolean;
 }) {
-  const panel = usePanelWidth({
+  const inspectorWidth = usePanelWidth({
     storageKey: "orc_session_inspector_width",
     initial: 320,
     min: 260,
     max: 960,
     edge: "left",
   });
+  const filesWidth = usePanelWidth({
+    storageKey: "orc_session_files_width",
+    initial: 480,
+    min: 260,
+    max: 960,
+    edge: "left",
+  });
   const preview = useDesktopPreview();
   const tab = home.inspector ?? "overview";
+  const panel = tab === "files" ? filesWidth : inspectorWidth;
   const close = () => home.go({ inspector: null });
   // Browser requests (chat links, attachments, agent previews, the desktop
   // menu) open this one panel on its Browser tab instead of a second panel.

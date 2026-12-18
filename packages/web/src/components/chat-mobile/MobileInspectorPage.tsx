@@ -1,8 +1,10 @@
+import { displayPath } from "@orcai/core/display-path";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { InspectorChangesHelp } from "@/components/inspector/InspectorChangesHelp";
 import { InspectorOverview, useInspectorGit } from "@/components/inspector/InspectorOverview";
+import { LinkedPullReview } from "@/components/inspector/InspectorPullRequests";
 import { InspectorTabs } from "@/components/inspector/InspectorTabs";
 import type { SessionContext } from "@/components/SessionHome";
 import { FilePanel } from "@/components/terminals/FilePanel";
@@ -22,6 +24,8 @@ export function MobileInspectorPage({
 }) {
   const tab: InspectorTab = home.inspector ?? "overview";
   const git = context.gitCheckout;
+  const sessionId = context.artifactSessionId ?? context.sourceId;
+  const linkedPull = tab === "diff" && sessionId ? home.linkedPull : null;
   const [, setParams] = useSearchParams();
   const root = useRef<HTMLElement>(null);
   const close = () => home.go({ inspector: null });
@@ -40,7 +44,7 @@ export function MobileInspectorPage({
   const { status } = useInspectorGit(git);
   // The Browser tab is desktop-only; a shared URL that names it falls back here.
   const shown: InspectorTab =
-    tab === "browser" ? "overview" : tab === "overview" || git ? tab : "overview";
+    tab === "browser" ? "overview" : tab === "overview" || git || linkedPull ? tab : "overview";
   return (
     <section
       ref={root}
@@ -52,6 +56,7 @@ export function MobileInspectorPage({
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">
         <button
           type="button"
+          data-testid="mobile-close-inspector"
           aria-label="Close inspector"
           onClick={close}
           className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface"
@@ -60,20 +65,26 @@ export function MobileInspectorPage({
         </button>
         <div className="min-w-0 flex-1 px-1">
           <h2 className="text-base font-medium leading-tight">Inspector</h2>
-          <p className="truncate text-xs text-muted-foreground">
-            {git ? (status.data?.root ?? context.cwd ?? "Git checkout") : "Session details"}
-          </p>
+          {shown !== "overview" && !linkedPull && (
+            <p className="truncate text-xs text-muted-foreground">
+              {displayPath(status.data?.root ?? context.cwd) || "Git checkout"}
+            </p>
+          )}
         </div>
       </header>
       <InspectorTabs
         git={!!git}
+        linkedReview={!!linkedPull}
         shown={shown}
         onSelect={(next) => home.go({ inspector: next }, { replace: true })}
         className="shrink-0 border-b border-border px-2 py-1.5"
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {shown === "overview" && <InspectorOverview context={context} home={home} />}
-        {shown === "diff" && git && (
+        {shown === "diff" && linkedPull && sessionId && (
+          <LinkedPullReview key={linkedPull} sessionId={sessionId} url={linkedPull} home={home} />
+        )}
+        {shown === "diff" && !linkedPull && git && (
           <div className="inspector-host flex h-full min-h-0 flex-col">
             <GitPanelBody
               terminal={git}

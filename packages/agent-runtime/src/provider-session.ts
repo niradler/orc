@@ -1,9 +1,24 @@
+import type { ChatBackgroundTask } from "@orcai/core/chat";
 import {
   providerExecutable,
   providerForAgent,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
-import type { AgentEvent, AgentSession, SessionOpts } from "./types.js";
+} from "@orcai/core/provider-service";
+import { sessionExecHost } from "./execution-host.js";
+import { openCodeCompactionConfig } from "./opencode-config.js";
+import {
+  type AgentEvent,
+  type AgentSession,
+  NativeSessionUnavailableError,
+  type SessionOpts,
+} from "./types.js";
+
+export function redactedProviderError(error: unknown, redact: (text: string) => string) {
+  const message = redact(error instanceof Error ? error.message : String(error));
+  return error instanceof NativeSessionUnavailableError
+    ? new NativeSessionUnavailableError(message)
+    : new Error(message);
+}
 
 export function providerSessionOptions<T extends Partial<SessionOpts>>(
   backend: string,
@@ -24,10 +39,22 @@ export function providerSessionOptions<T extends Partial<SessionOpts>>(
   if (!profile) return opts;
   const resolved = resolveProviderEnvironment(profile);
   const executable = providerExecutable(profile);
+  const env = { ...resolved.env, ...opts.env };
+  const tokens = profile.context_compaction_tokens;
+  if (tokens !== undefined && backend === "claude") {
+    env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(tokens);
+  }
+  if (tokens !== undefined && backend === "opencode") {
+    const inline =
+      env.OPENCODE_CONFIG_CONTENT ??
+      (sessionExecHost(opts).kind === "local" ? process.env.OPENCODE_CONFIG_CONTENT : undefined);
+    env.OPENCODE_CONFIG_CONTENT = openCodeCompactionConfig(inline, tokens);
+  }
   return {
     ...opts,
     providerId: profile.id,
-    env: { ...resolved.env, ...opts.env },
+    env,
+    ...(tokens !== undefined && backend === "codex-cli" ? { contextCompactionTokens: tokens } : {}),
     redactOutput: (text) => opts.redactOutput?.(resolved.redact(text)) ?? resolved.redact(text),
     providerTextRedactor: resolved.stream,
     ...(opts.model === undefined && profile.model ? { model: profile.model } : {}),
@@ -47,6 +74,18 @@ function redactTree(value: unknown, redact: (text: string) => string): unknown {
     );
   return value;
 }
+function redactBackgroundTask(
+  task: ChatBackgroundTask,
+  redact: (text: string) => string,
+): ChatBackgroundTask {
+  return {
+    ...task,
+    description: redact(task.description),
+    ...(task.command ? { command: redact(task.command) } : {}),
+    ...(task.summary ? { summary: redact(task.summary) } : {}),
+  };
+}
+
 export function redactProviderEvent(
   event: AgentEvent,
   redact: (text: string) => string,
@@ -98,6 +137,8 @@ export function redactProviderEvent(
           : {}),
       },
     };
+  if (event.type === "background_task")
+    return { ...event, data: redactBackgroundTask(event.data, redact) };
   if (event.type === "question_request")
     return {
       ...event,
@@ -125,13 +166,14 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
       try {
         return await method.apply(session, args);
       } catch (error) {
-        throw new Error(redact(error instanceof Error ? error.message : String(error)));
+        throw redactedProviderError(error, redact);
       }
     };
   const wrapped: AgentSession = {
     id: session.id,
     systemPromptOnce: session.systemPromptOnce,
     systemPromptSlot: session.systemPromptSlot,
+    reusable: session.reusable,
     get capabilities() {
       return session.capabilities;
     },
@@ -144,11 +186,38 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
     ...(session.setPermissionMode
       ? { setPermissionMode: session.setPermissionMode.bind(session) }
       : {}),
+    ...(session.setModel ? { setModel: protect(session.setModel) } : {}),
+    ...(session.canStopRuntime ? { canStopRuntime: session.canStopRuntime.bind(session) } : {}),
+    ...(session.runningBackgroundTasks
+      ? {
+          runningBackgroundTasks: () =>
+            (session.runningBackgroundTasks?.() ?? []).map((task) =>
+              redactBackgroundTask(task, redact),
+            ),
+        }
+      : {}),
+    ...(session.onResidentEvent ? { onResidentEvent: session.onResidentEvent.bind(session) } : {}),
+    ...(session.onUnexpectedExit
+      ? {
+          onUnexpectedExit: (listener) =>
+            session.onUnexpectedExit?.((info) =>
+              listener({
+                ...info,
+                stderr: redact(info.stderr),
+                lostBackgroundWork: info.lostBackgroundWork.map((item) => ({
+                  ...item,
+                  label: redact(item.label),
+                })),
+              }),
+            ) ?? (() => {}),
+        }
+      : {}),
     ...(session.respondQuestion ? { respondQuestion: session.respondQuestion.bind(session) } : {}),
     ...(session.getRuntimeSessionId
       ? { getRuntimeSessionId: session.getRuntimeSessionId.bind(session) }
       : {}),
     ...(session.waitingForHuman ? { waitingForHuman: session.waitingForHuman.bind(session) } : {}),
+    ...(session.processIds ? { processIds: session.processIds.bind(session) } : {}),
     async *events() {
       const text = opts.providerTextRedactor?.();
       const thinking = opts.providerTextRedactor?.();
@@ -168,7 +237,7 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
           } else yield redactProviderEvent(event, redact);
         }
       } catch (error) {
-        throw new Error(redact(error instanceof Error ? error.message : String(error)));
+        throw redactedProviderError(error, redact);
       }
       const tail = text?.flush();
       if (tail) yield { type: "text", data: tail };

@@ -1,0 +1,14 @@
+services:
+  web:
+    image: nginx:1.27
+    depends_on: [api]
+  api:
+    image: example/api:1.0
+    depends_on: [db, cache]
+  worker:
+    image: example/worker:1.0
+    depends_on: [db, cache]
+  db:
+    image: postgres:16
+  cache:
+    image: redis:7

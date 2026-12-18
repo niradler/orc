@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { getSqlite } from "@orc/db/client";
-import { SkillHistory } from "@orc/db/skill-history";
+import { updateGlobalConfig } from "@orcai/core/config";
+import { getSqlite } from "@orcai/db/client";
+import { SkillHistory } from "@orcai/db/skill-history";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -8,6 +9,9 @@ let app: ReturnType<typeof createApp>;
 let history: SkillHistory;
 beforeAll(() => {
   app = setupTestApp();
+  updateGlobalConfig((raw) => {
+    raw.skills = { hidden_builtins: ["memory-digest", "orc-assistant"] };
+  });
   getSqlite().exec(
     "INSERT INTO projects(id,name) VALUES ('skills-one','skills-one'),('skills-two','skills-two'),('skills-three','skills-three')",
   );
@@ -147,7 +151,9 @@ describe("project-scoped skill discovery", () => {
         { name: "orc-platform", download: true, ref: "SKILL.md" },
       ])
         expect((await call("skill_read", args)).text).toContain("Skill not found");
-      expect((await call("skill_list", { project: "skills-two" })).data.result.isError).toBe(true);
+      const otherProject = await call("skill_list", { project: "skills-two" });
+      expect(otherProject.data.result.isError).not.toBe(true);
+      expect(otherProject.text).toContain("orc-platform");
       const globals = await call("skill_list", { source: "builtin", scope: "global" });
       expect(globals.text).toContain("No skills found");
       expect(globals.data.result.isError).not.toBe(true);

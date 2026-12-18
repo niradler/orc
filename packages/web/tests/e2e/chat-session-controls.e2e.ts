@@ -1,7 +1,13 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { captureState } from "./_capture-state";
-import { openChatActions, openChatHistory, openChatSettings, waitHistoryClosed } from "./_chat-ui";
+import {
+  openChatActions,
+  openChatHistory,
+  openChatSettings,
+  openChatSurface,
+  waitHistoryClosed,
+} from "./_chat-ui";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -125,7 +131,12 @@ for (const width of [1440, 390]) {
       await expect(icon).toBeVisible();
       await expect(icon).toHaveAttribute("data-agent-mark", provider);
       await expect(icon).toHaveAttribute("role", "img");
-      await expect(icon.locator("svg")).toHaveAttribute("stroke", "currentColor");
+      // Official marks are fill-based paths: monochrome brands inherit currentColor,
+      // coloured brands (Claude) keep their brand fill.
+      await expect(icon.locator("svg path").first()).toHaveAttribute(
+        "fill",
+        /^(currentColor|#[0-9a-fA-F]{6})$/,
+      );
     }
     await expect(list.locator("details,summary,h2,h3")).toHaveCount(0);
     await captureState(page, {
@@ -219,7 +230,7 @@ for (const width of [1440, 390]) {
       await page.getByTestId("nav-tasks").click();
       await toggleThemeInPlace(page);
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-      await page.getByTestId("chat-open-button").click();
+      await openChatSurface(page);
       await page.getByTestId("chat-fullscreen-button").filter({ visible: true }).click();
       await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
       await expect(page.getByTestId("chat-header-actions")).toBeVisible();
@@ -234,6 +245,93 @@ for (const width of [1440, 390]) {
       await page.getByTestId("nav-tasks").click();
       await toggleThemeInPlace(page);
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      // The composer draft is user content: a full reload restores it with the tab.
+      await page.goto("/tasks?chat=full");
+      await expect(page.getByTestId("chat-input")).toHaveValue("Keep my unsent local draft");
     }
   });
 }
+
+test("temporary process-only sessions do not make the Done count jump on refresh", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const previousVisit = Date.now() - 60_000;
+  await page.addInitScript(
+    ({ secret, previousVisit }) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+      localStorage.setItem("orc_session_seen", JSON.stringify({ since: previousVisit, seen: {} }));
+    },
+    { secret: API_SECRET, previousVisit },
+  );
+  const indexed = {
+    id: "native-indexed",
+    session_id: "indexed",
+    name: "Indexed Claude session",
+    agent: "claude",
+    cwd: "/demo",
+    status: "idle",
+    last_activity_at: new Date().toISOString(),
+  };
+  const pending = Array.from({ length: 11 }, (_, i) => ({
+    ...indexed,
+    id: `process-${i}`,
+    session_id: `process-${i}`,
+    name: `Discovered process ${i}`,
+    transcript_pending: true,
+  }));
+  const olderParent = {
+    ...indexed,
+    id: "older-parent",
+    session_id: "older-parent",
+    name: "Previously read session",
+    last_activity_at: new Date(previousVisit - 60_000).toISOString(),
+  };
+  const pendingChild = {
+    ...pending[0],
+    id: "pending-child",
+    session_id: "pending-child",
+    parent_id: olderParent.id,
+  };
+  let sessions = [indexed, olderParent, pendingChild, ...pending];
+  const archived = [pending[1], pending[2]].map((entry, index) => ({
+    id: `archived-${index}`,
+    agent: "claude",
+    native_id: entry.session_id,
+    source_id: "test-archive",
+    project_id: null,
+    title: entry.name,
+    metadata: { cwd: "/demo" },
+    updated_at: index === 0 ? indexed.last_activity_at : olderParent.last_activity_at,
+  }));
+  await page.route(
+    (url) => url.pathname === "/api/chat/threads",
+    (route) => route.fulfill({ json: { threads: [] } }),
+  );
+  await page.route(
+    (url) => url.pathname === "/api/terminals",
+    (route) => route.fulfill({ json: { terminals: [] } }),
+  );
+  await page.route("**/api/sessions/archive?**", (route) =>
+    route.fulfill({ json: { sessions: archived, has_more: false } }),
+  );
+  await page.route("**/api/sessions/live?**", (route) => route.fulfill({ json: { sessions } }));
+  await page.route("**/api/sessions/live/sync", (route) =>
+    route.fulfill({ json: { results: [] } }),
+  );
+  await page.goto("/tasks?chat=full");
+  const count = (state: "done" | "all") =>
+    page.getByTestId(`session-filter-${state}`).getByTestId("session-filter-count");
+  const refresh = page.getByTestId("session-list-refresh").filter({ visible: true });
+  await expect(count("all")).toHaveText("13");
+  await expect(count("done")).toHaveText("2");
+  sessions = [indexed, olderParent];
+  await refresh.click();
+  await expect(count("all")).toHaveText("4");
+  await expect(count("done")).toHaveText("2");
+  const recorded = { ...pending[0], transcript_pending: false };
+  sessions = [indexed, olderParent, pendingChild, recorded, ...pending.slice(1)];
+  await refresh.click();
+  await expect(count("all")).toHaveText("13");
+  await expect(count("done")).toHaveText("3");
+});

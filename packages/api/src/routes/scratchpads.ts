@@ -5,16 +5,19 @@ import {
   SCRATCHPAD_FILES,
   ScratchpadContentUrlSchema,
   ScratchpadCreateSchema,
+  ScratchpadExpiryFilterSchema,
   ScratchpadKindSchema,
   ScratchpadListItemSchema,
   ScratchpadSchema,
   ScratchpadUpdateSchema,
   scratchpadFilename,
-} from "@orc/core/scratchpad";
-import { getSqlite } from "@orc/db/client";
-import { ScratchpadStore } from "@orc/db/scratchpads";
+} from "@orcai/core/scratchpad";
+import { TtlDaysSchema } from "@orcai/core/ttl";
+import { getSqlite } from "@orcai/db/client";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { auditActor } from "../lib/audit-actor.js";
 import { clientOrigin } from "../lib/client-origin.js";
 import { createRouter } from "../lib/router.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";
@@ -62,6 +65,10 @@ app.openapi(
         session_id: z.string().min(1).optional(),
         tag: z.string().min(1).optional(),
         q: z.string().optional().openapi({ description: "Search title and content" }),
+        expiry: ScratchpadExpiryFilterSchema.optional().openapi({
+          description: "expiring = due within two days; expired = archived pads",
+        }),
+        pinned: z.enum(["true", "false"]).optional(),
         limit: z.coerce.number().int().min(1).max(500).optional().default(100),
       }),
     },
@@ -77,11 +84,13 @@ app.openapi(
     },
   }),
   (c) => {
-    const { limit, unassigned, project_id, include_global, ...query } = c.req.valid("query");
+    const { limit, unassigned, project_id, include_global, pinned, ...query } =
+      c.req.valid("query");
     const pads = store().list({
       ...query,
       project_id: unassigned === "true" ? null : project_id,
       include_global: include_global === "true",
+      pinned: pinned === undefined ? undefined : pinned === "true",
     });
     return c.json({ scratchpads: pads.slice(0, limit), total: pads.length });
   },
@@ -109,7 +118,14 @@ app.openapi(
   }),
   (c) => {
     const input = c.req.valid("json");
-    return c.json(store().create({ ...input, author: input.author ?? API_AUTHOR }), 201);
+    return c.json(
+      store().create({
+        ...input,
+        author: input.author ?? API_AUTHOR,
+        session_id: input.session_id === undefined ? auditActor(c).session_id : input.session_id,
+      }),
+      201,
+    );
   },
 );
 
@@ -163,17 +179,44 @@ app.openapi(
     method: "delete",
     path: "/scratchpads/{id}",
     tags: ["Scratchpads"],
-    summary: "Delete a scratchpad",
-    request: { params: IdParam },
+    summary: "Delete a scratchpad (archive now, purge after ttl_days)",
+    description:
+      "Deleting keeps the pad readable and listed with its deadline, then permanently removes it " +
+      "after ttl_days (default 30). Restore before then with POST /scratchpads/{id}/restore. " +
+      "ttl_days=0 removes it immediately.",
+    request: {
+      params: IdParam,
+      query: z.object({ ttl_days: TtlDaysSchema }),
+    },
     responses: {
-      204: { description: "Deleted" },
+      202: {
+        description: "Archived; permanent deletion is scheduled",
+        content: { "application/json": { schema: Pad } },
+      },
+      204: { description: "Deleted immediately (ttl_days=0)" },
       404: { description: "Scratchpad not found" },
     },
   }),
   (c) => {
-    store().remove(c.req.valid("param").id);
-    return c.body(null, 204);
+    const { id } = c.req.valid("param");
+    const pad = store().delete(id, c.req.valid("query").ttl_days);
+    return pad ? c.json(pad, 202) : c.body(null, 204);
   },
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/scratchpads/{id}/restore",
+    tags: ["Scratchpads"],
+    summary: "Restore a scratchpad whose deletion was scheduled",
+    request: { params: IdParam },
+    responses: {
+      200: { description: "Restored", content: { "application/json": { schema: Pad } } },
+      404: { description: "Scratchpad not found" },
+    },
+  }),
+  (c) => c.json(store().restore(c.req.valid("param").id)),
 );
 
 app.openapi(

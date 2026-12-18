@@ -3,6 +3,25 @@ name: orc-sdlc
 description: "Assess and execute engineering work on ORC-backed projects: choose proportional planning, implementation, debugging, validation and review. Preserve an assigned flow's role and outcomes. Excludes product setup and administration."
 ---
 
+
+Act on verified discoveries during work within the authorized project. Check memory_list and memory_read, then memory_update a changed short fact with a reason or memory_create a new one. Check open kb_comment entries. Add separate cited comments for a wrong document (kb_id and document_id) and a confirmed missing answer (kb_id only). Give the original source ID, revision and relevant passage. Never infer an answer or count a recap as new evidence. Propose a concrete skill amendment with an example. Keep private notes private.
+
+## Software factories and verification
+
+When designing a repeatable delivery process, read the orc-platform saved flows
+reference. Start with an observable acceptance check and record a baseline in
+the isolated checkout. Keep the test independent of the implementer. Route a
+failed check back to the same builder with the output and a visit limit. Have
+a separate reviewer examine the exact candidate, test results and diff.
+
+Record a revision or content digest. Verify it again after human approval,
+immediately before handoff. A changed candidate needs another review. Use a
+stable publication key and inspect existing receipts after interruption.
+Distinguish a draft PR, a merge and a deployment. Only perform the actions
+authorized for this project. Verify the delivered revision again with the same
+contract or a correlated post-deploy measurement. Report evidence and missing
+data explicitly. Keep issue closure separate from flow completion.
+
 # Choose the process that completes the task
 
 Read repository instructions and the current handoff. Check the installed `spec`
@@ -64,9 +83,9 @@ requires its own authorization.
 | Assigned managed node | Keep its task/session/checkout, role, declared outcomes and flow; load only its relevant reference |
 | Rework or resume | Refresh feedback and effective guidance; preserve prior valid evidence and recheck changed behavior |
 
-After compaction restore the supplied ORC session with `session_restore`, then
-refresh the task, feedback, effective skills and relevant knowledge. Do not invent
-an ORC session when none exists; use the existing repository handoff instead.
+After compaction, refresh `context`, the active task, feedback, effective skills
+and relevant knowledge before continuing. Do not invent an ORC session when none
+exists; use the existing repository handoff instead.
 
 An engineering request alone does not require a managed flow, decomposition or
 another agent. When coordination/review is warranted, inspect effective flows:

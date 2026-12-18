@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { writeRegistration } from "@orc/core/live-session";
+import { writeRegistration } from "@orcai/core/live-session";
 
 const home = mkdtempSync(join(tmpdir(), "orc-cli-live-session-"));
 const database = join(home, "orc.db");
@@ -22,6 +22,7 @@ async function hook(event: string, payload: Record<string, unknown>) {
       ...process.env,
       USERPROFILE: home,
       HOME: home,
+      ORC_HOME: join(home, ".orc"),
       ORC_DB_PATH: database,
       ORC_RULES_ENABLED: "true",
     },

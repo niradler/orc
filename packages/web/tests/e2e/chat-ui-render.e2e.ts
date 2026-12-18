@@ -1,8 +1,9 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
+import type { FactoryRun } from "@orcai/core/factory";
 import { expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import { CHAT_DASHBOARD_HTML } from "../fixtures/chat-dashboard";
 import { chatUiGalleryMessage } from "../fixtures/chat-ui-gallery";
-import { API_SECRET } from "./_helpers";
+import { API_SECRET, apiDelete, apiGet, apiPost, tid, toggleThemeInPlace } from "./_helpers";
 import {
   checkHtmlKit,
   checkHtmlKitElements,
@@ -231,6 +232,128 @@ for (const width of [1280, 390]) {
   });
 }
 
+test("@sanity task flow preview reads the task graph and the active run ledger", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { id: projectId } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("preview-task-flow"),
+  });
+  try {
+    const { id: taskId } = await apiPost<{ id: string }>(request, "/tasks", {
+      title: "Compare the baseline",
+      project_id: projectId,
+      status: "todo",
+      priority: "normal",
+    });
+    const nodes = {
+      baseline: { kind: "human", prompt: "Record the baseline." },
+      coach: { kind: "human", prompt: "Review the proposed changes." },
+      apply: { kind: "human", prompt: "Confirm the changes." },
+      measure: { kind: "command", command: "echo score=42", metric_pattern: "score=([0-9]+)" },
+      decide: { kind: "human", prompt: "Keep or discard the change." },
+      not_kept: { kind: "terminal", task_status: "done" },
+    };
+    const route = `/tasks/${taskId}/flow`;
+    const { flow_run_id: runId } = await apiPost<{ flow_run_id: string }>(request, route, {
+      start: true,
+      definition: {
+        name: "kaop-local-demo",
+        entry: "baseline",
+        nodes,
+        edges: [
+          { from: "baseline", to: "coach", when: { outcome: "passed" } },
+          { from: "coach", to: "apply", when: { outcome: "prescribed" } },
+          { from: "apply", to: "measure", when: { outcome: "applied" } },
+          { from: "measure", to: "decide", when: { outcome: "passed" } },
+          { from: "decide", to: "not_kept", when: { outcome: "discard" } },
+        ],
+      },
+    });
+    const spec = {
+      root: "main",
+      elements: {
+        main: { type: "Stack", children: ["task"] },
+        task: { type: "FlowPreview", props: { taskId } },
+      },
+    };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Show the task flow.",
+      projectId,
+    );
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.route(`**/api/sessions/live/${THREAD}/artifacts`, (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const panel = page.getByTestId("task-run-progress");
+    const step = (id: string) =>
+      panel.getByTestId("flow-progress-step").and(page.locator(`[data-node-id="${id}"]`));
+    await expect(panel).toHaveAttribute("data-flow-status", "running");
+    await expect(panel).toContainText("kaop-local-demo");
+    await expect(page.getByTestId("flow-run-panel")).toHaveCount(0);
+    for (const [node, outcome, summary] of [
+      ["baseline", "passed", "Baseline recorded"],
+      ["coach", "prescribed", "Change reviewed"],
+      ["apply", "applied", "Change prepared"],
+      ["decide", "discard", "No improvement"],
+    ]) {
+      await expect(step(node)).toHaveAttribute("aria-current", "step");
+      if (node === "apply") {
+        await panel.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath("compact-phone.png") });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+        await page.getByTestId("inventory-grouped").click();
+        await page.getByTestId("session-inspector-flows-toggle").click();
+        await expect(page.getByTestId("session-inspector-flows")).toContainText("kaop-local-demo");
+        await page.screenshot({ path: testInfo.outputPath("compact-desktop.png") });
+      }
+      await apiPost(request, `${route}/resume`, { outcome, summary });
+      await expect(step(node)).toHaveAttribute("data-node-status", "succeeded");
+    }
+    await expect(panel).toHaveAttribute("data-flow-status", "completed");
+    for (const id of Object.keys(nodes)) await expect(step(id)).toBeVisible();
+    const href = `/flows/tasks/${taskId}/runs/${runId}`;
+    await expect(page.getByTestId("session-inspector-flows").getByRole("link")).toHaveAttribute(
+      "href",
+      href,
+    );
+    await panel.getByTestId("task-open-run").click();
+    await expect(page).toHaveURL(new RegExp(href));
+    const full = page.getByTestId("flow-run-panel");
+    await expect(full.getByTestId("flow-run-metrics")).toContainText("measure 42");
+    await expect(full.getByTestId("flow-ledger-row")).toHaveCount(6);
+    await expect(full).toContainText("Baseline recorded");
+    await expect(full).toContainText("No improvement");
+    const invalid = { root: "run", elements: { run: { type: "FlowPreview", props: { runId } } } };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(invalid)}\n\`\`\``,
+      "Check the run ID.",
+      projectId,
+    );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    await expect(page.getByTestId("chat-ui-block").getByRole("alert")).toContainText(
+      `No Assistant factory run ${runId}. Use taskId`,
+    );
+  } finally {
+    await apiDelete(request, `/projects/${projectId}?ttl_days=0`);
+  }
+});
+
 for (const width of [1440, 390, 320]) {
   test(`HTML dashboard is interactive and isolated at ${width}px`, async ({ page }, testInfo) => {
     await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(artifactSpec)}\n\`\`\``);
@@ -354,9 +477,11 @@ async function mockApi(
   requests: Request[],
   messageContent = content,
   userContent = "show me",
+  liveProjectId?: string,
 ) {
   // Registered first so the chat routes below take precedence.
   await page.route("**/api/**", (route) => {
+    if (liveProjectId) return route.fallback();
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^.*\/api/, "");
@@ -418,10 +543,11 @@ async function mockApi(
   const now = Date.now();
   const thread: ChatThread = {
     id: THREAD,
-    title: "UI fixture",
+    title: liveProjectId ? "Release review" : "UI fixture",
+    ...(liveProjectId ? { projectId: liveProjectId } : {}),
     updatedAt: now,
     config: ChatSettingsSchema.parse({ agent: "codex" }),
-    cwd: "/fixture",
+    cwd: liveProjectId ? "/checkout" : "/fixture",
     host: null,
     runtimeId: null,
     sourceId: null,
@@ -454,6 +580,288 @@ async function mockApi(
   await page.route(`**/api/chat/threads/${THREAD}`, (route) => route.fulfill({ json: thread }));
   await page.route(`**/api/chat/threads/${THREAD}/live`, (route) => route.fulfill({ status: 204 }));
 }
+
+for (const [width, theme] of [
+  [1440, "dark"],
+  [1440, "light"],
+  [390, "dark"],
+] as const) {
+  test(`factory preview, task budget and approval at ${width}px in ${theme}`, async ({
+    page,
+    request,
+  }, info) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.addInitScript((value) => localStorage.setItem("orc_theme", value), theme);
+    const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+      name: tid("checkout"),
+    });
+    let taskId = "";
+    let jobId = "";
+    const screenshot = async (state: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      const file = `factory-${state}-${width}-${theme}.png`;
+      await page.screenshot({
+        path: process.env.ORC_SCREENSHOT_DIR
+          ? `${process.env.ORC_SCREENSHOT_DIR}/${file}`
+          : info.outputPath(file),
+      });
+    };
+    try {
+      const definition = {
+        name: "release-review",
+        description: "Check the release notes before publishing the changelog.",
+        entry: "review",
+        limits: { execution_timeout_secs: 900, max_tokens: 3000 },
+        nodes: {
+          review: {
+            kind: "human",
+            prompt: "Are the release notes ready to publish?",
+            task_status: "review",
+          },
+          publish: { kind: "terminal", task_status: "done" },
+          revise: { kind: "terminal", task_status: "blocked" },
+        },
+        edges: [
+          { from: "review", to: "publish", when: { outcome: "approve" } },
+          { from: "review", to: "revise", when: { outcome: "request_changes" } },
+        ],
+      };
+      const draft = await apiPost<{ id: string; flow_id: string; errors: string[] }>(
+        request,
+        "/factory/drafts",
+        { project_id, definition },
+      );
+      expect(draft.errors).toEqual([]);
+      const spec = {
+        root: "preview",
+        elements: { preview: { type: "FlowPreview", props: { draftId: draft.id } } },
+      };
+      await mockApi(
+        page,
+        [],
+        `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+        "Draft a release review with a human sign-off.",
+        project_id,
+      );
+      await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+      const preview = page.getByTestId("flow-preview");
+      await expect(preview).toContainText(definition.name);
+      const help = page.getByTestId("flow-draft-help");
+      if (width === 390) await help.click();
+      else {
+        await help.hover();
+        await expect(page.getByTestId("flow-draft-help-content")).toBeVisible();
+        await page.mouse.move(0, 0);
+        await help.focus();
+      }
+      await expect(page.getByTestId("flow-draft-help-content")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("flow-draft-help-content")).toBeHidden();
+      await help.blur();
+      await preview.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await screenshot("draft");
+      await page.locator('[data-testid="flow-graph-node"][data-node-id="revise"]').click();
+      await expect(page.getByTestId("flow-inspect-step")).toContainText("revise");
+      await page.getByTestId("flow-simulate").click();
+      await page.getByTestId("flow-simulate-outcome").filter({ hasText: "approve" }).click();
+      await expect(page.getByTestId("flow-simulation-path")).toContainText("publish");
+      await page.getByTestId("flow-simulation-reset").click();
+      await page
+        .getByTestId("flow-simulate-outcome")
+        .filter({ hasText: "request_changes" })
+        .click();
+      await expect(page.getByTestId("flow-simulation-path")).toContainText("revise");
+      await page.getByTestId("flow-save").click();
+      await expect(page.getByTestId("flow-saved")).toContainText("Saved v1");
+      expect(
+        (await apiGet<{ runs: unknown[] }>(request, `/factory/runs?project_id=${project_id}`)).runs,
+      ).toEqual([]);
+      taskId = (
+        await apiPost<{ id: string }>(request, "/tasks", {
+          title: "Publish December changelog",
+          project_id,
+          status: "todo",
+          priority: "normal",
+        })
+      ).id;
+      await page.goto(`/tasks/${taskId}`);
+      await page.getByTestId("task-launch").locator("summary").click();
+      await page.getByTestId("task-factory-select").selectOption(draft.flow_id);
+      await expect(page.getByTestId("task-budget-time")).toHaveValue("900");
+      await page.getByTestId("task-budget-time").fill("0");
+      await expect(page.getByTestId("task-factory-start")).toBeDisabled();
+      await page.getByTestId("task-budget-time").fill("600");
+      await page.getByTestId("task-budget-tokens").fill("1200");
+      await page.getByTestId("task-factory-start").scrollIntoViewIfNeeded();
+      await screenshot("budget");
+      await page.getByTestId("task-factory-start").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByTestId("task-factory-run")).toContainText("review");
+      await expect(page.getByTestId("task-flow-name")).toContainText(definition.name);
+      await page.getByTestId("task-factory-run").click();
+      await expect(page.getByTestId("factory-budget")).toContainText("1,200");
+      await expect(page.getByTestId("factory-stage-detail")).toContainText("waiting");
+      await expect(page.getByTestId("factory-stage-detail")).toContainText(
+        definition.nodes.review.prompt,
+      );
+      await screenshot("approval");
+      await page.getByTestId("factory-outcome").selectOption("approve");
+      await page.getByTestId("factory-answer").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByTestId("factory-status")).toHaveText("completed");
+      await expect(page.getByTestId("factory-decision")).toHaveCount(0);
+      const run = await apiPost<{ id: string }>(request, "/factory/runs", {
+        flow_id: draft.flow_id,
+        project_id,
+        key: tid("sample"),
+      });
+      await page.goto(`/flows/runs/${run.id}`);
+      await page.getByTestId("factory-cancel").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByTestId("factory-status")).toHaveText("cancelled");
+      await expect(page.getByTestId("factory-decision")).toHaveCount(0);
+      await page.goto("/jobs");
+      await page.getByTestId("new-job-button").click();
+      const name = tid("release-on-merge");
+      await page.getByTestId("job-name-input").fill(name);
+      await page.getByTestId("job-trigger-type").selectOption("webhook");
+      await page.getByTestId("form-step-destination").click();
+      await page.getByTestId("job-project-select").selectOption(project_id);
+      await page.getByTestId("job-action-type").selectOption("flow");
+      await page.getByTestId("job-flow-id").selectOption(draft.flow_id);
+      await page.getByTestId("job-flow-event").fill("deployed");
+      await page.getByTestId("job-flow-correlation").fill("deployment.id");
+      await screenshot("trigger");
+      await page.getByTestId("form-step-trigger").click();
+      const pickup = theme === "light" || width === 390;
+      await page.getByTestId("job-trigger-type").selectOption(pickup ? "task" : "manual");
+      if (pickup) {
+        await page.getByTestId("form-step-destination").click();
+        await expect(page.getByTestId("job-action-type")).toBeDisabled();
+        await expect(page.getByTestId("job-flow-event")).toHaveCount(0);
+      }
+      await page.getByTestId("form-step-settings").click();
+      await page.getByTestId("job-submit").click();
+      await expect(page.getByTestId("form-dialog")).toHaveCount(0);
+      const { jobs } = await apiGet<{
+        jobs: { id: string; name: string; action: unknown; trigger_type: string }[];
+      }>(request, "/jobs");
+      const saved = jobs.find((j) => j.name === name);
+      jobId = saved?.id ?? "";
+      expect(saved?.action).toEqual({ type: "flow", flow_id: draft.flow_id });
+      expect(saved?.trigger_type).toEqual(pickup ? "task" : "manual");
+      const row = page
+        .locator(`[data-testid="job-row"][data-job-id="${jobId}"]`)
+        .filter({ visible: true });
+      await expect(row).toBeVisible();
+      await expect(row.getByTestId("job-trigger")).toHaveCount(pickup ? 0 : 1);
+    } finally {
+      if (jobId) await apiDelete(request, `/jobs/${jobId}`);
+      if (taskId) await apiDelete(request, `/tasks/${taskId}`);
+      await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+    }
+  });
+}
+
+test("factory preview blocks invalid and stale saves and links a frozen run", async ({
+  page,
+  request,
+}) => {
+  const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("docs"),
+  });
+  try {
+    const definition = {
+      name: "notes-review",
+      entry: "review",
+      nodes: { review: { kind: "human", prompt: "Review changelog" }, done: { kind: "terminal" } },
+      edges: [{ from: "review", to: "done", when: { outcome: "request_changes" } }],
+    };
+    const draft = (data: object) =>
+      apiPost<{ id: string; flow_id: string }>(request, "/factory/drafts", { project_id, ...data });
+    const save = (id: string) => apiPost(request, `/factory/drafts/${id}/save`, {});
+    const base = await draft({ definition });
+    await save(base.id);
+    const run = await apiPost<FactoryRun>(request, "/factory/runs", {
+      flow_id: base.flow_id,
+      project_id,
+      key: tid("link"),
+    });
+    const revision = { flow_id: base.flow_id, revision: 1 };
+    const stale = await draft({
+      ...revision,
+      definition: { ...definition, description: "First change" },
+    });
+    const other = await draft({
+      ...revision,
+      definition: { ...definition, description: "Concurrent edit" },
+    });
+    const invalid = await draft({
+      definition: {
+        ...definition,
+        name: "notes-proof",
+        nodes: { ...definition.nodes, review: { kind: "job", job_id: "missing" } },
+      },
+    });
+    const spec = {
+      root: "main",
+      elements: {
+        main: { type: "Stack", children: ["draft", "invalid", "run"] },
+        draft: { type: "FlowPreview", props: { draftId: stale.id } },
+        invalid: { type: "FlowPreview", props: { draftId: invalid.id } },
+        run: { type: "FlowPreview", props: { runId: run.id } },
+      },
+    };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Check the updated draft and pending run.",
+      project_id,
+    );
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    await expect(page.getByTestId("flow-draft-errors")).toContainText("script job");
+    await expect(page.getByTestId("flow-save").nth(1)).toBeDisabled();
+    await expect(page.getByTestId("flow-simulate").nth(1)).toBeDisabled();
+    await save(other.id);
+    await page.getByTestId("flow-save").first().click();
+    await expect(page.getByTestId("flow-preview").first()).toContainText("stale");
+    await expect(page.getByTestId("factory-run")).toContainText("v1");
+    const observer = await page.context().newPage();
+    await mockApi(
+      observer,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "Watch the run.",
+      project_id,
+    );
+    await observer.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const progress = observer.getByTestId("factory-run");
+    await expect(progress).toHaveAttribute("data-flow-status", "running");
+    await page.getByTestId("factory-open-run").click();
+    await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}`));
+    await page.goto(`/notifications?request=${run.steps[0].child_id}`);
+    await page
+      .getByTestId(`attention-request-${run.steps[0].child_id}`)
+      .getByTestId("attention-open-flow")
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}\\?step=${run.steps[0].id}`));
+    await page.getByTestId("factory-outcome").selectOption("request_changes");
+    await page.getByTestId("factory-answer").click();
+    await page.getByTestId("confirm-dialog-confirm").click();
+    await expect(page.getByTestId("factory-status")).toHaveText("completed");
+    await expect(progress).toHaveAttribute("data-flow-status", "completed");
+    await expect(progress).toContainText("Changes requested");
+    await observer.close();
+    await page.goto(`/flows/runs/${run.id}?step=${run.steps[0].id}`);
+    await expect(page.getByTestId("factory-stage-detail")).toContainText("request_changes");
+  } finally {
+    await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+  }
+});
 
 for (const width of [1440, 390, 320]) {
   test(`all catalog components render in chat at ${width}px`, async ({ page }, testInfo) => {
@@ -972,6 +1380,176 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
+test("live scratchpad refreshes native and custom visuals without replacing the frame", async ({
+  page,
+  request,
+}) => {
+  const { id } = await apiPost<{ id: string }>(request, "/scratchpads", {
+    kind: "doc",
+    title: "Release",
+    tags: ["chat-data"],
+    content: JSON.stringify({ stage: "Build", percent: 25 }),
+  });
+  try {
+    const spec = {
+      root: "all",
+      source: { padId: id },
+      elements: {
+        all: { type: "Stack", children: ["native", "html"] },
+        native: {
+          type: "Metric",
+          props: { label: { $state: "/stage" }, value: { $state: "/percent" } },
+        },
+        html: {
+          type: "Html",
+          props: {
+            html: `<style>output{color:var(--orc-progress)}</style><input aria-label="Draft"><output></output>
+      <script>addEventListener("orc-data",e=>document.querySelector("output").textContent=e.detail.stage + " " + e.detail.percent)</script>`,
+          },
+        },
+      },
+    };
+    await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const metric = page.getByTestId("chat-ui-metric");
+    const frame = page.frameLocator('[data-testid="chat-ui-html"]');
+    await expect(metric).toContainText("Build");
+    await expect(frame.locator("output")).toHaveText("Build 25");
+    await frame.getByLabel("Draft").fill("keep");
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { stage: "Test" } },
+    });
+    await expect(metric).toContainText("Test");
+    await expect(frame.locator("output")).toHaveText("Test 25");
+    await expect(frame.getByLabel("Draft")).toHaveValue("keep");
+    await expect(page.getByTestId("chat-ui-expand")).toHaveCount(0);
+    await frame.locator("body").evaluate((el) => {
+      el.style.height = "580px";
+    });
+    await page.getByTestId("chat-ui-expand").click();
+    await expect(page.getByTestId("chat-ui-expand")).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId("chat-ui-fullscreen").click();
+    await expect(frame.locator("output")).toHaveText("Test 25");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { percent: 90 } },
+    });
+    await expect(frame.locator("output")).toHaveText("Test 90");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-ui-fullscreen-dialog")).toHaveCount(0);
+    await page.reload();
+    await expect(metric).toContainText("90");
+    await expect(frame.locator("output")).toHaveText("Test 90");
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    const inspector = page.getByTestId("session-inspector");
+    await inspector.getByTestId("inventory-open").first().click();
+    await expect(inspector.getByTestId("chat-ui-metric")).toContainText("90");
+    await apiPost(request, "/mcp/tool", {
+      name: "pad_update",
+      args: { id, patch: { percent: 95 } },
+    });
+    await expect(inspector.getByTestId("chat-ui-metric")).toContainText("95");
+    await expect(page.getByTestId("chat-message").getByTestId("chat-ui-metric")).toContainText(
+      "95",
+    );
+  } finally {
+    await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
+  }
+});
+
+test("inline HTML fits a compact row, repairs pastel contrast and caps growth", async ({
+  page,
+}) => {
+  const html = `<style>body{background:white;color:black}
+    .b{background:#d9f2e3;padding:8px;height:48px;box-sizing:border-box}
+    small{color:#aaa}</style><div class="b">Step one <small>detail</small></div>`;
+  const spec = {
+    root: "row",
+    elements: { row: { type: "Html", props: { html, height: "short" } } },
+  };
+  await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Playwright media overrides also force the child frame, bypassing iframe color-scheme.
+  await page.emulateMedia({ colorScheme: null });
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("orc_theme", "dark");
+  });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const frame = page.getByTestId("chat-ui-html");
+  const row = frame.contentFrame().locator(".b");
+  await expect(frame.contentFrame().locator("body")).not.toHaveCSS(
+    "background-color",
+    "rgb(255, 255, 255)",
+  );
+  expect(await row.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(true);
+  await expect(row).toHaveCSS("background-color", "rgb(217, 242, 227)");
+  await expect(row).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(row.locator("small")).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(frame).toHaveCSS("height", "48px");
+  await row.evaluate((el) => {
+    el.style.height = "800px";
+  });
+  await expect(frame).toHaveCSS("height", "240px");
+  await row.evaluate((el) => {
+    el.style.height = "60px";
+  });
+  await expect(frame).toHaveCSS("height", "60px");
+});
+
+test("inline HTML and unstyled SVG text follow the webchat theme in place", async ({
+  page,
+}, testInfo) => {
+  const spec = {
+    root: "preview",
+    elements: {
+      preview: {
+        type: "Html",
+        props: {
+          title: "Service readiness",
+          html: `<!doctype html>
+            <main style="border:1px solid var(--orc-border);border-radius:8px;padding:16px">
+              <p style="color:var(--orc-muted)">Service readiness</p>
+              <svg width="100%" height="112" viewBox="0 0 360 112" role="img" aria-label="Deployment summary">
+                <text data-testid="svg-heading" x="0" y="36" font-size="24" font-weight="600">All services ready</text>
+                <text data-testid="svg-details" x="0" y="66" font-size="14">12 checks complete · 0 pending</text>
+                <g fill="#46835e"><text data-testid="svg-accent" x="0" y="94" font-size="14">Passing</text></g>
+              </svg>
+            </main>`,
+        },
+      },
+    },
+  };
+  await mockApi(page, [], `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const iframe = page.getByTestId("chat-ui-html");
+  const frame = page.frameLocator('[data-testid="chat-ui-html"]');
+  if ((await page.locator("html").getAttribute("data-theme")) !== "dark")
+    await toggleThemeInPlace(page);
+  for (const theme of ["dark", "light"] as const) {
+    const tokens = await page.locator("html").evaluate((root) => {
+      const style = getComputedStyle(root);
+      return ["background", "foreground", "muted-foreground", "border"].map(
+        (name) => `rgb(${style.getPropertyValue(`--${name}`).trim().split(/\s+/).join(", ")})`,
+      );
+    });
+    const [background, foreground, muted, border] = tokens as [string, string, string, string];
+    await expect(frame.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(frame.locator("html")).toHaveCSS("color-scheme", theme);
+    await expect(frame.locator("body")).toHaveCSS("background-color", background);
+    await expect(frame.getByTestId("svg-heading")).toHaveCSS("fill", foreground);
+    await expect(frame.getByTestId("svg-details")).toHaveCSS("fill", foreground);
+    await expect(frame.getByTestId("svg-accent")).toHaveCSS("fill", "rgb(70, 131, 94)");
+    await expect(frame.getByText("Service readiness")).toHaveCSS("color", muted);
+    await expect(frame.locator("main")).toHaveCSS("border-top-color", border);
+    await iframe.screenshot({ path: testInfo.outputPath(`inline-html-${theme}.png`) });
+    if (theme === "dark") await toggleThemeInPlace(page);
+  }
+});
+
 test("inline HTML runs on an opaque origin with no ORC access and no scripted requests", async ({
   page,
 }) => {
@@ -1092,4 +1670,386 @@ test("charts stay still under reduced motion", async ({ page }) => {
   await chart.locator(".recharts-wrapper").hover({ position: { x: 120, y: 90 } });
   await expect(chart.locator(".recharts-tooltip-wrapper")).toContainText("Chat");
   expect(errors).toEqual([]);
+});
+
+test("long rollout keeps the inspector name and distinguishes rejection from a failed run", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+    name: tid("Storefront"),
+  });
+  try {
+    const { id: taskId } = await apiPost<{ id: string }>(request, "/tasks", {
+      title: "Review staged checkout rollout",
+      project_id,
+      status: "todo",
+      priority: "normal",
+    });
+    const name = "storefront-checkout-progressive-rollout-multi-region-validation";
+    const approval = "approve_production_rollout_for_all_regions";
+    const collect = "collect_regional_latency_samples";
+    const compare = "compare_against_previous_release";
+    const verify = "verify_regional_checkout_performance";
+    const stages = [
+      "intake",
+      "scope",
+      "checkout_audit",
+      "baseline",
+      "build",
+      "unit_tests",
+      "integration_suite",
+      "package",
+      "staging",
+      "smoke_tests",
+      "canary",
+      collect,
+      compare,
+      "adjust_cache",
+      verify,
+      approval,
+      "deploy",
+      "monitor",
+      "release_notes",
+    ];
+    const nodes = Object.fromEntries(
+      stages.map((id) => [
+        id,
+        { kind: "human", max_visits: 3, prompt: `Review ${id.replaceAll("_", " ")}` },
+      ]),
+    );
+    const edge = (from: string, to: string, outcome: string) => ({ from, to, when: { outcome } });
+    const edges = stages.map((id, i) => edge(id, stages[i + 1] ?? "released", "pass"));
+    edges.push(
+      edge(compare, verify, "within_budget"),
+      edge("adjust_cache", collect, "resample"),
+      edge(approval, "rollback", "reject"),
+      edge("monitor", "rollback", "degraded"),
+    );
+    const route = `/tasks/${taskId}/flow`;
+    await apiPost(request, route, {
+      start: true,
+      definition: {
+        name,
+        entry: "intake",
+        nodes: {
+          ...nodes,
+          released: { kind: "terminal", task_status: "done" },
+          rollback: { kind: "terminal", task_status: "done" },
+        },
+        edges,
+      },
+    });
+    const advance = (outcome: string, summary: string) =>
+      apiPost(request, `${route}/resume`, { outcome, summary });
+    for (const stage of stages.slice(0, stages.indexOf("adjust_cache")))
+      await advance("pass", `${stage} reviewed`);
+    await advance("resample", "Cache adjusted");
+    await advance("pass", "New regional sample collected");
+    await advance("within_budget", "Latency back within budget");
+    const spec = { root: "task", elements: { task: { type: "FlowPreview", props: { taskId } } } };
+    await mockApi(
+      page,
+      [],
+      `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+      "How far along is the checkout rollout?",
+      project_id,
+    );
+    await page.route(`**/api/sessions/live/${THREAD}/artifacts`, (r) =>
+      r.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+    const panel = page.getByTestId("task-run-progress");
+    const current = panel.locator('[aria-current="step"]');
+    await expect(current).toHaveAttribute("data-node-id", verify);
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    await page.getByTestId("inventory-grouped").click();
+    await page.getByTestId("session-inspector-flows-toggle").click();
+    await advance(
+      "pass",
+      "P95 dropped from 410 ms to 185 ms after the second canary. All six regions are within budget.",
+    );
+    await expect(current).toHaveAttribute("data-node-id", approval);
+    const label = page.getByTestId("inspector-flow-name");
+    await expect(label).toHaveText(name);
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("long-inspector.png") });
+    await advance(
+      "reject",
+      "Rollout declined. The canary was rolled back to the previous release.",
+    );
+    await expect(panel).toHaveAttribute("data-flow-status", "completed");
+    const decision = panel
+      .getByTestId("flow-progress-step")
+      .filter({ hasText: "approve production" });
+    await expect(decision).toContainText("Rejected");
+    await expect(panel.getByTestId("flow-progress-step")).toHaveCount(6);
+    await page.screenshot({ path: testInfo.outputPath("rejected-desktop.png") });
+    await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(decision.getByText("Rejected")).toBeInViewport();
+      expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`rejected-${width}.png`) });
+    }
+  } finally {
+    await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+  }
+});
+
+for (const width of [1440, 390]) {
+  test(`session inventory timeline and grouped references at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
+    const chart = {
+      root: "trend",
+      elements: {
+        trend: {
+          type: "Chart",
+          props: {
+            title: "Checkout latency · p95 (ms)",
+            kind: "area",
+            labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+            series: [{ name: "Checkout", values: [380, 310, 325, 242, 216, 188] }],
+          },
+        },
+      },
+    };
+    const content = [
+      "The new cache cut checkout latency by **51%**. Saturday was the first day below the 200 ms target.",
+      "",
+      "[Review the change](https://github.com/example/storefront/pull/418) · [Web Vitals](https://web.dev/articles/vitals)",
+      "",
+      "```orc-ui",
+      JSON.stringify(chart),
+      "```",
+    ].join("\n");
+    await mockApi(
+      page,
+      [],
+      content,
+      "How did checkout perform after [the cache rollout](https://github.com/example/storefront/pull/418)?",
+    );
+    await page.route("**/sessions/live/*/artifacts", (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [{ id: "t1", title: "Verify mobile checkout", status: "doing" }],
+          scratchpads: [{ id: "notes", title: "Rollout checklist" }],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+    const inspector = page.getByTestId("session-inspector");
+    await expect(inspector.getByTestId("inventory-recents")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(inspector.getByText("2 references")).toBeVisible();
+    await expect(inspector.getByTestId("inventory-item")).toHaveCount(5);
+    await expect(inspector.getByText("Checkout latency · p95 (ms)")).toBeVisible();
+    if (width > 390) await expect(page.getByTestId("chat-ui-chart")).toBeVisible();
+    for (const theme of ["dark", "light"]) {
+      if (theme === "light") await toggleThemeInPlace(page);
+      await page.screenshot({
+        path: info.outputPath(`timeline-${theme}-${width}.png`),
+        animations: "disabled",
+      });
+    }
+    await inspector.getByTestId("inventory-open").first().click();
+    await expect(inspector.getByTestId("chat-ui-chart")).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`detail-${width}.png`), animations: "disabled" });
+    await inspector.getByTestId("inventory-fullscreen").click();
+    await expect(page.getByTestId("inventory-dialog").getByTestId("chat-ui-chart")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await inspector.getByTestId("inventory-back").click();
+    await inspector.getByTestId("inventory-grouped").click();
+    await inspector.getByText("Visuals", { exact: false }).first().click();
+    await page.screenshot({
+      path: info.outputPath(`grouped-${width}.png`),
+      animations: "disabled",
+    });
+    await page.reload();
+    await expect(inspector.getByTestId("inventory-grouped")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await inspector.getByTestId("inventory-recents").click();
+    await inspector.getByTestId("inventory-jump").first().click();
+    await expect(page).not.toHaveURL(/messageThread=/);
+    if (width === 390) await expect(inspector).toBeHidden();
+  });
+}
+
+test("inventory pins survive reload and older references load on demand", async ({ page }) => {
+  await mockApi(page, [], "This is the release recommendation.");
+  await page.route("**/sessions/live/*/artifacts", (route) =>
+    route.fulfill({
+      json: {
+        chat_thread_id: THREAD,
+        tasks: [],
+        scratchpads: [],
+        github_pulls: [],
+        github_issues: [],
+      },
+    }),
+  );
+  await page.route(`**/api/chat/threads/${THREAD}`, (route) =>
+    route.fulfill({
+      json: {
+        id: THREAD,
+        title: "Release review",
+        config: ChatSettingsSchema.parse({ agent: "codex" }),
+        updatedAt: Date.now(),
+        cwd: "/fixture",
+        host: null,
+        runtimeId: null,
+        sourceId: null,
+        backend: "codex-cli",
+        historyBefore: 20,
+        messages: [
+          {
+            id: "now",
+            role: "user",
+            timestamp: Date.now(),
+            content: "Keep the release notes here.",
+          },
+        ],
+      },
+    }),
+  );
+  const views: string[] = [];
+  await page.route(`**/api/chat/threads/${THREAD}/history?**`, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    views.push(query.get("view") ?? "chat");
+    return route.fulfill({
+      json: {
+        before: null,
+        messages: [
+          {
+            id: "earlier",
+            role: "assistant",
+            timestamp: Date.now() - 1000,
+            content: "[Release plan](https://example.org/plan)",
+          },
+        ],
+      },
+    });
+  });
+  await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+  const inspector = page.getByTestId("session-inspector");
+  await expect(inspector.getByText("Release plan")).toBeVisible();
+  expect(views).toEqual(["inventory"]);
+  await page.getByTestId("chat-message-selection-menu").last().click();
+  await page.getByTestId("chat-message-pin").click();
+  await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();
+  await page.reload();
+  await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();
+  await inspector
+    .getByTestId("inventory-item")
+    .filter({ hasText: "Release plan" })
+    .getByTestId("inventory-jump")
+    .click();
+  await expect(
+    page.getByTestId("chat-message").filter({ hasText: "Release plan" }),
+  ).toBeInViewport();
+  await expect(page).not.toHaveURL(/messageThread=/);
+  expect(views).toContain("chat");
+  await page.getByTestId("chat-message-selection-menu").last().click();
+  await page.getByTestId("chat-message-pin").click();
+  await expect(inspector.getByText("Keep the release notes here.")).toHaveCount(0);
+});
+
+for (const width of [390, 1440]) {
+  test(`inventory keeps its toggle visible through a long timeline at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await mockApi(
+      page,
+      [],
+      Array.from({ length: 42 }, (_, i) => `[Reference ${i}](https://example.org/ref/${i})`).join(
+        "\n",
+      ),
+    );
+    await page.route("**/sessions/live/*/artifacts", (route) =>
+      route.fulfill({
+        json: {
+          chat_thread_id: THREAD,
+          tasks: [
+            { id: "t1", title: "QA checklist", status: "doing", updated_at: Date.now() + 10000 },
+          ],
+          scratchpads: [],
+          github_pulls: [],
+          github_issues: [],
+        },
+      }),
+    );
+    await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
+    const inspector = page.getByTestId("session-inspector");
+    const rows = inspector.getByTestId("inventory-item");
+    await expect(rows.first()).toContainText("QA checklist");
+    await expect(inspector.getByText("Session resources")).toHaveCount(0);
+    const modes = inspector.getByTestId("inventory-modes");
+    const top = (await modes.boundingBox())?.y;
+    await rows.nth(14).scrollIntoViewIfNeeded();
+    await rows.nth(29).scrollIntoViewIfNeeded();
+    await rows.nth(42).scrollIntoViewIfNeeded();
+    await expect(rows.last()).toContainText("Reference 0");
+    await expect(modes).toBeInViewport({ ratio: 1 });
+    expect(Math.abs(((await modes.boundingBox())?.y ?? 0) - (top ?? 0))).toBeLessThanOrEqual(8);
+    await modes.getByTestId("inventory-grouped").click();
+    await expect(inspector.getByTestId("session-inspector-tasks-toggle")).toBeVisible();
+  });
+}
+
+test("a chat diagram draws once and keeps the page width steady while the chat re-renders", async ({
+  page,
+}) => {
+  await mockApi(page, [], "Plan:\n\n```mermaid\nflowchart LR\n  Read --> Edit --> Ship\n```\n");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const diagram = page.locator('[data-streamdown="mermaid"] svg').first();
+  await expect(diagram).toBeVisible();
+  await page.evaluate(() => {
+    const probe = { draws: 0, widths: new Set<number>() };
+    (window as unknown as { __mermaidProbe: typeof probe }).__mermaidProbe = probe;
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof HTMLElement && node.id.startsWith("dmermaid-")) probe.draws++;
+    }).observe(document.body, { childList: true });
+    const sample = () => {
+      probe.widths.add(document.documentElement.clientWidth);
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  for (const width of [1276, 1280, 1272, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(1500);
+  const probe = await page.evaluate(() => {
+    const { draws, widths } = (
+      window as unknown as { __mermaidProbe: { draws: number; widths: Set<number> } }
+    ).__mermaidProbe;
+    return { draws, widths: [...widths].sort() };
+  });
+  expect(probe.draws).toBe(0);
+  expect(probe.widths).toEqual([1272, 1276, 1280]);
+  await expect(diagram).toBeVisible();
 });

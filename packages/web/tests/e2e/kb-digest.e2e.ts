@@ -1,6 +1,16 @@
 import { expect, type Page, test } from "@playwright/test";
-import { API_BASE, AUTH_HEADERS, apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
-import { selectKnowledgeBase } from "./_knowledge-ui";
+import { openFinalFormStep } from "./_form-ui";
+import {
+  API_BASE,
+  AUTH_HEADERS,
+  apiDelete,
+  apiGet,
+  apiPost,
+  gotoView,
+  tid,
+  toggleThemeInPlace,
+} from "./_helpers";
+import { openKbContext, selectKnowledgeBase } from "./_knowledge-ui";
 
 type Kb = { id: string; name: string };
 type Doc = { id: string; title: string };
@@ -27,18 +37,99 @@ async function noHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
+type Backend = { name: string; available: boolean; tool_allowlist: boolean };
+
+/** Every backend the picker offers; a digest can run on any of them. */
+async function allBackends(request: Parameters<typeof apiGet>[0]): Promise<Backend[]> {
+  const { backends } = await apiGet<{ backends: Backend[] }>(request, "/backends");
+  return backends;
+}
+
+/** Backends that enforce the digest's tool whitelist; the picker suggests one of these. */
+async function digestBackends(request: Parameters<typeof apiGet>[0]): Promise<Backend[]> {
+  return (await allBackends(request)).filter((b) => b.tool_allowlist);
+}
+
 test.describe("Knowledge base digest", () => {
-  test("add a digest from the template, run it, edit it and remove it", async ({
+  test("project Learnings requires opt-in and enables one daily digest", async ({
     page,
     request,
   }) => {
+    const name = tid("Studio");
+    const project = await apiPost<{ id: string }>(request, "/projects", { name });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoView(page, "projects");
+    const row = page.locator(`[data-testid="project-row"][data-project-name="${name}"]`);
+    await row.getByRole("button", { name: `Edit project: ${name}`, exact: true }).click();
+    await page.getByTestId("form-step-configuration").click();
+    const optIn = page.getByTestId("project-learnings-enabled");
+    await expect(optIn).not.toBeChecked();
+    await optIn.check();
+    const help = page.getByTestId("project-learnings-help");
+    const helpText = page.getByTestId("project-learnings-help-content");
+    await help.hover();
+    await expect(helpText).toBeVisible();
+    await page.keyboard.press("Escape");
+    await optIn.focus();
+    await page.keyboard.press("Tab");
+    await expect(help).toBeFocused();
+    await expect(helpText).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(helpText).toBeHidden();
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-dark.png"),
+    });
+    await toggleThemeInPlace(page);
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-light.png"),
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await optIn.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("learnings-phone.png"),
+    });
+    await help.click();
+    await expect(helpText).toBeVisible();
+    await help.click();
+    await expect(helpText).toBeHidden();
+    await openFinalFormStep(page);
+    await page.getByTestId("edit-project-submit").click();
+    await expect(page.getByTestId("edit-project-dialog")).toHaveCount(0);
+    const data = await apiGet<{ knowledge_bases: Kb[] }>(
+      request,
+      `/kb/bases?project_id=${project.id}`,
+    );
+    const kb = data.knowledge_bases.find((item) => item.name === `${name} learnings`);
+    if (!kb) throw new Error("Learnings missing");
+    const saved = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+    expect(saved.digest).toMatchObject({
+      enabled: true,
+      schedule: { type: "cron", cron: "0 3 * * *" },
+    });
+    await row.getByTestId("project-open").click();
+    await page.getByTestId("form-step-configuration").click();
+    await expect(optIn).toBeChecked();
+    await optIn.uncheck();
+    await openFinalFormStep(page);
+    await page.getByTestId("edit-project-submit").click();
+    await expect(page.getByTestId("edit-project-dialog")).toHaveCount(0);
+    const paused = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+    expect(paused.digest.enabled).toBe(false);
+  });
+  test("add a digest from the template, edit it and remove it", async ({ page, request }) => {
     const kb = await createKb(request, tid("pw-kb-digest"));
     try {
       const { instructions: template } = await apiGet<{ instructions: string }>(
         request,
         "/kb/digest-template",
       );
+      const capable = await digestBackends(request);
+      expect(capable.length).toBeGreaterThan(0);
       await openKb(page, kb.name);
+      await openKbContext(page);
       const section = page.getByTestId("kb-digest");
       await section.getByTestId("kb-digest-add").click();
 
@@ -62,9 +153,20 @@ test.describe("Knowledge base digest", () => {
       await expect(preview).toHaveAttribute("data-valid", "false");
       await expect(preview).toContainText('The hour field "25" is not valid');
       await expect(dialog.getByTestId("kb-digest-save")).toBeDisabled();
-      // a2a without a URL fails at once, so the run is recorded without starting a real agent.
+      // Any backend can run a digest. Ones that cannot enforce its tool whitelist are marked,
+      // not hidden; the digest then runs without the whitelist.
+      const all = await allBackends(request);
       await dialog.getByTestId("kb-digest-backend").click();
-      await page.getByRole("option", { name: /^a2a / }).click();
+      for (const { name } of capable)
+        await expect(page.getByRole("option", { name: new RegExp(`^${name} `) })).toBeVisible();
+      for (const { name } of all.filter((b) => !b.tool_allowlist))
+        await expect(page.getByRole("option", { name: new RegExp(`^${name} `) })).toHaveAttribute(
+          "data-backend-tool-allowlist",
+          "false",
+        );
+      await expect(page.getByRole("option", { name: /^a2a / })).toBeVisible();
+      const chosen = (capable.find((b) => b.available) ?? capable[0]).name;
+      await page.getByRole("option", { name: new RegExp(`^${chosen} `) }).click();
       await dialog.getByTestId("kb-digest-schedule").click();
       await page.getByRole("option", { name: "Manual only" }).click();
       await expect(dialog.getByTestId("kb-digest-cron")).toHaveCount(0);
@@ -85,20 +187,16 @@ test.describe("Knowledge base digest", () => {
       const saved = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
       expect(saved.digest.instructions).toBe(template.trim());
       expect(saved.digest.schedule).toEqual({ type: "manual" });
+      expect(saved.digest.backend).toBe(chosen);
 
-      // Starting a run opens the digest details with the run list.
-      await section.getByTestId("kb-digest-run").click();
+      // The details name the agent; the summary line stays short. Starting a run is not part of
+      // this flow: it would drive a real agent, and the run itself is covered by the runner tests.
+      await section.getByTestId("kb-digest-expand").click();
       await expect(section.getByTestId("kb-digest-expand")).toHaveAttribute(
         "aria-expanded",
         "true",
       );
-      const run = section.getByTestId("kb-digest-run-row").first();
-      await expect(run).toBeVisible();
-      // The run ends quickly (failed for a2a without a URL); its time is a real date, not 1970.
-      await expect(run).toHaveAttribute("data-status", /^(pending|running|failed|success)$/);
-      await expect(run).not.toContainText("1970");
-      // The details name the agent; the summary line stays short.
-      await expect(section).toContainText("a2a");
+      await expect(section).toContainText(chosen);
 
       await section.getByTestId("kb-digest-edit").click();
       await expect(dialog.getByTestId("kb-digest-instructions")).toContainText(
@@ -116,6 +214,8 @@ test.describe("Knowledge base digest", () => {
       await dialog.getByTestId("kb-digest-save").click();
       await expect(dialog).toHaveCount(0);
       await expect(section.getByTestId("kb-digest-summary")).toContainText("Mondays at 04:00");
+      await expect(section.getByTestId("kb-digest-enabled")).toHaveText("Paused");
+      await section.getByTestId("kb-digest-toggle").click();
       await expect(section.getByTestId("kb-digest-next-run")).toContainText("next run");
       await expect(section.getByTestId("kb-digest-enabled")).toHaveText("On");
       await expect(section.getByTestId("kb-digest-toggle")).toHaveText("Pause schedule");
@@ -127,7 +227,7 @@ test.describe("Knowledge base digest", () => {
       await expect(section.getByTestId("kb-digest-enabled")).toHaveText("On");
       const edited = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
       expect(edited.digest.instructions).toBe("Keep the runbooks current.");
-      expect(edited.digest.backend).toBe("a2a");
+      expect(edited.digest.backend).toBe(chosen);
       expect(edited.digest.schedule).toEqual({ type: "cron", cron: "0 4 * * 1" });
 
       // Removing lives in the digest settings, away from everyday actions. Documents stay, so a
@@ -150,6 +250,69 @@ test.describe("Knowledge base digest", () => {
     }
   });
 
+  test("a backend that cannot enforce the whitelist is marked, and the digest still runs there", async ({
+    page,
+    request,
+  }) => {
+    const kb = await createKb(request, tid("pw-kb-digest-stale"));
+    try {
+      const capable = await digestBackends(request);
+      // Any backend is a valid digest choice; start paused only to exercise enabling it.
+      const paused = await request.put(`${API_BASE}/kb/bases/${kb.id}/digest`, {
+        headers: AUTH_HEADERS,
+        data: { backend: "a2a", schedule: { type: "cron", cron: "0 3 * * *" }, enabled: false },
+      });
+      expect(paused.status()).toBe(200);
+
+      await openKb(page, kb.name);
+      await openKbContext(page);
+      const section = page.getByTestId("kb-digest");
+      await expect(section.getByTestId("kb-digest-enabled")).toHaveText("Paused");
+      await section.getByTestId("kb-digest-expand").click();
+      await section.getByTestId("kb-digest-edit").click();
+
+      const dialog = page.getByRole("dialog");
+      // The stored value stays visible and the picker says what choosing it means.
+      await expect(dialog.getByTestId("kb-digest-backend")).toContainText("a2a");
+      await expect(dialog.getByTestId("backend-picker-hint")).toContainText(
+        "cannot enforce a digest's tool whitelist",
+      );
+      await expect(dialog.getByTestId("backend-picker-hint")).toContainText("without it");
+      await dialog.getByTestId("kb-digest-backend").click();
+      await expect(page.getByRole("option", { name: /^a2a / })).toHaveAttribute(
+        "data-backend-tool-allowlist",
+        "false",
+      );
+      await expect(page.getByRole("option", { name: /^claude / })).toHaveAttribute(
+        "data-backend-tool-allowlist",
+        "true",
+      );
+      await page.keyboard.press("Escape");
+      await dialog.getByTestId("kb-digest-cancel").click();
+      await expect(dialog).toHaveCount(0);
+
+      // Enabling is not refused: the digest is valid and runs without the whitelist.
+      await section.getByTestId("kb-digest-toggle").click();
+      await expect(section.getByTestId("kb-digest-enabled")).toHaveText("On");
+      const enabled = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+      expect(enabled.digest).toMatchObject({ backend: "a2a", enabled: true });
+
+      // A capable backend can still be chosen, and the warning goes away.
+      await section.getByTestId("kb-digest-edit").click();
+      await dialog.getByTestId("kb-digest-backend").click();
+      const fix = (capable.find((b) => b.available) ?? capable[0]).name;
+      await page.getByRole("option", { name: new RegExp(`^${fix} `) }).click();
+      await expect(dialog.getByTestId("backend-picker-hint")).not.toContainText("without it");
+      await dialog.getByTestId("kb-digest-save").click();
+      await expect(dialog).toHaveCount(0);
+      const healed = await apiGet<{ digest: Digest }>(request, `/kb/bases/${kb.id}/digest`);
+      expect(healed.digest.backend).toBe(fix);
+      expect(healed.digest.enabled).toBe(true);
+    } finally {
+      await apiDelete(request, `/kb/bases/${kb.id}`);
+    }
+  });
+
   test("a digest needs MCP edit access and the dialog says so", async ({ page, request }) => {
     const kb = await apiPost<Kb>(request, "/kb/bases", {
       name: tid("pw-kb-digest-nomcp"),
@@ -158,6 +321,7 @@ test.describe("Knowledge base digest", () => {
     });
     try {
       await openKb(page, kb.name);
+      await openKbContext(page);
       await page.getByTestId("kb-digest-add").click();
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByTestId("kb-digest-mcp-hint")).toBeVisible();
@@ -182,6 +346,7 @@ test.describe("Knowledge base comments", () => {
         content: "# Deploy runbook\n\nSteps.",
       });
       await openKb(page, kb.name);
+      await openKbContext(page);
       const kbComments = page.getByTestId("kb-comments");
       // Collapsed by default: only the header and the counts take space.
       await expect(kbComments.getByTestId("kb-comments-none")).toBeVisible();
@@ -277,6 +442,7 @@ test.describe("Knowledge base comments", () => {
     try {
       await apiPost(request, `/kb/bases/${kb.id}/comments`, { body: "Please fix" });
       await openKb(page, kb.name);
+      await openKbContext(page);
       await page.getByTestId("kb-comments-count-open").click();
       const comment = page.getByTestId("kb-comments").getByTestId("kb-comment");
       await comment.getByTestId("kb-comment-resolve").click();
@@ -305,6 +471,7 @@ test.describe("Knowledge base comments", () => {
         await gotoView(page, "knowledge");
         await page.goto(`/knowledge/base?kb=${kb.id}`);
         await expect(page.getByTestId("kb-overview-name")).toHaveText(kb.name);
+        await openKbContext(page);
         await expect(page.getByTestId("kb-digest-summary")).toBeVisible();
         await page.getByTestId("kb-comments-count-open").click();
         await expect(page.getByTestId("kb-comment")).toHaveCount(1);

@@ -45,9 +45,9 @@
         "sqlite-vec",
         "serialport",
         "zod",
-        // Build-order dependency: build.ts runs `bun run --filter @orc/web build`
+        // Build-order dependency: build.ts runs `bun run --filter @orcai/web build`
         // and copy-web.ts copies packages/web/dist. Not imported as a module.
-        "@orc/web"
+        "@orcai/web"
       ]
     },
 
@@ -84,6 +84,8 @@
     },
 
     "packages/web": {
+      // ImageMagick 7 assembles the optional documentation tour GIF.
+      "ignoreBinaries": ["magick"],
       "entry": [
         "index.html",
         "public/sw.js",

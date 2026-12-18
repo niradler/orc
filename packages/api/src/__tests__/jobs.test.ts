@@ -1,11 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { ulid } from "@orc/core/ids";
-import { getDb } from "@orc/db/client";
-import { job_runs, sessions } from "@orc/db/schema";
-import { startScheduler, stopScheduler } from "@orc/runner/scheduler";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ulid } from "@orcai/core/ids";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { kbDigestCommand, kbDigestJobName } from "@orcai/db/kb-digest";
+import { job_runs, sessions } from "@orcai/db/schema";
+import { startScheduler, stopScheduler } from "@orcai/runner/scheduler";
 import { eq } from "drizzle-orm";
 import type { createApp } from "../server.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof createApp>;
 
@@ -116,18 +120,30 @@ describe("Jobs enable/disable against a live scheduler", () => {
         })
       ).length;
 
-    await Bun.sleep(2500);
-    expect(await countRuns()).toBeGreaterThanOrEqual(1);
+    // Ticks and run-row inserts lag under worker load; poll for the positive
+    // transitions instead of sleeping a fixed idle-machine interval.
+    const waitForRuns = async (predicate: (count: number) => boolean) => {
+      const deadline = Date.now() + 6_000;
+      let count = await countRuns();
+      while (!predicate(count) && Date.now() < deadline) {
+        await Bun.sleep(100);
+        count = await countRuns();
+      }
+      return count;
+    };
+    expect(await waitForRuns((count) => count >= 1)).toBeGreaterThanOrEqual(1);
 
     await req(app, "PATCH", `/jobs/${id}`, { enabled: false });
-    await Bun.sleep(300);
+    // A tick that already read enabled=true can still insert its run row; let
+    // it land (one cron period plus margin) before snapshotting. The negative
+    // observation below must span at least one cron period.
+    await Bun.sleep(1500);
     const afterDisable = await countRuns();
     await Bun.sleep(2500);
     expect(await countRuns()).toBe(afterDisable);
 
     await req(app, "PATCH", `/jobs/${id}`, { enabled: true });
-    await Bun.sleep(2500);
-    expect(await countRuns()).toBeGreaterThan(afterDisable);
+    expect(await waitForRuns((count) => count > afterDisable)).toBeGreaterThan(afterDisable);
 
     await req(app, "DELETE", `/jobs/${id}`);
     stopScheduler();
@@ -329,7 +345,8 @@ describe("Jobs CRUD", () => {
           .from(job_runs)
           .where(eq(job_runs.id, body.run_id))
           .get()?.status;
-      for (let i = 0; i < 100 && ["pending", "running"].includes(status() ?? "pending"); i++)
+      const deadline = Date.now() + 15_000;
+      while (["pending", "running"].includes(status() ?? "pending") && Date.now() < deadline)
         await Bun.sleep(100);
       expect(status()).toBe("success");
     });
@@ -339,9 +356,14 @@ describe("Jobs CRUD", () => {
       expect(res.status).toBe(404);
     });
 
-    const syncJob = async (command: string) =>
+    const syncJob = async (command: string, working_dir?: string) =>
       (await (
-        await req(app, "POST", "/jobs", { name: `sync-${ulid()}`, command, trigger_type: "manual" })
+        await req(app, "POST", "/jobs", {
+          name: `sync-${ulid()}`,
+          command,
+          trigger_type: "manual",
+          ...(working_dir ? { working_dir } : {}),
+        })
       ).json()) as { id: string };
 
     test("sync=true waits for the run and returns stdout parsed as JSON", async () => {
@@ -391,27 +413,44 @@ describe("Jobs CRUD", () => {
       const body = await res.json();
       expect(body.status).toBe("running");
       const run = () => getDb().select().from(job_runs).where(eq(job_runs.id, body.run_id)).get();
-      for (let i = 0; i < 50 && run()?.status === "running"; i++) await Bun.sleep(100);
+      // Shell startup and exit processing balloon under parallel-worker load;
+      // poll on the suite's 20s budget (#598) instead of a fixed 5s window.
+      const deadline = Date.now() + 15_000;
+      while (run()?.status === "running" && Date.now() < deadline) await Bun.sleep(100);
       expect(run()).toMatchObject({ status: "success", stdout: "late" });
     });
 
     test("saves log lines while the run is still going", async () => {
-      const job = await syncJob("echo first; sleep 2; echo second");
-      const { run_id } = await (await req(app, "POST", `/jobs/${job.id}/trigger`)).json();
-      const lines = async () =>
-        (
-          (await (await req(app, "GET", `/jobs/${job.id}/runs/${run_id}/logs`)).json()) as {
-            logs: { line: string }[];
-          }
-        ).logs.map((log) => log.line);
-      const status = () =>
-        getDb().select().from(job_runs).where(eq(job_runs.id, run_id)).get()?.status;
-      for (let i = 0; i < 30 && !(await lines()).length; i++) await Bun.sleep(50);
-      expect(await lines()).toEqual(["first"]);
-      expect(status()).toBe("running");
-      for (let i = 0; i < 60 && status() === "running"; i++) await Bun.sleep(100);
-      expect(status()).toBe("success");
-      expect(await lines()).toEqual(["first", "second"]);
+      const dir = mkdtempSync(join(tmpdir(), "orc-job-logs-"));
+      const release = join(dir, "release");
+      try {
+        // The run blocks on a release file instead of a fixed sleep, so "first
+        // line saved while still running" is deterministic at any machine load.
+        const job = await syncJob(
+          "echo first; while [ ! -f release ]; do sleep 0.05; done; echo second",
+          dir,
+        );
+        const { run_id } = await (await req(app, "POST", `/jobs/${job.id}/trigger`)).json();
+        const lines = async () =>
+          (
+            (await (await req(app, "GET", `/jobs/${job.id}/runs/${run_id}/logs`)).json()) as {
+              logs: { line: string }[];
+            }
+          ).logs.map((log) => log.line);
+        const status = () =>
+          getDb().select().from(job_runs).where(eq(job_runs.id, run_id)).get()?.status;
+        const deadline = Date.now() + 15_000;
+        while (!(await lines()).length && Date.now() < deadline) await Bun.sleep(50);
+        expect(await lines()).toEqual(["first"]);
+        expect(status()).toBe("running");
+        writeFileSync(release, "");
+        while (status() === "running" && Date.now() < deadline) await Bun.sleep(50);
+        expect(status()).toBe("success");
+        expect(await lines()).toEqual(["first", "second"]);
+      } finally {
+        writeFileSync(release, "");
+        await removeTempTree(dir);
+      }
     });
 
     test("rejects wait_secs beyond the server's idle limit", async () => {
@@ -479,5 +518,82 @@ describe("Jobs CRUD", () => {
       expect(session).toBeDefined();
       expect(session?.job_run_id).toBeNull();
     });
+
+    test("deletes a digest job whose knowledge base is gone and keeps a live KB's digest job", async () => {
+      const sqlite = getSqlite();
+      const now = Date.now();
+      sqlite
+        .query("INSERT INTO knowledge_bases(id,name,created_at,updated_at) VALUES(?,?,?,?)")
+        .run("kb-live", "Live KB", now, now);
+      const insertJob = (id: string, kbId: string) =>
+        sqlite
+          .query(
+            "INSERT INTO jobs(id,name,command,trigger_type,created_at,updated_at) VALUES(?,?,?,'manual',?,?)",
+          )
+          .run(id, kbDigestJobName(kbId), kbDigestCommand(kbId), now, now);
+      insertJob("job-orphan-digest", "kb-gone");
+      insertJob("job-live-digest", "kb-live");
+
+      expect((await req(app, "DELETE", "/jobs/job-orphan-digest")).status).toBe(204);
+      expect((await req(app, "GET", "/jobs/job-orphan-digest")).status).toBe(404);
+      const live = await req(app, "DELETE", "/jobs/job-live-digest");
+      expect(live.status).toBe(400);
+      expect((await live.json()).error).toContain("remove the digest from the knowledge base");
+    });
+  });
+
+  test("names the job and project that already use a job name", async () => {
+    const owner = await (await req(app, "POST", "/projects", { name: "dup-name-owner" })).json();
+    const other = await (await req(app, "POST", "/projects", { name: "dup-name-other" })).json();
+    const first = await req(app, "POST", "/jobs", {
+      name: "shared-job-name",
+      command: "echo one",
+      trigger_type: "manual",
+      project_id: owner.id,
+    });
+    expect(first.status).toBe(201);
+    const dup = await req(app, "POST", "/jobs", {
+      name: "shared-job-name",
+      command: "echo two",
+      trigger_type: "manual",
+      project_id: other.id,
+    });
+    expect(dup.status).toBe(409);
+    expect((await dup.json()).error).toBe(
+      'Job name "shared-job-name" is already used by a job in project "dup-name-owner"',
+    );
+    const second = await (
+      await req(app, "POST", "/jobs", {
+        name: "other-job-name",
+        command: "echo two",
+        trigger_type: "manual",
+      })
+    ).json();
+    const rename = await req(app, "PATCH", `/jobs/${second.id}`, { name: "shared-job-name" });
+    expect(rename.status).toBe(409);
+    expect((await rename.json()).error).toContain('project "dup-name-owner"');
+    expect((await req(app, "PATCH", `/jobs/${second.id}`, { name: "other-job-name" })).status).toBe(
+      200,
+    );
+    getSqlite()
+      .query("INSERT INTO assistant_bindings(instance_id,project_id) VALUES(?,?)")
+      .run("dup-name-helper", owner.id);
+    try {
+      const hidden = await req(
+        app,
+        "POST",
+        "/jobs",
+        { name: "shared-job-name", command: "echo three", trigger_type: "manual" },
+        { "X-ORC-Session": "dup-name-agent" },
+      );
+      expect(hidden.status).toBe(409);
+      expect((await hidden.json()).error).toBe(
+        'Job name "shared-job-name" is already used by another job',
+      );
+    } finally {
+      getSqlite()
+        .query("DELETE FROM assistant_bindings WHERE instance_id=?")
+        .run("dup-name-helper");
+    }
   });
 });

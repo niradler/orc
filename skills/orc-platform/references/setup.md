@@ -101,9 +101,14 @@ Stdio `orc mcp` defaults to meta mode; pass `--mode full` to list every domain
 tool directly. HTTP `/mcp` also defaults to meta; `/mcp?mode=full` explicitly lists all domain tools. Meta mode exposes `tool_search`, `tool_describe`, `tool_invoke`, and `tool_execute`:
 search by intent, describe unknown arguments, then invoke the selected tool.
 Reach `context` and other named tools through `tool_invoke` in meta mode.
-Use `tool_execute` to run a short JavaScript async snippet that combines independent calls in parallel and filters large results before they reach the conversation; prefer `tool_invoke` for a single small result. Execution is enabled by default for authenticated HTTP and local stdio and can be disabled with `mcp.code_execution: false`.
+Use `tool_execute` to run a short JavaScript async snippet that combines independent calls in parallel and filters large results before they reach the conversation; prefer `tool_invoke` for a single small result. Inside `tool_execute`, `await tools.elicit(message, requestedSchema)` asks a non-secret form question and returns `{ action, content }` (`accept`, `decline`, or `cancel`); live stdio connections use native MCP `elicitation/create`, while stateless HTTP and background tasks create a durable Attention question (Web UI + Telegram/Slack, `deliver_to_session: false`) and pause the sandbox clock (default 2m, max 5m via `ORC_MCP_ELICIT_WAIT_MS`; channels via `ORC_MCP_ELICIT_NOTIFY`). Execution is enabled by default for authenticated HTTP and local stdio and can be disabled with `mcp.code_execution: false`.
 Connectors, loaded skills and installed hooks do not establish equal enforcement
 across agent clients. Disclose when MCP is unavailable; never claim a context read ran.
+
+### MCP Tasks and Skills over MCP
+
+- **Durable MCP Tasks (`mcp_tasks`):** Long-running tool calls support both SDK 2025-11-25 task-augmented requests (`params.task` on `tools/call` → `tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`) and the `io.modelcontextprotocol/tasks` extension (`_meta["io.modelcontextprotocol/clientCapabilities"]` opt-in, server-directed `resultType: "task"` for `session_start`, `session_wait`, `job_run`, and `tool_execute`, inline results in `tasks/get`, `input_required` + `tasks/update` when form elicitation is advertised, and `tasks/cancel`). Tasks survive disconnects/restarts (in-flight tasks mark `failed` on restart), are scoped to the connection's project owner, and expire by TTL. Pi/porc exposes v1 tasks via `task_start`, `task_status`, `task_result`, and `task_cancel`.
+- **Skills over MCP (`io.modelcontextprotocol/skills`):** Spec-compliant clients can discover and load ORC skills through `skills/list`, `skills/get`, `resources/list`, `resources/read` (`skill://<name>/...`), and `resources/directory/read`, with complete SHA-256 + byte-size manifests respecting project scope and overlays. Legacy `skill_list` / `skill_read` tools remain supported.
 
 ### External Spec tools
 
@@ -119,6 +124,32 @@ mode. Keep API authentication in the configured Authorization header.
 | `mode` | `full`, `meta` | `full`: lists domain tools directly. `meta`: lists `tool_search`, `tool_describe`, `tool_invoke`, `tool_execute`; domain operations keep the same validation and scope. |
 | `project` | One readable project name, such as `orc` | Unset: existing tool/config defaults apply. When set, project-aware tools inherit this project. |
 | `projects` | Comma-separated readable names, such as `orc,project2` | Selects multiple projects in priority order. Use instead of `project`. |
+| `session` | An ORC live/chat/native session id | Binds the calling session identity for session tools; the `X-ORC-Session` header works too. |
+| `client` | A short client name, such as `grok-bot` | Names the coordinator session for an authenticated connection without `session`. |
+
+An authenticated HTTP connection without a `session` binding acts as a
+coordinator: ORC reuses one lightweight root chat session per client name
+(default `mcp`) and binds the connection to it. External orchestrators can then
+`session_options` (inspect defaults, hosts, providers, composer profiles, and
+models), `session_list` (unified, deduplicated, paginated chats + discovered
+native sessions; `scope: all|children|chats|native`, `project: "all"` to widen),
+`session_start` (with optional `profile`, `agent`, `provider_id`, `model`,
+`effort`, `permission_mode`, `send_while_running`, `project`, `cwd`, `host`,
+`worktree`; infers a project's configured `host` when set), `session_update`,
+`session_wait`, `session_status`, `session_read`, `session_send` (auto-adopts
+stopped native sessions into chat) and `session_stop` without a pre-existing
+session id. `session_start`/`session_list` return `coordinator_session_id`;
+`session_start` also returns the effective Settings `defaults`
+(agent/model/provider) on both success and failure, and its `agent` parameter
+enumerates harness ids (claude, codex, opencode, ...) — `agent_list` lists role
+profiles, not harnesses. Coordinator children default `notify` to false; poll
+with `session_wait`/`session_status`. A single-project scope roots the
+coordinator in that project's folder and configured host (an explicit `cwd` on
+`session_start` still resolves its own project from the folder). `speak` and
+preview tools still need an explicit `session` binding; anonymous installs (no
+API secret) keep the
+explicit-identity requirement. Creation is audited (`session` entity) with the
+client name.
 
 Examples, relative to the selected ORC origin:
 

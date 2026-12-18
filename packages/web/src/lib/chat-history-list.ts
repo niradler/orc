@@ -1,6 +1,6 @@
-import { type ChatThread, readChatActivity } from "@orc/core/chat";
-import { projectForFolder } from "@orc/core/project-path";
-import type { ArchiveSession } from "@orc/core/session-archive";
+import { type ChatThread, readChatActivity } from "@orcai/core/chat";
+import { projectForFolder } from "@orcai/core/project-path";
+import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "@/api/client";
 import type { ChatTab } from "@/hooks/useChat";
 import { type AgentState, liveSessionState, moreUrgent, rollupState } from "./agent-state";
@@ -10,12 +10,16 @@ import { liveSubagentTree, subagentState } from "./subagent-links";
 
 type SavedChat = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   running: boolean;
+  assistantId?: string | null;
   workingChildren?: number;
   waitingChildren?: number;
   agent?: string | null;
   runtimeId?: string | null;
+  runtimeModel?: string | null;
+  model?: string | null;
   sourceId?: string | null;
   host?: string | null;
+  cwd?: string | null;
   projectId?: string | null;
   spawnedFrom?: string | null;
 };
@@ -37,6 +41,8 @@ export type ChatHistoryEntry = HistorySource & {
   snippets?: string[];
   matched?: string[];
   children?: ChatHistoryEntry[];
+  durableActivityAt?: number;
+  automatic?: boolean;
   spawned?: boolean;
   subagents?: number;
 };
@@ -61,9 +67,17 @@ export function sessionModeLabel(mode: string): string {
 }
 
 export function sessionModelName(entry: ChatHistoryEntry): string {
-  return entry.kind === "native" && entry.session.model
-    ? modelDisplayName(entry.session.model)
-    : "";
+  if (entry.kind === "native")
+    return entry.session.model ? modelDisplayName(entry.session.model) : "";
+  if (entry.kind === "local") {
+    const model = entry.tab.thread?.runtimeModel || entry.tab.config.model;
+    return model ? modelDisplayName(model) : "";
+  }
+  if (entry.kind === "saved") {
+    const model = entry.thread.runtimeModel || entry.thread.model;
+    return model ? modelDisplayName(model) : "";
+  }
+  return "";
 }
 
 export function nestedLabel(children: readonly ChatHistoryEntry[]): string {
@@ -98,8 +112,8 @@ export function chatHistoryList(
   query = "",
   projectScope = "all",
   terminals: readonly Terminal[] = [],
-  includeShells = false,
   projectFolders: readonly { id: string; scope?: string | null }[] = [],
+  conversations?: readonly { id: string; title: string }[],
 ): ChatHistoryEntry[] {
   const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
   const entries: ChatHistoryEntry[] = [];
@@ -225,6 +239,7 @@ export function chatHistoryList(
     };
     if (!existing) entries.push(entry);
     else existing.seenKeys.push(`native:${session.id}`);
+    if (session.automatic) entry.automatic = true;
     entry.provider ??= session.agent;
     entry.projectId =
       entry.projectId ??
@@ -276,6 +291,10 @@ export function chatHistoryList(
           : undefined,
     );
   const rollup = (entry: ChatHistoryEntry) => {
+    entry.durableActivityAt =
+      entry.kind === "native" && entry.session.transcript_pending
+        ? (entry.durableActivityAt ?? 0)
+        : entry.updatedAt;
     if (!entry.children) return;
     for (const child of entry.children) rollup(child);
     entry.children.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
@@ -286,11 +305,18 @@ export function chatHistoryList(
     );
     if (busy) observe(entry, busy);
     entry.updatedAt = Math.max(entry.updatedAt, ...entry.children.map((child) => child.updatedAt));
-    entry.seenKeys.push(...entry.children.flatMap((child) => child.seenKeys));
+    entry.durableActivityAt = Math.max(
+      entry.durableActivityAt,
+      ...entry.children.map((child) => child.durableActivityAt ?? 0),
+    );
+    entry.seenKeys.push(
+      ...entry.children.flatMap((child) => (child.durableActivityAt ? child.seenKeys : [])),
+    );
   };
-  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   for (const terminal of terminals) {
-    if (terminal.status !== "running" || (terminal.kind === "shell" && !includeShells)) continue;
+    // A plain shell terminal is a workspace pane, not a conversation; only
+    // coding-agent terminals belong in session history.
+    if (terminal.status !== "running" || terminal.kind === "shell") continue;
     const linked = terminal.live_session_id ? liveEntries.get(terminal.live_session_id) : undefined;
     if (linked) {
       if (linked.kind === "native") linked.terminalId ??= terminal.id;
@@ -340,9 +366,13 @@ export function chatHistoryList(
       updatedAt: date,
     };
     if (!existing) entries.push(entry);
+    else entry.seenKeys.push(`archive:${session.id}`);
     entry.provider ??= session.agent;
+    if (session.automatic) entry.automatic = true;
     if (entry.projectId === undefined) entry.projectId = session.project_id;
     entry.updatedAt = Math.max(entry.updatedAt, date);
+    if (entry.kind === "native" && entry.session.transcript_pending)
+      entry.durableActivityAt = Math.max(entry.durableActivityAt ?? 0, date);
     const hit = session as ArchiveSession & { passages?: { snippet: string }[] };
     if (hit.passages?.length) entry.snippets = hit.passages.map((passage) => passage.snippet);
     // A full-text archive hit must still reveal its canonical conversation, even if the title differs.
@@ -352,6 +382,7 @@ export function chatHistoryList(
       `${keywords.get(entry.id) ?? entry.title} ${session.title} ${session.agent}`,
     );
   }
+  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   for (const entry of entries) {
     if (entry.projectId) continue;
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;
@@ -373,15 +404,38 @@ export function chatHistoryList(
     if (!entry.children.length) delete entry.children;
   };
   for (const entry of entries) if (!nested.has(entry)) keepSpawned(entry);
+  // Scope after merging native aliases so they cannot reappear as regular chats.
+  const heads = conversations && new Map(conversations.map((row) => [`chat:${row.id}`, row.title]));
+  if (heads) {
+    for (const entry of entries) {
+      const title = heads.get(entry.id);
+      if (!title) continue;
+      entry.title = title;
+      keywords.set(entry.id, `${title} ${keywords.get(entry.id) ?? ""}`);
+      entry.children = entry.children?.filter((child) => heads.has(child.id));
+    }
+  }
+  const inScope = (entry: ChatHistoryEntry) =>
+    projectScope === "all" ||
+    (projectScope === "unassigned" ? entry.projectId === null : entry.projectId === projectScope);
   return entries
-    .filter((entry) => !nested.has(entry))
-    .filter(
-      (entry) =>
-        projectScope === "all" ||
-        (projectScope === "unassigned"
-          ? entry.projectId === null
-          : entry.projectId === projectScope),
+    .filter((entry) =>
+      heads
+        ? heads.has(entry.id)
+        : !(entry.kind === "local" && entry.tab.thread?.assistant) &&
+          !(entry.kind === "saved" && entry.thread.assistantId),
     )
+    .filter((entry) => {
+      if (!nested.has(entry)) return inScope(entry);
+      if (projectScope === "all" || !inScope(entry)) return false;
+      // A spawned session whose starter is in another project is a top-level row of its own scope.
+      for (let at = entry; nested.has(at); ) {
+        const parent = parentOf.get(at);
+        if (!at.spawned || !parent || inScope(parent)) return false;
+        at = parent;
+      }
+      return true;
+    })
     .filter(
       (entry) =>
         [entry, ...(entry.children ?? [])].some(
@@ -441,7 +495,11 @@ export function historyEntryState(
           : "ended";
   const state = entry.observedState ? moreUrgent(own, entry.observedState) : own;
   if (selected || entry.kind === "terminal" || entry.id.startsWith("draft:")) return state;
-  return unseenState(state, entry.updatedAt, lastSeen(seen, entry.seenKeys));
+  return unseenState(
+    state,
+    entry.durableActivityAt ?? entry.updatedAt,
+    lastSeen(seen, entry.seenKeys),
+  );
 }
 
 export function entryCwd(entry: ChatHistoryEntry): string | null {
@@ -452,7 +510,9 @@ export function entryCwd(entry: ChatHistoryEntry): string | null {
         ? entry.session.cwd
         : entry.kind === "terminal"
           ? entry.terminal.cwd
-          : null;
+          : entry.kind === "saved"
+            ? entry.thread.cwd
+            : entry.session.metadata.cwd;
   return cwd?.trim() || null;
 }
 

@@ -1,16 +1,19 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { pathLabel } from "@orc/core/display-path";
-import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { pathLabel } from "@orcai/core/display-path";
+import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { activityAdvanced, oneLine, statusFromMtime } from "./common.js";
+import { FileIndex } from "./file-index.js";
+import { readRange } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
+import { lifetimeUsage } from "./usage-parsers.js";
 
-export const CURSOR_PROJECTS_DIR = join(homedir(), ".cursor", "projects");
+export const CURSOR_PROJECTS_DIR = join(userHome(), ".cursor", "projects");
 export function cursorStateDbPath(
   platform: NodeJS.Platform = process.platform,
-  home: string = homedir(),
+  home: string = userHome(),
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   let configRoot: string;
@@ -109,6 +112,8 @@ export function cursorAdapter(
 ): SessionAdapter {
   const runtime = opts.runtime ?? hostRuntime(LOCAL_HOST);
   const workspaceCache = new Map<string, { mtime: number; folder: string | null; ids: string[] }>();
+  const index = new FileIndex();
+  const prompts = new Map<string, { mtime: number; prompt: string | null }>();
   const workspaceFolders = async (stateDb: string): Promise<Map<string, string>> => {
     const storage = join(dirname(dirname(stateDb)), "workspaceStorage");
     const folders = new Map<string, string>();
@@ -146,7 +151,7 @@ export function cursorAdapter(
   return {
     backend: "cursor",
     minIntervalMs: 30_000,
-    async list(known) {
+    async list(known, changed) {
       const byId = new Map<string, SessionRecord>();
       const home = await runtime.home();
       const projectsDir =
@@ -212,14 +217,29 @@ export function cursorAdapter(
         }
       }
       if (projectsDir) {
-        for (const file of await runtime.listFiles(projectsDir)) {
+        const listed = await index.list(runtime, projectsDir, changed);
+        if (!changed) {
+          const paths = new Set(listed.map((file) => file.path));
+          for (const path of prompts.keys()) if (!paths.has(path)) prompts.delete(path);
+        }
+        for (const file of listed) {
           const match = /[\\/]([^\\/]+)[\\/]agent-transcripts[\\/]([^\\/]+)[\\/]\2\.jsonl$/.exec(
             file.path,
           );
           if (!match?.[1] || !match[2]) continue;
-          const prompt = firstQueryFromText(
-            new TextDecoder().decode(await runtime.readFile(file.path, 150 * 1024 * 1024)),
-          );
+          let cached = prompts.get(file.path);
+          if (cached?.mtime !== file.mtimeMs) {
+            cached = {
+              mtime: file.mtimeMs,
+              prompt: firstQueryFromText(
+                new TextDecoder().decode(
+                  await readRange(runtime, file.path, 0, Math.min(file.size, 240_000)),
+                ),
+              ),
+            };
+            prompts.set(file.path, cached);
+          }
+          const prompt = cached.prompt;
           const r: SessionRecord = {
             backend: "cursor",
             externalId: match[2],
@@ -242,10 +262,21 @@ export function cursorAdapter(
           });
         }
       }
+      for (const [id, before] of known) {
+        if (byId.has(id) || before.usageVersion === USAGE_EVENT_VERSION) continue;
+        const session = before.session;
+        if (!session || session.transcriptPath) continue;
+        byId.set(id, {
+          ...session,
+          usageVersion: USAGE_EVENT_VERSION,
+          usage: async () =>
+            lifetimeUsage(before.tokensUsed ?? 0, session.lastActivityAt.getTime()),
+        });
+      }
       const records = [...byId.values()];
       for (const record of records) {
         const tokens = record.tokensUsed ?? 0;
-        if (tokens <= 0) continue;
+        if (record.usage) continue;
         const before = known.get(record.externalId);
         if (
           before &&
@@ -253,6 +284,13 @@ export function cursorAdapter(
           before.usageVersion === USAGE_EVENT_VERSION
         )
           continue;
+        if (tokens <= 0) {
+          if (before?.usageVersion !== USAGE_EVENT_VERSION) {
+            record.usage = async () => lifetimeUsage(0, record.lastActivityAt.getTime());
+            record.usageVersion = USAGE_EVENT_VERSION;
+          }
+          continue;
+        }
         record.usage = async () => ({
           tokens,
           model: null,

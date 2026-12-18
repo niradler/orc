@@ -17,7 +17,12 @@ import {
   type PorcOverrides,
   porcPaths,
 } from "../src/config.js";
-import { type PiLiveSession, writePiLiveSession } from "../src/live-session.js";
+import { uiElicitation } from "../src/elicit.js";
+import {
+  type PiLiveSession,
+  removePiLiveSession,
+  writePiLiveSession,
+} from "../src/live-session.js";
 import { redact } from "../src/mcp.js";
 import { OrcMcpClient } from "../src/mcp-client.js";
 import {
@@ -349,7 +354,12 @@ async function initialize(
     config.timeoutMs,
     config.secretSource,
   );
-  session.client = new OrcMcpClient(config, session.sessionId, ctx.cwd);
+  session.client = new OrcMcpClient(
+    config,
+    session.sessionId,
+    ctx.cwd,
+    ctx.hasUI ? uiElicitation(ctx.ui) : undefined,
+  );
   session.health = (await session.api.health()) ? "up" : "down";
 
   await resolveProject(session, ctx, options.interactive === true);
@@ -378,6 +388,10 @@ const ACTIONS = [
   "skill_list",
   "skill_read",
   "skill_create",
+  "task_start",
+  "task_status",
+  "task_result",
+  "task_cancel",
   "project_list",
   "job_create",
   "job_list",
@@ -399,6 +413,11 @@ const OrcParams = Type.Object({
   query: Type.Optional(
     Type.String({ description: "Search text for search, memory_list or skill_list" }),
   ),
+  connection: Type.Optional(
+    Type.String({
+      description: "External Spec connection for search/describe/invoke (e.g. github)",
+    }),
+  ),
   description: Type.Optional(Type.String({ description: "Memory description: when it matters" })),
   content: Type.Optional(
     Type.String({
@@ -410,6 +429,15 @@ const OrcParams = Type.Object({
   ),
   limit: Type.Optional(Type.Number({ minimum: 1, maximum: 100, description: "Page size" })),
   ref: Type.Optional(Type.String({ description: "Skill-relative supporting file path" })),
+  task: Type.Optional(
+    Type.String({ description: "Task id for task_status, task_result or task_cancel" }),
+  ),
+  ttl_ms: Type.Optional(
+    Type.Number({
+      minimum: 1000,
+      description: "Requested task retention in milliseconds for task_start",
+    }),
+  ),
   arguments: Type.Optional(
     Type.Record(Type.String(), Type.Unknown(), { description: "Arguments for invoke" }),
   ),
@@ -437,7 +465,7 @@ const OrcParams = Type.Object({
         filter: Type.Optional(
           Type.Record(Type.String(), Type.Unknown(), {
             description:
-              "ORC rule filter {match, conditions:[{predicate:{field, operator, value}}]}; fields read the event, e.g. input.command",
+              "ORC rule filter {match: all|any, conditions:[{predicate:{field, operator, value}}]}; operator: equals|in|exists|contains|starts_with|ends_with|regex; field reads the event, e.g. input.command",
           }),
         ),
         target: Type.Optional(
@@ -458,11 +486,14 @@ type OrcInput = {
   project?: string;
   name?: string;
   query?: string;
+  connection?: string;
   description?: string;
   content?: string;
   priority?: number;
   limit?: number;
   ref?: string;
+  task?: string;
+  ttl_ms?: number;
   arguments?: Record<string, unknown>;
   cron?: string;
   prompt?: string;
@@ -482,8 +513,16 @@ function need<T>(value: T | undefined, message: string): T {
   return value;
 }
 
-async function confirm(ctx: ExtensionContext, title: string, message: string): Promise<void> {
-  if (!ctx.hasUI) return;
+async function confirm(
+  ctx: ExtensionContext,
+  title: string,
+  message: string,
+  headless = true,
+): Promise<void> {
+  if (!ctx.hasUI) {
+    if (headless && process.env.PORC_HEADLESS_WRITES === "true") return;
+    throw new Error(`${title} needs confirmation: run it from interactive Pi`);
+  }
   if (!(await ctx.ui.confirm(title, message))) throw new Error(`${title} cancelled by the user`);
 }
 
@@ -491,7 +530,11 @@ function ruleWorkspace(session: SessionState): string {
   return session.projectRoot || session.cwd;
 }
 
-async function mcpAction(session: SessionState, params: OrcInput): Promise<string> {
+export async function mcpAction(
+  session: SessionState,
+  params: OrcInput,
+  signal?: AbortSignal,
+): Promise<string> {
   const client = requireClient(session);
   const project = params.project ?? session.project;
   const action = params.action;
@@ -504,18 +547,34 @@ async function mcpAction(session: SessionState, params: OrcInput): Promise<strin
       break;
     case "search":
       tool = "tool_search";
-      args = { ...(params.query ? { query: params.query } : {}), limit: params.limit ?? 8 };
+      args = {
+        ...(params.query ? { query: params.query } : {}),
+        ...(params.connection ? { connection: params.connection } : {}),
+        limit: params.limit ?? 8,
+      };
       break;
     case "describe":
       tool = "tool_describe";
-      args = { name: need(params.name, "describe requires name") };
+      args = {
+        name: need(params.name, "describe requires name"),
+        ...(params.connection ? { connection: params.connection } : {}),
+      };
       break;
     case "invoke": {
       tool = "tool_invoke";
       const inner = { ...(params.arguments ?? {}) };
-      if (project && inner.project === undefined && inner.project_id === undefined)
+      if (
+        !params.connection &&
+        project &&
+        inner.project === undefined &&
+        inner.project_id === undefined
+      )
         inner.project = project;
-      args = { name: need(params.name, "invoke requires name (the ORC tool)"), arguments: inner };
+      args = {
+        name: need(params.name, "invoke requires name (the ORC tool)"),
+        arguments: inner,
+        ...(params.connection ? { connection: params.connection } : {}),
+      };
       break;
     }
     case "memory_list":
@@ -543,14 +602,23 @@ async function mcpAction(session: SessionState, params: OrcInput): Promise<strin
         ...(params.priority === undefined ? {} : { priority: params.priority }),
       };
       break;
-    case "skill_list":
-      if (params.query) args.q = params.query;
-      args.limit = params.limit ?? 20;
-      break;
-    case "skill_read":
-      args.name = need(params.name, "skill_read requires name");
-      if (params.ref) args.ref = params.ref;
-      break;
+    case "skill_list": {
+      const result = await client.listSkills({
+        ...(params.query ? { q: params.query } : {}),
+        ...(project ? { project } : {}),
+        limit: params.limit ?? 20,
+      });
+      if (result.isError) throw new Error(result.text || "skill_list failed");
+      return result.text || "No skills.";
+    }
+    case "skill_read": {
+      const result = await client.readSkill(need(params.name, "skill_read requires name"), {
+        ...(params.ref ? { ref: params.ref } : {}),
+        ...(project ? { project } : {}),
+      });
+      if (result.isError) throw new Error(result.text || "skill_read failed");
+      return result.text || "Empty skill.";
+    }
     case "skill_create":
       args = {
         ...scope,
@@ -558,6 +626,48 @@ async function mcpAction(session: SessionState, params: OrcInput): Promise<strin
         content: need(params.content, "skill_create requires content (full SKILL.md)"),
       };
       break;
+    case "task_start": {
+      const toolName = need(params.name, "task_start requires name (the ORC tool)");
+      const inner = { ...(params.arguments ?? {}) };
+      if (project && inner.project === undefined && inner.project_id === undefined)
+        inner.project = project;
+      const handle = await client.callTask(toolName, inner, {
+        ...(params.ttl_ms === undefined ? {} : { ttlMs: params.ttl_ms }),
+        ...(signal ? { signal } : {}),
+      });
+      return `task ${handle.taskId} started (${handle.status})`;
+    }
+    case "task_status": {
+      const status = await client.taskStatus(need(params.task, "task_status requires task"), {
+        ...(signal ? { signal } : {}),
+      });
+      return [
+        `task ${status.taskId}: ${status.status}`,
+        status.statusMessage ? `message: ${status.statusMessage}` : "",
+        status.pollInterval ? `poll every ${status.pollInterval}ms` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    case "task_result": {
+      const taskId = need(params.task, "task_result requires task");
+      const opts = signal ? { signal } : {};
+      const status = await client.taskStatus(taskId, opts);
+      if (status.status === "failed")
+        throw new Error(status.statusMessage || `ORC task ${taskId} failed`);
+      if (status.status === "cancelled")
+        throw new Error(status.statusMessage || `ORC task ${taskId} was cancelled`);
+      if (status.status !== "completed")
+        return `task ${taskId} is ${status.status}; call task_result again after polling.`;
+      const result = status.output ?? (await client.taskResult(taskId, opts));
+      if (result.isError) throw new Error(result.text || "Task failed");
+      return result.text || "Task completed with no output.";
+    }
+    case "task_cancel": {
+      const taskId = need(params.task, "task_cancel requires task");
+      await client.cancelTask(taskId, signal ? { signal } : {});
+      return `task ${taskId} cancelled`;
+    }
     case "project_list":
       args = {};
       break;
@@ -577,7 +687,11 @@ async function restAction(
   const api = requireApi(session);
   const project = params.project ?? session.project;
   const roots = project ? await api.projectRoots() : [];
-  const projectId = project ? (rootOf(roots, project)?.project_id ?? session.projectId) : undefined;
+  const projectId = project
+    ? (rootOf(roots, project)?.project_id ??
+      (await api.projectIdByName(project)) ??
+      session.projectId)
+    : undefined;
   switch (params.action) {
     case "job_create": {
       const name = need(params.name, "job_create requires name");
@@ -668,7 +782,7 @@ async function restAction(
         throw new Error(
           `${id} is the last rule in ${workspace}; disable it or revert the revision in ORC's Rules page`,
         );
-      await confirm(ctx, "Remove ORC rule", `${id}\nWorkspace: ${workspace}`);
+      await confirm(ctx, "Remove ORC rule", `${id}\nWorkspace: ${workspace}`, false);
       const revision = await api.activateRules(next, current.id, `Pi: remove ${id}`);
       await refreshRules(session);
       setStatus(ctx, session);
@@ -746,21 +860,16 @@ function registerTools(pi: ExtensionAPI, state: PluginState): void {
       label: "ORC",
       description:
         "ORC system of record: project context, memories, skills, scheduled jobs and guardrail rules. search/describe/invoke reach every other ORC tool (tasks, knowledge, sessions…).",
-      promptSnippet: "ORC memories, skills, jobs, rules and any ORC tool via search/invoke",
-      promptGuidelines: [
-        "Save memories and skills to ORC with `orc` (`memory_create`, `skill_create`), not local files.",
-        "For an ORC capability without its own action, `search` then `describe` and `invoke` it.",
-        "Use `job_create` for recurring work and `rule_add` to block or gate agent behaviour.",
-      ],
+      promptSnippet: "ORC: shared memories, skills, KB, pads, tasks, jobs, rules, integrations",
       parameters: OrcParams,
-      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      async execute(_toolCallId, params, signal, _onUpdate, ctx) {
         const session = sessionOf(state);
         const config = requireConfig(session);
         const input = params as OrcInput;
         try {
           const text = REST_ACTIONS.has(input.action)
             ? await restAction(session, input, ctx)
-            : await mcpAction(session, input);
+            : await mcpAction(session, input, signal);
           return {
             content: [{ type: "text" as const, text: redact(text, config.secret) }],
             details: { action: input.action, project: input.project ?? session.project },
@@ -1048,7 +1157,7 @@ async function checkRules(
       ? { block: true, reason: "ORC rules unavailable: porc configuration failed to load" }
       : undefined;
   const gate = ruleHookGate({
-    enabled: session.config.rules,
+    enabled: session.config.enabled && session.config.rules,
     plan: session.rules,
     disabled: session.rulesDisabled,
     native,
@@ -1117,7 +1226,9 @@ function registerRuleHooks(pi: ExtensionAPI, state: PluginState): void {
     if (event.source === "extension") return { action: "continue" as const };
     const decision = await checkRules(state.session, "input", { prompt: event.text }, ctx);
     if (decision?.block) {
-      ctx.ui.notify(decision.reason ?? "Prompt blocked by an ORC rule", "warning");
+      const reason = decision.reason ?? "Prompt blocked by an ORC rule";
+      if (!ctx.hasUI) process.stderr.write(`porc: ${reason}\n`);
+      ctx.ui.notify(reason, "warning");
       return { action: "handled" as const };
     }
     if (decision?.context) pushRuleContext(state.session, decision.context);
@@ -1131,6 +1242,22 @@ export default function porc(
 ): void {
   const state: PluginState = {};
   let live: PiLiveSession | undefined;
+  let liveRegistered = false;
+
+  // Pi creates its session file before the first prompt, and an empty session has no
+  // history to read, message or resume. Registering it would leave a "Pi session" row
+  // in ORC for every launch, so the registry entry starts with the first turn (or
+  // immediately when the session already holds messages, such as a resume).
+  const registerLive = (ctx: ExtensionContext, status: "running" | "idle" | "stopped"): void => {
+    live ??= {
+      id: ctx.sessionManager.getSessionId(),
+      cwd: ctx.cwd,
+      transcriptPath: ctx.sessionManager.getSessionFile(),
+      createdAt: Date.now(),
+    };
+    liveRegistered = true;
+    writePiLiveSession(liveDir, { ...live, project: state.session?.project }, status);
+  };
 
   pi.registerFlag("porc-api-base", {
     description: "ORC API base URL for this session",
@@ -1176,11 +1303,15 @@ export default function porc(
       transcriptPath: ctx.sessionManager.getSessionFile(),
       createdAt: Date.now(),
     };
-    writePiLiveSession(liveDir, live, "idle");
+    if (ctx.sessionManager.getEntries().some((entry) => entry.type === "message"))
+      registerLive(ctx, "idle");
+    else removePiLiveSession(liveDir, live.id);
     await initialize(pi, state, ctx, {
       announce: event.reason === "startup",
       interactive: event.reason === "startup" || event.reason === "new",
     });
+    if (state.session?.config && !state.session.config.enabled)
+      pi.setActiveTools(pi.getActiveTools().filter((name) => name !== "orc"));
     const decision = await checkRules(
       state.session,
       "session_start",
@@ -1206,12 +1337,12 @@ export default function porc(
     if (decision?.context) pushRuleContext(session, decision.context);
   });
 
-  pi.on("agent_start", () => {
-    if (live) writePiLiveSession(liveDir, live, "running");
+  pi.on("agent_start", (_event, ctx) => {
+    registerLive(ctx, "running");
   });
 
   pi.on("agent_end", async (_event, ctx) => {
-    if (live) writePiLiveSession(liveDir, live, "idle");
+    if (liveRegistered) registerLive(ctx, "idle");
     const session = state.session;
     if (!session) return;
     const decision = await checkRules(session, "agent_end", {}, ctx);
@@ -1231,7 +1362,6 @@ export default function porc(
         ...(session.project ? { project: session.project } : {}),
         apiBase: config.apiBase,
         recall: config.recall.enabled,
-        rules: config.rules,
       });
     }
     const parts: string[] = [];
@@ -1266,7 +1396,8 @@ export default function porc(
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
-    if (live) writePiLiveSession(liveDir, live, "stopped");
+    if (liveRegistered) registerLive(ctx, "stopped");
+    else if (live) removePiLiveSession(liveDir, live.id);
     await checkRules(state.session, "session_shutdown", {}, ctx).catch(() => undefined);
     ctx.ui.setStatus("porc", undefined);
     ctx.ui.setWidget("porc", undefined);

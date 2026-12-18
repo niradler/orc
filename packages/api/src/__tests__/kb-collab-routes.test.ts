@@ -2,8 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
+import { resetConfig } from "@orcai/core/config";
+import { getSqlite } from "@orcai/db/client";
+import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -50,6 +51,42 @@ afterAll(async () => {
 describe("/api/kb collaboration", () => {
   let kbId: string;
   let docId: string;
+
+  test("project opt-in, pause and resume keep the same knowledge base and documents", async () => {
+    const create = await req(app, "POST", "/projects", { name: "studio", learnings_enabled: true });
+    expect(create.status).toBe(201);
+    const project = await create.json();
+    expect(project.learnings_enabled).toBe(true);
+    const list = async () =>
+      (await (await call("GET", `/bases?project_id=${project.id}`)).json()).knowledge_bases;
+    const [kb] = await list();
+    expect(kb.name).toBe("studio learnings");
+    const doc = await (
+      await call("POST", `/bases/${kb.id}/documents`, { title: "Notes", content: "Keep me" })
+    ).json();
+    const digest = async () => (await (await call("GET", `/bases/${kb.id}/digest`)).json()).digest;
+    const first = await digest();
+    for (const enabled of [false, true]) {
+      const saved = await req(app, "PATCH", `/projects/${project.id}`, {
+        learnings_enabled: enabled,
+      });
+      expect((await saved.json()).learnings_enabled).toBe(enabled);
+      expect(
+        (await (await req(app, "GET", `/projects/${project.id}`)).json()).learnings_enabled,
+      ).toBe(enabled);
+      expect(await digest()).toMatchObject({ enabled, job_id: first.job_id });
+      expect(await list()).toMatchObject([{ id: kb.id, document_count: 1 }]);
+      expect(
+        await (await call("GET", `/documents/${doc.id}/lines?start=1&end=1`)).text(),
+      ).toContain("Keep me");
+    }
+    const failed = await req(app, "PATCH", `/projects/${project.id}`, {
+      status: "paused",
+      learnings_enabled: true,
+    });
+    expect(failed.status).toBe(404);
+    expect((await (await req(app, "GET", `/projects/${project.id}`)).json()).status).toBe("active");
+  });
 
   test("partial edits, numbered lines and restore", async () => {
     kbId = (await (await call("POST", "/bases", { name: "Learnings", project_id: null })).json())
@@ -124,13 +161,13 @@ describe("/api/kb collaboration", () => {
     expect((await (await call("GET", `/bases/${kbId}/digest`)).json()).digest).toBeNull();
 
     const set = await call("PUT", `/bases/${kbId}/digest`, {
-      backend: "codex",
+      backend: "claude",
       schedule: { type: "cron", cron: "0 4 * * *" },
     });
     expect(set.status).toBe(200);
     const digest = await set.json();
     expect(digest).toMatchObject({
-      backend: "codex",
+      backend: "claude",
       schedule: { cron: "0 4 * * *" },
       open_comments: 2,
     });
@@ -167,6 +204,51 @@ describe("/api/kb collaboration", () => {
       (await call("DELETE", `/bases/${kbId}/digest?confirm=Learnings`, undefined, agent)).status,
     ).toBe(204);
     expect((await req(app, "GET", jobPath)).status).toBe(404);
+  });
+
+  // Flipping `enabled` is the one digest-job change that does not go through setDigest. An
+  // incapable backend is a valid choice, so enabling must succeed (the run then warns and
+  // proceeds without the whitelist).
+  test("enabling a digest job is allowed for a backend that cannot enforce the whitelist", async () => {
+    const kbId = (
+      await (await call("POST", "/bases", { name: "Warned digest", project_id: null })).json()
+    ).id;
+    const paused = await call("PUT", `/bases/${kbId}/digest`, {
+      backend: "opencode",
+      schedule: { type: "cron", cron: "0 3 * * *" },
+      enabled: false,
+    });
+    expect(paused.status).toBe(200);
+    const { job_id: jobId } = await paused.json();
+
+    expect((await req(app, "PATCH", `/jobs/${jobId}`, { enabled: true })).status).toBe(200);
+    const digest = await (await call("GET", `/bases/${kbId}/digest`)).json();
+    expect(digest.digest).toMatchObject({ backend: "opencode", enabled: true });
+  });
+
+  test("an agent cannot create a knowledge base in a private agent project", async () => {
+    const project = await (
+      await req(app, "POST", "/projects", { name: "kb-private-owner" })
+    ).json();
+    getSqlite()
+      .query("INSERT INTO assistant_bindings(instance_id,project_id) VALUES(?,?)")
+      .run("kb-private-helper", project.id);
+    try {
+      const refused = await call(
+        "POST",
+        "/bases",
+        { name: "Hidden", project_id: project.id },
+        agent,
+      );
+      expect(refused.status).toBe(403);
+      expect((await refused.json()).error).toBe("Private agent project.");
+      const human = await call("POST", "/bases", { name: "Owned", project_id: project.id });
+      expect(human.status).toBe(201);
+    } finally {
+      getSqlite()
+        .query("DELETE FROM assistant_bindings WHERE instance_id=?")
+        .run("kb-private-helper");
+    }
   });
 
   test("KB changes are in the audit log under entity type kb", async () => {

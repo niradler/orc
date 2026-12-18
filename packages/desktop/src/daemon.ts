@@ -4,15 +4,16 @@ import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { globalConfigPath, loadConfig } from "@orc/core/config";
+import { globalConfigPath, loadConfig } from "@orcai/core/config";
 import {
   activeDaemonPid,
   canonicalPath,
   type DaemonRuntime,
   daemonHome,
   readDaemonRuntime,
-} from "@orc/core/daemon-runtime";
-import { ORC_VERSION } from "@orc/core/version";
+} from "@orcai/core/daemon-runtime";
+import { rotateIfNeeded } from "@orcai/core/logger";
+import { ORC_VERSION } from "@orcai/core/version";
 
 export type Daemon = {
   url: string;
@@ -20,6 +21,8 @@ export type Daemon = {
   stop: () => void | Promise<void>;
   onExit: (cb: () => void) => void;
 };
+
+export const DAEMON_READY_TIMEOUT_MS = 120_000;
 
 type Health = { status: "ok"; version: string; instance_id: string };
 
@@ -108,7 +111,8 @@ export async function ensureDaemon(opts: {
   const configPath = canonicalPath(opts.configPath ?? globalConfigPath());
   const expectedDb = dbPath === ":memory:" ? dbPath : canonicalPath(dbPath);
   const version = opts.version ?? ORC_VERSION;
-  const deadline = Date.now() + (opts.timeoutMs ?? 120_000);
+  const timeoutMs = opts.timeoutMs ?? DAEMON_READY_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   const preferredUrl = `http://127.0.0.1:${opts.port}`;
 
   async function verify(record: DaemonRuntime): Promise<string | null> {
@@ -166,7 +170,10 @@ export async function ensureDaemon(opts: {
   let port = await availablePort(opts.port);
   for (let attempt = 0; attempt < 3; attempt++) {
     const launchId = randomUUID();
-    if (opts.logFile) mkdirSync(dirname(opts.logFile), { recursive: true });
+    if (opts.logFile) {
+      mkdirSync(dirname(opts.logFile), { recursive: true });
+      rotateIfNeeded(opts.logFile);
+    }
     const logFd = opts.logFile ? openSync(opts.logFile, "a") : null;
     const child = spawn(
       opts.bin,
@@ -252,7 +259,7 @@ export async function ensureDaemon(opts: {
       }
       if (!retry)
         throw new Error(
-          `ORC daemon did not become ready within ${(opts.timeoutMs ?? 120_000) / 1000}s. Check ${opts.logFile ?? "the daemon log"}, then retry.`,
+          `ORC daemon did not become ready within ${timeoutMs / 1000}s. Check ${opts.logFile ?? "the daemon log"}, then retry.`,
         );
     } catch (error) {
       await stopChild();

@@ -1,8 +1,12 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
-import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from "@orc/core/errors";
+import {
+  ConflictError,
+  NotFoundError,
+  UnauthorizedError,
+  ValidationError,
+} from "@orcai/core/errors";
 import {
   type ExecHost,
   execHostFor,
@@ -10,18 +14,19 @@ import {
   hostExec,
   hostRuntime,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import {
   HANDOFF_TTL_MS,
   type SessionBundle,
   SessionBundleSchema,
   type SessionHandoff,
   type SessionHandoffRequest,
-} from "@orc/core/session-handoff";
-import { getDb } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, projects, session_handoffs } from "@orc/db/schema";
+} from "@orcai/core/session-handoff";
+import { getDb } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, projects, session_handoffs } from "@orcai/db/schema";
 import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { opencodeDbPath } from "../sessions/opencode.js";
@@ -179,7 +184,7 @@ export class HandoffService {
   private readonly nativeRootFor: NonNullable<HandoffServiceOptions["nativeRootFor"]>;
 
   constructor(options: HandoffServiceOptions = {}) {
-    this.storageRoot = options.storageRoot ?? join(homedir(), ".orc", "handoffs");
+    this.storageRoot = options.storageRoot ?? join(userHome(), ".orc", "handoffs");
     this.runtimeFor = options.runtimeFor ?? hostRuntime;
     this.nativeRootFor = options.nativeRootFor ?? nativeRootFor;
   }
@@ -380,6 +385,7 @@ export class HandoffService {
             title: row.request.title ?? `Handoff: ${row.request.project} / ${row.request.branch}`,
             summary: `Imported from ${row.request.source_cwd}; branch ${row.request.branch} at ${row.request.commit}`,
             transcript_path: transcriptPath,
+            permission_mode: row.request.permission_mode ?? null,
             last_activity_at: new Date(),
           })
           .onConflictDoNothing()

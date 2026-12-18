@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatItem } from "@orc/core/chat";
+import type { ChatActivity, ChatItem } from "@orcai/core/chat";
 import {
   Bot,
   Brain,
@@ -25,29 +25,29 @@ import {
   SquareTerminal,
   Wrench,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { DiffLines } from "@/components/terminals/FileDiffCard";
 import { chatItemActivity } from "@/lib/chat-activity";
 import {
+  activityImages,
   type ChatTool,
   pullRequestLinks,
   resultBranch,
   resultFiles,
   stripInlineImages,
   type ToolFileChange,
-  type ToolImage,
   type ToolLink,
   type ToolQuestion,
   type ToolTodoEntry,
   type ToolTodoStatus,
   type ToolView,
   toolDetail,
-  toolImages,
   toolView,
 } from "@/lib/chat-tools";
-import { useDesktopPreview } from "@/lib/desktop-preview-context";
+import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
 import { diffLines } from "@/lib/git-diff";
 import { cn } from "@/lib/utils";
+import { ImagePreviews } from "./ImagePreviews";
 
 const rowSummary =
   "flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-1.5 hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-sm:min-h-11 [&::-webkit-details-marker]:hidden";
@@ -67,6 +67,7 @@ function toolIcon(view: ToolView): LucideIcon {
   if (view.kind === "todo") return ListChecks;
   if (view.kind === "plan") return ListTodo;
   if (view.kind === "question") return MessageCircle;
+  if (view.kind === "task") return ListChecks;
   return Wrench;
 }
 
@@ -189,75 +190,55 @@ export function DiffStat({ added, removed }: { added: number; removed: number })
   );
 }
 
-/**
- * A workspace file reached from chat opens through the existing preview, which
- * resolves it inside the session folder. Without that surface the path stays text.
- */
 function FilePathLink({ path, line }: { path: string; line?: number }) {
   const preview = useDesktopPreview();
+  const openChatFile = useContext(ChatFilePreviewContext);
+  const [error, setError] = useState<string | null>(null);
   const target = line ? `${path}:${line}` : path;
-  if (!preview)
+  const open = openChatFile ?? preview?.openFile;
+  if (!open)
     return (
       <span title={target} className="min-w-0 truncate font-mono">
         {target}
       </span>
     );
   return (
-    <button
-      type="button"
-      data-testid="chat-file-link"
-      data-file={path}
-      title={`Open ${target}`}
-      onClick={() => void preview.openFile(path, line).catch(() => undefined)}
-      className="min-h-8 min-w-0 truncate text-left font-mono text-on-surface underline decoration-outline underline-offset-2 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
-    >
-      {target}
-    </button>
-  );
-}
-
-function sizeLabel(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-function ToolImageFigure({ image, index }: { image: ToolImage; index: number }) {
-  const [full, setFull] = useState(false);
-  return (
-    <figure data-testid="chat-tool-image" className="my-2">
-      <img
-        src={image.src}
-        alt={`Tool output ${index + 1}`}
-        loading="lazy"
-        decoding="async"
-        className={`w-auto max-w-full rounded border border-outline-variant object-contain ${
-          full ? "max-h-[min(70vh,32rem)]" : "max-h-40"
-        }`}
-      />
-      <figcaption className="mt-1 flex items-center gap-2 text-xs">
-        <button
-          type="button"
-          aria-expanded={full}
-          onClick={() => setFull((value) => !value)}
-          className={quietButton}
+    <>
+      <button
+        type="button"
+        data-testid="chat-file-link"
+        data-file={path}
+        title={error ?? `Open ${target}`}
+        onClick={() => {
+          setError(null);
+          void open(path, line).catch((cause: unknown) =>
+            setError(cause instanceof Error ? cause.message : "Could not open file"),
+          );
+        }}
+        className="min-h-8 min-w-0 truncate text-left font-mono text-on-surface underline decoration-outline underline-offset-2 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
+      >
+        {target}
+      </button>
+      {error && (
+        <span
+          role="alert"
+          data-testid="chat-file-link-error"
+          className="shrink-0 text-xs text-error"
         >
-          {full ? "Show smaller" : "Show full size"}
-        </button>
-        <span className="text-on-surface-variant">{sizeLabel(image.bytes)}</span>
-      </figcaption>
-    </figure>
+          {error}
+        </span>
+      )}
+    </>
   );
 }
 
 /** Inline images come from the tool result only; a remote URL is never loaded. */
 function ToolImages({ tool }: { tool: ChatTool }) {
-  const images = useMemo(() => toolImages(tool.result), [tool.result]);
+  const images = useMemo(() => activityImages([tool]), [tool]);
   if (!images.length) return null;
   return (
     <div data-testid="chat-tool-images">
-      {images.map((image, index) => (
-        <ToolImageFigure key={image.src} image={image} index={index} />
-      ))}
+      <ImagePreviews images={images} />
     </div>
   );
 }
@@ -582,7 +563,7 @@ function SubagentRow({
         <span className="min-w-0 flex-1 truncate text-on-surface">{item.title || "Subagent"}</span>
         <span
           className={cn(
-            "shrink-0 text-[11px]",
+            "shrink-0 text-xs",
             failed ? "text-error" : running ? "text-progress" : "text-outline",
           )}
         >

@@ -4,14 +4,19 @@ import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { writeRegistration } from "@orc/core/live-session";
-import { getSqlite } from "@orc/db/client";
+import { hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { writeRegistration } from "@orcai/core/live-session";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";
 import { codexAdapter } from "../sessions/codex.js";
-import { droppedTranscripts, promptText } from "../sessions/common.js";
+import {
+  droppedTranscripts,
+  invalidateProjectFolderCache,
+  projectIdFor,
+  promptText,
+} from "../sessions/common.js";
 import { cursorAdapter } from "../sessions/cursor.js";
 import { withLifecycle } from "../sessions/lifecycle.js";
 import { piAdapter } from "../sessions/pi.js";
@@ -34,11 +39,13 @@ async function listed(agent: string): Promise<Row[]> {
 }
 
 beforeAll(() => {
+  invalidateProjectFolderCache();
   app = setupTestApp();
 });
 
 afterAll(() => {
   teardownTestApp();
+  invalidateProjectFolderCache();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -58,6 +65,24 @@ test("shared prompt text drops terminal escapes and agent wrapper messages", () 
     promptText("<ide_opened_file>The user opened a.ts</ide_opened_file>\n\nfix the build"),
   ).toBe("fix the build");
   expect(promptText("<local-command-caveat>Caveat: local</local-command-caveat>")).toBe("");
+  expect(
+    promptText(
+      "[ORC recovery] This conversation could not resume.\n\n<chat-history>\nUser: earlier\n</chat-history>\n\n--- End of prior conversation ---\n\nReply with exactly: ok",
+    ),
+  ).toBe("Reply with exactly: ok");
+});
+
+test("session assignment skips Git when there are no projects to match", async () => {
+  let execCalls = 0;
+  const runtime = {
+    ...hostRuntime(LOCAL_HOST),
+    async exec() {
+      execCalls++;
+      throw new Error("Unexpected Git subprocess");
+    },
+  };
+  expect(await projectIdFor(join(root, "unassigned"), runtime)).toBeNull();
+  expect(execCalls).toBe(0);
 });
 
 test("a rotated Codex rollout stays listed and opens; threads with no rollout or internal runs are not listed", async () => {

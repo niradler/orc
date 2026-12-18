@@ -1,5 +1,5 @@
-import { ChatModelSchema } from "@orc/core/chat";
-import { agentLabel } from "@orc/core/coding-agents";
+import { ChatModelSchema } from "@orcai/core/chat";
+import { agentLabel } from "@orcai/core/coding-agents";
 import { Check, ChevronDown, Settings, Star } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { AgentIcon } from "@/components/AgentIcon";
@@ -164,6 +164,8 @@ export function AgentModelPicker({
   ready = true,
   streaming = false,
   modelsDisabled = false,
+  defaultModelLabel = "Agent default",
+  onOpen,
   fetching = false,
   warning,
   note,
@@ -176,6 +178,7 @@ export function AgentModelPicker({
   onProvider,
   agentName,
   profileName,
+  displayModelLabel,
   accessibleSummary,
   favorites,
   onFavorite,
@@ -196,6 +199,8 @@ export function AgentModelPicker({
   ready?: boolean;
   streaming?: boolean;
   modelsDisabled?: boolean;
+  defaultModelLabel?: string;
+  onOpen?: () => void;
   fetching?: boolean;
   warning?: string | null | undefined;
   note?: string | undefined;
@@ -213,6 +218,7 @@ export function AgentModelPicker({
   /** Name of the saved composer profile the current settings match; the chip
    *  shows it instead of the model while the profile is still exact. */
   profileName?: string | undefined;
+  displayModelLabel?: string;
   accessibleSummary?: string;
   favorites?: ReadonlySet<string>;
   onFavorite?: (model: string) => void;
@@ -230,16 +236,22 @@ export function AgentModelPicker({
   const modelList = useRef<HTMLDivElement>(null);
   const effortList = useRef<HTMLDivElement>(null);
   const name = agentName ?? agentLabel(agent);
-  const modelName = choices.get(selectedModel) || selectedModel || "Agent default";
+  const modelName =
+    displayModelLabel || choices.get(selectedModel) || selectedModel || defaultModelLabel;
   const effortChoices = efforts ?? [];
   const shown = tab === "effort" && !effortChoices.length ? "model" : tab;
   const effortLabel = effortChoices.find((choice) => choice.value === (effort ?? ""))?.label;
-  const modelRows = [["", "Agent default"] as const, ...choices]
-    .filter(([id, label]) =>
-      `${id} ${label} ${descriptions?.get(id) ?? ""}`
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-    )
+  const search = query.trim().toLowerCase();
+  // Accept names like "Astra6.3" even when the CLI puts the version first.
+  const terms = search.split(/\s+|(?<=[a-z])(?=\d)/);
+  const modelRows = [["", defaultModelLabel] as const, ...choices]
+    .filter(([id, label]) => {
+      const name = `${id} ${label}`.toLowerCase();
+      return (
+        terms.every((term) => name.includes(term)) ||
+        descriptions?.get(id)?.toLowerCase().includes(search)
+      );
+    })
     .sort(([a], [b]) => Number(!!favorites?.has(b)) - Number(!!favorites?.has(a)));
   function reset(): void {
     setCustom(false);
@@ -339,8 +351,10 @@ export function AgentModelPicker({
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (next) setTab("model");
-          else reset();
+          if (next) {
+            setTab("model");
+            onOpen?.();
+          } else reset();
         }}
       >
         <PopoverTrigger asChild>{trigger}</PopoverTrigger>
@@ -481,7 +495,7 @@ export function AgentModelPicker({
               )}
             >
               {!phone && <p className={chipHeading}>Model</p>}
-              {choices.size > 6 && (
+              {(choices.size > 6 || query) && (
                 <Input
                   data-testid={`${testIdPrefix}-model-search`}
                   aria-label="Search models"
@@ -508,7 +522,7 @@ export function AgentModelPicker({
                 <TooltipProvider>
                   {modelRows.map(([id, label]) => (
                     <ModelRow
-                      key={id || "default"}
+                      key={id}
                       id={id}
                       label={label}
                       description={descriptions?.get(id)}
@@ -616,7 +630,7 @@ export function AgentModelPicker({
                       data-chip-option
                       aria-checked={(effort ?? "") === choice.value}
                       data-testid={`${testIdPrefix}-effort-option-${choice.value || "default"}`}
-                      disabled={modelsDisabled}
+                      disabled={modelsDisabled || streaming}
                       onClick={() => {
                         onEffort?.(choice.value);
                         if (phone) setOpen(false);

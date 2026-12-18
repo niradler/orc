@@ -1,23 +1,34 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { readFlow } from "@orc/core/flow-service";
-import { ulid } from "@orc/core/ids";
-import { type JobAction, JobActionSchema, WebhookSubscriptionSchema } from "@orc/core/job-actions";
-import { publicJobEnvironment, storeJobEnvironment } from "@orc/core/job-environment";
+import { backendSupportsToolAllowlist } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { readFlow } from "@orcai/core/flow-service";
+import { ulid } from "@orcai/core/ids";
+import {
+  type JobAction,
+  JobActionSchema,
+  PICKUP_COMMAND,
+  WebhookSubscriptionSchema,
+} from "@orcai/core/job-actions";
+import { publicJobEnvironment, storeJobEnvironment } from "@orcai/core/job-environment";
+import { JobCreateFieldsSchema, JobUpdateFieldsSchema } from "@orcai/core/job-input";
 import {
   type JobEnvironment,
   JobEnvironmentSchema,
   type JobSettings,
   JobSettingsSchema,
-} from "@orc/core/job-settings";
-import { createLogger } from "@orc/core/logger";
-import { JobOverlapSchema, JobStatusSchema, JobTriggerTypeSchema } from "@orc/core/types";
-import { getDb } from "@orc/db/client";
-import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orc/db/kb-digest";
-import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orc/db/schema";
-import { deleteJob, withTx } from "@orc/db/tx";
-import { executeJob } from "@orc/runner/executor";
-import { syncJob, unscheduleJob } from "@orc/runner/scheduler";
+} from "@orcai/core/job-settings";
+import { createLogger } from "@orcai/core/logger";
+import { JobOverlapSchema, JobStatusSchema, JobTriggerTypeSchema } from "@orcai/core/types";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
+import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orcai/db/kb-digest";
+import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orcai/db/schema";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
+import { deleteJob, withTx } from "@orcai/db/tx";
+import { digestBackendWarning } from "@orcai/knowledge";
+import { executeJob } from "@orcai/runner/executor";
+import { assertFactoryJobTarget } from "@orcai/runner/factory-jobs";
+import { syncJob, unscheduleJob } from "@orcai/runner/scheduler";
 import { Cron } from "croner";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";
@@ -46,12 +57,33 @@ function assertValidCron(triggerType: string, cronExpr: string | undefined): voi
 const DIGEST_JOB_FIELDS = new Set(["enabled", "trigger_type", "cron_expr", "timeout_secs"]);
 
 function assertNotDigestCommand(command: string | undefined): void {
+  if (command?.startsWith("__internal:"))
+    throw new ValidationError("Internal commands are reserved");
   if (command?.startsWith(KB_DIGEST_COMMAND_PREFIX))
     throw new ValidationError("Digest jobs are created from a knowledge base's digest settings");
 }
 
+function assertJobNameFree(
+  caller: string | undefined,
+  name: string,
+  selfId: string | null = null,
+): void {
+  const owner = getSqlite()
+    .query<{ id: string | null; project: string | null }, [string, string | null]>(
+      "SELECT p.id, p.name AS project FROM jobs j LEFT JOIN projects p ON p.id = j.project_id WHERE j.name = ? AND j.id IS NOT ?",
+    )
+    .get(name, selfId);
+  if (!owner) return;
+  if (owner.id && !new AgentProjectAccess(getSqlite(), caller).allows(owner.id))
+    throw new ConflictError(`Job name "${name}" is already used by another job`);
+  throw new ConflictError(
+    `Job name "${name}" is already used by a job ${owner.project ? `in project "${owner.project}"` : "outside any project"}`,
+  );
+}
+
 function assertDigestJobUpdate(command: string, body: Record<string, unknown>): void {
-  if (!kbDigestKbId(command)) return;
+  const kbId = kbDigestKbId(command);
+  if (!kbId) return;
   const other = Object.keys(body).filter((k) => body[k] !== undefined && !DIGEST_JOB_FIELDS.has(k));
   if (other.length)
     throw new ValidationError(
@@ -63,6 +95,16 @@ function assertDigestJobUpdate(command: string, body: Record<string, unknown>): 
     body.trigger_type !== "manual"
   )
     throw new ValidationError("A digest job runs on a cron schedule or manually");
+  // Enabling a paused digest is the other way a digest job gets scheduled. A backend that cannot
+  // enforce the digest's tool whitelist is a valid choice: the run continues without the
+  // whitelist. Surface that in the server log rather than refusing the schedule.
+  if (body.enabled === true) {
+    const backend = getSqlite()
+      .query<{ backend: string }, [string]>("SELECT backend FROM kb_digests WHERE kb_id = ?")
+      .get(kbId)?.backend;
+    const warning = backend ? digestBackendWarning(backend) : null;
+    if (warning) logger.warn(warning);
+  }
 }
 
 const JobSchema = z
@@ -93,36 +135,10 @@ const JobSchema = z
   })
   .openapi("Job");
 
-const CreateJobSchema = z
-  .object({
-    name: z.string().min(1).max(100),
-    description: z.string().optional(),
-    command: z
-      .string()
-      .min(1)
-      .describe("Script executed with the configured shell and host privileges.")
-      .optional(),
-    settings: JobSettingsSchema.optional(),
-    environment: JobEnvironmentSchema.optional(),
-    action: JobActionSchema.optional(),
-    webhooks: z.array(WebhookSubscriptionSchema).max(30).optional(),
-    trigger_type: JobTriggerTypeSchema,
-    cron_expr: z.string().optional(),
-    enabled: z.boolean().default(false),
-    watch_path: z.string().optional(),
-    timeout_secs: z.number().int().positive().optional().default(300),
-    max_retries: z.number().int().min(0).optional().default(0),
-    overlap: JobOverlapSchema.optional().default("skip"),
-    notify_on: z.enum(["never", "failure", "always"]).optional().default("failure"),
-    env_vars: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
-    working_dir: z.string().optional(),
-    project_id: z.string().nullable().optional(),
-  })
-  .refine(
-    (input) => input.env_vars === undefined || input.environment === undefined,
-    "Use environment or env_vars, not both",
-  )
-  .openapi("CreateJob");
+const CreateJobSchema = JobCreateFieldsSchema.refine(
+  (input) => input.env_vars === undefined || input.environment === undefined,
+  "Use environment or env_vars, not both",
+).openapi("CreateJob");
 
 const JobRunSchema = z
   .object({
@@ -219,32 +235,10 @@ const createRoute_ = createRoute({
   },
 });
 
-const UpdateJobSchema = z
-  .object({
-    name: z.string().min(1).max(100).optional(),
-    description: z.string().optional(),
-    command: z.string().min(1).optional(),
-    settings: JobSettingsSchema.optional(),
-    environment: JobEnvironmentSchema.optional(),
-    action: JobActionSchema.optional(),
-    webhooks: z.array(WebhookSubscriptionSchema).max(30).optional(),
-    trigger_type: JobTriggerTypeSchema.optional(),
-    cron_expr: z.string().optional(),
-    watch_path: z.string().optional(),
-    timeout_secs: z.number().int().positive().optional(),
-    max_retries: z.number().int().min(0).optional(),
-    overlap: JobOverlapSchema.optional(),
-    notify_on: z.enum(["never", "failure", "always"]).optional(),
-    enabled: z.boolean().optional(),
-    env_vars: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
-    working_dir: z.string().optional(),
-    project_id: z.string().nullable().optional(),
-  })
-  .refine(
-    (input) => input.env_vars === undefined || input.environment === undefined,
-    "Use environment or env_vars, not both",
-  )
-  .openapi("UpdateJob");
+const UpdateJobSchema = JobUpdateFieldsSchema.refine(
+  (input) => input.env_vars === undefined || input.environment === undefined,
+  "Use environment or env_vars, not both",
+).openapi("UpdateJob");
 
 const updateRoute = createRoute({
   method: "patch",
@@ -392,6 +386,19 @@ const runLogsRoute = createRoute({
   },
 });
 
+function assertReadOnlyEnforced(action: JobAction): void {
+  if (action.type !== "agent") return;
+  const config = loadConfig().agent_loop;
+  const agent = action.agent === "default" ? config.default_backend : action.agent;
+  if (
+    action.permissions === "read_only" &&
+    !backendSupportsToolAllowlist(config.acp_commands?.[agent] ? "acp" : agent)
+  )
+    throw new ValidationError(
+      `Backend ${agent} cannot enforce read-only tools. Choose another permission level or a backend that supports it.`,
+    );
+}
+
 function assertAgentDestination(
   action: JobAction,
   settings: JobSettings | null | undefined,
@@ -500,8 +507,14 @@ app.openapi(createRoute_, async (c) => {
   const action =
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
   if (!action) throw new ValidationError("Choose a job action");
+  assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
+  assertReadOnlyEnforced(action);
   assertAgentDestination(action, body.settings, body.environment);
-  if (action.type === "task" && action.flow_name && !readFlow(action.flow_name))
+  if (
+    action.type === "task" &&
+    action.flow_name &&
+    !readFlow(action.flow_name, projectFolder(body.project_id))
+  )
     throw new ValidationError("Configured task flow does not exist");
   if (body.command && (action.type !== "command" || action.command !== body.command))
     throw new ValidationError("Command conflicts with action configuration");
@@ -510,6 +523,7 @@ app.openapi(createRoute_, async (c) => {
   if (bindings.length && body.trigger_type !== "webhook")
     throw new ValidationError("Webhook connections require the webhook trigger");
   validateJobWebhooks(bindings, body.project_id ?? null);
+  assertJobNameFree(c.req.header("X-ORC-Session"), body.name);
   const now = new Date();
   const id = ulid();
 
@@ -567,6 +581,11 @@ app.openapi(updateRoute, async (c) => {
   const existing = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!existing) throw new NotFoundError("Job", id);
   assertDigestJobUpdate(existing.command, body);
+  if (
+    existing.command === PICKUP_COMMAND &&
+    Object.keys(body).some((k) => k !== "enabled" && k !== "cron_expr")
+  )
+    throw new ValidationError("Only the pickup schedule and enabled state can be changed");
   assertNotDigestCommand(body.command);
 
   const action =
@@ -581,8 +600,16 @@ app.openapi(updateRoute, async (c) => {
   )
     throw new ValidationError("Command conflicts with action configuration");
   if (body.action?.type === "command") assertNotDigestCommand(body.action.command);
-  if (action.type === "task" && action.flow_name && !readFlow(action.flow_name))
+  if (
+    action.type === "task" &&
+    action.flow_name &&
+    !readFlow(
+      action.flow_name,
+      projectFolder(body.project_id !== undefined ? body.project_id : existing.project_id),
+    )
+  )
     throw new ValidationError("Configured task flow does not exist");
+  if (body.action !== undefined) assertReadOnlyEnforced(action);
   assertAgentDestination(
     action,
     body.settings ?? existing.settings,
@@ -593,7 +620,14 @@ app.openapi(updateRoute, async (c) => {
     bindings,
     body.project_id !== undefined ? body.project_id : (existing.project_id ?? null),
   );
+  if (body.name !== undefined) assertJobNameFree(c.req.header("X-ORC-Session"), body.name, id);
   const effectiveTrigger = body.trigger_type ?? existing.trigger_type;
+  assertFactoryJobTarget(
+    action,
+    body.project_id === undefined ? existing.project_id : body.project_id,
+    effectiveTrigger,
+    id,
+  );
   const effectiveCron =
     body.cron_expr !== undefined ? body.cron_expr : (existing.cron_expr ?? undefined);
   assertValidCron(effectiveTrigger, effectiveCron);
@@ -655,7 +689,10 @@ app.openapi(deleteRoute, async (c) => {
   const { id } = c.req.valid("param");
   const existing = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!existing) throw new NotFoundError("Job", id);
-  if (kbDigestKbId(existing.command))
+  if (existing.command === PICKUP_COMMAND)
+    throw new ValidationError("Disable automatic pickup instead of deleting its system job");
+  const digestKbId = kbDigestKbId(existing.command);
+  if (digestKbId && getSqlite().query("SELECT 1 FROM knowledge_bases WHERE id = ?").get(digestKbId))
     throw new ValidationError(
       "This job runs a knowledge base digest; remove the digest from the knowledge base instead",
     );
@@ -676,6 +713,8 @@ app.openapi(triggerRoute, async (c) => {
   const { sync, wait_secs } = c.req.valid("query");
   const job = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!job) throw new NotFoundError("Job", id);
+  if (job.trigger_type === "task")
+    throw new ValidationError("A task trigger needs an eligible task");
 
   const runId = ulid();
   await db.insert(job_runs).values({

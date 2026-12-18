@@ -2,12 +2,13 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChatSettingsSchema } from "@orc/core/chat";
-import type { HumanRequest } from "@orc/core/human-requests";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { expect, test } from "@playwright/test";
 import {
   browseWorkspace,
   closeWorkspaceFolder,
+  openChatSurface,
   openWorkspaceFolder,
   setWorkspaceFolder,
   setWorkspaceWorktree,
@@ -44,7 +45,7 @@ test("should edit and run a masked command from Attention after reload", async (
       host: null,
       cwd,
       script: 'printf "%s" "$ORC_INPUT_PASSWORD"',
-      arguments: [{ name: "PASSWORD", label: "Service password" }],
+      arguments: [{ name: "PASSWORD", label: "Service password", allow_secret_ref: true }],
     },
   });
   await gotoView(page, "notifications");
@@ -139,15 +140,11 @@ test("should share recent folders and last selection between chat and terminal, 
     API_SECRET,
   );
   await page.goto("/");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await setWorkspaceFolder(page, cwd);
   await expect(page.getByTestId("chat-workspace-folder")).toHaveAttribute("title", `Local: ${cwd}`);
-  // Exercise the native chooser contract without opening an OS dialog in CI.
-  await page.route("**/api/terminals/pick-folder", (route) => {
-    expect(route.request().postDataJSON()).toEqual({ initial: cwd, host: null });
-    return route.fulfill({ json: { path: cwd } });
-  });
   await browseWorkspace(page);
+  await page.getByTestId("remote-folder-pick").click();
   await openWorkspaceFolder(page);
   await expect(page.getByTestId("chat-workspace-recent-option")).toContainText([cwd]);
   await closeWorkspaceFolder(page);
@@ -157,7 +154,6 @@ test("should share recent folders and last selection between chat and terminal, 
   await page.getByTestId("terminal-new").click();
   await page.getByTestId("terminal-host-select").selectOption("");
   await expect(page.getByTestId("terminal-cwd")).toHaveValue(cwd);
-  await page.unroute("**/api/terminals/pick-folder");
   await page.getByTestId("terminal-browse").click();
   await page.getByTestId("remote-folder-name-nested").dblclick();
   await page.getByTestId("remote-folder-pick").click();
@@ -167,8 +163,7 @@ test("should share recent folders and last selection between chat and terminal, 
   await expect(page.getByTestId("terminal-cwd")).toHaveValue(join(cwd, "nested"));
   await page.screenshot({ path: "/tmp/orc-terminal-recent-folders.png", fullPage: true });
   await page.keyboard.press("Escape");
-  const open = page.getByTestId("chat-open-button");
-  if (await open.isVisible()) await open.click();
+  await openChatSurface(page);
   await openWorkspaceFolder(page);
   await page.getByTestId("chat-workspace-recent-option").filter({ hasText: cwd }).last().click();
   await setWorkspaceWorktree(page, true);

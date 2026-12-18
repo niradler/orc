@@ -1,4 +1,4 @@
-import { ChatTurnSchema } from "@orc/core/chat";
+import { type ChatTurn, ChatTurnSchema, type CompactionContext } from "@orcai/core/chat";
 import { ArrowRightLeft, ChevronsDownUp } from "lucide-react";
 import { memo } from "react";
 import { foldTurn, formatDuration } from "@/lib/chat-activity";
@@ -8,7 +8,51 @@ import { cn } from "@/lib/utils";
 
 const count = new Intl.NumberFormat();
 
-export function ChatTurnDivider({ divider }: { divider: ChatDivider }) {
+export function ChatIdleCompactionStatus({
+  turn,
+  recorded,
+}: {
+  turn: ChatTurn;
+  recorded?: CompactionContext | undefined;
+}) {
+  const { preTokens, postTokens } = turn.idleCompaction ?? {};
+  const context =
+    preTokens !== undefined && postTokens !== undefined ? { preTokens, postTokens } : recorded;
+  const { drop } = compactionDividerLabel({
+    pre: context?.preTokens ?? null,
+    post: context?.postTokens ?? null,
+    trigger: "auto",
+  });
+  const label =
+    turn.outcome === "completed"
+      ? "Context compacted automatically"
+      : turn.outcome
+        ? "Automatic compaction did not finish"
+        : "Compacting before cache expiry…";
+  return (
+    <div
+      role="status"
+      data-testid="chat-idle-compaction-status"
+      className="mx-auto my-2 flex w-full max-w-(--chat-width) items-center gap-2 text-xs text-on-surface-variant"
+    >
+      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-outline-variant" />
+      <ChevronsDownUp aria-hidden="true" size={12} className="shrink-0" />
+      <span className="min-w-0 text-center">
+        {label}
+        {turn.outcome === "completed" && drop && <span className="tabular-nums"> · {drop}</span>}
+      </span>
+      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-outline-variant" />
+    </div>
+  );
+}
+
+export function ChatTurnDivider({
+  divider,
+  onOpenModelSplit,
+}: {
+  divider: ChatDivider;
+  onOpenModelSplit?: (model: string) => void;
+}) {
   return (
     <div
       data-testid={`chat-turn-divider-${divider.type === "model" ? "model" : "compaction"}`}
@@ -17,12 +61,27 @@ export function ChatTurnDivider({ divider }: { divider: ChatDivider }) {
       <span aria-hidden="true" className="h-px min-w-4 flex-1 bg-outline-variant" />
       <span className="flex min-w-0 items-center gap-1.5">
         {divider.type === "model" ? (
-          <>
-            <ArrowRightLeft aria-hidden="true" size={12} className="shrink-0" />
-            <span data-testid="chat-turn-divider-label" className="truncate">
-              Model changed to <span className="font-mono text-[11px]">{divider.model}</span>
-            </span>
-          </>
+          onOpenModelSplit ? (
+            <button
+              type="button"
+              data-testid="chat-turn-divider-model-link"
+              onClick={() => onOpenModelSplit(divider.model)}
+              className="inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded px-1.5 text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus max-sm:min-h-11"
+            >
+              <ArrowRightLeft aria-hidden="true" size={12} className="shrink-0" />
+              <span data-testid="chat-turn-divider-label" className="truncate">
+                Model changed to <span className="font-mono text-xs">{divider.model}</span>
+              </span>
+              <span className="shrink-0 underline underline-offset-2">View split</span>
+            </button>
+          ) : (
+            <>
+              <ArrowRightLeft aria-hidden="true" size={12} className="shrink-0" />
+              <span data-testid="chat-turn-divider-label" className="truncate">
+                Model changed to <span className="font-mono text-xs">{divider.model}</span>
+              </span>
+            </>
+          )
         ) : (
           <>
             <ChevronsDownUp aria-hidden="true" size={12} className="shrink-0" />
@@ -65,11 +124,24 @@ export const ChatTurnMeta = memo(function ChatTurnMeta({
   cachedTokens?: number | undefined;
 }) {
   const timing = ChatTurnSchema.safeParse(turn);
-  const { outcome, finishedAt } = timing.success ? timing.data : {};
+  const { outcome, finishedAt, error } = timing.success ? timing.data : {};
   const durationMs = timing.success ? foldTurn([], timing.data).durationMs : null;
-  const reason = outcome === "stopped" ? "Stopped" : outcome === "failed" ? "Failed" : null;
+  const reason =
+    outcome === "stopped"
+      ? "Stopped"
+      : outcome === "interrupted"
+        ? "Interrupted"
+        : outcome === "failed"
+          ? "Failed"
+          : null;
   const verb =
-    reason === "Stopped" ? "Stopped after" : reason === "Failed" ? "Failed after" : "Worked for";
+    reason === "Stopped"
+      ? "Stopped after"
+      : reason === "Interrupted"
+        ? "Interrupted after"
+        : reason === "Failed"
+          ? "Failed after"
+          : "Worked for";
   const ended = finishedAt
     ? new Date(finishedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : null;
@@ -87,7 +159,7 @@ export const ChatTurnMeta = memo(function ChatTurnMeta({
         <span
           data-testid="chat-turn-model"
           title="Model that produced this turn"
-          className="min-w-0 max-w-56 truncate font-mono text-[11px]"
+          className="min-w-0 max-w-56 truncate font-mono text-xs"
         >
           {model}
         </span>
@@ -126,6 +198,15 @@ export const ChatTurnMeta = memo(function ChatTurnMeta({
       {reason && (
         <span data-testid="chat-turn-stop" className={cn(reason === "Failed" && "text-error")}>
           {reason}
+        </span>
+      )}
+      {reason === "Failed" && error && (
+        <span
+          data-testid="chat-turn-error"
+          title={error}
+          className="max-h-20 min-w-0 basis-full overflow-y-auto text-error wrap-break-word whitespace-pre-line"
+        >
+          {error}
         </span>
       )}
     </div>

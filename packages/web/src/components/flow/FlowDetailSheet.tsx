@@ -22,12 +22,16 @@ export function FlowDetailSheet({
   flowName,
   open,
   onClose,
+  emptyRunHistory,
+  projectId,
 }: {
   flowName: string | null;
+  projectId?: string | undefined;
   open: boolean;
   onClose: () => void;
+  emptyRunHistory?: boolean;
 }) {
-  const { data: flow, isLoading, error } = useFlow(flowName);
+  const { data: flow, isLoading, error } = useFlow(flowName, projectId);
   const definition = flow ? toFlowDefinition(flow.definition) : null;
 
   return (
@@ -53,6 +57,9 @@ export function FlowDetailSheet({
             </div>
           ) : (
             <div className="space-y-6" data-testid="flow-detail">
+              {emptyRunHistory && (
+                <p className="text-sm text-muted-foreground">No runs in this project.</p>
+              )}
               <FlowGraph definition={definition} />
 
               <div className="grid grid-cols-2 gap-4">

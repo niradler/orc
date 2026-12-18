@@ -1,7 +1,9 @@
-import type { HumanRequest } from "@orc/core/human-requests";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { type BuddyApi, chatAnswerFromChoice, subscribeEvents, watchChatThread } from "./orc.js";
 import {
   BUDDY_KEEPALIVE_MS,
+  BUDDY_LINK_TIMEOUT_MS,
+  BUDDY_MAX_LINE_BYTES,
   type BuddyAck,
   BuddyAckSchema,
   BuddyCommandSchema,
@@ -64,6 +66,7 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
     notifications: [],
     unread: 0,
     has_more: false,
+    snoozed: [],
   };
   let humanRequests: HumanRequest[] = [];
   let projects: { id: string; name: string }[] = [];
@@ -77,6 +80,7 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
   let refreshing = false;
   let pendingRefresh = false;
   let stopped = false;
+  let sentAt = 0;
 
   const send = (value: unknown) => {
     if (!stopped) void transport.send(encodeLine(value));
@@ -127,7 +131,7 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
           api.humanRequests(),
           api.chatWaiting(),
           api.projects(),
-          api.tokensToday().catch(() => null),
+          projectId ? null : api.tokensToday().catch(() => null),
         ]);
       sessions = sessionRows;
       notifications = notificationPage;
@@ -149,9 +153,18 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
       syncWatchers(waiting.map((entry) => entry.thread_id));
 
       const snapshot = compose();
-      if (!last || !snapshotBodyEqual(last, snapshot)) send(snapshot);
+      while (
+        Buffer.byteLength(encodeLine(snapshot)) > BUDDY_MAX_LINE_BYTES &&
+        snapshot.needs_you.length
+      )
+        snapshot.needs_you.pop();
+      if (!last || !snapshotBodyEqual(last, snapshot) || Date.now() - sentAt >= keepaliveMs - 100) {
+        send(snapshot);
+        sentAt = Date.now();
+      }
       last = snapshot;
     } catch (error) {
+      last = null;
       log(`refresh failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       refreshing = false;
@@ -187,10 +200,12 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
         api,
         threadId,
         (pending) => {
+          if (watcher.signal.aborted) return;
           chatPending.set(threadId, pending);
           scheduleRefresh();
         },
         () => {
+          if (watcher.signal.aborted) return;
           watchers.delete(threadId);
           chatPending.delete(threadId);
           scheduleRefresh();
@@ -236,26 +251,39 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
     if (request.input.kind !== "question") throw new Error("Request is not a question.");
     if (request.input.choices.length && !request.input.choices.includes(choice))
       throw new Error("Choice is not one of the offered options.");
-    await api.respondHuman(id, { kind: "question", answer: choice, selected_choices: [choice] });
+    await api.respondHuman(id, { kind: "question", answer: choice });
   }
 
   transport.onMessage((value) => {
     const ackParsed = BuddyAckSchema.safeParse(value);
     if (ackParsed.success) {
-      log(
-        `device ack ${ackParsed.data.ack}: ${ackParsed.data.ok ? "ok" : (ackParsed.data.error ?? "failed")}`,
-      );
+      if (/^[a-z_]{1,40}$/.test(ackParsed.data.ack))
+        log(`device ack ${ackParsed.data.ack}: ${ackParsed.data.ok ? "ok" : "failed"}`);
       return;
     }
     const parsed = BuddyCommandSchema.safeParse(value);
     if (!parsed.success) {
       const cmd = (value as { cmd?: unknown } | null)?.cmd;
-      if (typeof cmd === "string") ack(cmd, false, "Malformed command.");
+      if (typeof cmd === "string") ack(cmd.slice(0, 40), false, "Malformed command.");
       return;
     }
     const command = parsed.data;
     void (async () => {
       try {
+        if (command.cmd !== "ping" && Date.now() - sentAt > BUDDY_LINK_TIMEOUT_MS)
+          throw new Error("Link expired.");
+        if (command.cmd === "read" && !last?.recent.some((item) => item.id === command.id))
+          throw new Error("Notification unavailable.");
+        if (command.cmd === "respond" || command.cmd === "answer") {
+          const item = last?.needs_you.find((entry) => entry.id === command.id);
+          if (
+            !item?.actionable ||
+            (command.cmd === "respond"
+              ? item.kind !== "approval"
+              : item.kind !== "question" || !item.choices?.includes(command.choice))
+          )
+            throw new Error("Request unavailable.");
+        }
         if (command.cmd === "respond") {
           await handleRespond(command.id, command.decision);
           ack("respond", true);
@@ -269,8 +297,8 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
           ack("ping", true, undefined, { t: Math.floor(Date.now() / 1000) });
         }
         if (command.cmd !== "ping") scheduleRefresh();
-      } catch (error) {
-        ack(command.cmd, false, error instanceof Error ? error.message : String(error));
+      } catch {
+        ack(command.cmd, false, "Action failed. Check ORC.");
       }
     })();
   });
@@ -301,7 +329,7 @@ export async function runBridge(options: BridgeOptions): Promise<BridgeHandle> {
   );
 
   const keepalive = setInterval(() => {
-    if (last) send({ ...last, t: Math.floor(Date.now() / 1000) });
+    void refresh();
   }, keepaliveMs);
 
   async function stop(): Promise<void> {

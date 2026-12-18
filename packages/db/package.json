@@ -1,11 +1,12 @@
 {
-  "name": "@orc/db",
-  "version": "0.1.70",
+  "name": "@orcai/db",
+  "version": "0.1.84",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
     "./notification-deliveries": "./src/notification-deliveries.ts",
     "./notifications": "./src/notifications.ts",
+    "./monitors": "./src/monitors.ts",
     "./notification-producers": "./src/notification-producers.ts",
     "./channels": "./src/channels.ts",
     "./human-requests": "./src/human-requests.ts",
@@ -16,19 +17,25 @@
     "./schema": "./src/schema.ts",
     "./client": "./src/client.ts",
     "./tx": "./src/tx.ts",
+    "./ttl": "./src/ttl.ts",
     "./rules": "./src/rules.ts",
     "./audit": "./src/audit.ts",
     "./kb": "./src/kb.ts",
     "./kb-digest": "./src/kb-digest.ts",
     "./memories": "./src/memories.ts",
+    "./startup-memory": "./src/startup-memory.ts",
     "./scratchpads": "./src/scratchpads.ts",
     "./mcp-prompts": "./src/mcp-prompts.ts",
+    "./mcp-tasks": "./src/mcp-tasks.ts",
+    "./retention": "./src/retention.ts",
     "./skill-history": "./src/skill-history.ts",
     "./read-usage": "./src/read-usage.ts",
     "./agent-memory": "./src/agent-memory.ts",
     "./memory-transfer": "./src/memory-transfer.ts",
     "./task-audit": "./src/task-audit.ts",
-    "./workspaces": "./src/workspaces.ts"
+    "./workspaces": "./src/workspaces.ts",
+    "./project-secrets": "./src/project-secrets.ts",
+    "./secret-vault": "./src/secret-vault.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -37,11 +44,11 @@
     "push": "drizzle-kit push",
     "studio": "drizzle-kit studio",
     "migrate": "bun run src/migrate.ts",
-    "test": "bun test",
+    "test": "bun test --parallel=2",
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/core": "workspace:*",
+    "@orcai/core": "workspace:*",
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {

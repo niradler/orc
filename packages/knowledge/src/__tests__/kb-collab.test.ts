@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OrcConfigSchema } from "@orc/core/config";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
-import { KB_DIGEST_TEMPLATE, type KbCallContext } from "@orc/core/kb";
-import { createTestDb, getSqlite } from "@orc/db";
-import { KbDigestStore, kbDigestCommand } from "@orc/db/kb-digest";
+import { OrcConfigSchema } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
+import { KB_DIGEST_TEMPLATE, type KbCallContext, LEARNINGS_DESCRIPTION } from "@orcai/core/kb";
+import { createTestDb, getSqlite } from "@orcai/db";
+import { downgradeKbTrash, installKnowledgeBases, migrateStarterDigests } from "@orcai/db/kb";
+import { KbDigestStore, kbDigestCommand } from "@orcai/db/kb-digest";
 import type { KnowledgeConfig } from "../engine.js";
-import { KnowledgeService } from "../service.js";
+import { digestBackendWarning, KnowledgeService } from "../service.js";
 
 const human: KbCallContext = { source: "ui", actor: { name: "nir" } };
 const agent: KbCallContext = {
@@ -30,7 +31,7 @@ beforeEach(async () => {
     config: () => config,
     root,
     embedder: null,
-    defaultBackend: () => "codex",
+    defaultBackend: () => "claude",
   });
   svc.start();
 });
@@ -112,7 +113,7 @@ describe("partial document edits", () => {
 });
 
 describe("comments", () => {
-  test("anyone comments; closing follows editable_by; deleted documents hand comments to the KB", () => {
+  test("anyone comments; closing follows editable_by; Trash hides document comments until restoration", () => {
     const kb = svc.createKb(human, { name: "KB", project_id: null, editable_by: ["ui"] });
     const doc = svc.createDocument(human, kb.id, { title: "Page", content: "x" });
     const onDoc = svc.addComment(agent, kb.id, { document_id: doc.id, body: "Page is wrong" });
@@ -135,9 +136,17 @@ describe("comments", () => {
     expect(svc.reopenComment(human, onKb.id).status).toBe("open");
 
     svc.deleteDocument(human, doc.id);
-    const moved = svc.comment(onDoc.id);
-    expect(moved.document_id).toBeNull();
-    expect(moved.body).toContain('deleted document "Page"');
+    expect(() => svc.comment(onDoc.id)).toThrow();
+    expect(svc.commentCounts(kb.id).open).toBe(1);
+    expect(svc.listComments(kb.id).map((c) => c.id)).toEqual([onKb.id]);
+    expect(() => downgradeKbTrash(db)).toThrow("Restore");
+    svc.undeleteDocument(human, doc.id);
+    expect(svc.comment(onDoc.id)).toEqual(onDoc);
+    downgradeKbTrash(db);
+    installKnowledgeBases(db);
+    installKnowledgeBases(db);
+    expect(svc.listTrash(human, kb.id)).toEqual([]);
+    expect(svc.getDocument(human, doc.id).id).toBe(doc.id);
   });
 });
 
@@ -149,9 +158,9 @@ describe("digests", () => {
     const digest = svc.setDigest(human, kb.id, {});
     expect(digest).toMatchObject({
       instructions: KB_DIGEST_TEMPLATE,
-      backend: "codex",
+      backend: "claude",
       schedule: { type: "cron", cron: "0 3 * * *" },
-      enabled: true,
+      enabled: false,
       open_comments: 0,
       last_run: null,
     });
@@ -183,6 +192,17 @@ describe("digests", () => {
     ]);
   });
 
+  test("an incapable backend is allowed and reported as a warning", () => {
+    const kb = svc.createKb(human, { name: "Warned", project_id: null });
+    // Choosing a backend that cannot enforce the whitelist is valid; the digest runs without it.
+    expect(svc.setDigest(human, kb.id, { backend: "opencode" })).toMatchObject({
+      backend: "opencode",
+      enabled: false,
+    });
+    expect(digestBackendWarning("opencode")).toContain("runs without the whitelist");
+    expect(digestBackendWarning("claude")).toBeNull();
+  });
+
   test("a digest needs mcp in editable_by; runs need the daemon hooks", async () => {
     const locked = svc.createKb(human, { name: "L", project_id: null, editable_by: ["ui"] });
     expect(() => svc.setDigest(human, locked.id, {})).toThrow("allow mcp");
@@ -212,9 +232,34 @@ describe("digests", () => {
     ]);
   });
 
+  test("scheduled input receipts survive restart, preserve deferred work and cap attempts", () => {
+    const kb = svc.createKb(human, { name: "Queue", project_id: null });
+    svc.setDigest(human, kb.id, {});
+    const store = new KbDigestStore(db);
+    expect(store.claim(kb.id, 600, true)).toBeNull();
+    for (let i = 0; i < 31; i++) svc.addComment(human, kb.id, { body: `Question ${i}` });
+    const first = store.claim(kb.id, 600, true);
+    if (!first) throw new Error("Missing batch");
+    expect(first.comments.length).toBe(30);
+    store.complete(first.token, "no_change", "open questions", "codex");
+    for (let i = 0; i < 3; i++) {
+      const retry = new KbDigestStore(db).claim(kb.id, 600, true);
+      if (!retry) throw new Error("Missing deferred comment");
+      expect(retry.comments.map((c) => c.body)).toEqual(["Question 30"]);
+      store.fail(retry.token, "timeout");
+    }
+    expect(store.openCommentCount(kb.id)).toBe(31);
+    expect(store.claim(kb.id, 600, true)).toBeNull();
+    svc.addComment(human, kb.id, { body: "New evidence" });
+    expect(store.claim(kb.id, 600, true)?.comments.map((c) => c.body)).toEqual(["New evidence"]);
+  });
+
   test("claim, complete and fail move the watermark only on completion", () => {
     const kb = svc.createKb(human, { name: "K", project_id: null });
     svc.setDigest(human, kb.id, {});
+    const hidden = svc.createDocument(human, kb.id, { title: "Hidden", content: "Old" });
+    svc.addComment(human, kb.id, { document_id: hidden.id, body: "Private comment" });
+    svc.deleteDocument(human, hidden.id);
     svc.addComment(human, kb.id, { body: "Add the deploy steps" });
     const store = new KbDigestStore(db);
     expect(store.hasNewInput(kb.id)).toBe(true);
@@ -243,7 +288,7 @@ describe("digests", () => {
   test("next_run_at is the next cron start while the schedule is on", () => {
     const kb = svc.createKb(human, { name: "K", project_id: null });
     const before = Date.now();
-    const daily = svc.setDigest(human, kb.id, {});
+    const daily = svc.setDigest(human, kb.id, { enabled: true });
     const next = new Date(daily.next_run_at as number);
     expect(next.getTime()).toBeGreaterThan(before);
     expect(next.getTime() - before).toBeLessThanOrEqual(86_400_000);
@@ -261,27 +306,81 @@ describe("digests", () => {
 });
 
 describe("starter Learnings KBs", () => {
-  test("each active project gets one with a digest, once", () => {
-    db.exec(
-      "INSERT INTO projects(id, name) VALUES ('p1', 'one'), ('p2', 'two'); INSERT INTO projects(id, name, status) VALUES ('p3', 'old', 'archived')",
-    );
-    svc.createKb(human, { name: "learnings", project_id: "p2" });
-
-    const created = svc.ensureLearningsKbs();
-    expect(created).toHaveLength(1);
-    const kbs = svc.listKbs(human, "all").filter((k) => k.name === "Learnings");
-    expect(kbs.map((k) => k.project_id)).toEqual(["p1"]);
-    const p1 = kbs[0];
-    expect(svc.getDigest(p1?.id as string)).toMatchObject({
-      backend: "codex",
-      instructions: KB_DIGEST_TEMPLATE,
-      schedule: { type: "cron", cron: "0 3 * * *" },
+  test("only explicit opt-in creates a project KB and scheduled job", () => {
+    db.exec("INSERT INTO projects(id,name) VALUES ('p1','one'),('p2','two')");
+    svc.maintain();
+    expect(svc.listKbs(human, "all")).toEqual([]);
+    expect(db.query("SELECT * FROM kb_digests").all()).toEqual([]);
+    const kb = svc.enableLearnings(human, "p1");
+    expect(kb.name).toBe("one learnings");
+    expect(svc.enableLearnings(human, "p1").id).toBe(kb.id);
+    expect(svc.getDigest(kb.id)).toMatchObject({
       enabled: true,
+      schedule: { type: "cron", cron: "0 3 * * *" },
     });
+    expect(db.query("SELECT name,description FROM jobs WHERE project_id='p1'").all()).toEqual([
+      { name: expect.stringContaining("one"), description: expect.stringContaining("one") },
+    ]);
+    svc.maintain();
+    expect(svc.listKbs(human, "all")).toHaveLength(1);
+  });
 
-    // A deleted starter is not created again; the user's own KB in p2 is left alone.
-    svc.deleteKb(human, p1?.id as string);
-    expect(svc.ensureLearningsKbs()).toEqual([]);
-    expect(svc.listKbs(human, "all").map((k) => k.name)).toEqual(["learnings"]);
+  test("migration pauses only unedited starter schedules and leaves user KBs alone", () => {
+    for (const project of ["untouched", "edited", "owned", "toggled"]) {
+      db.query("INSERT INTO projects(id,name) VALUES (?,?)").run(project, project);
+      const ctx: KbCallContext =
+        project === "owned" ? human : { source: "api", actor: { name: "orc" } };
+      const kb = svc.createKb(ctx, {
+        name: "Learnings",
+        description: LEARNINGS_DESCRIPTION,
+        project_id: project,
+      });
+      db.query("INSERT INTO kb_starters(scope_key,kb_id,created_at) VALUES (?,?,?)").run(
+        project,
+        kb.id,
+        Date.now(),
+      );
+      const digest = svc.setDigest(ctx, kb.id, {});
+      db.query(
+        `UPDATE jobs SET enabled=1, name=?,description='Digest for knowledge base "Learnings"',updated_at=created_at+10,last_run_at=created_at+10 WHERE id=?`,
+      ).run(`kb-digest:${kb.id}`, digest.job_id);
+      if (project === "edited") svc.setDigest(human, kb.id, { instructions: "Keep this schedule" });
+      if (project === "toggled")
+        db.query("UPDATE jobs SET updated_at=created_at+20 WHERE id=?").run(digest.job_id);
+      migrateStarterDigests(db);
+      expect(svc.getKb(kb.id).name).toBe(
+        project === "owned" ? "Learnings" : `${project} learnings`,
+      );
+      expect(svc.getDigest(kb.id)?.enabled).toBe(project !== "untouched");
+    }
+  });
+
+  test("a starter KB gets its digest on a default backend that cannot enforce the whitelist", async () => {
+    db.exec("INSERT INTO projects(id, name) VALUES ('p7', 'codex-default')");
+    const config: KnowledgeConfig = { ...OrcConfigSchema.parse({}).knowledge, root };
+    const codexSvc = await KnowledgeService.open({
+      db,
+      config: () => config,
+      root,
+      embedder: null,
+      defaultBackend: () => "codex",
+    });
+    try {
+      const created = codexSvc.enableLearnings(human, "p7");
+      // Warning semantics: the starter digest exists on the default backend even when that
+      // backend cannot enforce the whitelist; the settings and run output show the warning.
+      expect(codexSvc.getDigest(created.id)).toMatchObject({
+        backend: "codex",
+        enabled: true,
+        schedule: { type: "cron", cron: "0 3 * * *" },
+      });
+      expect(
+        db.query("SELECT 1 FROM jobs WHERE command = ?").get(kbDigestCommand(created.id)),
+      ).not.toBeNull();
+      expect(actions()).toContain("kb.digest.set");
+      expect(codexSvc.enableLearnings(human, "p7").id).toBe(created.id);
+    } finally {
+      codexSvc.close();
+    }
   });
 });

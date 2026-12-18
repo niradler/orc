@@ -14,26 +14,37 @@ export {
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
 } from "./models.js";
+export { peerRpc, readPeerResponse } from "./peer-rpc.js";
 export { type BackendProbe, probeBackend, probeBackends } from "./probe.js";
 export {
+  backendSupportsIsolation,
+  backendSupportsToolAllowlist,
   createBackend,
   hasBackend,
   listRegisteredBackends,
   registerBackend,
+  toolAllowlistBackends,
 } from "./registry.js";
 export { type RuleGap, sessionRules } from "./rules.js";
-export { openAgentSession, pickUsableBackend } from "./session-factory.js";
+export {
+  openAgentSession,
+  pickUsableBackend,
+  resolveToolAllowlistSupport,
+} from "./session-factory.js";
 export type {
   AgentBackend,
   AgentBackendName,
   AgentEvent,
   AgentSession,
+  AgentUnexpectedExit,
   BackendDescription,
   BackendKind,
   ImageAttachment,
   PermissionResult,
+  PromptCacheObservation,
   SessionOpts,
 } from "./types.js";
+export { NativeSessionUnavailableError } from "./types.js";
 
 // Registration order matters: `claude` is the in-process SDK backend, and
 // claude-cli / codex-cli register under their own names so they are selectable
@@ -47,3 +58,5 @@ import "./pi.js";
 import "./codex.js";
 import "./a2a.js";
 import "./agentapi.js";
+
+export { beginManagerTurn, buildOrcMcpServer, verifiedManager } from "./orc-mcp.js";

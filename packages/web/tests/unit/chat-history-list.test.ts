@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ArchiveSession } from "@orc/core/session-archive";
+import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "../../src/api/client";
 import {
   chatHistoryList,
@@ -220,26 +220,17 @@ test("an agent running in an ORC terminal joins the list once and shell terminal
   expect(chatHistoryList([], [], [], [], "nomatch", "all", [terminal])).toHaveLength(0);
 });
 
-test("folder scopes place native aliases and shells under their project before filtering", () => {
+test("folder scopes place native aliases under their project before filtering, and plain shells stay out", () => {
   const projects = [{ id: "orc", scope: "C:/Projects/orc" }];
   const native = { ...live, project_id: null, cwd: "C:\\projects\\ORC\\packages\\web" };
   const shell = { ...terminal, kind: "shell", cwd: "c:/Projects/orc" };
-  const rows = chatHistoryList([], [saved], [native], [], "", "orc", [shell], true, projects);
-  expect(rows).toHaveLength(2);
-  expect(rows.map((row) => row.projectId)).toEqual(["orc", "orc"]);
+  const rows = chatHistoryList([], [saved], [native], [], "", "orc", [shell], projects);
+  expect(rows).toHaveLength(1);
+  expect(rows.map((row) => row.projectId)).toEqual(["orc"]);
+  expect(rows.some((row) => row.terminalId === shell.id)).toBe(false);
   expect(rows.some((row) => row.id === `chat:${saved.id}`)).toBe(true);
   expect(
-    chatHistoryList(
-      [],
-      [],
-      [{ ...native, project_id: "assigned" }],
-      [],
-      "",
-      "orc",
-      [],
-      true,
-      projects,
-    ),
+    chatHistoryList([], [], [{ ...native, project_id: "assigned" }], [], "", "orc", [], projects),
   ).toHaveLength(0);
   expect(
     chatHistoryList(
@@ -250,7 +241,6 @@ test("folder scopes place native aliases and shells under their project before f
       "",
       "orc",
       [{ ...shell, cwd: "C:/Projects/orchestra" }],
-      true,
       projects,
     ),
   ).toHaveLength(0);
@@ -289,6 +279,23 @@ test("recency follows the conversation date: opening keeps its place, a new mess
   expect(afterSend.map((entry) => entry.id)).toEqual([`chat:${resumed.id}`, "native:live-newer"]);
 });
 
+test("regular and Assistant history scope the same merged sessions", () => {
+  const agent = { ...saved, assistantId: "assistant" };
+  const regular = { ...saved, id: "regular", sourceId: null, runtimeId: null };
+  const other = { ...regular, id: "other", assistantId: "other-agent" };
+  const threads = [agent, regular, other];
+  expect(chatHistoryList([], threads, [live], []).map((entry) => entry.id)).toEqual([
+    "chat:regular",
+  ]);
+  expect(chatHistoryList([], threads, [live], [], "", "all", [], [], [])).toEqual([]);
+  const heads = [{ id: agent.id, title: "First topic" }];
+  expect(
+    chatHistoryList([], threads, [live], [], "topic", "all", [], [], heads).map(
+      (entry) => entry.title,
+    ),
+  ).toEqual(["First topic"]);
+});
+
 test("saved chats keep their recorded project after reload", () => {
   const projects = [{ id: "shop", scope: "C:/Projects/shop" }];
   const assigned = {
@@ -299,7 +306,7 @@ test("saved chats keep their recorded project after reload", () => {
     projectId: "shop",
   };
   expect(
-    chatHistoryList([], [assigned], [], [], "", "shop", [], false, projects).map(
+    chatHistoryList([], [assigned], [], [], "", "shop", [], projects).map(
       (entry) => entry.projectId,
     ),
   ).toEqual(["shop"]);
@@ -475,6 +482,40 @@ test("independent sessions nest under the session that started them, in a tree",
   expect(chatHistoryList([], [], loop, []).map((entry) => entry.id)).toHaveLength(1);
 });
 
+test("a session started from a chat in another project still lists under its own project", () => {
+  const coordinator = {
+    ...saved,
+    id: "90000000-0000-4000-8000-000000000020",
+    title: "Coordinator",
+    sourceId: null,
+    runtimeId: null,
+    projectId: null,
+  };
+  const worker = {
+    ...saved,
+    id: "90000000-0000-4000-8000-000000000021",
+    title: "Worker",
+    sourceId: null,
+    runtimeId: null,
+    projectId: "shop",
+    spawnedFrom: coordinator.id,
+  };
+  const helper = {
+    ...worker,
+    id: "90000000-0000-4000-8000-000000000022",
+    title: "Helper",
+    spawnedFrom: worker.id,
+  };
+  const ids = (scope: string) =>
+    chatHistoryList([], [coordinator, worker, helper], [], [], "", scope).map((entry) => [
+      entry.id,
+      entry.children?.map((child) => child.id),
+    ]);
+  expect(ids("shop")).toEqual([[`chat:${worker.id}`, [`chat:${helper.id}`]]]);
+  expect(ids("unassigned")).toEqual([[`chat:${coordinator.id}`, [`chat:${worker.id}`]]]);
+  expect(ids("all")).toEqual([[`chat:${coordinator.id}`, [`chat:${worker.id}`]]]);
+});
+
 test("folder groups with the same name show enough of the path to tell them apart", () => {
   const folders = ["/tmp/a/e330/repo", "/tmp/a/e330b/repo", "/Users/nir/orc", null];
   expect(folders.map((cwd) => folderLabel(cwd, folders))).toEqual([
@@ -530,4 +571,21 @@ test("a live session shows a short model name and a readable permission mode", (
   expect(sessionModeLabel("on-request/workspace-write")).toBe("Workspace write");
   expect(sessionModeLabel("never/read-only")).toBe("Read only");
   expect(sessionModeLabel("custom")).toBe("custom");
+});
+
+test("saved and local chat sessions prefer observed runtimeModel over configured alias", () => {
+  const savedEntry = {
+    kind: "saved",
+    thread: { ...saved, model: "opus", runtimeModel: "qwen4-max" },
+  } as Parameters<typeof sessionModelName>[0];
+  expect(sessionModelName(savedEntry)).toBe("Qwen4 Max");
+
+  const localEntry = {
+    kind: "local",
+    tab: {
+      config: { model: "default" },
+      thread: { runtimeModel: "qwen4-max" },
+    },
+  } as unknown as Parameters<typeof sessionModelName>[0];
+  expect(sessionModelName(localEntry)).toBe("Qwen4 Max");
 });

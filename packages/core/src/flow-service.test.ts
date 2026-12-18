@@ -49,22 +49,22 @@ afterEach(() => {
   removeUserFlow(TEST_FLOW);
 });
 
-/** Run `fn` with cwd inside a throwaway dir holding ./.orc/flows/<name>/flow.json. */
-function withProjectFlow(name: string, definition: unknown, fn: () => void): void {
-  const cwd = process.cwd();
+function withProjectFlow(
+  name: string,
+  definition: unknown,
+  fn: (projectDir: string) => void,
+): void {
   const temp = mkdtempSync(join(tmpdir(), "orc-flow-project-"));
   try {
-    process.chdir(temp);
-    mkdirSync(join(getProjectFlowsDir(), name), { recursive: true });
+    mkdirSync(join(getProjectFlowsDir(temp), name), { recursive: true });
     writeFileSync(
-      join(getProjectFlowsDir(), name, "flow.json"),
+      join(getProjectFlowsDir(temp), name, "flow.json"),
       JSON.stringify(definition, null, 2),
       "utf-8",
     );
     reloadFlows();
-    fn();
+    fn(temp);
   } finally {
-    process.chdir(cwd);
     rmSync(temp, { recursive: true, force: true });
     reloadFlows();
   }
@@ -137,8 +137,9 @@ describe("user flows", () => {
     withProjectFlow(
       "orc-default",
       { ...VALID_FLOW, name: "orc-default", description: "mine" },
-      () => {
-        const shadowed = readFlow("orc-default");
+      (projectDir) => {
+        expect(readFlow("orc-default")?.source).toBe("builtin");
+        const shadowed = readFlow("orc-default", projectDir);
         expect(shadowed?.source).toBe("project");
         expect(shadowed?.description).toBe("mine");
         expect(shadowed?.definition.entry).toBe("work");
@@ -151,9 +152,26 @@ describe("user flows", () => {
   test("a project flow shadows a user flow of the same name", () => {
     writeUserFlow(TEST_FLOW, VALID_FLOW);
     expect(readFlow(TEST_FLOW)?.source).toBe("user");
-    withProjectFlow(TEST_FLOW, { ...VALID_FLOW, description: "from the repo" }, () => {
-      expect(readFlow(TEST_FLOW)?.source).toBe("project");
-      expect(readFlow(TEST_FLOW)?.description).toBe("from the repo");
+    withProjectFlow(TEST_FLOW, { ...VALID_FLOW, description: "from the repo" }, (projectDir) => {
+      expect(readFlow(TEST_FLOW, projectDir)?.source).toBe("project");
+      expect(readFlow(TEST_FLOW, projectDir)?.description).toBe("from the repo");
+      expect(readFlow(TEST_FLOW)?.source).toBe("user");
+    });
+  });
+
+  test("project flows come from the project folder, not the daemon's cwd", () => {
+    const cwd = process.cwd();
+    withProjectFlow(TEST_FLOW, VALID_FLOW, (projectDir) => {
+      expect(listFlows({ projectDir }).find((f) => f.name === TEST_FLOW)?.source).toBe("project");
+      expect(
+        resolveFlowForTask({ flowName: TEST_FLOW, defaultFlowName: "orc-default", projectDir }),
+      ).toMatchObject({ source: "project", name: TEST_FLOW });
+      process.chdir(projectDir);
+      try {
+        expect(readFlow(TEST_FLOW)).toBeNull();
+      } finally {
+        process.chdir(cwd);
+      }
     });
   });
 
@@ -260,8 +278,30 @@ describe("resolveFlowForTask", () => {
 });
 
 describe("getUserFlowsDir", () => {
-  test("points inside ~/.orc", () => {
-    expect(getUserFlowsDir()).toContain(".orc");
-    expect(getUserFlowsDir()).toContain("flows");
+  test("is ~/.orc/flows when ORC_HOME is unset", () => {
+    const saved = process.env.ORC_HOME;
+    delete process.env.ORC_HOME;
+    try {
+      expect(getUserFlowsDir()).toBe(join(process.env.HOME ?? "", ".orc", "flows"));
+    } finally {
+      if (saved !== undefined) process.env.ORC_HOME = saved;
+    }
+  });
+
+  test("reads user flows from ORC_HOME", () => {
+    const saved = process.env.ORC_HOME;
+    const home = mkdtempSync(join(tmpdir(), "orc-flow-home-"));
+    process.env.ORC_HOME = home;
+    try {
+      expect(getUserFlowsDir()).toBe(join(home, "flows"));
+      writeUserFlow(TEST_FLOW, VALID_FLOW);
+      expect(readFlow(TEST_FLOW)?.path).toBe(join(home, "flows", TEST_FLOW, "flow.json"));
+    } finally {
+      removeUserFlow(TEST_FLOW);
+      if (saved === undefined) delete process.env.ORC_HOME;
+      else process.env.ORC_HOME = saved;
+      rmSync(home, { recursive: true, force: true });
+      reloadFlows();
+    }
   });
 });

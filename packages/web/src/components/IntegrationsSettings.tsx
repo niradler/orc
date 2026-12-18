@@ -1,4 +1,4 @@
-import type { IntegrationConnection } from "@orc/sdk/types";
+import type { IntegrationConnection } from "@orcai/sdk/types";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";

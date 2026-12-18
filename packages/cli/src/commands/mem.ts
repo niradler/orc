@@ -1,7 +1,7 @@
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { createOrcClient } from "@orc/sdk/client";
-import type { ApiResult, Memory, MemoryListSort, UpdateMemoryInput } from "@orc/sdk/types";
+import { userHome } from "@orcai/core/home";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { ApiResult, Memory, MemoryListSort, UpdateMemoryInput } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";
@@ -48,7 +48,15 @@ function formatTime(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toISOString().replace("T", " ").slice(0, 19);
 }
 
-async function projectFrom(opts: { project?: string }) {
+function operatorClient() {
+  return createOrcClient({ source: "cli", memoryOperator: process.env.ORC_MEMORY_OPERATOR });
+}
+
+async function projectFrom(opts: { project?: string; global?: boolean }) {
+  if (opts.global) {
+    if (opts.project !== undefined) fail("Choose either --project or --global");
+    return { client: operatorClient(), project: { id: "@global", name: "global" } };
+  }
   const client = createOrcClient({ source: "cli" });
   const project = await resolveProject(client, { project: opts.project });
   if (!project) fail("No project resolved");
@@ -74,6 +82,7 @@ export function memCommand() {
     .option("-q, --q <text>", "Search name and description")
     .option("-s, --sort <sort>", `Sort order (${SORTS.join("|")})`)
     .option("-l, --limit <n>", "Max results", "30")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(async (opts: { q?: string; sort?: string; limit: string; project?: string }) => {
       if (opts.sort && !SORTS.includes(opts.sort as MemoryListSort))
@@ -91,7 +100,7 @@ export function memCommand() {
       if (data.memories.length === 0) return console.log("No memories found.");
       for (const m of data.memories) {
         console.log(
-          `  ${m.name.padEnd(32)} ${formatPriority(m.priority).padStart(4)}  ${m.description}`,
+          `  ${project.id === "@global" ? "[global] " : ""}${m.name.padEnd(32)} ${formatPriority(m.priority).padStart(4)}  ${m.description}`,
         );
       }
       if (data.total > data.memories.length)
@@ -101,6 +110,7 @@ export function memCommand() {
   cmd
     .command("show <name>")
     .description("Show a memory")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(async (name: string, opts: { project?: string }) => {
       const { client, project } = await projectFrom(opts);
@@ -115,6 +125,7 @@ export function memCommand() {
     .requiredOption("-d, --description <text>", "One-line summary shown in lists and context")
     .requiredOption("-c, --content <text>", "The fact itself (short; long guidance is a skill)")
     .option("--priority <n>", "0-100, higher loads first in context")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(
       async (
@@ -146,6 +157,7 @@ export function memCommand() {
     .option("-c, --content <text>", "New content")
     .option("--priority <n>", '0-100, or "none" to clear')
     .option("-r, --reason <text>", "Why the memory changed (kept in history)")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(
       async (
@@ -180,6 +192,7 @@ export function memCommand() {
   cmd
     .command("delete <name>")
     .description("Delete a memory (revertible from its history)")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(async (name: string, opts: { project?: string }) => {
       const { client, project } = await projectFrom(opts);
@@ -191,6 +204,7 @@ export function memCommand() {
   cmd
     .command("history <name>")
     .description("List changes to a memory, newest first")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(async (name: string, opts: { project?: string }) => {
       const { client, project } = await projectFrom(opts);
@@ -210,6 +224,7 @@ export function memCommand() {
     .description("Restore a memory to its state before a change")
     .requiredOption("-r, --reason <text>", "Reason for the revert")
     .requiredOption("--expected-change-id <id>", "Latest change id from history")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(
       async (
@@ -260,6 +275,7 @@ export function memCommand() {
     .option("-n, --name <names...>", "Import these memories")
     .option("--all", "Import every new memory")
     .option("--replace <names...>", "Update these project memories from the folder")
+    .option("--global", "Target explicitly shared global facts")
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(
       async (
@@ -352,6 +368,24 @@ export function memCommand() {
       },
     );
 
+  for (const action of ["grant", "revoke"]) {
+    cmd
+      .command(`${action} <instance>`)
+      .description(
+        action === "grant"
+          ? "Allow a named agent to write global memory"
+          : "Revoke global memory writes",
+      )
+      .action(async (instance: string) => {
+        const result = unwrap(
+          await operatorClient().memories.setWriter(instance, action === "grant"),
+        );
+        if (isJson()) return jsonOut(result);
+        console.log(
+          `Global memory writes for ${instance}: ${result.enabled ? "enabled" : "disabled"}`,
+        );
+      });
+  }
   return cmd;
 }
 
@@ -366,7 +400,8 @@ async function nativeDir(
   project: { id: string; name: string },
   dir: string | undefined,
 ): Promise<string> {
-  if (dir) return resolve(dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir);
+  if (dir) return resolve(dir.startsWith("~/") ? join(userHome(), dir.slice(2)) : dir);
+  if (project.id === "@global") fail("Pass the folder explicitly for global imports");
   const { sources } = unwrap(await client.memories.nativeSources(project.id));
   const match = sources.find((source) => source.project_match);
   if (!match)

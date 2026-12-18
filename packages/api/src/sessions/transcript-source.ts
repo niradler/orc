@@ -1,6 +1,6 @@
 import { zstdDecompressSync } from "node:zlib";
-import { ValidationError } from "@orc/core/errors";
-import type { HostRuntime } from "@orc/core/exec-host";
+import { ValidationError } from "@orcai/core/errors";
+import type { HostRuntime } from "@orcai/core/exec-host";
 import { opencodeTranscriptBytes } from "./opencode.js";
 import { MAX_TRANSCRIPT_BYTES } from "./transcript.js";
 
@@ -16,6 +16,8 @@ const databaseSources: Record<string, TranscriptSource> = {
     return opencodeTranscriptBytes(runtime, path, externalId);
   },
 };
+
+export const isDatabaseTranscript = (backend: string) => Object.hasOwn(databaseSources, backend);
 
 export async function readTranscriptFile(
   runtime: Pick<HostRuntime, "readFile">,

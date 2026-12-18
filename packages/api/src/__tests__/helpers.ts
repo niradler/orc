@@ -1,19 +1,29 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { createApp } from "../server.js";
+import { closeSessionArchive } from "../sessions/archive.js";
 
 const originalActiveProject = process.env.ORC_ACTIVE_PROJECT;
 const originalOrcHome = process.env.ORC_HOME;
+// Ambient custom-endpoint vars would leak into model-catalog probes and add real models.
+const anthropicEnvKeys = [
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+];
+const originalAnthropicEnv = anthropicEnvKeys.map((key) => [key, process.env[key]] as const);
 let testHome: string | null = null;
 
 // A test run must never read or write the real ~/.orc: ORC_HOME is inherited
 // from the parent shell, and provider or chat settings written there survive
 // the test as fixture data. Point it at a per-file temporary home instead.
 function isolateHome() {
-  if (!testHome) testHome = mkdtempSync(join(tmpdir(), "orc-api-test-"));
+  if (!testHome) testHome = realpathSync(mkdtempSync(join(tmpdir(), "orc-api-test-")));
   process.env.ORC_HOME = testHome;
 }
 
@@ -21,6 +31,7 @@ function isolateHome() {
 // process; without a reset the app keeps a secret cached by an earlier file and answers 401.
 export function setupTestApp() {
   isolateHome();
+  for (const key of anthropicEnvKeys) delete process.env[key];
   process.env.ORC_API_SECRET = "test-secret";
   process.env.ORC_DB_PATH = ":memory:";
   process.env.ORC_ACTIVE_PROJECT = "";
@@ -30,9 +41,14 @@ export function setupTestApp() {
 }
 
 export function teardownTestApp() {
+  void closeSessionArchive().catch(() => {});
   closeDb();
   delete process.env.ORC_API_SECRET;
   delete process.env.ORC_DB_PATH;
+  for (const [key, value] of originalAnthropicEnv) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   if (originalActiveProject === undefined) delete process.env.ORC_ACTIVE_PROJECT;
   else process.env.ORC_ACTIVE_PROJECT = originalActiveProject;
   if (originalOrcHome === undefined) delete process.env.ORC_HOME;

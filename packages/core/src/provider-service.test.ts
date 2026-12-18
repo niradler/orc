@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath, loadConfig, resetConfig } from "./config.js";
+import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "./config.js";
 import {
   agentDefaultHome,
   agentHomes,
@@ -19,9 +19,12 @@ import { ProviderSettingsSchema } from "./providers.js";
 const home = mkdtempSync(join(tmpdir(), "orc-providers-"));
 const oldHome = process.env.HOME;
 const oldProfile = process.env.USERPROFILE;
+const oldOrcHome = process.env.ORC_HOME;
 beforeAll(() => {
   process.env.HOME = home;
   process.env.USERPROFILE = home;
+  // An inherited ORC_HOME would point config writes at the real data root.
+  process.env.ORC_HOME = home;
   resetConfig();
 });
 afterAll(() => {
@@ -29,6 +32,8 @@ afterAll(() => {
   else process.env.HOME = oldHome;
   if (oldProfile === undefined) delete process.env.USERPROFILE;
   else process.env.USERPROFILE = oldProfile;
+  if (oldOrcHome === undefined) delete process.env.ORC_HOME;
+  else process.env.ORC_HOME = oldOrcHome;
   resetConfig();
   rmSync(home, { recursive: true, force: true });
 });
@@ -222,6 +227,31 @@ test("should isolate Claude and Codex accounts by CLI config directory", () => {
   expect(agentHomes("claude")).toContain(defaultClaudeHome);
 });
 
+test("should isolate Pi accounts by PI_CODING_AGENT_DIR", () => {
+  const initial = readProviderSettings();
+  const pi = { enabled: true, executable: "", model: "", environment: [] };
+  saveProviderSettings({
+    ...initial,
+    providers: [
+      ...initial.providers,
+      { ...pi, id: "pi-work", name: "Pi Work", agent: "pi", home: "~/accounts/pi-work" },
+      { ...pi, id: "pi-home", name: "Pi Home", agent: "pi" },
+    ],
+  });
+  const work = providerForAgent("pi", "pi-work");
+  const personal = providerForAgent("pi", "pi-home");
+  if (!work || !personal) throw new Error("Fixture Pi providers are missing");
+  expect(agentHomeVariable("pi")).toBe("PI_CODING_AGENT_DIR");
+  expect(resolveProviderEnvironment(work).env.PI_CODING_AGENT_DIR).toBe(
+    join(home, "accounts", "pi-work"),
+  );
+  expect(resolveProviderEnvironment(personal).env.PI_CODING_AGENT_DIR).toBeUndefined();
+  expect(providerEffectiveHome(personal)).toBe(agentDefaultHome("pi"));
+  expect(agentHomes("pi")).toEqual(
+    expect.arrayContaining([agentDefaultHome("pi"), join(home, "accounts", "pi-work")]),
+  );
+});
+
 test("should resolve the configured home with the same precedence as the launched CLI", () => {
   const initial = readProviderSettings();
   const fieldHome = join(home, "accounts", "field");
@@ -278,4 +308,106 @@ test("should resolve the configured home with the same precedence as the launche
   expect(resolveProviderEnvironment(secret).env.CLAUDE_CONFIG_DIR).toBe(secretHome);
   expect(agentHomes("claude")).toContain(envHome);
   expect(agentHomes("claude")).toContain(secretHome);
+});
+
+test("should not touch an ambient ORC_HOME sentinel config when isolated provider and config writes run", () => {
+  const sentinel = mkdtempSync(join(tmpdir(), "orc-sentinel-"));
+  const isolated = mkdtempSync(join(tmpdir(), "orc-isolated-"));
+  const sentinelConfig = join(sentinel, "config.json");
+  const sentinelBody = `${JSON.stringify({ preferences: { theme: "light" }, sentinel: "untouched" }, null, 2)}\n`;
+  writeFileSync(sentinelConfig, sentinelBody);
+
+  const savedEnv = {
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    ORC_HOME: process.env.ORC_HOME,
+  };
+  try {
+    process.env.ORC_HOME = sentinel;
+    resetConfig();
+    expect(globalConfigPath()).toBe(sentinelConfig);
+
+    process.env.HOME = isolated;
+    process.env.USERPROFILE = isolated;
+    process.env.ORC_HOME = isolated;
+    resetConfig();
+    expect(globalConfigPath()).toBe(join(isolated, "config.json"));
+
+    const initial = readProviderSettings();
+    saveProviderSettings({
+      ...initial,
+      default_provider_id: "claude-sentinel-check",
+      providers: [
+        ...initial.providers,
+        {
+          id: "claude-sentinel-check",
+          name: "Claude Sentinel Check",
+          agent: "claude",
+          enabled: true,
+          executable: "",
+          model: "sentinel-model",
+          environment: [],
+        },
+      ],
+    });
+    updateGlobalConfig((raw) => {
+      raw.preferences = { ...(raw.preferences as Record<string, unknown>), theme: "dark" };
+    });
+
+    expect(readFileSync(sentinelConfig, "utf8")).toBe(sentinelBody);
+    expect(readFileSync(join(isolated, "config.json"), "utf8")).toContain("claude-sentinel-check");
+  } finally {
+    if (savedEnv.HOME === undefined) delete process.env.HOME;
+    else process.env.HOME = savedEnv.HOME;
+    if (savedEnv.USERPROFILE === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = savedEnv.USERPROFILE;
+    if (savedEnv.ORC_HOME === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = savedEnv.ORC_HOME;
+    resetConfig();
+    rmSync(sentinel, { recursive: true, force: true });
+    rmSync(isolated, { recursive: true, force: true });
+  }
+});
+
+test("normalizes backend aliases and reports actionable provider mismatch diagnostics", () => {
+  const defaults = providerChatDefaults(undefined, "codex-cli", true);
+  expect(defaults.agent).toBe("codex");
+  expect(defaults.providerId).toBe("codex");
+
+  const custom = providerChatDefaults(undefined, "custom-acp-agent", true);
+  expect(custom.agent).toBe("custom-acp-agent");
+  expect(custom.providerId).toBeUndefined();
+
+  expect(() => providerForAgent("codex", "claude", true)).toThrow(
+    /Provider "claude" \(agent "claude"\) does not match the coding-agent adapter "codex"\. Valid provider id\(s\) for agent "codex":/,
+  );
+  expect(providerForAgent("codex-cli", "codex", true)?.agent).toBe("codex");
+});
+
+test("should isolate Cursor accounts by CURSOR_CONFIG_DIR", () => {
+  const initial = readProviderSettings();
+  const cursor = { enabled: true, executable: "", model: "", environment: [] };
+  saveProviderSettings({
+    ...initial,
+    providers: [
+      ...initial.providers,
+      {
+        ...cursor,
+        id: "cursor-work",
+        name: "Cursor Work",
+        agent: "cursor",
+        home: "~/accounts/cursor-work",
+      },
+      { ...cursor, id: "cursor-home", name: "Cursor Home", agent: "cursor" },
+    ],
+  });
+  const work = providerForAgent("cursor", "cursor-work");
+  const personal = providerForAgent("cursor", "cursor-home");
+  if (!work || !personal) throw new Error("Fixture Cursor providers are missing");
+  expect(agentHomeVariable("cursor")).toBe("CURSOR_CONFIG_DIR");
+  expect(resolveProviderEnvironment(work).env.CURSOR_CONFIG_DIR).toBe(
+    join(home, "accounts", "cursor-work"),
+  );
+  expect(resolveProviderEnvironment(personal).env.CURSOR_CONFIG_DIR).toBeUndefined();
+  expect(providerEffectiveHome(personal)).toBe(agentDefaultHome("cursor"));
 });

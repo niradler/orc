@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import { API_BASE, AUTH_HEADERS, apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
-import { selectKnowledgeBase } from "./_knowledge-ui";
+import { openKbContext, selectKnowledgeBase } from "./_knowledge-ui";
 
 type Kb = { id: string; name: string };
 type Doc = { id: string; revision: number; title: string };
@@ -22,10 +22,6 @@ async function openKb(page: Page, name: string): Promise<void> {
 const docRow = (page: Page, title: string) =>
   page.locator(`[data-testid="kb-document-row"][data-document-title="${title}"]`);
 
-/** The open knowledge base's document in the sidebar, reachable from any page of it. */
-const navDoc = (page: Page, title: string) =>
-  page.locator(`[data-testid="kb-nav-document"][data-document-title="${title}"]`);
-
 test.describe("Knowledge bases", () => {
   test("create a knowledge base, write a document, search it and delete the base", async ({
     page,
@@ -42,7 +38,7 @@ test.describe("Knowledge bases", () => {
       "page",
     );
 
-    await page.getByTestId("kb-new-document").click();
+    await page.getByTestId("kb-top-add").click();
     await page.getByTestId("kb-doc-title-input").fill("Deploy runbook");
     // Labels become chips: a separator ends one, Backspace removes the last, and text still
     // being typed counts when the form is submitted.
@@ -54,7 +50,23 @@ test.describe("Knowledge bases", () => {
     await labels.fill("runbook");
     await page.getByTestId("kb-doc-create-submit").click();
     await expect(page.getByTestId("kb-document-title")).toHaveText("Deploy runbook");
+    // The rail owns search; there is no second search above the document.
+    await expect(page.getByTestId("kb-top-search")).toHaveCount(0);
     expect(new URL(page.url()).searchParams.get("editorMode")).toBe("edit");
+    // Reading and editing both use the full pane width.
+    const paneWidth = await page
+      .getByTestId("kb-document")
+      .evaluate((element) => element.getBoundingClientRect().width);
+    const editorWidth = await page
+      .getByTestId("kb-document-content")
+      .evaluate((element) => element.getBoundingClientRect().width);
+    expect(editorWidth).toBeGreaterThan(paneWidth - 80);
+    await page.getByTestId("markdown-mode-read").click();
+    const readerWidth = await page
+      .getByTestId("markdown-preview")
+      .evaluate((element) => element.getBoundingClientRect().width);
+    expect(readerWidth).toBeGreaterThan(paneWidth - 80);
+    await page.getByTestId("markdown-mode-edit").click();
     // Escape leaves fullscreen on a page with no dialog around the editor.
     await page.getByTestId("markdown-expand").click();
     await expect(page.getByTestId("markdown-editor")).toHaveAttribute("data-expanded", "true");
@@ -109,7 +121,7 @@ test.describe("Knowledge bases", () => {
     const kb = await createKb(request, tid("pw-kb-paste"));
     try {
       await openKb(page, kb.name);
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await expect(page.getByTestId("kb-doc-create-submit")).toBeDisabled();
       await page
         .getByTestId("kb-doc-content-input")
@@ -138,7 +150,7 @@ test.describe("Knowledge bases", () => {
     const kb = await createKb(request, tid("pw-kb-upload-one"));
     try {
       await openKb(page, kb.name);
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       // A Markdown file is read here, so its title, path and text can be edited first.
       await page.getByTestId("kb-doc-file-input").setInputFiles({
         name: "release-notes.md",
@@ -156,7 +168,7 @@ test.describe("Knowledge bases", () => {
 
       // Any other format keeps the original file and is converted after it is added.
       await page.getByTestId("kb-breadcrumb-kb").click();
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await page.getByTestId("kb-doc-file-input").setInputFiles({
         name: "team.csv",
         mimeType: "text/csv",
@@ -206,7 +218,7 @@ test.describe("Knowledge bases", () => {
     try {
       await openKb(page, kb.name);
       // Several files chosen at once skip the review and upload together.
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await page.getByTestId("kb-doc-file-input").setInputFiles([
         {
           name: "notes.md",
@@ -239,14 +251,16 @@ test.describe("Knowledge bases", () => {
         timeout: 30_000,
       });
       await expect(page.getByTestId("kb-parse-state")).toHaveCount(0);
-      // Original-file actions live in the document menu.
+      // Original-file actions live in the document menu in Details.
+      await page.getByTestId("kb-details-toggle").click();
       await page.getByTestId("kb-doc-menu").click();
       await expect(page.getByTestId("kb-doc-download")).toBeVisible();
       await expect(page.getByTestId("kb-doc-reparse")).toBeVisible();
       await page.keyboard.press("Escape");
 
       // An HTML page is titled from its own heading, like a Markdown upload.
-      await navDoc(page, "Html page").click();
+      await page.getByTestId("kb-breadcrumb-kb").click();
+      await docRow(page, "Html page").click();
       await expect(page.getByTestId("kb-document-content")).toContainText("htmluploadneedle", {
         timeout: 30_000,
       });
@@ -332,12 +346,48 @@ test.describe("Knowledge bases", () => {
       await expect(usage.getByTestId("kb-doc-usage-ui").locator("td").nth(1)).not.toHaveText("0");
       // The home table's Reads column totals every source.
       await page.getByTestId("kb-breadcrumb-kb").click();
+      await page.getByTestId("kb-view-table").click();
       await expect(
         page
           .locator("tr", { has: docRow(page, "Usage target") })
           .locator("td")
-          .nth(3),
+          .nth(4),
       ).toHaveText(/^[1-9]\d*$/);
+    } finally {
+      await apiDelete(request, `/kb/bases/${kb.id}`);
+    }
+  });
+
+  test("Trash restores a document with the same identity and revision", async ({
+    page,
+    request,
+  }) => {
+    const kb = await createKb(request, tid("pw-trash"));
+    try {
+      const doc = await apiPost<Doc>(request, `/kb/bases/${kb.id}/documents`, {
+        title: "Field notes",
+        content: "Synthetic observation.",
+      });
+      await openKb(page, kb.name);
+      await docRow(page, doc.title).click();
+      await page.getByTestId("kb-details-toggle").click();
+      await page.getByTestId("kb-doc-menu").click();
+      await page.getByTestId("kb-doc-delete").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(page.getByRole("button", { name: "Add knowledge", exact: true })).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "New document", exact: true })).toHaveCount(0);
+      await page.getByTestId("kb-trash").click();
+      await expect(page.getByTestId("kb-trash-list")).toContainText(doc.title);
+      await expect(docRow(page, doc.title)).toHaveCount(0);
+      await expect(page.getByTestId("kb-trash-purge")).toHaveCount(0);
+      await page.getByTestId("kb-trash-restore").click();
+      await expect(page.getByTestId("kb-trash-list")).toHaveText("Trash is empty.");
+      await page.keyboard.press("Escape");
+      await expect(docRow(page, doc.title)).toBeVisible();
+      expect(await apiGet<Doc>(request, `/kb/documents/${doc.id}`)).toMatchObject({
+        id: doc.id,
+        revision: doc.revision,
+      });
     } finally {
       await apiDelete(request, `/kb/bases/${kb.id}`);
     }
@@ -393,20 +443,17 @@ test.describe("Knowledge bases", () => {
     writeFileSync(file, original);
     try {
       await openKb(page, kb.name);
+      await openKbContext(page);
       await expect(page.getByTestId("kb-folders-none")).toBeVisible();
       await page.getByTestId("kb-folders-add").click();
-      // The OS folder dialog cannot open under test, so its answer is stubbed. It starts from
-      // whatever was typed, and its choice lands in the field, which stays editable.
-      let startedFrom: unknown;
-      await page.route("**/api/terminals/pick-folder", async (route) => {
-        startedFrom = route.request().postDataJSON()?.initial;
-        await route.fulfill({ json: { path: directory } });
-      });
       const path = page.getByTestId("kb-source-path-input");
-      await path.fill(join(directory, "typed"));
+      await path.fill(directory);
       await page.getByTestId("kb-source-choose-folder").click();
+      await expect(page.getByTestId("folder-picker-dialog")).toBeVisible();
+      await expect(page.getByTestId("remote-folder-selection")).toHaveValue(directory);
+      await page.getByTestId("remote-folder-pick").click();
+      await expect(page.getByTestId("folder-picker-dialog")).toBeHidden();
       await expect(path).toHaveValue(directory);
-      expect(startedFrom).toBe(join(directory, "typed"));
       await page.getByTestId("kb-source-add").click();
       await expect(page.getByTestId("kb-source-row")).toHaveCount(1);
       await expect(page.getByTestId("kb-source-result")).toContainText("1 added");
@@ -467,7 +514,7 @@ test.describe("Knowledge bases", () => {
       const link = page.getByTestId("markdown-remote-image");
       await expect(link).toHaveText("status chart");
       await expect(link).toHaveAttribute("href", "https://tracker.invalid/pixel.gif?u=1");
-      await expect(page.getByTestId("kb-document").locator("img")).toHaveCount(0);
+      await expect(page.getByTestId("markdown-preview").locator("img")).toHaveCount(0);
       expect(requested).toEqual([]);
     } finally {
       await apiDelete(request, `/kb/bases/${kb.id}`);

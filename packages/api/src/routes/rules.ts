@@ -1,24 +1,24 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError } from "@orc/core/errors";
-import { resolveExecHost } from "@orc/core/exec-host";
-import { HumanRequestSchema } from "@orc/core/human-requests";
-import { RULE_CATALOG } from "@orc/core/rule-catalog";
-import { RULE_EVENT_ADAPTERS } from "@orc/core/rule-events";
-import { nativeHookQuestions } from "@orc/core/rule-hooks";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError } from "@orcai/core/errors";
+import { resolveExecHost } from "@orcai/core/exec-host";
+import { HumanRequestSchema } from "@orcai/core/human-requests";
+import { RULE_CATALOG } from "@orcai/core/rule-catalog";
+import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import { nativeHookQuestions } from "@orcai/core/rule-hooks";
 import {
   EventRuleSchema,
   RuleAskUserSchema,
   RuleCommandProcessorSchema,
   RuleOrcActionSchema,
   RuleScriptSchema,
-} from "@orc/core/rule-types";
-import { RuleEventSchema, RulePolicySchema } from "@orc/core/rules";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RULE_HISTORY_LIMIT, RuleStore } from "@orc/db/rules";
+} from "@orcai/core/rule-types";
+import { RuleEventSchema, RulePolicySchema } from "@orcai/core/rules";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RULE_HISTORY_LIMIT, RuleStore } from "@orcai/db/rules";
 import { bodyLimit } from "hono/body-limit";
 import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
@@ -53,6 +53,36 @@ const ResultSchema = z.object({
   command_processors: z
     .array(z.object({ rule_id: z.string(), target: RuleCommandProcessorSchema }))
     .optional(),
+});
+const MetricsSchema = z.object({
+  days: z.number(),
+  totals: z.object({
+    events: z.number(),
+    abstains: z.number(),
+    outcomes: z.number(),
+    denials: z.number(),
+    abstain_rate: z.number(),
+  }),
+  per_workspace: z.array(
+    z.object({
+      workspace: z.string(),
+      events: z.number(),
+      abstains: z.number(),
+      outcomes: z.number(),
+      last_seen: z.number(),
+    }),
+  ),
+  per_rule: z.array(
+    z.object({
+      workspace: z.string(),
+      revision_id: z.string(),
+      rule_id: z.string(),
+      outcome: z.string(),
+      count: z.number(),
+      last_seen: z.number(),
+    }),
+  ),
+  per_day: z.array(z.object({ day: z.number(), events: z.number(), abstains: z.number() })),
 });
 const RevisionSchema = z.object({
   id: z.string(),
@@ -327,13 +357,36 @@ app.openapi(
           { backend: "pi", interception: "pi_package_extension" },
           {
             backend: "opencode",
-            interception: "opencode_plugin_requires_install",
+            interception: "opencode_session_config",
           },
           { backend: "other", interception: "unsupported" },
         ],
       },
       200,
     );
+  },
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/rules/metrics",
+    tags: ["Rules"],
+    request: {
+      query: z.object({
+        workspace: z.string().optional(),
+        days: z.coerce.number().int().min(1).max(3650).optional(),
+      }),
+    },
+    responses: {
+      200: {
+        description: "Aggregated rule volume, abstain rate and denials per rule",
+        content: { "application/json": { schema: MetricsSchema } },
+      },
+    },
+  }),
+  (c) => {
+    const { workspace, days } = c.req.valid("query");
+    return c.json(controls().metrics(workspace, days ?? 30), 200);
   },
 );
 app.openapi(

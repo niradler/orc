@@ -58,6 +58,10 @@ export default defineConfig({
     host: "127.0.0.1",
     port: Number(process.env.ORC_WEB_PORT) || 9742,
     proxy: {
+      "/proxy/": {
+        target: `http://127.0.0.1:${process.env.ORC_API_PORT ?? 7701}`,
+        ws: true,
+      },
       "/webhooks/": {
         target: `http://localhost:${process.env.ORC_API_PORT ?? 7701}`,
         changeOrigin: true,

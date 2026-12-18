@@ -22,14 +22,17 @@ export function packageTestSteps(
   options: { e2e: boolean; sanity: boolean },
 ): Step[] {
   const steps: Step[] = [];
-  const webUnit: Step = ["Web unit tests", ["bun", "run", "--filter", "@orc/web", "test:unit"]];
+  const webUnit: Step = ["Web unit tests", ["bun", "run", "--filter", "@orcai/web", "test:unit"]];
   const webE2e: Step = ["Web e2e", ["bun", "packages/web/scripts/run-e2e.ts"]];
   const sanityE2e: Step = [
     "Sanity e2e",
     ["bun", "packages/web/scripts/run-e2e.ts", "--grep", "@sanity"],
   ];
   if (!selection || selection.runAll) {
-    steps.push(["Test", ["bun", "run", "--sequential", "--filter", "!@orc/web", "test"]], webUnit);
+    steps.push(
+      ["Test", ["bun", "run", "--sequential", "--filter", "!@orcai/web", "test"]],
+      webUnit,
+    );
   } else {
     const selected = new Set(selection.packageNames);
     const direct = new Set(selection.directNames);
@@ -40,7 +43,7 @@ export function packageTestSteps(
       if (!selected.has(domain.name) || !domain.hasTestScript) continue;
       if (direct.has(domain.name) || !packageFilesOnlySource) {
         steps.push(
-          domain.name === "@orc/web"
+          domain.name === "@orcai/web"
             ? webUnit
             : [`Test ${domain.name}`, ["bun", "run", "--filter", domain.name, "test"]],
         );
@@ -48,22 +51,23 @@ export function packageTestSteps(
       }
       const files = affectedTestFiles(root, domain.folder, selection.changedPaths);
       if (files.length === 0) continue;
-      // A direct `bun test` never reads the package's test script, so a package
-      // that serializes there (process-global fixture state) must serialize here too.
+      // Put test first. With --cwd first Bun can select the package script,
+      // which passes unit-test paths to Playwright in the web workspace.
       steps.push([
         `Test ${domain.name} affected files`,
         [
           "bun",
+          "test",
           "--cwd",
           `packages/${domain.folder}`,
-          "test",
-          ...(domain.serialTests ? ["--max-concurrency=1"] : []),
+          ...(domain.serialTests ? ["--parallel=1", "--max-concurrency=1"] : []),
+          ...(domain.testTimeout ? ["--timeout", domain.testTimeout] : []),
           ...files,
         ],
       ]);
     }
   }
-  const webSelected = !selection || selection.packageNames.includes("@orc/web");
+  const webSelected = !selection || selection.packageNames.includes("@orcai/web");
   if (options.e2e && webSelected) steps.push(webE2e);
   else if (options.sanity || options.e2e) steps.push(sanityE2e);
   return steps;

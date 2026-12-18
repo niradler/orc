@@ -2,13 +2,13 @@ import {
   RULE_EVENT_ADAPTERS,
   type RuleHookBackend,
   ruleEventCapability,
-} from "@orc/core/rule-events";
+} from "@orcai/core/rule-events";
 import {
   type EventRule,
   EventRuleSchema,
   ORC_RULE_ACTIONS,
   type RuleOrcAction,
-} from "@orc/core/rule-types";
+} from "@orcai/core/rule-types";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";
@@ -25,6 +25,7 @@ type Condition = {
   valueType: "string" | "json";
   negate: boolean;
   ignoreCase: boolean;
+  and?: EventRule["filter"]["conditions"][number]["and"];
 };
 const selectClass = "w-full rounded-md border border-control-border bg-background p-2 text-sm";
 const agentNames: Record<RuleHookBackend, string> = {
@@ -61,8 +62,9 @@ export function EventRuleEditor({
   const [match, setMatch] = useState(rule?.filter.match ?? "all");
   const [conditions, setConditions] = useState<Condition[]>(
     () =>
-      rule?.filter.conditions.map(({ predicate, negate }) => ({
+      rule?.filter.conditions.map(({ predicate, negate, and }) => ({
         key: crypto.randomUUID(),
+        and,
         field: predicate.field,
         operator: predicate.operator,
         value:
@@ -191,6 +193,7 @@ export function EventRuleEditor({
           match,
           conditions: conditions.map((condition) => ({
             negate: condition.negate,
+            ...(condition.and ? { and: condition.and } : {}),
             predicate: {
               field: condition.field,
               operator: condition.operator,
@@ -389,6 +392,12 @@ export function EventRuleEditor({
             key={condition.key}
             className="space-y-2 border-l border-outline-variant pl-3 py-1"
           >
+            {condition.and && (
+              <p className="text-xs text-muted-foreground" data-testid="rule-condition-and">
+                and {condition.and.field} {condition.and.operator}{" "}
+                {"value" in condition.and ? JSON.stringify(condition.and.value) : ""}
+              </p>
+            )}
             <div className="grid gap-2 md:grid-cols-3">
               <Input
                 aria-label={`Field ${index + 1}`}
@@ -809,11 +818,9 @@ export function EventRuleEditor({
                 Command processor (executable and arguments)
               </Label>
               <HelpPopover label="Command processor" testId="rule-processor-help">
-                Use any trusted local CLI. Event JSON goes to stdin; {"{command}"} as a complete
-                argument passes the original command without shell interpolation. Stdout must
-                contain the replacement command. Claude Bash executes it and returns its output,
-                with normal permission checks. RTK example: rewrite codes [0, 3], passthrough [1].
-                Other failures block the call.
+                Trusted local CLI. Event JSON goes to stdin; {"{command}"} passes the original
+                command without shell interpolation. Stdout is the replacement command; other
+                failures block the call.
               </HelpPopover>
             </div>
             <textarea

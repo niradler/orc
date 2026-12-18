@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { ChatThreadSchema } from "@orc/core/chat";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { LIVE_CHAT_ID } from "../session-watcher";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 

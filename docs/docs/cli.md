@@ -1,8 +1,6 @@
 # CLI reference
 
-Every `orc` command group, its subcommands and their main flags.
-
-Most commands call the ORC API, so the daemon must be running (`orc daemon start`, or the desktop app). Run `orc <command> --help` for the full flag list of any command.
+Open ORC Desktop or run `orc daemon start`. Use `orc <command> --help` for flags. For scripts, put `--json` before the command group.
 
 ## Global options
 
@@ -28,13 +26,15 @@ Commands that take a project (`task`, `job`, `mem`, `kb`) default to the active 
 | Command | Purpose |
 | --- | --- |
 | `orc daemon start` | Run API, scheduler, file watchers, channels and task loop as one process |
-| `orc daemon stop` | Stop the daemon |
+| `orc daemon stop [--force] [--timeout <s>]` | Wait up to 30 seconds by default for active turns. `--force` stops immediately. |
+| `orc daemon restart [--force] [--timeout <s>]` | Stop gracefully, then start again in the background (appending stdout/stderr to `ORC_HOME/daemon.log`) |
 | `orc daemon status` | Scheduler state and next run times of active jobs |
 | `orc daemon install [--force]` | Register the daemon to start on login/boot and start it now |
 | `orc daemon uninstall` | Remove the auto-start registration |
+| `orc logs` | Read recent daemon and worker logs (`-n/--lines`, `-l/--level`, `--ns`, `-q/--query`, `--source orc\|daemon\|all`, `--local`) |
 | `orc api` | Start the API server only |
 | `orc mcp [--mode meta\|full]` | Start the MCP server on stdio. See [MCP](./mcp.md) |
-| `orc home` | Show `~/.orc` files, daemon state and API config |
+| `orc home` | Show `ORC_HOME` files (including `logs/orc.log` and `daemon.log`), daemon state and API config |
 | `orc status` | API health and counts |
 | `orc doctor` | Check which agent backends are usable on this machine |
 | `orc schema [resource] [--list]` | Show resource schemas from the running API's OpenAPI spec |
@@ -63,7 +63,8 @@ use the existing task commands and reach GitHub on the next sync cycle.
 | `orc project use <name>` | `--clear` unsets the active project |
 | `orc project update <name>` | `--name`, `-d`, `--status active\|paused\|archived`, `--scope`, `--git-remote-url`, `--clear-git-remote-url`, `--tags` |
 | `orc project archive <name>` | |
-| `orc project delete <name>` | |
+| `orc project restore <name>` | Cancel a scheduled deletion and reactivate |
+| `orc project delete <name>` | `--now` to delete permanently instead of scheduling it after 30 days |
 
 ## Tasks
 
@@ -111,20 +112,33 @@ See [Human requests](./human-requests.md).
 | `orc attention respond <id> <file>` | Answer or approval JSON; `--version <n>` |
 | `orc attention acknowledge <id>` | `--version <n>` |
 | `orc attention cancel <id>` | `--version <n>` |
+| `orc attention snooze <id>` | `--for <duration>` (e.g. `15m`, `1h`, `3h`) or `--until <iso>`; optional `--version <n>` |
+| `orc attention unsnooze <id>` | Wake immediately; optional `--version <n>` |
 
 ## Desktop buddy
 
-See [Desktop buddy](./buddy.md) for the protocol and the hardware roadmap.
-
-| Command | Main flags |
-| --- | --- |
-| `orc buddy` | `--port <path>` or `--simulate`, `--baud` (default 115200), `--url`, `--token`, `--project <id>`, `--list-ports` |
-| `orc buddy token` | `--days <n>` (default 30), `--url` |
-| `orc buddy config` | `--port <path>` (required), `--url`, `--token`, `--ssid`, `--pass`, `--name`, `--baud` |
+Run `orc buddy --list-ports` and then `orc buddy --port COM3` with your port. Use `--simulate` for a terminal preview or `--stdio` for a trusted adapter. See [Desktop buddy](./buddy.md) for pairing, project scope and device controls.
 
 ## Memory
 
-Memories are short project facts. Every subcommand takes `-p, --project` (default: active project).
+Memories are short facts. Project commands use `-p, --project` and default to the active project. Use `--global` instead on list, show, add, edit, delete, history, revert and import to
+target facts shared across all projects. For a global import, pass the folder explicitly
+and preview it before selecting names.
+
+Project exports stay local to the project.
+
+```bash
+orc mem list --global
+orc mem show --global eta-zone
+orc mem add --global eta-zone -d "Timezone for estimates" -c "Report estimates in UTC"
+orc mem import ./shared-facts --global --name eta-zone
+orc mem grant reviewer
+orc mem revoke reviewer
+```
+
+The easiest way to share a fact is to [ask the Assistant](./assistant.md).
+Direct global changes, including grants and revocations, require [operator verification](./configuration.md#global-memory-operator).
+Use the persistent agent instance ID for grants. Revoking access takes effect on the next write, including in an open session.
 
 | Command | Main flags |
 | --- | --- |
@@ -141,6 +155,14 @@ Memories are short project facts. Every subcommand takes `-p, --project` (defaul
 
 ## Knowledge bases
 
+Use `-p <name>` or `--project <name>` on each KB command that targets a base, document, comment, source or digest. For example, run `orc kb docs -p Beta Reference` before `orc kb add -p Beta Reference notes.md`. An explicit project requires a matching owner, even for IDs and citation handles.
+
+Use `--no-project` to target global knowledge and `--global` to create a global KB.
+
+By default you see the active project and global knowledge bases; with no active project, pass `-p <name>` or `--no-project` (global only). If the current folder belongs to another project, select the intended project before writing. Check ownership with `orc kb list --scope all`.
+
+To recover misfiled documents, ask [Assistant to move them](./mcp.md#knowledge-bases).
+
 | Command | Main flags |
 | --- | --- |
 | `orc kb list` | `-p`, `--no-project`, `-s, --scope default\|project\|global\|all` |
@@ -150,18 +172,34 @@ Memories are short project facts. Every subcommand takes `-p, --project` (defaul
 | `orc kb get <ref>` | Document ID or citation `kb:<doc>@<rev>#<n>`; `-H, --heading` |
 | `orc kb search <query>` | `-p`, `--no-project`, `-s`, `-k, --kb <ids>`, `--labels`, `-m, --mode`, `-l, --limit` (default 10) |
 | `orc kb evidence <query>` | Same filters as search, plus `-b, --budget <tokens>` (default 6000) |
-| `orc kb add <kb> <files...>` | `-t, --title`, `--path`, `--labels`, `-d` |
+| `orc kb add <kb> [files...]` | `--url <url>` to fetch a web page instead of files; `-t, --title`, `--path`, `--labels`, `-d` |
 | `orc kb rm <document>` | |
 | `orc kb reparse <document>` | |
+| `orc kb refetch <document>` | Fetch a URL source again; a changed page becomes a new revision |
 | `orc kb history <document>` | |
 | `orc kb lines <document> [start] [end]` | Numbered lines for partial edits |
 | `orc kb usage <id>` | `--doc` when the ID is a document |
 | `orc kb status` | Counts, jobs, embeddings, parsers |
 | `orc kb settings` | `--parser auto\|basic\|docling`, `--embedding-provider`, `--embedding-model`, `--embedding-url`, `--embedding-key` |
 | `orc kb comment list\|add\|resolve\|dismiss\|reopen` | Comments on a KB or document (`--doc`) |
-| `orc kb digest show\|template\|set\|run\|runs\|rm` | Digest agent; `set` takes `-b, --backend`, `--cron` or `--manual`, `-i, --instructions <file>`, `--enable`/`--disable`, `--timeout` |
+| `orc kb digest show\|template\|set\|run\|runs\|rm` | Inspect, configure or run a digest. See `orc kb digest set --help` for scheduling and backend flags. |
 | `orc kb sources list\|add\|scan\|rm` | Local folders synced into a KB; `add` takes `--pattern <glob>` |
 | `orc kb docling status\|install\|remove` | Optional Docling parser |
+
+`orc kb add <kb> --url <url>` fetches a web page and stores it as an immutable cited source: the
+original bytes plus the URL, fetch date and content hash, parsed like an upload (HTML becomes
+Markdown).
+
+Adding a URL the KB already has refetches it instead of creating a duplicate;
+`orc kb refetch <document>` checks a stored source for changes, and a changed page becomes a new
+revision that flags derived documents as stale.
+
+A private or failed fetch leaves an open KB
+comment naming the URL and the error, so the digest sees it.
+
+Use a shareable HTTP or HTTPS link. ORC rejects embedded usernames and passwords.
+The submitted URL, including its query string, is visible to KB readers. Keep access
+tokens and signed links out of it.
 
 ## Jobs
 
@@ -182,7 +220,7 @@ New jobs are disabled until `--enable` or `orc job update <job> --enabled`.
 | Command | Main flags |
 | --- | --- |
 | `orc session list` | `-a, --agent claude-code\|cursor\|codex`, `-n, --limit` |
-| `orc session show <id>` | `-e, --events`, `-s, --snapshot`, `-n, --limit` |
+| `orc session show <id>` | Show recorded, live, chat UUID, or native (`ses_...`) session details (`-e, --events`, `-s, --snapshot`, `-n, --limit`) |
 | `orc session log <summary>` | `-a, --agent` (default `human`), `--agent-version` |
 
 ## Scratchpads
@@ -194,7 +232,8 @@ New jobs are disabled until `--enable` or `orc job update <job> --enabled`.
 | `orc pad new <kind> <title>` | `-f, --file`, `-p`, `-t, --tag` (repeatable), `--no-session` |
 | `orc pad pull <id> [file]` | Write the pad to disk |
 | `orc pad push <id> <file>` | `-r, --if-revision <n>` |
-| `orc pad rm <id>` | |
+| `orc pad rm <id>` | `--now` to delete permanently instead of scheduling it after 30 days |
+| `orc pad restore <id>` | |
 
 ## Skills
 
@@ -220,6 +259,8 @@ See [Skills](./skills.md).
 | `orc skill project-folders` | `--project <name>` |
 | `orc skill projects <name>` | `--set <ids...>`, `--global` |
 | `orc skill visibility` | `--hidden-skills <names...>`, `--hidden-builtins <names...>` |
+
+`orc skill create` exits with status 1 when the server rejects the skill.
 
 ## Agents and packages
 
@@ -278,3 +319,12 @@ orc job run nightly-backup --wait
 orc kb search "rollback procedure" -l 5
 orc --json task list --no-project
 ```
+
+## Installation identity
+
+`orc installation` prints the stable ID stored in
+`<ORC_HOME>/identity/identity.json`. Keep this file with your backup when
+restoring an installation. A new runtime ID is still generated on each daemon
+start. Neither ID is a credential.
+
+For an independent clone, stop the copied daemon. Point `ORC_HOME` at the **copy** and run `orc installation --clone-of <source-id>` before startup. This changes the ID only. Review credentials separately.

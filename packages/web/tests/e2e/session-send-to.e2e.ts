@@ -223,8 +223,18 @@ async function teardown(fixture: Fixture): Promise<void> {
       break;
     }
   }
-  // Windows releases child file handles asynchronously; match the shard cleanup budget.
-  rmSync(fixture.root, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
+  // Windows can retain file handles after exit, and Bun ignores rmSync's built-in retries.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(fixture.root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EBUSY") || attempt >= 50)
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
 }
 
 async function saveHost(request: APIRequestContext, fixture: Fixture): Promise<string> {

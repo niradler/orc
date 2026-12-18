@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostSpawn } from "@orc/core/exec-host";
+import { hostSpawn } from "@orcai/core/exec-host";
 import { CodexAppSession } from "../codex-app.js";
-import type { AgentEvent } from "../types.js";
+import { type AgentEvent, NativeSessionUnavailableError } from "../types.js";
 
 const owned: { cwd: string; session: CodexAppSession }[] = [];
 afterEach(async () => {
@@ -13,7 +13,12 @@ afterEach(async () => {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
-function fixture(body: string, launch?: () => Promise<void>, closeOutput = false) {
+function fixture(
+  body: string,
+  launch?: () => Promise<void>,
+  closeOutput = false,
+  resumeError?: string,
+) {
   const cwd = mkdtempSync(join(tmpdir(), "orc-codex-lifecycle-"));
   const script = join(cwd, "peer.ts");
   writeFileSync(
@@ -25,12 +30,13 @@ const notify = (method, params) => emit({method,params:{threadId:'native',...par
 for await (const line of createInterface({input:process.stdin})) {
  const m=JSON.parse(line); appendFileSync('wire.ndjson',line+'\\n');
  if(m.method==='initialize') emit({id:m.id,result:{}});
+ else if(m.method==='thread/resume' && ${!!resumeError}) emit({id:m.id,error:{code:-32600,message:${JSON.stringify(resumeError)}}});
  else if(m.method==='thread/start'||m.method==='thread/resume') emit({id:m.id,result:{thread:{id:'native'}}});
  else { ${body} }
 }`,
   );
   const session = new CodexAppSession(
-    { cwd, orcMcp: false },
+    { cwd, orcMcp: false, ...(resumeError ? { runtimeSessionId: "native" } : {}) },
     { kind: "local" },
     async () => {
       await launch?.();
@@ -277,6 +283,25 @@ test("a non-retryable native error settles the consumer without requiring a comp
   expect(session.getRuntimeSessionId()).toBe("native");
 });
 
+test("a native error whose message is a JSON API body is shown as its inner message", async () => {
+  const body = JSON.stringify({
+    type: "error",
+    status: 400,
+    error: {
+      type: "invalid_request_error",
+      message: "The 'gpt-bogus' model is not supported.",
+      code: "model_not_found",
+    },
+  });
+  const { session } = fixture(`if(m.method==='turn/start') {
+    emit({id:m.id,result:{turn:{id:'current'}}});
+    notify('error',{turnId:'current',willRetry:false,error:{message:${JSON.stringify(body)}}});
+  }`);
+  await session.send("fail");
+  const events = await collect(session);
+  expect(events).toContainEqual({ type: "error", data: "The 'gpt-bogus' model is not supported." });
+});
+
 test("Codex does not grant new approvals after Stop even when live permissions were loosened", async () => {
   const { session, cwd } =
     fixture(`if(m.method==='turn/start')emit({id:m.id,result:{turn:{id:'current'}}});
@@ -337,4 +362,34 @@ test("queued question follow-ups remain interruptible on the new native turn", a
     if (event.type === "system_status" && event.data.includes("stopped")) stopped = true;
   }
   expect(stopped).toBe(true);
+});
+
+test("classifies a missing saved thread before submitting a turn", async () => {
+  const { session, cwd } = fixture("", undefined, false, "no rollout found for thread id native");
+  await expect(session.send("hello")).rejects.toBeInstanceOf(NativeSessionUnavailableError);
+  const wire = readFileSync(join(cwd, "wire.ndjson"), "utf8").trim().split("\n");
+  expect(wire.map((line) => JSON.parse(line).method)).toEqual([
+    "initialize",
+    "initialized",
+    "thread/resume",
+  ]);
+});
+
+test("terminal Codex snapshots restore missing text once and ignore earlier turn snapshots", async () => {
+  const { session } = fixture(`if(m.method==='turn/start') {
+ emit({id:m.id,result:{turn:{id:'current'}}});
+ const item={type:'agentMessage',id:'a',text:'one reply'};
+ notify('item/agentMessage/delta',{turnId:'current',itemId:'a',delta:'one'});
+ notify('item/completed',{turnId:'current',item});
+ notify('turn/completed',{turn:{id:'stale',status:'completed',items:[{...item,id:'x',text:'stale'}]}});
+ notify('turn/completed',{turn:{id:'current',status:'completed',items:[item,{...item,id:'b',text:'final answer'}]}});
+ }`);
+  await session.send("hello");
+  const events = await collect(session);
+  expect(
+    events
+      .filter((e) => e.type === "text")
+      .map((e) => e.data)
+      .join(""),
+  ).toBe("one reply\n\nfinal answer");
 });

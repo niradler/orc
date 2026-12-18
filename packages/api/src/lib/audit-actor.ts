@@ -1,6 +1,6 @@
-import { createLogger } from "@orc/core/logger";
-import { type AuditInput, AuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
+import { createLogger } from "@orcai/core/logger";
+import { type AuditInput, AuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
 import type { Context } from "hono";
 
 const logger = createLogger("api:audit");

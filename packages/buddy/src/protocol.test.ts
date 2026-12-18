@@ -29,6 +29,7 @@ describe("LineDecoder", () => {
     expect(decoder.push('{"cmd":"ping"}\n')).toEqual([{ cmd: "ping" }]);
     // An unterminated oversized fragment is discarded, not buffered forever.
     expect(decoder.push(huge)).toEqual([]);
+    expect(decoder.push('{"cmd":"ping"}\n')).toEqual([]);
     expect(decoder.push('\n{"cmd":"ping"}\n')).toEqual([{ cmd: "ping" }]);
   });
 });

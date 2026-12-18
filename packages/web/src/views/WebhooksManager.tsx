@@ -78,7 +78,7 @@ export default function WebhooksManager({
                     remove.mutate(hook.id);
                 }}
               >
-                Delete webhook
+                {remove.isPending && remove.variables === hook.id ? "Deleting…" : "Delete webhook"}
               </Button>
             </div>
           ))}

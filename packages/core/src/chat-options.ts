@@ -250,8 +250,12 @@ export const OpenCodeChatOptionsSchema = z
   .strict();
 export type OpenCodeChatOptions = z.infer<typeof OpenCodeChatOptionsSchema>;
 
+export const CursorChatOptionsSchema = z.object({}).strict();
+export type CursorChatOptions = z.infer<typeof CursorChatOptionsSchema>;
+
 export const ChatAgentOptionsSchema = z.discriminatedUnion("runtime", [
   z.object({ runtime: z.literal("opencode"), options: OpenCodeChatOptionsSchema }).strict(),
+  z.object({ runtime: z.literal("cursor"), options: CursorChatOptionsSchema }).strict(),
   z
     .object({
       runtime: z.literal("pi"),
@@ -288,6 +292,7 @@ export function chatRuntime(agent: string): ChatAgentOptions["runtime"] {
   if (agent === "codex") return "codex";
   if (agent === "pi") return "pi";
   if (agent === "opencode") return "opencode";
+  if (agent === "cursor") return "cursor";
   return "acpx";
 }
 
@@ -368,9 +373,10 @@ export const ChatAgentOptionsMapSchema = z
       context.addIssue({ code: "custom", message: "Too many agent configurations" });
     for (const [agent, options] of Object.entries(value)) {
       const expected = chatRuntime(agent);
-      // OpenCode moved from ACPX to direct ACP; saved ACPX arguments stay
-      // parseable so the composer can offer to clear them.
-      const legacyAcp = expected === "opencode" && options.runtime === "acpx";
+      // OpenCode and Cursor moved from ACPX to direct ACP; saved ACPX arguments
+      // stay parseable so the composer can offer to clear them.
+      const legacyAcp =
+        (expected === "opencode" || expected === "cursor") && options.runtime === "acpx";
       if (options.runtime !== expected && !legacyAcp)
         context.addIssue({
           code: "custom",

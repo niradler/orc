@@ -1,13 +1,13 @@
-import { discoverAgentModels, listRegisteredBackends } from "@orc/agent-runtime";
-import type { ChannelConnection } from "@orc/core/channels";
-import { ChannelBuiltinCommands, channelCommand, channelCommands } from "@orc/core/channels";
-import { enabledAgents } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { hostIsDirectory, resolveExecHost } from "@orc/core/exec-host";
-import { sessionMessageBackend } from "@orc/core/session-messages";
-import type { GatewayMode } from "@orc/core/types";
-import { getSqlite } from "@orc/db/client";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { discoverAgentModels, listRegisteredBackends } from "@orcai/agent-runtime";
+import type { ChannelConnection } from "@orcai/core/channels";
+import { ChannelBuiltinCommands, channelCommand, channelCommands } from "@orcai/core/channels";
+import { enabledAgents } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { sessionMessageBackend } from "@orcai/core/session-messages";
+import type { GatewayMode } from "@orcai/core/types";
+import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import {
   createGatewaySession,
   getActiveGatewaySession,
@@ -111,7 +111,8 @@ export async function channelDirectCommand(
   const command = channelCommand(input.text);
   if (!command) return null;
   const active = await getActiveGatewaySession(input.chatKey);
-  const current = active?.project_id === input.projectId ? active : null;
+  const current =
+    active?.project_id === input.projectId && active.chat_id === input.chatKey ? active : null;
   const agent = input.mode.replace(/^agent:/, "");
   const pageMatch = command.args.match(/^page (\d{1,6})$/);
   const page = Number(pageMatch?.[1] ?? 0);
@@ -377,8 +378,10 @@ export function channelPrompt(connection: ChannelConnection, text: string): stri
   const command = channelCommand(text);
   const shortcut =
     command && channelCommands(connection.config).find((c) => c.command === command.name);
-  if (!shortcut)
+  if (!shortcut) {
+    if (connection.provider === "github") return text.replace(/^\/orc\s*/i, "");
     return command ? `/${command.name}${command.args ? ` ${command.args}` : ""}` : text;
+  }
   const prompt = shortcut.prompt.replace(/\$ARGUMENTS/g, () => command.args);
   return shortcut.prompt.includes("$ARGUMENTS") || !command.args
     ? prompt

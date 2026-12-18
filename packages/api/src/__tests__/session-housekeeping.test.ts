@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";
@@ -129,9 +130,41 @@ describe("session rename and hide", () => {
   test("a task link still updates through the same route", async () => {
     const row = await bySession(A);
     const task = await (await req(app, "POST", "/tasks", { title: "housekeeping" })).json();
-    const linked = await (
-      await req(app, "PATCH", `/sessions/live/${row?.id}`, { task_id: task.id })
-    ).json();
-    expect(linked.task?.id).toBe(task.id);
+    const path = `/sessions/live/${row?.id}`;
+    expect(
+      (await req(app, "PATCH", path, { association: { target: { kind: "task", id: task.id } } }))
+        .status,
+    ).toBe(200);
+    const linked = await (await req(app, "GET", `${path}/artifacts`)).json();
+    expect(linked.tasks).toContainEqual(expect.objectContaining({ id: task.id, attached: true }));
+  });
+});
+
+test("runner sessions default to hidden in either discovery order and stay visible after restore", async () => {
+  const db = getSqlite();
+  const insert =
+    db.query(`INSERT INTO gateway_sessions(id, chat_id, backend, mode, runtime_session_id, execution_host)
+    VALUES (?, ?, 'claude', 'direct', ?, ?)`);
+  insert.run("flow", "__task-loop__", null, null);
+  insert.run("watched", "__live-sessions__", "flow-native", null);
+  insert.run("remote", "__live-sessions__", "flow-native", "other-host");
+  db.query("UPDATE gateway_sessions SET runtime_session_id=? WHERE id='flow'").run("flow-native");
+  insert.run("job", "__task-loop__", "job-native", null);
+  insert.run("later", "__live-sessions__", "job-native", null);
+  const visible = await live();
+  expect(visible.find((row) => row.id === "remote")).toMatchObject({
+    automatic: false,
+    hidden: false,
+  });
+  const all = await live("&include_hidden=true");
+  for (const id of ["watched", "later"]) {
+    expect(visible.some((row) => row.id === id)).toBe(false);
+    expect(all.find((row) => row.id === id)).toMatchObject({ automatic: true, hidden: true });
+  }
+  await req(app, "PATCH", "/sessions/live/watched", { hidden: false });
+  insert.run("resume", "__task-loop__", "flow-native", null);
+  expect((await live()).find((row) => row.id === "watched")).toMatchObject({
+    automatic: true,
+    hidden: false,
   });
 });

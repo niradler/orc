@@ -63,7 +63,6 @@ const feedbackEdges = [
 ];
 const developmentLimits = {
   max_node_executions: 16,
-  execution_timeout_secs: 14_400,
   max_parallel: 1,
 };
 

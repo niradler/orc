@@ -70,7 +70,7 @@ for (const viewport of [
       const help = page.getByRole("dialog").getByTestId("view-help");
       await help.click();
       await expect(page.getByTestId("view-help-content")).toContainText(
-        source === "remote" ? "Private repositories" : "The originals are not changed.",
+        source === "remote" ? "Private repositories" : "Originals are unchanged",
       );
       await help.click();
       await expect(page.getByTestId("view-help-content")).toBeHidden();

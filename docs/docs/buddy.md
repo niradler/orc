@@ -1,128 +1,69 @@
 # Desktop buddy
 
-A physical desk display for ORC: an ESP32 "Cheap Yellow Display" (CYD) that shows
-live session activity, needs-you alerts and notifications, with approve/deny from
-the device. The project roadmap and hardware choice live in
-[issue #514](https://github.com/niradler/orc/issues/514); this page covers the
-`orc buddy` bridge that ships today.
+Connect a Freenove FNK0104B to your computer by USB. Run `orc buddy --list-ports`, then start the bridge with the port you found.
 
-The bridge composes a compact snapshot from the existing API — live sessions
-(including child/subagent rollups), the notification inbox, pending human
-requests and pending ORC chat approvals — and pushes it to a device over serial.
-A terminal simulator renders the same protocol without any hardware. HTTP device
-mode (the display talks to the API directly over WiFi) and BLE are later
-milestones; the token and provisioning commands below already support them.
-
-## Quick start (no hardware)
-
-```bash
-orc buddy --simulate
+```sh
+orc buddy --port COM3
 ```
 
-The simulator draws the buddy's mood, session counts, needs-you queue and recent
-notifications, and sends the same commands a device would:
+The display shows live session counts, active work, daily token usage and alerts. Tap **Inbox** to review an item. Tap **Feed** to see recent notifications and mark one read. Tap **Sound** to mute alerts. A disconnected Buddy clears its live view after 30 seconds without a fresh snapshot.
 
-| Key | Action |
-| --- | --- |
-| `n` | Select the next actionable item |
-| `a` | Approve the selected approval, or answer its first choice |
-| `d` | Deny the selected approval |
-| `r` | Mark the newest unread notification read |
-| `q` | Quit |
+## Install the firmware
 
-## Serial device
+Use the [firmware and adapter](https://github.com/niradler/orc/tree/master/hardware/buddy) from the same checkout as the bridge. This target is the 2.8-inch, 240×320 ILI9341 ESP32-S3 with FT6336U capacitive touch, 16 MB flash and 8 MB octal PSRAM. Other boards can use different wiring.
 
-```bash
-orc buddy --list-ports            # find the display's port
-orc buddy --port COM5             # or /dev/ttyUSB0 on Linux/macOS
+Back up the existing firmware and verify the port before flashing. With PlatformIO Core installed, run from the ORC checkout:
+
+```sh
+cd hardware/buddy
+pio run
+pio run --target upload --upload-port COM3
 ```
 
-Serial is 115200 8N1 by default (`--baud`). The CYD firmware that speaks this
-protocol is the next milestone in [#514](https://github.com/niradler/orc/issues/514);
-until it lands, `--simulate` exercises the full bridge path. Serial needs the
-npm/bun install of ORC (native `serialport` bindings); standalone binaries ship
-without them and support `--simulate`.
+Close other serial monitors before starting the bridge. For USB, use the npm or Bun installation with the native serial binding. The standalone binary can run the simulator or a standard input/output adapter.
 
-Common flags: `--url <api-base>` and `--token <token>` override the configured
-API, `--project <id>` restricts the display to one project.
+## Try a safe demo
 
-## What the device shows
+From the repository root with Bun dependencies installed, run `bun hardware/buddy/demo.ts COM3` instead of the live bridge. The demo creates a test approval and a colour choice in a temporary, in-memory ORC database. Neither choice runs a command. The terminal shows the recorded responses. Run it again to start over. For Bluetooth, use `python hardware/buddy/radio.py --ble --bridge bun hardware/buddy/demo.ts` after pairing. The adapter restarts the demo when it ends. Stop it with Ctrl+C.
 
-| Mood | Meaning |
-| --- | --- |
-| `idle` | Connected, nothing running |
-| `busy` | Sessions working — including parents whose children or background work run |
-| `attention` | Something needs you: approval, question or a native terminal wait |
-| `celebrate` | A completion arrived (holds a few seconds) |
-| `error` | A session ended in error |
-| `sleep` | Device-side: no snapshot for 30 seconds |
+## Answer a request
 
-Approvals and option-based questions are actionable from the device; free-text
-questions and native terminal prompts are shown but answered in ORC or the
-terminal. Answers go through the same human-request and chat-permission routes
-as the web app, with the same audit trail — the device never auto-approves.
+1. Open **Inbox**. Use **Next** and **Prev** to move between requests.
+2. For a permission, check the action and choose **Allow** or **Deny**. For a single-choice question, use **>** to cycle through options and tap the one you want.
+3. Check the confirmation screen. Hold the action for one second and release. Wait for **Saved in ORC**. If confirmation fails, check the original request in ORC before trying again.
 
-## HTTP mode provisioning
+Long or unsupported text, complex actions, free text, multiple selections and native terminal waits require review in ORC. Secret requests stay off the device. Anyone holding a paired Buddy can act on displayed requests. Keep the device and its USB connection trusted. Restrict a bridge with `--project <id>` to avoid showing unrelated work. Account-wide token usage is hidden in this mode.
 
-The device stores a scoped access token, never the API secret:
+## Wireless pairing
 
-```bash
-orc buddy token --days 30                       # mint a device token (needs api.secret)
-orc buddy config --port COM5 \
-  --url http://192.168.1.20:7700 \
-  --token <token> --ssid <wifi> --pass <wifi-password>
+Use Python 3.11 or newer in a virtual environment. From `hardware/buddy`, run the following with the serial bridge stopped:
+
+```sh
+python -m pip install -r requirements.txt
+python radio.py --pair COM3
+python radio.py --ble --check
+python radio.py --ble
 ```
 
-`config` pushes settings over serial into the device's NVS and waits for its
-ack. Rotating the API secret revokes every minted token.
+Pairing generates a new key, provisions it over USB and restarts the board. This adapter manages one Buddy per user. Pairing replaces the host key in `~/.orc/buddy.key`. Keep the key private. Re-pairing the same board invalidates the old key.
 
-## Wire protocol (v1)
+For Wi-Fi, pair with `python radio.py --pair COM3 --setup-wifi` and enter a 2.4 GHz network and password at the prompts. The board shows its address when offline. Run `python radio.py --wifi <device-ip>`. The computer connects to TCP port 7718 on the board. Use a trusted network. Pair again without Wi-Fi to clear the stored network settings. The pairing key and Wi-Fi settings are stored in device flash without hardware-backed encryption.
 
-One UTF-8 JSON object per line (`\n` terminated), in both directions. Lines over
-64KB are dropped; non-JSON lines (boot logs) are ignored.
+Use one bridge at a time. The wireless adapter authenticates the device, then launches `orc buddy --stdio`. Pass `--project <id>` to the adapter to limit visibility. For a source checkout use `python radio.py --ble --bridge bun ../../packages/cli/src/index.ts`. Stop with Ctrl+C. If USB disconnects, start the bridge again once the port returns.
 
-Bridge → device, on every relevant change plus a keepalive every 10 seconds:
+## Bridge options
+
+- `--simulate` previews live data in a terminal. Simulator actions affect real requests.
+- `--url` selects an HTTPS or loopback ORC API. Set `ORC_BUDDY_TOKEN` securely for an alternate API. The bridge keeps API credentials on the computer.
+- `--baud` defaults to 115200. `--list-ports` lists connected serial ports.
+- `--stdio` exchanges newline-delimited UTF-8 JSON with a trusted local adapter. Logs go to standard error.
+
+## Protocol v1
+
+Each snapshot carries `v`, Unix seconds `t`, `mood`, `sessions`, `needs_you`, `recent`, `unread` and `tokens_today`. The bridge sends changes and checks the API at ten-second intervals. Frames are limited to 64 KiB. Device commands are validated against the displayed items.
 
 ```json
-{
-  "v": 1,
-  "t": 1775731234,
-  "mood": "busy",
-  "sessions": { "total": 4, "working": 2, "waiting": 1 },
-  "needs_you": [
-    {
-      "id": "req_abc",
-      "kind": "approval",
-      "title": "Approve Bash",
-      "hint": "rm -rf /tmp/foo",
-      "project": "orc",
-      "actionable": true
-    }
-  ],
-  "recent": [{ "id": "n1", "line": "10:42 Agent finished", "unread": false }],
-  "unread": 2,
-  "tokens_today": 31200
-}
+{"cmd":"respond","id":"request-id","decision":"deny"}
 ```
 
-`needs_you[].id` is the human-request id, `chat:<runId>:<requestId>` for an ORC
-chat approval/question, or `native:<sessionId>` for a display-only terminal wait.
-`tokens_today` is null when usage indexing has no entry for today.
-
-Device → bridge commands (each expects an ack):
-
-| Command | Payload | Effect |
-| --- | --- | --- |
-| `respond` | `id`, `decision: approve\|deny` | Answer an approval |
-| `answer` | `id`, `choice` | Answer an option-based question |
-| `read` | `id` | Mark a notification read |
-| `ping` | — | Ack carries the bridge time |
-
-Acks are `{ "ack": "<cmd>", "ok": true|false, "error"?: "…" }`. Bridge → device
-commands use the same ack shape: `config` (provisioning fields `url`, `token`,
-`ssid`, `pass`, `name`), `status`, `unpair`.
-
-The bridge derives snapshots from `GET /api/events` (SSE), `/api/sessions/live`,
-`/api/notifications`, `/api/human-requests` and `/api/chat/waiting`; chat
-approval details come from the waiting thread's `/api/chat/threads/{id}/live`
-replay. See the [REST API reference](./api.md).
+Other commands are `answer` with `id` and `choice`, `read` with `id`, and `ping`. The bridge responds with `ack` naming the command and a boolean `ok`. Chat requests use `chat:<runId>:<requestId>`. A device must never act on a display-only item.

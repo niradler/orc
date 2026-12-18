@@ -40,10 +40,10 @@ Angle-bracket values below are placeholders, encoded as individual components.
 | Jobs / job detail | `/jobs`, `/jobs/<job-id>` | ORC job ID |
 | Webhooks | `/webhooks` | List; no per-source detail route |
 | Projects / project detail | `/projects`, `/projects/<project-id>` | ORC project ID |
-| Discovered sessions | `/sessions?session=<live-session-id>` | ORC discovered-session record ID; opens its detail/transcript |
+| Discovered sessions | `/chat?sessionLive=<live-session-id>` | ORC discovered-session record ID; opens its detail/transcript |
 | Recorded session logs | `/audit`, `/audit/<logged-session-id>` | ORC logged-session ID; summaries/events, not native transcript |
-| Existing chat | `/activity?chat=open&chatThread=<thread-uuid>` | ORC chat thread UUID; opens it and follows a running turn |
-| New chat panel | `/activity?chat=open` | Opens chat workspace; may restore the user's existing tabs |
+| Existing chat | `/chat?chatThread=<thread-uuid>` | ORC chat thread UUID; opens it and follows a running turn |
+| Chat workspace | `/chat` | Opens chat workspace; may restore the user's existing tabs |
 | Terminals / one terminal | `/terminals`, `/terminals/<terminal-id>` | Terminal ID from the terminal API |
 | A discovered session's terminal | `/terminals?session=<live-session-id>` | Finds its running terminal; otherwise offers a start action |
 | Knowledge base | `/knowledge/base?kb=<kb-id>` | KB ID |
@@ -76,12 +76,11 @@ Useful shareable filters (combine with `project` as needed):
 These identifiers are different: the discovered-session record's `id`, its native
 `session_id`, a logged-session ID, an archive ID, a chat thread UUID, and a terminal
 ID. Match agent, host and cwd when mapping between them. Never substitute a native
-CLI session ID into the `session=` web parameter.
+CLI session ID into the `sessionLive=` web parameter.
 
-- **Read:** link `/sessions?session=<record-id>` for a discovered conversation, or
-  `/audit/<id>` when the requested result is a recorded work log. Session searches
-  can also link `/sessions?q=<query>&project=<scope>`.
-- **Open an existing chat:** use its thread UUID with `chat=open&chatThread=...`.
+- **Read:** link `/chat?sessionLive=<record-id>` for a discovered conversation, or
+  `/audit/<id>` when the requested result is a recorded work log. Open the session list with `/chat?sessionList=show&project=<scope>`.
+- **Open an existing chat:** use `/chat?chatThread=<thread-uuid>`.
   That URL loads the chat; it does not submit a new message or start another turn.
 - **Continue a discovered session in chat:** follow [execution.md](execution.md).
   For eligible ended Claude/Codex sessions, the UI's **Open in chat** action calls

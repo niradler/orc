@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { HumanRequest } from "@orc/core/human-requests";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { expect, test } from "@playwright/test";
 import { apiGet, apiPost, gotoView, repoRoot, reviewAttentionRequest, tid } from "./_helpers";
 
@@ -7,6 +7,11 @@ test("should review compact requests, preserve masked drafts and return redacted
   page,
   request,
 }) => {
+  const labels: Record<string, string> = {
+    ACCOUNT: "Account",
+    TOKEN: "Access token",
+    ENDPOINT: "Service endpoint",
+  };
   const values = {
     ACCOUNT: "private-account-631",
     TOKEN: "private-token-823",
@@ -33,14 +38,16 @@ test("should review compact requests, preserve masked drafts and return redacted
             {
               name: "ACCOUNT",
               label: "Account",
+              allow_secret_ref: true,
               description: "The account used for this connection.",
             },
             {
               name: "TOKEN",
               label: "Access token",
+              allow_secret_ref: true,
               description: "Used only for this connection check.",
             },
-            { name: "ENDPOINT", label: "Service endpoint" },
+            { name: "ENDPOINT", label: "Service endpoint", allow_secret_ref: true },
           ],
         },
       }),
@@ -80,7 +87,7 @@ test("should review compact requests, preserve masked drafts and return redacted
     const variable = `ORC_INPUT_${name}`;
     await expect(card.getByTestId(`attention-argument-name-${name}`)).toHaveText(variable);
     await expect(card.getByTestId("attention-command-preview")).toContainText(variable);
-    await expect(input).toHaveAccessibleName(new RegExp(variable));
+    await expect(input).toHaveAccessibleName(labels[name] ?? "");
     await expect(input).toHaveAttribute("type", "password");
     await input.fill(value);
   }
@@ -170,7 +177,9 @@ for (const width of [320, 390])
       await gotoView(page, "notifications");
       const card = page.getByTestId(`attention-request-${entry.id}`);
       await card.getByTestId("attention-review").tap();
-      await expect(page.locator(`[data-source-id="${entry.id}"]`)).toHaveCount(0);
+      const selectedRow = page.locator(`[data-source-id="${entry.id}"]`);
+      await expect(selectedRow.getByRole("img", { name: "Unread", exact: true })).toHaveCount(0);
+      await expect(selectedRow).toHaveCount(1);
       await card.getByTestId("attention-argument-ACCOUNT").fill("private-touch-account");
       await expect(card.getByTestId("attention-argument-ACCOUNT")).toHaveValue(
         "private-touch-account",

@@ -7,6 +7,10 @@ import { defineConfig, devices } from "@playwright/test";
 // they read the same values. No freePort() call needed here.
 const PW_API_PORT = process.env.PW_API_PORT ?? "7799";
 const PW_DB = process.env.PW_DB_PATH ?? join(tmpdir(), "orc-pw-fallback.db");
+const suiteTimeout = Number(process.env.PW_SUITE_TIMEOUT_MS ?? 30 * 60_000);
+if (!Number.isSafeInteger(suiteTimeout) || suiteTimeout <= 0) {
+  throw new Error("PW_SUITE_TIMEOUT_MS must be a positive integer");
+}
 
 // Expose to test helpers that call the API directly.
 process.env.ORC_API_PORT = PW_API_PORT;
@@ -15,7 +19,7 @@ process.env.ORC_API_SECRET = "dev";
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: /.*\.e2e\.ts$/,
-  globalTimeout: 30 * 60_000,
+  globalTimeout: suiteTimeout,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

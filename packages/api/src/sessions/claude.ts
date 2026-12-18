@@ -1,9 +1,9 @@
-import { closeSync, openSync, readFileSync, readSync } from "node:fs";
-import { homedir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { pathLabel } from "@orc/core/display-path";
-import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orc/core/exec-host";
-import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { pathLabel } from "@orcai/core/display-path";
+import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import {
   activityAdvanced,
@@ -13,18 +13,23 @@ import {
   promptText,
   statusFromMtime,
 } from "./common.js";
+import { FileIndex } from "./file-index.js";
+import { TranscriptScans } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord, SessionWaiting } from "./types.js";
-import { lifetimeUsage, type ParsedUsage, parseClaudeUsage } from "./usage-parsers.js";
+import { claudeUsageScanner, lifetimeUsage } from "./usage-parsers.js";
 
-export const CLAUDE_REGISTRY_DIR = join(homedir(), ".claude", "sessions");
+// Resolved per call so a changed HOME (tests, provider homes) is honored.
+export function claudeRegistryDir(): string {
+  return join(userHome(), ".claude", "sessions");
+}
 export const CLAUDE_DESKTOP_DIR = join(
-  homedir(),
+  userHome(),
   "Library",
   "Application Support",
   "Claude",
   "claude-code-sessions",
 );
-export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
+export const CLAUDE_PROJECTS_DIR = join(userHome(), ".claude", "projects");
 
 const RegistryEntry = z.object({
   pid: z.number().int(),
@@ -85,6 +90,27 @@ function registryRunState(
   return { status: "idle", pendingHuman: false, background: entry.status === "shell" };
 }
 
+/**
+ * Live idle signal for one Claude CLI session, read from its registry file.
+ * Registry filenames are not guaranteed to be the session id, so match the
+ * sessionId inside each entry. Null when absent, so callers never guess from stale status.
+ */
+export function registryIdle(runtimeId: string, dir: string = claudeRegistryDir()): boolean | null {
+  let files: string[];
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return null;
+  }
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    const entry = readRegistryFile(join(dir, file));
+    if (entry?.sessionId !== runtimeId) continue;
+    return registryRunState(entry, isAlive(entry.pid)).status === "idle";
+  }
+  return null;
+}
+
 export function registryRecord(entry: RegistryEntry): SessionRecord {
   const now = Date.now();
   return {
@@ -97,25 +123,6 @@ export function registryRecord(entry: RegistryEntry): SessionRecord {
     createdAt: new Date(entry.startedAt ?? now),
     lastActivityAt: new Date(entry.updatedAt ?? now),
   };
-}
-
-export async function claudeTokens(path: string): Promise<number> {
-  return claudeTokensFromText(await Bun.file(path).text());
-}
-
-function claudeTokensFromText(content: string): number {
-  return parseClaudeUsage(content).tokens;
-}
-
-export function firstPrompt(path: string): string | null {
-  try {
-    const fd = openSync(path, "r");
-    const buf = Buffer.alloc(200_000);
-    const bytes = readSync(fd, buf, 0, buf.length, 0);
-    closeSync(fd);
-    return firstPromptFromText(buf.subarray(0, bytes).toString("utf-8"));
-  } catch {}
-  return null;
 }
 
 function firstPromptFromText(content: string): string | null {
@@ -147,33 +154,10 @@ export type TranscriptMeta = {
   pendingTool: string | null;
 };
 
-function lineAt(content: string, index: number): string {
-  const start = content.lastIndexOf("\n", index) + 1;
-  const end = content.indexOf("\n", index);
-  return content.slice(start, end === -1 ? undefined : end);
-}
-
-function lastField(content: string, marker: string, field: string): string | null {
-  const index = content.lastIndexOf(marker);
-  if (index === -1) return null;
+function lineField(line: string, field: string): string | null {
   try {
-    const value = JSON.parse(lineAt(content, index))?.[field];
+    const value = JSON.parse(line)?.[field];
     return typeof value === "string" && value.trim() ? oneLine(value, 120) : null;
-  } catch {
-    return null;
-  }
-}
-
-function pendingTool(content: string): string | null {
-  const index = content.lastIndexOf('"type":"tool_use"');
-  if (index === -1) return null;
-  try {
-    const blocks = JSON.parse(lineAt(content, index))?.message?.content;
-    const call = Array.isArray(blocks)
-      ? blocks.findLast((block: { type?: string }) => block.type === "tool_use")
-      : null;
-    if (typeof call?.id !== "string" || typeof call.name !== "string") return null;
-    return content.includes(`"tool_use_id":"${call.id}"`, index) ? null : call.name;
   } catch {
     return null;
   }
@@ -189,24 +173,77 @@ function lineTime(line: string): number | null {
   }
 }
 
-export function transcriptMeta(content: string): TranscriptMeta {
-  const lines = content.split("\n");
-  let firstAt: number | null = null;
-  for (const line of lines.slice(0, 200)) {
-    firstAt = lineTime(line);
-    if (firstAt !== null) break;
-  }
-  let lastAt: number | null = null;
-  for (let index = lines.length - 1; index >= 0 && lastAt === null; index--)
-    lastAt = lineTime(lines[index] ?? "");
+type MetaScan = TranscriptMeta & {
+  lines: number;
+  chars: number;
+  pending: { id: string; name: string } | null;
+  timeLines: string[];
+};
+
+function metaScan(): MetaScan {
   return {
-    customTitle: lastField(content, '"type":"custom-title"', "customTitle"),
-    aiTitle: lastField(content, '"type":"ai-title"', "aiTitle"),
-    prompt: firstPromptFromText(content),
-    firstAt,
-    lastAt,
-    pendingTool: pendingTool(content),
+    customTitle: null,
+    aiTitle: null,
+    prompt: null,
+    firstAt: null,
+    lastAt: null,
+    pendingTool: null,
+    lines: 0,
+    chars: 0,
+    pending: null,
+    timeLines: [],
   };
+}
+
+function metaLine(scan: MetaScan, line: string): void {
+  scan.lines += 1;
+  scan.chars += line.length + 1;
+  if (scan.lines <= 200 && scan.firstAt === null) scan.firstAt = lineTime(line);
+  if (scan.prompt === null && scan.chars - 1 <= 200_000) scan.prompt = firstPromptFromText(line);
+  if (line.includes('"type":"custom-title"')) scan.customTitle = lineField(line, "customTitle");
+  if (line.includes('"type":"ai-title"')) scan.aiTitle = lineField(line, "aiTitle");
+  const toolUse = line.lastIndexOf('"type":"tool_use"');
+  if (toolUse !== -1) {
+    scan.pending = null;
+    try {
+      const blocks = JSON.parse(line)?.message?.content;
+      const call = Array.isArray(blocks)
+        ? blocks.findLast((block: { type?: string }) => block.type === "tool_use")
+        : null;
+      if (typeof call?.id === "string" && typeof call.name === "string")
+        scan.pending = { id: call.id, name: call.name };
+    } catch {}
+    scan.pendingTool = scan.pending?.name ?? null;
+  }
+  if (scan.pending && line.includes(`"tool_use_id":"${scan.pending.id}"`, Math.max(toolUse, 0)))
+    scan.pendingTool = null;
+  if (line.includes('"timestamp"')) {
+    scan.timeLines.push(line);
+    if (scan.timeLines.length > 3) scan.timeLines.shift();
+  }
+}
+
+function metaFinish(scan: MetaScan): void {
+  for (let index = scan.timeLines.length - 1; index >= 0; index--) {
+    const time = lineTime(scan.timeLines[index] ?? "");
+    if (time !== null) {
+      scan.lastAt = time;
+      break;
+    }
+  }
+  scan.timeLines = [];
+}
+
+function metaOf(scan: MetaScan): TranscriptMeta {
+  const { customTitle, aiTitle, prompt, firstAt, lastAt, pendingTool } = scan;
+  return { customTitle, aiTitle, prompt, firstAt, lastAt, pendingTool };
+}
+
+export function transcriptMeta(content: string): TranscriptMeta {
+  const scan = metaScan();
+  for (const line of content.split("\n")) metaLine(scan, line);
+  metaFinish(scan);
+  return metaOf(scan);
 }
 
 export function isClaudeProcessName(title: string, cwd: string | null | undefined): boolean {
@@ -219,7 +256,10 @@ export function isClaudeProcessName(title: string, cwd: string | null | undefine
   );
 }
 
-function storedTitle(title: string | undefined, cwd: string | null | undefined): string | null {
+export function storedTitle(
+  title: string | null | undefined,
+  cwd: string | null | undefined,
+): string | null {
   return title && title !== "New session" && !isClaudeProcessName(title, cwd) ? title : null;
 }
 
@@ -251,6 +291,17 @@ export function claudeAdapter(
     }
   >();
   const metaCache = new Map<string, { mtime: number; meta: TranscriptMeta }>();
+  const transcriptScans = new TranscriptScans(
+    () => ({ usage: claudeUsageScanner(), meta: metaScan() }),
+    (state, line, file) => {
+      state.usage.line(line, file.mtimeMs);
+      metaLine(state.meta, line);
+    },
+    (state) => metaFinish(state.meta),
+  );
+  const subagentScans = new TranscriptScans(metaScan, metaLine, metaFinish);
+  const files = new FileIndex();
+  const registryCache = new Map<string, { mtime: number; entry: RegistryEntry | null }>();
   const subagentCache = new Map<
     string,
     { mtime: number; title: string | null; parentAgentId?: string }
@@ -264,7 +315,7 @@ export function claudeAdapter(
   return {
     backend: "claude",
     minIntervalMs: 30_000,
-    async list(known) {
+    async list(known, changed) {
       const home = await runtime.home();
       const registryDirs = list(dirs.registry, join(home, ".claude", "sessions"));
       const desktopDir =
@@ -272,16 +323,21 @@ export function claudeAdapter(
           ? join(home, "Library", "Application Support", "Claude", "claude-code-sessions")
           : dirs.desktop;
       const projectsDirs = list(dirs.projects, join(home, ".claude", "projects"));
-      const transcripts = new Map<string, { path: string; mtimeMs: number }>();
-      const subagents: { path: string; parentId: string; mtimeMs: number; birthtimeMs: number }[] =
-        [];
+      const transcripts = new Map<string, { path: string; mtimeMs: number; size: number }>();
+      const subagents: {
+        path: string;
+        parentId: string;
+        mtimeMs: number;
+        birthtimeMs: number;
+        size: number;
+      }[] = [];
       const subagentMeta = new Map<string, number>();
       const present = new Set<string>();
       let complete = true;
       for (const projectsDir of projectsDirs) {
-        const files = await runtime.listFiles(projectsDir);
-        complete &&= files.length < LIST_FILES_LIMIT;
-        for (const file of files) {
+        const listed = await files.list(runtime, projectsDir, changed);
+        complete &&= listed.length < LIST_FILES_LIMIT;
+        for (const file of listed) {
           present.add(file.path);
           if (basename(dirname(file.path)) === "subagents") {
             if (file.path.endsWith(".meta.json")) subagentMeta.set(file.path, file.mtimeMs);
@@ -291,6 +347,7 @@ export function claudeAdapter(
                 parentId: basename(dirname(dirname(file.path))),
                 mtimeMs: file.mtimeMs,
                 birthtimeMs: file.birthtimeMs,
+                size: file.size,
               });
             continue;
           }
@@ -298,13 +355,18 @@ export function claudeAdapter(
           const id = basename(file.path, ".jsonl");
           // Copied account directories can repeat a session id; the first home
           // (default first) keeps it so metadata and transcript stay together.
-          if (!transcripts.has(id)) transcripts.set(id, { path: file.path, mtimeMs: file.mtimeMs });
+          if (!transcripts.has(id))
+            transcripts.set(id, { path: file.path, mtimeMs: file.mtimeMs, size: file.size });
         }
+      }
+      if (complete) {
+        transcriptScans.retain(new Set([...transcripts.values()].map((file) => file.path)));
+        subagentScans.retain(new Set(subagents.map((file) => file.path)));
       }
       const records = new Map<string, SessionRecord>();
 
       if (desktopDir) {
-        for (const file of await runtime.listFiles(desktopDir)) {
+        for (const file of await files.list(runtime, desktopDir, changed)) {
           if (!basename(file.path).startsWith("local_") || !file.path.endsWith(".json")) continue;
           const path = file.path;
           const mtime = file.mtimeMs;
@@ -359,16 +421,29 @@ export function claudeAdapter(
         ),
       );
       for (const registryDir of registryDirs) {
-        for (const file of await runtime.listFiles(registryDir, 10_000)) {
+        const listed = await files.list(runtime, registryDir, changed, 10_000);
+        if (!changed) {
+          const paths = new Set(listed.map((file) => file.path));
+          for (const path of registryCache.keys())
+            if (path.startsWith(registryDir) && !paths.has(path)) registryCache.delete(path);
+        }
+        for (const file of listed) {
           if (!file.path.endsWith(".json")) continue;
-          let entry: RegistryEntry;
-          try {
-            entry = RegistryEntry.parse(
-              JSON.parse(new TextDecoder().decode(await runtime.readFile(file.path, 1024 * 1024))),
-            );
-          } catch {
-            continue;
+          let cached = registryCache.get(file.path);
+          if (cached?.mtime !== file.mtimeMs) {
+            let parsed: RegistryEntry | null = null;
+            try {
+              parsed = RegistryEntry.parse(
+                JSON.parse(
+                  new TextDecoder().decode(await runtime.readFile(file.path, 1024 * 1024)),
+                ),
+              );
+            } catch {}
+            cached = { mtime: file.mtimeMs, entry: parsed };
+            registryCache.set(file.path, cached);
           }
+          const entry = cached.entry;
+          if (!entry) continue;
           if (registrySeen.has(entry.sessionId)) continue;
           registrySeen.add(entry.sessionId);
           const now = Date.now();
@@ -443,7 +518,6 @@ export function claudeAdapter(
         const cached = metaCache.get(record.externalId);
         const changed =
           cached?.mtime !== mtime && (!before || activityAdvanced(mtime, before.lastActivityMs));
-        let parsed: ParsedUsage | null = null;
         if (
           changed ||
           ((record.waitingFor || before?.session?.title === "New session") &&
@@ -451,13 +525,11 @@ export function claudeAdapter(
           before?.tokensUsed == null ||
           before?.tokensVersion !== CLAUDE_TOKENS_VERSION
         ) {
-          const content = new TextDecoder().decode(
-            await runtime.readFile(transcript.path, 150 * 1024 * 1024),
-          );
-          parsed = parseClaudeUsage(content, mtime);
-          record.tokens = async () => parsed?.tokens ?? 0;
+          const scan = await transcriptScans.scan(runtime, transcript.path, transcript);
+          const tokens = scan.usage.result().tokens;
+          record.tokens = async () => tokens;
           record.tokensVersion = CLAUDE_TOKENS_VERSION;
-          const meta = transcriptMeta(content);
+          const meta = metaOf(scan.meta);
           metaCache.set(record.externalId, { mtime, meta });
           record.summary = meta.prompt;
         }
@@ -467,11 +539,7 @@ export function claudeAdapter(
           const child = subagents
             .filter((subagent) => subagent.parentId === record.externalId)
             .sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
-          tool = child
-            ? pendingTool(
-                new TextDecoder().decode(await runtime.readFile(child.path, 150 * 1024 * 1024)),
-              )
-            : null;
+          tool = child ? (await subagentScans.scan(runtime, child.path, child)).pendingTool : null;
           if (tool === "Agent" || tool === "Task") tool = null;
         }
         if (record.waitingFor && tool)
@@ -504,14 +572,8 @@ export function claudeAdapter(
           ),
         );
         if (changed || before?.usageVersion !== USAGE_EVENT_VERSION) {
-          record.usage = async () => {
-            if (parsed) return parsed;
-            const content = new TextDecoder().decode(
-              await runtime.readFile(transcript.path, 150 * 1024 * 1024),
-            );
-            parsed = parseClaudeUsage(content, mtime);
-            return parsed;
-          };
+          record.usage = async () =>
+            (await transcriptScans.scan(runtime, transcript.path, transcript)).usage.result();
           record.usageVersion = USAGE_EVENT_VERSION;
         }
       }

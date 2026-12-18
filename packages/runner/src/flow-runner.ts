@@ -1,8 +1,10 @@
 import { posix, win32 } from "node:path";
-import type { AgentSession } from "@orc/agent-runtime";
-import { openAgentSession } from "@orc/agent-runtime";
-import { readAgent } from "@orc/core/agent-service";
-import { loadConfig } from "@orc/core/config";
+import type { AgentSession } from "@orcai/agent-runtime";
+import { openAgentSession } from "@orcai/agent-runtime";
+import { readAgent } from "@orcai/core/agent-service";
+import { changes } from "@orcai/core/changes";
+import { loadConfig } from "@orcai/core/config";
+import { isProcessAlive } from "@orcai/core/daemon-runtime";
 import {
   type ExecHost,
   type ExecResult,
@@ -11,28 +13,41 @@ import {
   hostExec,
   hostPlatform,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import type { FlowCondition, FlowDefinition, FlowNode, NumericOperand } from "@orc/core/flow";
-import { declaredOutcomes, resolvePlaceholder } from "@orc/core/flow";
-import type { FlowAction, FlowState, FlowStep } from "@orc/core/flow-engine";
-import { advanceFlow, checkFlowTimeout, describeHalt, startFlow } from "@orc/core/flow-engine";
-import { resolveFlowForTask } from "@orc/core/flow-service";
-import { GOAL_TOKENS_VAR } from "@orc/core/goal";
-import { ulid } from "@orc/core/ids";
-import { jobShellArgv } from "@orc/core/job-settings";
-import { createLogger } from "@orc/core/logger";
-import { excludeOrcWorktrees, gitRunner, repoRoot, worktreePath } from "@orc/core/session-dir";
-import type { SkillFull } from "@orc/core/skill-service";
-import { renderSkillInstructions } from "@orc/core/skill-service";
-import type { TaskStatus } from "@orc/core/types";
-import { resultUsageTokens } from "@orc/core/usage";
-import { getDb, getSqlite } from "@orc/db/client";
-import { flow_runs, gateway_sessions } from "@orc/db/schema";
-import type { EffectiveSkill } from "@orc/db/skill-history";
-import { SkillHistory } from "@orc/db/skill-history";
-import { withTaskAudit } from "@orc/db/task-audit";
-import { deleteWorkspaceEnvironment } from "@orc/db/workspaces";
-import { addTaskComment, updateTaskStatus } from "@orc/task-service";
+} from "@orcai/core/exec-host";
+import type { FlowCondition, FlowDefinition, FlowNode, NumericOperand } from "@orcai/core/flow";
+import { declaredOutcomes, resolvePlaceholder } from "@orcai/core/flow";
+import type { FlowAction, FlowState, FlowStep } from "@orcai/core/flow-engine";
+import {
+  advanceFlow,
+  checkFlowTimeout,
+  describeHalt,
+  exhaustTokenBudget,
+  interruptCommand,
+  startFlow,
+} from "@orcai/core/flow-engine";
+import { resolveFlowForTask } from "@orcai/core/flow-service";
+import { GOAL_TOKENS_VAR } from "@orcai/core/goal";
+import { ulid } from "@orcai/core/ids";
+import { jobShellArgv } from "@orcai/core/job-settings";
+import { createLogger } from "@orcai/core/logger";
+import { excludeOrcWorktrees, gitRunner, repoRoot, worktreePath } from "@orcai/core/session-dir";
+import type { SkillFull } from "@orcai/core/skill-service";
+import { renderSkillInstructions } from "@orcai/core/skill-service";
+import type { TaskStatus } from "@orcai/core/types";
+import { resultUsageTokens } from "@orcai/core/usage";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { flow_runs, gateway_sessions } from "@orcai/db/schema";
+import type { EffectiveSkill } from "@orcai/db/skill-history";
+import { SkillHistory } from "@orcai/db/skill-history";
+import { withTaskAudit } from "@orcai/db/task-audit";
+import { deleteWorkspaceEnvironment } from "@orcai/db/workspaces";
+import {
+  addTaskComment,
+  type TransitionResult,
+  writeFlowTaskStatus,
+  writeTaskComment,
+} from "@orcai/task-service";
+import { runningWorkerCount, slotWaiterQueuedBefore } from "./agent-slots.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:flow");
@@ -47,6 +62,8 @@ const logger = createLogger("runner:flow");
 // ---------------------------------------------------------------------------
 
 const liveSessions = new Map<string, AgentSession>();
+const startingSessions = new Map<string, number>();
+const liveCommands = new Map<string, AbortController>();
 
 // Node runs cancelled while their session was still being opened. `liveSessions`
 // only gets a handle once `openAgentSession` resolves, so a cancel arriving in
@@ -79,6 +96,11 @@ export function closeLiveSession(sessionId: string): void {
 }
 
 function markNodeRunCancelled(nodeRunId: string): void {
+  const command = liveCommands.get(nodeRunId);
+  if (command) {
+    command.abort();
+    return;
+  }
   cancelledNodeRuns.add(nodeRunId);
   // Bounded: this only holds ids long enough for an in-flight open to notice.
   if (cancelledNodeRuns.size > 512) {
@@ -136,7 +158,9 @@ type NodeRunRow = {
   summary: string | null;
   skill_name: string | null;
   gateway_session_id: string | null;
+  command_owner_pid: number | null;
   resume_session: number;
+  created_at: number;
 };
 
 function getTask(taskId: string): TaskRow | null {
@@ -233,8 +257,8 @@ function nowSecs(): number {
 // ---------------------------------------------------------------------------
 // Per-task serialization
 //
-// Advancing a flow is read-state → compute → write-state, with awaits in the
-// middle (comments, task transitions). Fan-out means several node sessions can
+// Advancing a flow is read-state → compute → write-state with post-commit
+// effects. Fan-out means several node sessions can
 // end at the same moment, and without this lock each would read the same state
 // and the last write would clobber the others — resurrecting finished nodes and
 // losing join arrivals. A task's flow is the unit of serialization; the daemon
@@ -243,7 +267,7 @@ function nowSecs(): number {
 
 const taskLocks = new Map<string, Promise<void>>();
 
-function withTaskLock<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
+function withTaskLock<T>(taskId: string, fn: () => T | Promise<T>): Promise<T> {
   const prior = taskLocks.get(taskId) ?? Promise.resolve();
   const result = prior.then(fn);
   // The queued tail never rejects, so one failed operation cannot poison the
@@ -429,7 +453,7 @@ function visitsBoundFor(
 function outcomeContract(
   def: FlowDefinition,
   nodeId: string,
-  ctx: { taskId: string; attempt: number; maxAttempts?: number | undefined },
+  ctx: { taskId: string; nodeRunId: string; attempt: number; maxAttempts?: number | undefined },
 ): string {
   const outcomes = declaredOutcomes(def, nodeId);
   const attemptNote =
@@ -445,7 +469,7 @@ function outcomeContract(
     "call the `flow_report` MCP tool so the flow can route to the next node:",
     "",
     "```",
-    `flow_report(task: "${ctx.taskId}", node: "${nodeId}", outcome: "<one of below>", summary: "<what you did / found>")`,
+    `flow_report(task: "${ctx.taskId}", node: "${nodeId}", node_run_id: "${ctx.nodeRunId}", outcome: "<one of below>", summary: "<what you did / found>")`,
     "```",
     "",
   ];
@@ -568,6 +592,7 @@ function buildNodePrompt(opts: {
   const loopBudget = loopBudgetFor(def, nodeId, vars);
   const contractCtx = {
     taskId: task.id,
+    nodeRunId: opts.nodeRunId,
     attempt: opts.attempt,
     ...(loopBudget !== undefined ? { maxAttempts: loopBudget } : {}),
   };
@@ -619,38 +644,55 @@ function buildNodePrompt(opts: {
 // Applying engine actions
 // ---------------------------------------------------------------------------
 
-async function setTaskStatus(
+type CommitEffects = Array<() => void>;
+
+function checkpoint<T>(
+  write: (effects: CommitEffects) => T extends PromiseLike<unknown> ? never : T,
+): T {
+  const effects: CommitEffects = [];
+  const result = getSqlite()
+    .transaction(() => write(effects))
+    .immediate();
+  for (const effect of effects) effect();
+  return result as T;
+}
+
+function setTaskStatus(
+  effects: CommitEffects,
   taskId: string,
   status: TaskStatus,
   comment?: string,
   claimedBy?: string,
   opts?: { notifyHuman?: boolean },
-): Promise<void> {
+): void {
   const current = getSqlite().query("SELECT status FROM tasks WHERE id = ?").get(taskId) as {
     status: string;
   } | null;
   // Re-entering a node whose task_status is already current (build → build) is
   // normal; the transition matrix rejects same-to-same, so don't ask.
   if (current?.status === status) {
-    if (comment) await addTaskComment(taskId, comment, "system");
+    if (comment) writeTaskComment(taskId, comment, "system");
     return;
   }
 
-  const result = await updateTaskStatus({
-    taskId,
-    status,
-    ...(comment !== undefined ? { comment } : {}),
-    ...(claimedBy !== undefined ? { claimedBy } : {}),
-    author: "system",
-    // Mark it as ours so the transition hook does not treat the flow's own
-    // moves as outside interference and cancel the run.
-    source: "flow",
-    // Only a human gate should page a human. Every agent reviewer node also
-    // moves the task to `review`, and notifying on those meant one task sent
-    // "ready for review" once per review round — each telling the human to
-    // approve by hand, which the flow would then have to override.
-    notifyHuman: opts?.notifyHuman ?? false,
-  });
+  const result = writeFlowTaskStatus(
+    {
+      taskId,
+      status,
+      ...(comment !== undefined ? { comment } : {}),
+      ...(claimedBy !== undefined ? { claimedBy } : {}),
+      author: "system",
+      // Mark it as ours so the transition hook does not treat the flow's own
+      // moves as outside interference and cancel the run.
+      source: "flow",
+      // Only a human gate should page a human. Every agent reviewer node also
+      // moves the task to `review`, and notifying on those meant one task sent
+      // "ready for review" once per review round — each telling the human to
+      // approve by hand, which the flow would then have to override.
+      notifyHuman: opts?.notifyHuman ?? false,
+    },
+    effects,
+  );
   if (!result.ok) {
     logger.warn(`Task ${taskId} → ${status} rejected: ${result.error}`);
   }
@@ -674,33 +716,30 @@ function recordPassiveVisits(
       continue;
     const previous = before[nodeId] ?? 0;
     for (let attempt = previous + 1; attempt <= count; attempt++) {
-      try {
-        sqlite
-          .query(
-            `INSERT INTO flow_node_runs
+      sqlite
+        .query(
+          `INSERT INTO flow_node_runs
                (id, flow_run_id, task_id, node_id, node_kind, attempt, status, outcome, started_at, ended_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'succeeded', 'entered', unixepoch(), unixepoch())`,
-          )
-          .run(ulid(), flowRunId, taskId, nodeId, node.kind, attempt);
-      } catch {
-        // Unique index on (run, node, attempt) — already recorded.
-      }
+             VALUES (?, ?, ?, ?, ?, ?, 'succeeded', 'entered', unixepoch(), unixepoch()) ON CONFLICT(flow_run_id, node_id, attempt, retry) DO NOTHING`,
+        )
+        .run(ulid(), flowRunId, taskId, nodeId, node.kind, attempt);
     }
   }
 }
 
-async function applyStep(
+function applyStep(
+  effects: CommitEffects,
   flowRunId: string,
   def: FlowDefinition,
   task: TaskRow,
   before: FlowState,
   step: FlowStep,
-): Promise<void> {
+): void {
   const sqlite = getSqlite();
   recordPassiveVisits(flowRunId, task.id, def, before.visits, step.state.visits);
 
   for (const action of step.actions) {
-    await applyAction(flowRunId, def, task, step.state, action);
+    applyAction(effects, flowRunId, def, task, step.state, action);
   }
 
   saveState(flowRunId, step.state);
@@ -717,19 +756,23 @@ async function applyStep(
         "UPDATE tasks SET claimed_by = NULL, updated_at = unixepoch() WHERE id = ? AND claimed_by = ?",
       )
       .run(task.id, flowRunId);
-    void retireFlowWorktrees(task.id).catch((err) =>
-      logger.warn(`Flow worktree cleanup for ${task.id} failed: ${String(err)}`),
+    effects.push(
+      () =>
+        void retireFlowWorktrees(task.id).catch((err) =>
+          logger.warn(`Flow worktree cleanup for ${task.id} failed: ${String(err)}`),
+        ),
     );
   }
 }
 
-async function applyAction(
+function applyAction(
+  effects: CommitEffects,
   flowRunId: string,
   def: FlowDefinition,
   task: TaskRow,
   state: FlowState,
   action: FlowAction,
-): Promise<void> {
+): void {
   const sqlite = getSqlite();
 
   switch (action.kind) {
@@ -791,15 +834,15 @@ async function applyAction(
       // one. Human nodes have no session, so they take their status now.
       if (isHuman) {
         if (node.task_status) {
-          await setTaskStatus(task.id, node.task_status, undefined, flowRunId, {
+          setTaskStatus(effects, task.id, node.task_status, undefined, flowRunId, {
             notifyHuman: true,
           });
         }
       } else {
-        await setTaskStatus(task.id, "queued", undefined, flowRunId);
+        setTaskStatus(effects, task.id, "queued", undefined, flowRunId);
       }
       if (isHuman) {
-        await addTaskComment(
+        writeTaskComment(
           task.id,
           `Flow **${def.name}** is waiting for a human at node **${action.nodeId}**.` +
             (node.prompt ? `\n\n${node.prompt}` : "") +
@@ -828,9 +871,10 @@ async function applyAction(
       }[];
 
       for (const row of rows) {
-        markNodeRunCancelled(row.id);
+        effects.push(() => markNodeRunCancelled(row.id));
         if (row.gateway_session_id) {
-          closeLiveSession(row.gateway_session_id);
+          const sessionId = row.gateway_session_id;
+          effects.push(() => closeLiveSession(sessionId));
           sqlite
             .query(
               "UPDATE gateway_sessions SET status = 'stopped', last_error = ?, updated_at = unixepoch() WHERE id = ?",
@@ -839,7 +883,9 @@ async function applyAction(
         }
         sqlite
           .query(
-            "UPDATE flow_node_runs SET status = 'cancelled', error = ?, ended_at = unixepoch() WHERE id = ?",
+            `UPDATE flow_node_runs SET status = 'cancelled', error = ? ||
+              CASE WHEN status='running' AND node_kind='command' THEN ' — verify external effects before retrying' ELSE '' END,
+              ended_at = unixepoch() WHERE id = ?`,
           )
           .run(action.reason, row.id);
       }
@@ -857,46 +903,42 @@ async function applyAction(
             "SELECT COALESCE(MAX(attempt), 0) AS last FROM flow_node_runs WHERE flow_run_id = ? AND node_id = ?",
           )
           .get(flowRunId, action.nodeId) as { last: number } | null;
-        try {
-          sqlite
-            .query(
-              `INSERT INTO flow_node_runs
+        sqlite
+          .query(
+            `INSERT INTO flow_node_runs
                  (id, flow_run_id, task_id, node_id, node_kind, attempt, status, outcome, started_at, ended_at)
                VALUES (?, ?, ?, ?, ?, ?, 'succeeded', ?, unixepoch(), unixepoch())`,
-            )
-            .run(
-              ulid(),
-              flowRunId,
-              task.id,
-              action.nodeId,
-              terminal.kind,
-              (previous?.last ?? 0) + 1,
-              action.task_status,
-            );
-        } catch {
-          // Already recorded.
-        }
+          )
+          .run(
+            ulid(),
+            flowRunId,
+            task.id,
+            action.nodeId,
+            terminal.kind,
+            (previous?.last ?? 0) + 1,
+            action.task_status,
+          );
       }
 
-      await addTaskComment(
+      writeTaskComment(
         task.id,
         `Flow **${def.name}** finished at **${action.nodeId}** → task \`${action.task_status}\`.` +
           ` ${state.executions} node execution(s).`,
         "system",
       );
-      await setTaskStatus(task.id, action.task_status);
+      setTaskStatus(effects, task.id, action.task_status);
       return;
     }
 
     case "halt": {
-      await addTaskComment(
+      writeTaskComment(
         task.id,
         `Flow **${def.name}** halted: ${describeHalt(action.reason)}.` +
           ` ${state.executions} node execution(s) ran. Needs a human — resume by moving the task back to \`todo\`` +
           " (a fresh flow run starts) or attach a different flow.",
         "system",
       );
-      await setTaskStatus(task.id, action.task_status);
+      setTaskStatus(effects, task.id, action.task_status);
       return;
     }
   }
@@ -917,18 +959,30 @@ export function startFlowForTask(
     vars?: Record<string, unknown> | undefined;
   },
 ): Promise<StartFlowResult> {
-  return withTaskLock(taskId, () => startFlowForTaskUnlocked(taskId, opts));
+  return withTaskLock(taskId, () =>
+    checkpoint<StartFlowResult>((effects) => startFlowForTaskUnlocked(effects, taskId, opts)),
+  );
 }
 
-async function startFlowForTaskUnlocked(
+function startFlowForTaskUnlocked(
+  effects: CommitEffects,
   taskId: string,
   opts?: {
     flowName?: string | undefined;
     vars?: Record<string, unknown> | undefined;
   },
-): Promise<StartFlowResult> {
+): StartFlowResult {
   const task = getTask(taskId);
   if (!task) return { ok: false, error: `Task not found: ${taskId}` };
+
+  if (
+    getSqlite()
+      .query(
+        "SELECT 1 FROM factory_links l JOIN factory_runs r ON r.id=l.run_id WHERE l.task_id=? AND r.status='running'",
+      )
+      .get(taskId)
+  )
+    return { ok: false, error: "Task already has an active saved flow" };
 
   const existing = getActiveFlowRunForTask(taskId);
   if (existing) {
@@ -969,7 +1023,7 @@ async function startFlowForTaskUnlocked(
       )
       .get(taskId, taskId) as { present: number } | null;
     if (!alreadySaid) {
-      await addTaskComment(
+      writeTaskComment(
         taskId,
         `This task has already completed ${priorRuns?.count} flow runs ` +
           `(limit ${config.agent_loop.max_flow_runs_per_task}). Pausing for a human rather than starting another — ` +
@@ -977,7 +1031,7 @@ async function startFlowForTaskUnlocked(
         "system",
       );
     }
-    await setTaskStatus(taskId, "paused");
+    setTaskStatus(effects, taskId, "paused");
     return { ok: false, error: "Task has exhausted its flow-run budget" };
   }
   let inlineOverride: unknown;
@@ -987,8 +1041,8 @@ async function startFlowForTaskUnlocked(
     } catch (err) {
       // Silently running orc-default instead would hide the corruption.
       const message = `flow_override is not readable JSON: ${err instanceof Error ? err.message : String(err)}`;
-      await addTaskComment(taskId, `Cannot start flow: ${message}`, "system");
-      await setTaskStatus(taskId, "blocked");
+      writeTaskComment(taskId, `Cannot start flow: ${message}`, "system");
+      setTaskStatus(effects, taskId, "blocked");
       return { ok: false, error: message };
     }
   }
@@ -997,10 +1051,11 @@ async function startFlowForTaskUnlocked(
     flowOverride: inlineOverride,
     flowName: opts?.flowName ?? task.flow_name,
     defaultFlowName: config.agent_loop.default_flow,
+    projectDir: projectScope(task.project_id),
   });
   if ("error" in resolved) {
-    await addTaskComment(taskId, `Cannot start flow: ${resolved.error}`, "system");
-    await setTaskStatus(taskId, "blocked", undefined);
+    writeTaskComment(taskId, `Cannot start flow: ${resolved.error}`, "system");
+    setTaskStatus(effects, taskId, "blocked", undefined);
     return { ok: false, error: resolved.error };
   }
 
@@ -1020,7 +1075,7 @@ async function startFlowForTaskUnlocked(
 
   const step = startFlow(definition, { now: startedAt, vars });
 
-  await getDb()
+  getDb()
     .insert(flow_runs)
     .values({
       id: flowRunId,
@@ -1038,7 +1093,8 @@ async function startFlowForTaskUnlocked(
       started_at: new Date(startedAt * 1000),
       created_at: new Date(),
       updated_at: new Date(),
-    });
+    })
+    .run();
 
   const claimed = getSqlite()
     .query(
@@ -1059,7 +1115,7 @@ async function startFlowForTaskUnlocked(
     joins: {},
     started_at: startedAt,
   };
-  await applyStep(flowRunId, definition, task, emptyBefore, step);
+  applyStep(effects, flowRunId, definition, task, emptyBefore, step);
 
   logger.info(`Flow ${name} started for task ${task.id} (run ${flowRunId})`);
   return { ok: true, flowRunId, flowName: name };
@@ -1078,7 +1134,7 @@ type AdvanceInput = {
 };
 
 /** Caller must already hold the task lock. */
-async function advanceUnlocked(flowRunId: string, result: AdvanceInput): Promise<void> {
+function advanceUnlocked(effects: CommitEffects, flowRunId: string, result: AdvanceInput): void {
   const loaded = loadRun(flowRunId);
   if (!loaded) return;
   if (loaded.state.status !== "running") return;
@@ -1089,7 +1145,7 @@ async function advanceUnlocked(flowRunId: string, result: AdvanceInput): Promise
     now: nowSecs(),
   });
   if (step.actions.length === 0 && step.state === loaded.state) return;
-  await applyStep(flowRunId, loaded.def, task, loaded.state, step);
+  applyStep(effects, flowRunId, loaded.def, task, loaded.state, step);
 }
 
 export type ReportOutcomeResult = { ok: true; nextNodes: string[] } | { ok: false; error: string };
@@ -1098,23 +1154,26 @@ export type ReportOutcomeResult = { ok: true; nextNodes: string[] } | { ok: fals
  * A node agent reporting its verdict. This is the one place a node's opinion
  * enters the graph; everything downstream of it is deterministic.
  */
-export function reportNodeOutcome(opts: {
+type NodeReport = {
   taskId: string;
   nodeId?: string | undefined;
+  reporter?: { sessionId: string | null; nodeRunId?: string | undefined };
   outcome: string;
   summary?: string | undefined;
   vars?: Record<string, unknown> | undefined;
-}): Promise<ReportOutcomeResult> {
-  return withTaskLock(opts.taskId, () => reportNodeOutcomeUnlocked(opts));
+};
+
+export function reportNodeOutcome(opts: NodeReport): Promise<ReportOutcomeResult> {
+  return withTaskLock(opts.taskId, () =>
+    checkpoint<ReportOutcomeResult>((effects) => reportNodeOutcomeUnlocked(effects, opts)),
+  );
 }
 
-async function reportNodeOutcomeUnlocked(opts: {
-  taskId: string;
-  nodeId?: string | undefined;
-  outcome: string;
-  summary?: string | undefined;
-  vars?: Record<string, unknown> | undefined;
-}): Promise<ReportOutcomeResult> {
+function reportNodeOutcomeUnlocked(
+  effects: CommitEffects,
+  opts: NodeReport,
+  expectedNodeRunId?: string,
+): ReportOutcomeResult {
   const run = getActiveFlowRunForTask(opts.taskId);
   if (!run) return { ok: false, error: `Task ${opts.taskId} has no running flow` };
 
@@ -1145,9 +1204,48 @@ async function reportNodeOutcomeUnlocked(opts: {
     };
   }
 
+  const expected = expectedNodeRunId ?? opts.reporter?.nodeRunId;
+  if (expected !== undefined && node.id !== expected) {
+    return { ok: false, error: "The reported step is no longer active" };
+  }
+  if (opts.reporter) {
+    const session = opts.reporter.sessionId;
+    const owner = session !== null && node.gateway_session_id === session;
+    if (node.node_kind !== "agent" || node.status !== "running") {
+      return { ok: false, error: "Only a running agent step can accept flow_report" };
+    }
+    if (session !== null && !owner) {
+      return { ok: false, error: "This worker does not own the active step" };
+    }
+    // A legacy unbound caller can identify the first visit by name alone.
+    // After a retry or re-entry that name also matches a superseded visit.
+    if (
+      !owner &&
+      !expected &&
+      sqlite
+        .query("SELECT 1 FROM flow_node_runs WHERE task_id=? AND node_id=? AND id<>? LIMIT 1")
+        .get(node.task_id, node.node_id, node.id)
+    ) {
+      return {
+        ok: false,
+        error: "Use node_run_id from the current worker prompt for repeated steps",
+      };
+    }
+  }
+  if (node.outcome !== null) {
+    if (node.outcome !== opts.outcome)
+      return { ok: false, error: "This step already reported a different verdict" };
+    return {
+      ok: true,
+      nextNodes: parseJson<FlowState["active"]>(run.active, []).map((active) => active.nodeId),
+    };
+  }
   const def = parseJson<FlowDefinition | null>(run.definition, null);
   const valid = def ? declaredOutcomes(def, node.node_id) : [];
-  if (valid.length > 0 && !valid.includes(opts.outcome)) {
+  // Command exit codes are facts, even when no edge handles them. Keep the
+  // verdict and let the engine halt an unroutable result.
+  const commandResult = node.node_kind === "command" && expectedNodeRunId === node.id;
+  if (!commandResult && valid.length > 0 && !valid.includes(opts.outcome)) {
     return {
       ok: false,
       error: `Outcome "${opts.outcome}" is not routable from node "${node.node_id}". Valid: ${valid.join(", ")}`,
@@ -1177,7 +1275,7 @@ async function reportNodeOutcomeUnlocked(opts: {
     sqlite
       .query("UPDATE flow_node_runs SET status = 'succeeded', ended_at = unixepoch() WHERE id = ?")
       .run(node.id);
-    await advanceUnlocked(run.id, {
+    advanceUnlocked(effects, run.id, {
       nodeId: node.node_id,
       attempt: node.attempt,
       outcome: opts.outcome,
@@ -1514,7 +1612,15 @@ export async function retireFlowWorktrees(taskId: string): Promise<void> {
 }
 
 async function spawnNodeSession(nodeRun: NodeRunRow): Promise<boolean> {
-  if (nodeRun.node_kind === "command") return runCommandNode(nodeRun);
+  if (nodeRun.node_kind === "command") {
+    const controller = new AbortController();
+    liveCommands.set(nodeRun.id, controller);
+    try {
+      return await runCommandNode(nodeRun, controller.signal);
+    } finally {
+      liveCommands.delete(nodeRun.id);
+    }
+  }
   const claims: string[] = [];
   try {
     return await startNodeSession(nodeRun, claims);
@@ -1598,47 +1704,57 @@ async function startNodeSession(nodeRun: NodeRunRow, claims: string[]): Promise<
   }
 
   const now = new Date();
-  await getDb()
-    .insert(gateway_sessions)
-    .values({
-      id: sessionId,
-      chat_id: "__task-loop__",
-      backend: backendName,
-      execution_host: executionHost,
-      mode: `agent:${backendName}`,
-      cwd,
-      title: `${loaded.def.name}/${nodeRun.node_id}: ${task.title}`,
-      status: "running",
-      auto_approve: loadConfig().agent_loop.worker_auto_approve,
-      task_id: task.id,
-      role: node.role ?? "worker",
-      pid: process.pid,
-      project_id: task.project_id,
-      ...(model ? { model } : {}),
-      review_rounds: 0,
-      created_at: now,
-      updated_at: now,
+  startingSessions.set(sessionId, Date.now());
+  try {
+    const claimed = checkpoint<boolean>((effects) => {
+      if (
+        !sqlite
+          .query("SELECT 1 FROM flow_node_runs WHERE id=? AND status='pending'")
+          .get(nodeRun.id)
+      )
+        return false;
+      getDb()
+        .insert(gateway_sessions)
+        .values({
+          id: sessionId,
+          chat_id: "__task-loop__",
+          backend: backendName,
+          execution_host: executionHost,
+          mode: `agent:${backendName}`,
+          cwd,
+          title: `${loaded.def.name}/${nodeRun.node_id}: ${task.title}`,
+          status: "running",
+          auto_approve: loadConfig().agent_loop.worker_auto_approve,
+          task_id: task.id,
+          role: node.role ?? "worker",
+          pid: process.pid,
+          project_id: task.project_id,
+          ...(model ? { model } : {}),
+          review_rounds: 0,
+          created_at: now,
+          updated_at: now,
+        })
+        .run();
+
+      sqlite
+        .query(
+          "UPDATE flow_node_runs SET status = 'running', gateway_session_id = ?, started_at = unixepoch() WHERE id = ?",
+        )
+        .run(sessionId, nodeRun.id);
+      const runningStatus: TaskStatus =
+        node.task_status ?? (node.role === "reviewer" ? "review" : "doing");
+      setTaskStatus(effects, task.id, runningStatus, undefined, nodeRun.flow_run_id);
+      return true;
     });
-
-  // Conditional claim: if another drain already took this node, drop the session
-  // row we just made and leave it alone.
-  const claimed = sqlite
-    .query(
-      "UPDATE flow_node_runs SET status = 'running', gateway_session_id = ?, started_at = unixepoch() WHERE id = ? AND status = 'pending'",
-    )
-    .run(sessionId, nodeRun.id);
-  if (claimed.changes === 0) {
-    logger.debug(`Node run ${nodeRun.id} was already claimed; skipping`);
-    sqlite.query("DELETE FROM gateway_sessions WHERE id = ?").run(sessionId);
-    return false;
+    if (!claimed) {
+      startingSessions.delete(sessionId);
+      logger.debug(`Node run ${nodeRun.id} was already claimed; skipping`);
+      return false;
+    }
+  } catch (err) {
+    startingSessions.delete(sessionId);
+    throw err;
   }
-
-  // Now that an agent is really running, the node's declared status is honest.
-  // A node that declares none still must not leave the task looking `queued`
-  // while its session works, so fall back to the role's natural status.
-  const runningStatus: TaskStatus =
-    node.task_status ?? (node.role === "reviewer" ? "review" : "doing");
-  await setTaskStatus(task.id, runningStatus, undefined, nodeRun.flow_run_id);
 
   driveNodeSession({
     sessionId,
@@ -1724,6 +1840,7 @@ async function driveNodeSession(opts: {
     }
 
     liveSessions.set(opts.sessionId, session);
+    startingSessions.delete(opts.sessionId);
     await session.send(opts.prompt);
 
     const autoApprove = loadConfig().agent_loop.worker_auto_approve;
@@ -1748,22 +1865,45 @@ async function driveNodeSession(opts: {
             .query("UPDATE gateway_sessions SET runtime_session_id = ? WHERE id = ?")
             .run(event.data.runtimeSessionId, opts.sessionId);
         }
-        // Goal token budgets read this var; accumulate under the task lock so
-        // sibling nodes in one run cannot drop each other's usage.
+        // A report may write vars. Keep the authoritative counter outside them.
         const tokens = resultUsageTokens(event.data.usage);
-        if (tokens > 0) {
-          await withTaskLock(opts.taskId, async () => {
+        await withTaskLock(opts.taskId, () =>
+          checkpoint<void>((effects) => {
             const loaded = loadRun(opts.flowRunId);
-            if (!loaded) return;
-            const used = ((loaded.state.vars[GOAL_TOKENS_VAR] as number | undefined) ?? 0) + tokens;
+            if (loaded?.state.status !== "running") return;
+            const limit = loaded.def.limits.max_tokens;
+            if (!tokens && !limit) return;
+            const prior = loaded.state.vars[GOAL_TOKENS_VAR];
+            const initial =
+              typeof prior === "number" && Number.isSafeInteger(prior) && prior > 0 ? prior : 0;
+            const used = sqlite
+              .query<{ tokens: number }, [string, number, number]>(
+                "INSERT INTO flow_usage(run_id,tokens) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET tokens=tokens+? RETURNING tokens",
+              )
+              .get(opts.flowRunId, initial + tokens, tokens)?.tokens;
+            if (used === undefined) throw new Error("Token accounting failed");
+            loaded.state.vars[GOAL_TOKENS_VAR] = used;
+            if (limit && (!tokens || used >= limit)) {
+              const task = getTask(opts.taskId);
+              if (task)
+                applyStep(
+                  effects,
+                  opts.flowRunId,
+                  loaded.def,
+                  task,
+                  loaded.state,
+                  exhaustTokenBudget(loaded.def, loaded.state, !tokens),
+                );
+              return;
+            }
             sqlite
               .query("UPDATE flow_runs SET vars = ?, updated_at = unixepoch() WHERE id = ?")
               .run(
                 JSON.stringify({ ...loaded.state.vars, [GOAL_TOKENS_VAR]: used }),
                 opts.flowRunId,
               );
-          });
-        }
+          }),
+        );
       }
 
       if (event.type === "error") {
@@ -1778,6 +1918,7 @@ async function driveNodeSession(opts: {
   } finally {
     clearInterval(timeoutSweep);
     lastSessionTouch.delete(opts.sessionId);
+    startingSessions.delete(opts.sessionId);
     liveSessions.delete(opts.sessionId);
     if (session?.alive()) await session.close().catch(() => {});
   }
@@ -1801,10 +1942,16 @@ export function finishNodeRun(nodeRunId: string, error: string | null): Promise<
     .query("SELECT task_id FROM flow_node_runs WHERE id = ?")
     .get(nodeRunId) as { task_id: string } | null;
   if (!owner) return Promise.resolve();
-  return withTaskLock(owner.task_id, () => finishNodeRunUnlocked(nodeRunId, error));
+  return withTaskLock(owner.task_id, () =>
+    checkpoint<void>((effects) => finishNodeRunUnlocked(effects, nodeRunId, error)),
+  );
 }
 
-async function finishNodeRunUnlocked(nodeRunId: string, error: string | null): Promise<void> {
+function finishNodeRunUnlocked(
+  effects: CommitEffects,
+  nodeRunId: string,
+  error: string | null,
+): void {
   const sqlite = getSqlite();
   const row = sqlite
     .query("SELECT * FROM flow_node_runs WHERE id = ?")
@@ -1819,7 +1966,7 @@ async function finishNodeRunUnlocked(nodeRunId: string, error: string | null): P
   let outcome = row.outcome ?? undefined;
   const failure = error;
 
-  if (!failure && !outcome) {
+  if (row.node_kind === "agent" && !failure && !outcome) {
     const task = getTask(row.task_id);
     outcome = task ? inferOutcome(loaded.def, row.node_id, task.status) : undefined;
     if (outcome) {
@@ -1836,11 +1983,12 @@ async function finishNodeRunUnlocked(nodeRunId: string, error: string | null): P
   // `on_error` instead would silently discard the verdict and, on orc-default,
   // block the task. The failure is still recorded on the row for the ledger.
   const errored = failure !== null && !outcome;
+  const failed = errored || (row.node_kind === "command" && outcome !== "passed");
   sqlite
     .query(
       "UPDATE flow_node_runs SET status = ?, error = COALESCE(?, error), ended_at = unixepoch() WHERE id = ?",
     )
-    .run(errored ? "failed" : "succeeded", failure, nodeRunId);
+    .run(failed ? "failed" : "succeeded", failure, nodeRunId);
   if (failure && outcome) {
     logger.warn(
       `Node ${row.node_id} reported "${outcome}" before failing (${failure}); routing on the reported outcome`,
@@ -1849,7 +1997,7 @@ async function finishNodeRunUnlocked(nodeRunId: string, error: string | null): P
 
   // With neither an outcome nor an error the engine halts on `no_outcome:<node>`
   // — better a human looks than the graph guesses a verdict.
-  await advanceUnlocked(row.flow_run_id, {
+  advanceUnlocked(effects, row.flow_run_id, {
     nodeId: row.node_id,
     attempt: row.attempt,
     ...(outcome ? { outcome } : {}),
@@ -1861,6 +2009,52 @@ async function finishNodeRunUnlocked(nodeRunId: string, error: string | null): P
 // Command nodes
 // ---------------------------------------------------------------------------
 
+async function recoverRunningCommands(): Promise<number> {
+  const sqlite = getSqlite();
+  const commands = sqlite
+    .query(
+      `SELECT fnr.id,fnr.task_id FROM flow_node_runs fnr
+      JOIN flow_runs fr ON fr.id = fnr.flow_run_id
+      WHERE fnr.status = 'running' AND fnr.node_kind = 'command' AND fr.status = 'running'`,
+    )
+    .all() as { id: string; task_id: string }[];
+  let recovered = 0;
+  for (const command of commands) {
+    const settled = await recoverCommand(command);
+    if (settled) recovered++;
+  }
+  return recovered;
+}
+
+async function recoverCommand(command: { id: string; task_id: string }): Promise<boolean> {
+  const sqlite = getSqlite();
+  return withTaskLock(command.task_id, () =>
+    checkpoint<boolean>((effects) => {
+      if (liveCommands.has(command.id)) return false;
+      const row = sqlite
+        .query("SELECT * FROM flow_node_runs WHERE id=? AND status='running'")
+        .get(command.id) as NodeRunRow | null;
+      if (!row) return false;
+      if (
+        row.command_owner_pid &&
+        row.command_owner_pid !== process.pid &&
+        isProcessAlive(row.command_owner_pid)
+      )
+        return false;
+      const loaded = loadRun(row.flow_run_id);
+      const task = getTask(row.task_id);
+      if (!task || loaded?.state.status !== "running") return false;
+      if (row.outcome) {
+        finishNodeRunUnlocked(effects, row.id, null);
+      } else {
+        const step = interruptCommand(loaded.def, loaded.state, row.node_id);
+        applyStep(effects, row.flow_run_id, loaded.def, task, loaded.state, step);
+      }
+      return true;
+    }),
+  );
+}
+
 /**
  * A command node runs a shell command as a flow step — a goal's success check.
  * It is an active node, so retries, reaping, timeouts and the ledger apply, but
@@ -1870,7 +2064,7 @@ async function finishNodeRunUnlocked(nodeRunId: string, error: string | null): P
  * edge guards and the goal status view. `_stall` counts consecutive checks whose
  * metric did not change — the stall ladder's trigger.
  */
-async function runCommandNode(nodeRun: NodeRunRow): Promise<boolean> {
+async function runCommandNode(nodeRun: NodeRunRow, signal: AbortSignal): Promise<boolean> {
   const loaded = loadRun(nodeRun.flow_run_id);
   if (!loaded) return false;
   const task = getTask(nodeRun.task_id);
@@ -1881,9 +2075,12 @@ async function runCommandNode(nodeRun: NodeRunRow): Promise<boolean> {
   const sqlite = getSqlite();
   const claimed = sqlite
     .query(
-      "UPDATE flow_node_runs SET status = 'running', started_at = unixepoch() WHERE id = ? AND status = 'pending'",
+      `UPDATE flow_node_runs SET status = 'running', started_at = unixepoch(),command_owner_pid=?
+       WHERE id = ? AND status = 'pending' AND NOT EXISTS (
+         SELECT 1 FROM flow_node_runs WHERE node_kind='command' AND status='running'
+       )`,
     )
-    .run(nodeRun.id);
+    .run(process.pid, nodeRun.id);
   if (claimed.changes === 0) return false;
 
   const host = resolveExecHost();
@@ -1906,9 +2103,11 @@ async function runCommandNode(nodeRun: NodeRunRow): Promise<boolean> {
   try {
     result = await hostExec(host, jobShellArgv(null, node.command, hostPlatform(host)), {
       cwd,
+      signal,
       timeoutMs: (node.timeout_secs ?? 600) * 1000,
     });
   } catch (err) {
+    if (signal.aborted) return true;
     const message = err instanceof Error ? err.message : String(err);
     await addTaskComment(
       task.id,
@@ -1916,9 +2115,10 @@ async function runCommandNode(nodeRun: NodeRunRow): Promise<boolean> {
       "system",
     );
     await finishNodeRun(nodeRun.id, message);
-    return false;
+    return true;
   }
 
+  if (signal.aborted) return true;
   const exit = result.code ?? -1;
   const output = `${result.stdout}${result.stderr ? `\n${result.stderr}` : ""}`.slice(-4000);
   const vars: Record<string, unknown> = {
@@ -1943,14 +2143,26 @@ async function runCommandNode(nodeRun: NodeRunRow): Promise<boolean> {
 
   const outcome = exit === 0 ? "passed" : "failed";
   const detail = `exit ${exit}${metric !== null ? `, metric ${metric}` : ""}`;
-  await reportNodeOutcome({
-    taskId: task.id,
-    nodeId: nodeRun.node_id,
-    outcome,
-    summary: detail,
-    vars,
-  });
-  await addTaskComment(task.id, `Check **${nodeRun.node_id}**: ${outcome} (${detail}).`, "system");
+  await withTaskLock(task.id, () =>
+    checkpoint<void>((effects) => {
+      const result = reportNodeOutcomeUnlocked(
+        effects,
+        {
+          taskId: task.id,
+          nodeId: nodeRun.node_id,
+          outcome,
+          summary: detail,
+          vars,
+        },
+        nodeRun.id,
+      );
+      if (!result.ok) {
+        if (signal.aborted) return;
+        throw new Error(result.error);
+      }
+      writeTaskComment(task.id, `Check **${nodeRun.node_id}**: ${outcome} (${detail}).`, "system");
+    }),
+  );
   await finishNodeRun(nodeRun.id, null);
   return true;
 }
@@ -1971,60 +2183,60 @@ async function runCommandNode(nodeRun: NodeRunRow): Promise<boolean> {
  */
 async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean> {
   const sqlite = getSqlite();
-  const row = sqlite
-    .query("SELECT * FROM flow_node_runs WHERE id = ?")
-    .get(nodeRunId) as NodeRunRow | null;
-  if (!row) return false;
-
-  const loaded = loadRun(row.flow_run_id);
-  if (loaded?.state.status !== "running") return false;
-  if (!loaded.state.active.some((a) => a.nodeId === row.node_id && a.attempt === row.attempt)) {
-    return false;
-  }
-
-  // Retries are counted per graph visit, and numbered in their own coordinate —
-  // `attempt` belongs to the engine, which will hand out the next value itself
-  // when the graph next enters this node.
-  const retries = sqlite
-    .query(
-      "SELECT COALESCE(MAX(retry), 0) AS last FROM flow_node_runs WHERE flow_run_id = ? AND node_id = ? AND attempt = ?",
-    )
-    .get(row.flow_run_id, row.node_id, row.attempt) as { last: number };
-  const retriesUsed = retries.last;
   const maxRetries = loadConfig().agent_loop.max_node_retries;
-  if (retriesUsed >= maxRetries) return false;
 
-  sqlite
-    .query(
-      "UPDATE flow_node_runs SET status = 'failed', error = COALESCE(?, error), ended_at = unixepoch() WHERE id = ?",
-    )
-    .run(reason, nodeRunId);
+  const outcome = sqlite.transaction(() => {
+    const row = sqlite
+      .query("SELECT * FROM flow_node_runs WHERE id = ?")
+      .get(nodeRunId) as NodeRunRow | null;
+    if (row?.status !== "running" || row.outcome !== null) return null;
 
-  const nextRetry = retriesUsed + 1;
-  // Resume the native session when one exists: an infrastructure death (idle,
-  // lifetime, crash, daemon restart) loses the turn, not the conversation. The
-  // resumeSince prompt carries the ledger and new comments since that session.
-  const resumable = previousNodeSession(row.flow_run_id, row.node_id) !== null;
-  sqlite
-    .query(
-      `INSERT INTO flow_node_runs
-         (id, flow_run_id, task_id, node_id, node_kind, attempt, retry, status, skill_name, resume_session, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, unixepoch())`,
-    )
-    .run(
-      ulid(),
-      row.flow_run_id,
-      row.task_id,
-      row.node_id,
-      loaded.def.nodes[row.node_id]?.kind ?? "agent",
-      row.attempt,
-      nextRetry,
-      row.skill_name,
-      resumable ? 1 : 0,
-    );
+    const loaded = loadRun(row.flow_run_id);
+    if (loaded?.state.status !== "running") return null;
+    if (!loaded.state.active.some((a) => a.nodeId === row.node_id && a.attempt === row.attempt)) {
+      return null;
+    }
 
-  // No engine state changes: same visit, same `attempt`, so the eventual report
-  // still matches the active entry and the loop budget is untouched.
+    const retries = sqlite
+      .query(
+        "SELECT COALESCE(MAX(retry), 0) AS last FROM flow_node_runs WHERE flow_run_id = ? AND node_id = ? AND attempt = ?",
+      )
+      .get(row.flow_run_id, row.node_id, row.attempt) as { last: number };
+    const retriesUsed = retries.last;
+    if (retriesUsed >= maxRetries) return null;
+
+    const claimed = sqlite
+      .query(
+        "UPDATE flow_node_runs SET status = 'failed', error = COALESCE(?, error), ended_at = unixepoch() WHERE id = ? AND status = 'running'",
+      )
+      .run(reason, nodeRunId);
+    if (claimed.changes !== 1) return null;
+
+    const nextRetry = retriesUsed + 1;
+    const resumable = previousNodeSession(row.flow_run_id, row.node_id) !== null;
+    sqlite
+      .query(
+        `INSERT INTO flow_node_runs
+           (id, flow_run_id, task_id, node_id, node_kind, attempt, retry, status, skill_name, resume_session, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, unixepoch())`,
+      )
+      .run(
+        ulid(),
+        row.flow_run_id,
+        row.task_id,
+        row.node_id,
+        loaded.def.nodes[row.node_id]?.kind ?? "agent",
+        row.attempt,
+        nextRetry,
+        row.skill_name,
+        resumable ? 1 : 0,
+      );
+    return { row, nextRetry };
+  })();
+
+  if (!outcome) return false;
+  const { row, nextRetry } = outcome;
+
   await addTaskComment(
     row.task_id,
     `Node **${row.node_id}** was reclaimed (${reason}); retrying it (${nextRetry}/${maxRetries}).`,
@@ -2039,24 +2251,6 @@ async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean>
 // ---------------------------------------------------------------------------
 // Draining pending nodes
 // ---------------------------------------------------------------------------
-
-function runningWorkerCount(projectId?: string | null): number {
-  const sqlite = getSqlite();
-  if (projectId) {
-    const row = sqlite
-      .query(
-        "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running' AND project_id = ?",
-      )
-      .get(projectId) as { count: number } | null;
-    return row?.count ?? 0;
-  }
-  const row = sqlite
-    .query(
-      "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running'",
-    )
-    .get() as { count: number } | null;
-  return row?.count ?? 0;
-}
 
 export function getActiveWorkerCount(projectId?: string | null): number {
   return runningWorkerCount(projectId);
@@ -2085,72 +2279,98 @@ function runningNodesInFlow(flowRunId: string): number {
  */
 let pendingDrain: Promise<void> = Promise.resolve();
 
-export function drainPendingNodes(): Promise<string[]> {
-  const result = pendingDrain.then(drainPendingNodesUnlocked);
-  pendingDrain = result.then(
-    () => {},
-    () => {},
-  );
-  return result;
+export async function drainPendingNodes(): Promise<string[]> {
+  const spawned: string[] = [];
+  const attempted = new Set<string>();
+  for (;;) {
+    const pass = pendingDrain.then(() => drainPendingNodesUnlocked(attempted));
+    pendingDrain = pass.then(
+      () => {},
+      () => {},
+    );
+    const { agents, command } = await pass;
+    spawned.push(...agents);
+    if (!command) return spawned;
+    // Keep synchronous command completion for the caller, but release the
+    // dispatch lock so another pass can start unrelated agents meanwhile.
+    const label = await command;
+    if (label) spawned.push(label);
+  }
 }
 
-async function drainPendingNodesUnlocked(): Promise<string[]> {
+async function drainPendingNodesUnlocked(
+  attempted: Set<string>,
+): Promise<{ agents: string[]; command: Promise<string | null> | null }> {
+  await reconcileFlowNodeLiveness().catch((err) =>
+    logger.error(`Flow node liveness reconciliation failed: ${String(err)}`),
+  );
   const config = loadConfig();
   const maxWorkers = config.agent_loop.max_workers;
   const spawned: string[] = [];
 
-  // Command nodes run to completion inside a pass and can queue their successor
-  // (the loopback worker, the next check) before the pass ends, so re-snapshot
-  // while checks keep spawning. Agent sessions are fire-and-forget: their own
-  // completion drains later, outside this call. Calling drainPendingNodes from
-  // inside a pass would deadlock on the drain chain — never do that.
-  let spawnedCommand = true;
-  while (spawnedCommand) {
-    spawnedCommand = false;
-    const pending = getSqlite()
-      .query(
-        `SELECT fnr.* FROM flow_node_runs fnr
+  let command: Promise<string | null> | null = null;
+  const commandBusy =
+    liveCommands.size > 0 ||
+    getSqlite()
+      .query("SELECT 1 FROM flow_node_runs WHERE node_kind='command' AND status='running' LIMIT 1")
+      .get();
+  const pending = getSqlite()
+    .query(
+      `SELECT fnr.* FROM flow_node_runs fnr
          JOIN flow_runs fr ON fr.id = fnr.flow_run_id
          WHERE fnr.status = 'pending' AND fnr.node_kind IN ('agent', 'command') AND fr.status = 'running'
-         ORDER BY fnr.created_at ASC`,
-      )
-      .all() as NodeRunRow[];
+         ORDER BY fnr.created_at ASC, fnr.rowid ASC`,
+    )
+    .all() as NodeRunRow[];
 
-    for (const nodeRun of pending) {
-      // Command nodes are checks, not agents: they hold no worker slot, so a
-      // saturated worker pool must not starve a goal's success check. Skip the
-      // agents rather than breaking — a check may sit behind them in the queue.
-      const isCommand = nodeRun.node_kind === "command";
-      if (!isCommand && runningWorkerCount() >= maxWorkers) continue;
+  for (const nodeRun of pending) {
+    // Command nodes are checks, not agents: they hold no worker slot, so a
+    // saturated worker pool must not starve a goal's success check. Skip the
+    // agents rather than breaking — a check may sit behind them in the queue.
+    const isCommand = nodeRun.node_kind === "command";
+    if (isCommand && (command || commandBusy || attempted.has(nodeRun.id))) continue;
+    if (
+      !isCommand &&
+      (runningWorkerCount() >= maxWorkers || slotWaiterQueuedBefore(nodeRun.created_at))
+    )
+      continue;
 
-      const task = getTask(nodeRun.task_id);
-      if (!task) continue;
+    const task = getTask(nodeRun.task_id);
+    if (!task) continue;
 
-      if (!isCommand && task.project_id) {
-        const max = projectMaxWorkers(task.project_id);
-        if (max !== null && runningWorkerCount(task.project_id) >= max) continue;
-      }
+    if (!isCommand && task.project_id) {
+      const max = projectMaxWorkers(task.project_id);
+      if (max !== null && runningWorkerCount(task.project_id) >= max) continue;
+    }
 
-      const loaded = loadRun(nodeRun.flow_run_id);
-      if (!loaded) continue;
+    const loaded = loadRun(nodeRun.flow_run_id);
+    if (!loaded) continue;
 
-      try {
-        if (runningNodesInFlow(nodeRun.flow_run_id) >= loaded.def.limits.max_parallel) continue;
-        if (await spawnNodeSession(nodeRun)) {
-          spawned.push(`${loaded.def.name}/${nodeRun.node_id} [${nodeRun.task_id}]`);
-          if (isCommand) spawnedCommand = true;
-        }
-      } catch (err) {
-        // One node that cannot be spawned must not stop every other queued node
-        // in this cycle from starting.
-        logger.error(
-          `Spawning node ${nodeRun.node_id} of flow run ${nodeRun.flow_run_id} failed: ${String(err)}`,
-        );
-      }
+    try {
+      if (runningNodesInFlow(nodeRun.flow_run_id) >= loaded.def.limits.max_parallel) continue;
+      const label = `${loaded.def.name}/${nodeRun.node_id} [${nodeRun.task_id}]`;
+      if (isCommand) {
+        // A rejected claim must not starve the rest of the queue or cause
+        // an infinite loop retrying the same pending row in this drain.
+        attempted.add(nodeRun.id);
+        command = spawnNodeSession(nodeRun)
+          .then((ok) => (ok ? label : null))
+          .catch(async (err) => {
+            logger.error(`Command ${nodeRun.id} failed: ${String(err)}`);
+            await recoverCommand(nodeRun);
+            return null;
+          });
+      } else if (await spawnNodeSession(nodeRun)) spawned.push(label);
+    } catch (err) {
+      // One node that cannot be spawned must not stop every other queued node
+      // in this cycle from starting.
+      logger.error(
+        `Spawning node ${nodeRun.node_id} of flow run ${nodeRun.flow_run_id} failed: ${String(err)}`,
+      );
     }
   }
 
-  return spawned;
+  return { agents: spawned, command };
 }
 
 // ---------------------------------------------------------------------------
@@ -2173,25 +2393,29 @@ export async function resumeHumanNode(opts: {
     .get(run.id) as NodeRunRow | null;
   if (!waiting) return { ok: false, error: "No node is waiting for a human on this task" };
 
-  if (opts.summary) {
-    await addTaskComment(opts.taskId, opts.summary, opts.author ?? "human");
-  }
-  return reportNodeOutcome({
-    taskId: opts.taskId,
-    nodeId: waiting.node_id,
-    outcome: opts.outcome,
-    ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
-    ...(opts.vars !== undefined ? { vars: opts.vars } : {}),
-  });
+  return withTaskLock(opts.taskId, () =>
+    checkpoint<ReportOutcomeResult>((effects) => {
+      const result = reportNodeOutcomeUnlocked(
+        effects,
+        { ...opts, nodeId: waiting.node_id },
+        waiting.id,
+      );
+      if (result.ok && opts.summary)
+        writeTaskComment(opts.taskId, opts.summary, opts.author ?? "human");
+      return result;
+    }),
+  );
 }
 
 export function cancelFlowRun(flowRunId: string, reason: string): Promise<void> {
   const taskId = taskIdForRun(flowRunId);
   if (!taskId) return Promise.resolve();
-  return withTaskLock(taskId, () => cancelFlowRunUnlocked(flowRunId, reason));
+  return withTaskLock(taskId, () =>
+    checkpoint<void>((effects) => cancelFlowRunUnlocked(effects, flowRunId, reason)),
+  );
 }
 
-async function cancelFlowRunUnlocked(flowRunId: string, reason: string): Promise<void> {
+function cancelFlowRunUnlocked(effects: CommitEffects, flowRunId: string, reason: string): void {
   const sqlite = getSqlite();
   const nodes = sqlite
     .query(
@@ -2200,9 +2424,10 @@ async function cancelFlowRunUnlocked(flowRunId: string, reason: string): Promise
     .all(flowRunId) as { id: string; gateway_session_id: string | null }[];
 
   for (const node of nodes) {
-    markNodeRunCancelled(node.id);
+    effects.push(() => markNodeRunCancelled(node.id));
     if (node.gateway_session_id) {
-      closeLiveSession(node.gateway_session_id);
+      const sessionId = node.gateway_session_id;
+      effects.push(() => closeLiveSession(sessionId));
       sqlite
         .query(
           "UPDATE gateway_sessions SET status = 'stopped', updated_at = unixepoch() WHERE id = ?",
@@ -2211,7 +2436,9 @@ async function cancelFlowRunUnlocked(flowRunId: string, reason: string): Promise
     }
     sqlite
       .query(
-        "UPDATE flow_node_runs SET status = 'cancelled', error = ?, ended_at = unixepoch() WHERE id = ?",
+        `UPDATE flow_node_runs SET status = 'cancelled', error = ? ||
+          CASE WHEN status='running' AND node_kind='command' THEN ' — verify external effects before retrying' ELSE '' END,
+          ended_at = unixepoch() WHERE id = ?`,
       )
       .run(reason, node.id);
   }
@@ -2246,9 +2473,26 @@ export async function onTaskStatusChangedExternally(
   taskId: string,
   status: TaskStatus,
   author?: string | undefined,
-): Promise<void> {
+  persist?: (effects: CommitEffects, routeStatus: () => boolean) => TransitionResult,
+): Promise<TransitionResult> {
+  return withTaskLock(taskId, () =>
+    checkpoint<TransitionResult>((effects) => {
+      const routeStatus = () => applyExternalStatus(effects, taskId, status, author);
+      if (persist) return persist(effects, routeStatus);
+      routeStatus();
+      return { ok: true };
+    }),
+  );
+}
+
+function applyExternalStatus(
+  effects: CommitEffects,
+  taskId: string,
+  status: TaskStatus,
+  author?: string,
+): boolean {
   const run = getActiveFlowRunForTask(taskId);
-  if (!run) return;
+  if (!run) return false;
   const sqlite = getSqlite();
 
   // An agent node setting the task status is the in-flow protocol, not
@@ -2258,26 +2502,26 @@ export async function onTaskStatusChangedExternally(
   // was merely queued was silently ignored, and an agent got spawned on work
   // they had closed.
   const fromHuman = author === undefined || !["agent", "system"].includes(author);
-  if (!fromHuman) return;
+  if (!fromHuman) return false;
 
   // A verdict a waiting human node can route is fed into the graph rather than
   // ending the run — that is the gate being answered, not overridden.
   const waiting = sqlite
     .query(
-      "SELECT node_id FROM flow_node_runs WHERE flow_run_id = ? AND status = 'awaiting_human' LIMIT 1",
+      "SELECT id,node_id FROM flow_node_runs WHERE flow_run_id = ? AND status = 'awaiting_human' ORDER BY created_at ASC LIMIT 1",
     )
-    .get(run.id) as { node_id: string } | null;
+    .get(run.id) as { id: string; node_id: string } | null;
 
   if (waiting) {
     const asOutcome =
       status === "done" ? "approved" : status === "changes_requested" ? "changes_requested" : null;
     if (asOutcome) {
-      const result = await resumeHumanNode({
-        taskId,
-        outcome: asOutcome,
-        author: "human",
-      });
-      if (result.ok) return;
+      const result = reportNodeOutcomeUnlocked(
+        effects,
+        { taskId, nodeId: waiting.node_id, outcome: asOutcome },
+        waiting.id,
+      );
+      if (result.ok) return true;
       // The gate cannot route that verdict; fall through and stop the run.
     }
   }
@@ -2285,13 +2529,14 @@ export async function onTaskStatusChangedExternally(
   // Otherwise the human has taken the task off the agents. Stop the run whatever
   // its nodes are doing — a queued node is not a reason to ignore them, and
   // leaving it queued means an agent gets spawned on work they just closed.
-  await cancelFlowRun(run.id, `human set the task to ${status}`);
-  await addTaskComment(
+  cancelFlowRunUnlocked(effects, run.id, `human set the task to ${status}`);
+  writeTaskComment(
     taskId,
     `Flow **${run.flow_name}** stopped — a human set the task to \`${status}\`.` +
       (status === "changes_requested" ? " A fresh run starts on the next cycle." : ""),
     "system",
   );
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -2300,37 +2545,45 @@ export async function onTaskStatusChangedExternally(
 
 /** Halt runs that blew their wall clock while a node sat there doing nothing. */
 export async function sweepFlowTimeouts(): Promise<number> {
-  const runs = getSqlite().query("SELECT id FROM flow_runs WHERE status = 'running'").all() as {
-    id: string;
-  }[];
+  // Collect parked run IDs once. Looking up every run against the status
+  // index separately otherwise scans the waiting population for every gate.
+  const runs = getSqlite()
+    .query(
+      `SELECT id,task_id FROM flow_runs WHERE status = 'running'
+     AND id NOT IN (SELECT flow_run_id FROM flow_node_runs WHERE status = 'awaiting_human')`,
+    )
+    .all() as { id: string; task_id: string }[];
   let halted = 0;
 
-  for (const { id } of runs) {
-    const taskId = taskIdForRun(id);
-    if (!taskId) continue;
+  for (const { id, task_id: taskId } of runs) {
     const didHalt = await withTaskLock(taskId, async () => {
       try {
-        // A run parked on a person is not overrunning its agent budget. The wait
-        // is credited to paused_secs when the gate is answered; until then there
-        // is nothing to reap, and reaping would cancel the very node they are
-        // about to answer.
-        const awaitingHuman = getSqlite()
-          .query(
-            "SELECT 1 AS present FROM flow_node_runs WHERE flow_run_id = ? AND status = 'awaiting_human' LIMIT 1",
-          )
-          .get(id) as { present: number } | null;
-        if (awaitingHuman) return false;
+        const candidate = loadRun(id);
+        if (!candidate || !checkFlowTimeout(candidate.def, candidate.state, nowSecs()))
+          return false;
+        return checkpoint<boolean>((effects) => {
+          // A run can enter a human gate while this sweep awaits the lock. The wait
+          // is credited to paused_secs when the gate is answered; until then there
+          // is nothing to reap, and reaping would cancel the very node they are
+          // about to answer.
+          const awaitingHuman = getSqlite()
+            .query(
+              "SELECT 1 AS present FROM flow_node_runs WHERE flow_run_id = ? AND status = 'awaiting_human' LIMIT 1",
+            )
+            .get(id) as { present: number } | null;
+          if (awaitingHuman) return false;
 
-        // Re-read under the lock: the run may have advanced or finished while we
-        // were queued behind a node report.
-        const loaded = loadRun(id);
-        if (!loaded) return false;
-        const step = checkFlowTimeout(loaded.def, loaded.state, nowSecs());
-        if (!step) return false;
-        const task = getTask(loaded.row.task_id);
-        if (!task) return false;
-        await applyStep(id, loaded.def, task, loaded.state, step);
-        return true;
+          // Re-read under the lock: the run may have advanced or finished while we
+          // were queued behind a node report.
+          const loaded = loadRun(id);
+          if (!loaded) return false;
+          const step = checkFlowTimeout(loaded.def, loaded.state, nowSecs());
+          if (!step) return false;
+          const task = getTask(loaded.row.task_id);
+          if (!task) return false;
+          applyStep(effects, id, loaded.def, task, loaded.state, step);
+          return true;
+        });
       } catch (err) {
         // One run whose stored definition cannot be applied must not abort the
         // sweep for every other run.
@@ -2438,31 +2691,283 @@ export async function cleanupStaleFlowSessions(): Promise<number> {
 }
 
 /**
+ * A task left in doing or queued with no running flow, factory run, or worker
+ * session has no owner, for example after an agent set the status by hand and
+ * stopped. Return it to todo after the worker lifetime ceiling so pickup can
+ * run it again and the board does not keep a stale in-progress item forever.
+ */
+export function recoverOrphanedTaskStatuses(
+  opts: { nowSecs?: number; graceSecs?: number } = {},
+): number {
+  const sqlite = getSqlite();
+  const now = opts.nowSecs ?? nowSecs();
+  const grace = Math.max(
+    0,
+    opts.graceSecs ?? loadConfig().agent_loop.session_max_lifetime_minutes * 60,
+  );
+  const cutoff = now - grace;
+  const stale = sqlite
+    .query<{ id: string; status: string }, [number]>(
+      `SELECT t.id, t.status FROM tasks t
+       WHERE t.status IN ('doing','queued')
+         AND t.updated_at < ?
+         AND NOT EXISTS (SELECT 1 FROM flow_runs fr WHERE fr.task_id = t.id AND fr.status = 'running')
+         AND NOT EXISTS (SELECT 1 FROM factory_links fl JOIN factory_runs fr ON fr.id = fl.run_id
+                         WHERE fl.task_id = t.id AND fr.status = 'running')
+         AND NOT EXISTS (SELECT 1 FROM gateway_sessions gs WHERE gs.task_id = t.id AND gs.status = 'running')`,
+    )
+    .all(cutoff);
+  let recovered = 0;
+  for (const task of stale) {
+    let released = false;
+    withTaskAudit(
+      sqlite,
+      [task.id],
+      () => {
+        released =
+          sqlite
+            .query(
+              `UPDATE tasks SET status = 'todo', claimed_by = NULL, updated_at = unixepoch()
+               WHERE id = ? AND status = ? AND updated_at < ?
+                 AND NOT EXISTS (SELECT 1 FROM flow_runs fr WHERE fr.task_id = tasks.id AND fr.status = 'running')
+                 AND NOT EXISTS (SELECT 1 FROM factory_links fl JOIN factory_runs fr ON fr.id = fl.run_id
+                                 WHERE fl.task_id = tasks.id AND fr.status = 'running')
+                 AND NOT EXISTS (SELECT 1 FROM gateway_sessions gs WHERE gs.task_id = tasks.id AND gs.status = 'running')`,
+            )
+            .run(task.id, task.status, cutoff).changes > 0;
+      },
+      { actor: "system" },
+    );
+    if (!released) continue;
+    writeTaskComment(
+      task.id,
+      `Returned stale ${task.status} status to todo: no active flow or worker session.`,
+      "system",
+    );
+    recovered++;
+  }
+  if (recovered) changes.publish("tasks");
+  return recovered;
+}
+
+const LIVENESS_GRACE_SECS = 30;
+
+export type ReconcileLivenessOptions = {
+  graceSecs?: number | undefined;
+  nowSecs?: number | undefined;
+  isPidAlive?: ((pid: number) => boolean) | undefined;
+};
+
+async function settleZombieNode(nodeRunId: string, taskId: string, reason: string): Promise<void> {
+  const retried = await withTaskLock(taskId, () => retryNodeRun(nodeRunId, reason));
+  if (!retried) await finishNodeRun(nodeRunId, reason);
+}
+
+function releaseClaimedTaskWithoutNode(taskId: string): void {
+  const sqlite = getSqlite();
+  withTaskAudit(sqlite, [taskId], () => {
+    sqlite
+      .query(
+        "UPDATE tasks SET claimed_by = NULL, status = CASE WHEN status IN ('doing','queued') THEN 'todo' ELSE status END, updated_at = unixepoch() WHERE id = ?",
+      )
+      .run(taskId);
+  });
+}
+
+let activeLivenessReconcile: Promise<number> | null = null;
+
+export function reconcileFlowNodeLiveness(opts: ReconcileLivenessOptions = {}): Promise<number> {
+  if (activeLivenessReconcile) return activeLivenessReconcile;
+  const run = reconcileFlowNodeLivenessUnlocked(opts).finally(() => {
+    if (activeLivenessReconcile === run) activeLivenessReconcile = null;
+  });
+  activeLivenessReconcile = run;
+  return run;
+}
+
+async function reconcileFlowNodeLivenessUnlocked(
+  opts: ReconcileLivenessOptions = {},
+): Promise<number> {
+  const sqlite = getSqlite();
+  const graceSecs = Math.max(0, opts.graceSecs ?? LIVENESS_GRACE_SECS);
+  const now = opts.nowSecs ?? nowSecs();
+  const isPidAlive = opts.isPidAlive ?? isProcessAlive;
+  let reconciled = await recoverRunningCommands();
+
+  const runningSessions = sqlite
+    .query(
+      `SELECT id, task_id, role, pid, execution_host, last_activity_at, updated_at, created_at
+       FROM gateway_sessions
+       WHERE role IN ('worker', 'reviewer')
+         AND status = 'running'
+         AND (mode LIKE 'agent:%' OR EXISTS (
+           SELECT 1 FROM flow_node_runs fnr WHERE fnr.gateway_session_id = gateway_sessions.id
+         ))`,
+    )
+    .all() as {
+    id: string;
+    task_id: string | null;
+    role: string;
+    pid: number | null;
+    execution_host: string | null;
+    last_activity_at: number | null;
+    updated_at: number | null;
+    created_at: number;
+  }[];
+
+  for (const session of runningSessions) {
+    if (liveSessions.has(session.id) || startingSessions.has(session.id)) continue;
+
+    const nodeRun = sqlite
+      .query(
+        "SELECT id, task_id, status FROM flow_node_runs WHERE gateway_session_id = ? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(session.id) as { id: string; task_id: string; status: string } | null;
+
+    if (nodeRun?.status === "awaiting_human") continue;
+
+    if (nodeRun && !["running", "pending"].includes(nodeRun.status)) {
+      const updated = sqlite
+        .query(
+          "UPDATE gateway_sessions SET status = 'stopped', updated_at = unixepoch() WHERE id = ? AND status = 'running'",
+        )
+        .run(session.id);
+      if (updated.changes > 0) {
+        reconciled++;
+        logger.warn("Reconciled orphaned worker session for already-finished node", {
+          sessionId: session.id,
+          nodeRunId: nodeRun.id,
+          nodeStatus: nodeRun.status,
+        });
+      }
+      continue;
+    }
+
+    const isRemote = !!session.execution_host && session.execution_host !== "local";
+    if (isRemote) continue;
+
+    let reason: string | null = null;
+    const latestTouch = Math.max(
+      session.last_activity_at ?? 0,
+      session.updated_at ?? 0,
+      session.created_at,
+    );
+    const ageSecs = Math.max(0, now - latestTouch);
+
+    if (session.pid !== null && session.pid !== process.pid) {
+      if (!isPidAlive(session.pid)) reason = `worker process ${session.pid} is no longer alive`;
+    } else if (ageSecs >= graceSecs) {
+      reason = "worker session is no longer active";
+    }
+
+    if (!reason) continue;
+
+    const updated = sqlite
+      .query(
+        "UPDATE gateway_sessions SET status = 'error', last_error = ?, updated_at = unixepoch() WHERE id = ? AND status = 'running'",
+      )
+      .run(reason, session.id);
+    if (updated.changes === 0) continue;
+
+    if (nodeRun?.status === "running") {
+      await settleZombieNode(nodeRun.id, nodeRun.task_id, reason);
+    } else if (!nodeRun && session.task_id) {
+      releaseClaimedTaskWithoutNode(session.task_id);
+    }
+    reconciled++;
+    logger.warn("Reconciled dead worker session", {
+      sessionId: session.id,
+      taskId: session.task_id,
+      nodeRunId: nodeRun?.id ?? null,
+      pid: session.pid,
+      reason,
+    });
+  }
+
+  const runningNodes = sqlite
+    .query(
+      `SELECT fnr.id, fnr.task_id, fnr.node_id, fnr.gateway_session_id, fnr.started_at, fnr.created_at,
+              gs.id AS gs_id, gs.status AS gs_status, gs.last_error AS gs_error
+       FROM flow_node_runs fnr
+       JOIN flow_runs fr ON fr.id = fnr.flow_run_id
+       LEFT JOIN gateway_sessions gs ON gs.id = fnr.gateway_session_id
+       WHERE fnr.status = 'running' AND fnr.node_kind = 'agent' AND fr.status = 'running'`,
+    )
+    .all() as {
+    id: string;
+    task_id: string;
+    node_id: string;
+    gateway_session_id: string | null;
+    started_at: number | null;
+    created_at: number;
+    gs_id: string | null;
+    gs_status: string | null;
+    gs_error: string | null;
+  }[];
+
+  for (const node of runningNodes) {
+    if (
+      node.gateway_session_id &&
+      (liveSessions.has(node.gateway_session_id) || startingSessions.has(node.gateway_session_id))
+    )
+      continue;
+
+    let reason: string | null = null;
+    if (!node.gateway_session_id) {
+      if (now - (node.started_at ?? node.created_at) >= graceSecs)
+        reason = "running node has no backing worker session";
+    } else if (!node.gs_id) {
+      reason = "backing worker session is missing";
+    } else if (node.gs_status !== "running") {
+      reason = node.gs_error
+        ? `worker session ended: ${node.gs_error}`
+        : `worker session is ${node.gs_status}`;
+    }
+    if (!reason) continue;
+
+    await settleZombieNode(node.id, node.task_id, reason);
+    reconciled++;
+    logger.warn("Reconciled zombie flow node", {
+      nodeRunId: node.id,
+      nodeId: node.node_id,
+      taskId: node.task_id,
+      sessionId: node.gateway_session_id,
+      reason,
+    });
+  }
+
+  if (reconciled > 0) changes.publish("sessions", "tasks", "flows");
+  return reconciled;
+}
+
+/**
  * A daemon restart leaves worker rows `running` with no live handle: they would
  * hold worker slots until the idle sweep reaps them, then retry from scratch.
  * Settle them at startup instead and queue resume retries, so the native
  * conversation survives the restart and the slot frees immediately. The retry
  * budget (max_node_retries) bounds restart loops like any other infrastructure
- * failure. Runs once per startTaskLoop, before the first cycle.
+ * failure. Runs once at flow supervisor startup.
  */
 export async function recoverOrphanedFlowSessions(): Promise<number> {
   const sqlite = getSqlite();
+  let recovered = await recoverRunningCommands();
   const orphans = sqlite
     .query(
-      `SELECT id, task_id, role FROM gateway_sessions
+      `SELECT id, task_id, role, pid FROM gateway_sessions
        WHERE role IN ('worker', 'reviewer') AND status = 'running'`,
     )
-    .all() as { id: string; task_id: string | null; role: string }[];
+    .all() as { id: string; task_id: string | null; role: string; pid: number | null }[];
 
-  let recovered = 0;
   for (const session of orphans) {
-    if (liveSessions.has(session.id)) continue;
+    if (liveSessions.has(session.id) || startingSessions.has(session.id)) continue;
+    if (session.pid && session.pid !== process.pid && isProcessAlive(session.pid)) continue;
     const reason = "daemon restarted";
-    sqlite
+    const updated = sqlite
       .query(
-        "UPDATE gateway_sessions SET status = 'error', last_error = ?, updated_at = unixepoch() WHERE id = ?",
+        "UPDATE gateway_sessions SET status = 'error', last_error = ?, updated_at = unixepoch() WHERE id = ? AND status='running'",
       )
       .run(reason, session.id);
+    if (updated.changes === 0) continue;
 
     const nodeRun = sqlite
       .query(
@@ -2470,20 +2975,48 @@ export async function recoverOrphanedFlowSessions(): Promise<number> {
       )
       .get(session.id) as { id: string; task_id: string } | null;
     if (nodeRun) {
-      const retried = await withTaskLock(nodeRun.task_id, () => retryNodeRun(nodeRun.id, reason));
-      if (!retried) await finishNodeRun(nodeRun.id, reason);
+      await settleZombieNode(nodeRun.id, nodeRun.task_id, reason);
     } else if (session.task_id) {
-      withTaskAudit(sqlite, [session.task_id], () => {
-        sqlite
-          .query(
-            "UPDATE tasks SET claimed_by = NULL, status = CASE WHEN status IN ('doing','queued') THEN 'todo' ELSE status END, updated_at = unixepoch() WHERE id = ?",
-          )
-          .run(session.task_id);
-      });
+      releaseClaimedTaskWithoutNode(session.task_id);
     }
     recovered++;
     logger.warn(`Recovered orphaned ${session.role} session ${session.id} (${reason})`);
   }
+
+  const orphanedNodes = sqlite
+    .query(
+      `SELECT fnr.id, fnr.task_id, fnr.node_id, fnr.gateway_session_id
+       FROM flow_node_runs fnr
+       JOIN flow_runs fr ON fr.id = fnr.flow_run_id
+       LEFT JOIN gateway_sessions gs ON gs.id = fnr.gateway_session_id
+       WHERE fnr.status = 'running' AND fnr.node_kind = 'agent' AND fr.status = 'running'
+         AND (fnr.gateway_session_id IS NULL OR gs.id IS NULL OR gs.status != 'running')`,
+    )
+    .all() as {
+    id: string;
+    task_id: string;
+    node_id: string;
+    gateway_session_id: string | null;
+  }[];
+
+  for (const node of orphanedNodes) {
+    if (
+      node.gateway_session_id &&
+      (liveSessions.has(node.gateway_session_id) || startingSessions.has(node.gateway_session_id))
+    )
+      continue;
+    const reason = "daemon restarted";
+    await settleZombieNode(node.id, node.task_id, reason);
+    recovered++;
+    logger.warn("Recovered orphaned running flow node", {
+      nodeRunId: node.id,
+      nodeId: node.node_id,
+      taskId: node.task_id,
+      sessionId: node.gateway_session_id,
+    });
+  }
+
+  if (recovered > 0) changes.publish("sessions", "tasks", "flows");
   return recovered;
 }
 

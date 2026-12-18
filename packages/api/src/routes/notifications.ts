@@ -3,16 +3,20 @@ import {
   NotificationPageSchema,
   NotificationSchema,
   NotificationUpdateSchema,
-} from "@orc/core/notifications";
-import { getSqlite } from "@orc/db/client";
-import { NotificationStore } from "@orc/db/notifications";
+} from "@orcai/core/notifications";
+import { getSqlite } from "@orcai/db/client";
+import { NotificationStore } from "@orcai/db/notifications";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();
 const ApiNotificationSchema = z.object(NotificationSchema.shape).openapi("OrcNotification");
 const ApiNotificationPageSchema = z
-  .object({ ...NotificationPageSchema.shape, notifications: z.array(ApiNotificationSchema) })
+  .object({
+    ...NotificationPageSchema.shape,
+    notifications: z.array(ApiNotificationSchema),
+    snoozed: z.array(ApiNotificationSchema).default([]),
+  })
   .openapi("NotificationPage");
 app.use("/notifications/*", bodyLimit({ maxSize: 2000 }));
 const json = <T extends z.ZodType>(schema: T) => ({
@@ -32,6 +36,7 @@ app.openapi(
         limit: z.coerce.number().int().min(1).max(100).default(50),
         offset: z.coerce.number().int().min(0).max(1000000).default(0),
         unread: z.enum(["true", "false"]).default("false"),
+        action: z.enum(["true", "false"]).default("false"),
         project_id: z.string().min(1).max(256).optional(),
       }),
     },
@@ -49,6 +54,7 @@ app.openapi(
           : query.project_id === "unassigned"
             ? null
             : query.project_id,
+        query.action === "true",
       ),
       200,
     );
@@ -78,6 +84,7 @@ app.openapi(
     summary: "Mark current notifications read across clients",
     request: {
       query: z.object({
+        session_id: z.string().min(1).max(256).optional(),
         // Same sentinel as the list: `unassigned` marks notifications without a project.
         project_id: z.string().min(1).max(256).optional(),
       }),
@@ -85,9 +92,10 @@ app.openapi(
     responses: { 200: json(z.object({ ok: z.literal(true) })) },
   }),
   (c) => {
-    const { project_id } = c.req.valid("query");
+    const { project_id, session_id } = c.req.valid("query");
     store().markAllRead(
       project_id === undefined ? undefined : project_id === "unassigned" ? null : project_id,
+      session_id,
     );
     return c.json({ ok: true as const }, 200);
   },

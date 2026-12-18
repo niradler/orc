@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema, ChatThreadSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import {
   chooseChatAgent,
@@ -6,6 +6,7 @@ import {
   chooseChatModel,
   openChatModel,
   showPickerTab,
+  showSessionSection,
 } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
@@ -312,4 +313,179 @@ test("a selected model missing from the catalog keeps the full effort list", asy
   );
   for (const value of ["low", "medium", "high", "xhigh", "max"])
     await expect(page.getByTestId(`chat-effort-option-${value}`)).toBeVisible();
+});
+
+for (const width of [390, 1440]) {
+  test(`@sanity a model choice survives the running turn and reload at ${width}px`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    await request.patch("/api/settings", {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+      data: { chat: ChatSettingsSchema.parse({ agent: "codex", model: "first-model" }) },
+    });
+    let released = false;
+    const catalog = [
+      { id: "first-model", label: "First model", isDefault: true },
+      { id: "next-model", label: "Next model" },
+    ];
+    await page.route("**/api/chat/models?**", (route) =>
+      route.fulfill({
+        json: released
+          ? { models: catalog, warning: null }
+          : { models: catalog.slice(0, 1), warning: null, refreshing: true },
+      }),
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await gotoView(page, "activity");
+    await page.goto("/?chat=open");
+    await openChatModel(page);
+    await expect(page.getByTestId("chat-model-option-first-model")).toBeVisible();
+    await expect(page.getByTestId("chat-model-select")).toContainText("Loading models");
+    released = true;
+    await expect(page.getByTestId("chat-model-option-next-model")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    const input = page.getByTestId("chat-input").filter({ visible: true });
+    const send = page.getByTestId("chat-send-button").filter({ visible: true });
+    await input.fill("Reply with exactly: Session ready.");
+    await send.click();
+    await expect(page.getByText("Session ready", { exact: true }).first()).toBeVisible();
+
+    await input.fill("Reply with exactly: First response. after 10000ms");
+    await send.click();
+    await openChatModel(page);
+    const next = page.getByTestId("chat-model-option-next-model");
+    await expect(next).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath(`live-model-choices-${width}.png`) });
+    const resumeSave = Promise.withResolvers<void>();
+    await page.route("**/api/chat/threads/*/config", async (route) => {
+      if (route.request().method() === "PATCH") await resumeSave.promise;
+      await route.continue();
+    });
+    const patched = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        /\/chat\/threads\/[^/]+\/config$/.test(response.url()),
+    );
+    try {
+      await next.click();
+      await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+    } finally {
+      resumeSave.resolve();
+    }
+    const res = await patched;
+    expect(res.ok()).toBe(true);
+    const saved = ChatThreadSchema.parse(await res.json());
+    expect(saved.config.model).toBe("next-model");
+    await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+    await expect(page.getByText("First response", { exact: true }).first()).toBeVisible({
+      timeout: 15_000,
+    });
+
+    const reopened = await request.get(`/api/chat/threads/${saved.id}`, {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+    });
+    expect(ChatThreadSchema.parse(await reopened.json()).config.model).toBe("next-model");
+    await page.reload();
+    await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+  });
+}
+
+test("closing an idle chat during a failed model save restores the saved choice", async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: `Bearer ${API_SECRET}` };
+  await request.patch("/api/settings", {
+    headers,
+    data: { chat: ChatSettingsSchema.parse({ agent: "codex", model: "first-model" }) },
+  });
+  await page.route("**/api/chat/models?**", (route) =>
+    route.fulfill({
+      json: {
+        models: [
+          { id: "first-model", label: "First model", isDefault: true },
+          { id: "next-model", label: "Next model" },
+        ],
+        warning: null,
+      },
+    }),
+  );
+  await gotoView(page, "activity");
+  await page.goto("/tasks?chat=full");
+  await showSessionSection(page, "recents");
+  const panel = page.getByTestId("chat-panel");
+  const title = `Model-save-${Date.now()}`;
+  await panel.getByTestId("chat-input").fill(`Reply with exactly: ${title}.`);
+  await panel.getByTestId("chat-send-button").click();
+  await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  const hold = Promise.withResolvers<void>();
+  await page.route("**/api/chat/threads/*/config", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    await hold.promise;
+    await route.fulfill({ status: 409, json: { error: "Model save refused" } });
+  });
+  const response = page.waitForResponse((r) => r.status() === 409 && r.url().endsWith("/config"));
+  const row = panel
+    .getByTestId("chat-session-list")
+    .getByTestId(/^chat-(session-select|resume-thread|resume-live)$/)
+    .filter({ hasText: title });
+  try {
+    await chooseChatModel(page, "next-model");
+    await expect(page.getByTestId("chat-model-current")).toHaveText("Next model");
+    await panel
+      .getByTestId("chat-tab")
+      .filter({ has: page.locator('[data-testid="chat-session-select"][aria-current="true"]') })
+      .getByTestId("chat-tab-close")
+      .click();
+    await expect(panel.getByTestId("chat-message-content")).toHaveCount(0);
+  } finally {
+    hold.resolve();
+  }
+  await response;
+  await row.click();
+  await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
+  await expect(page.getByTestId("chat-model-current")).toHaveText("First model");
+});
+
+test("reopening recovers a failed catalog and refreshes stale models without losing the draft", async ({
+  page,
+  request,
+}) => {
+  await request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: { chat: ChatSettingsSchema.parse({ agent: "codex" }) },
+  });
+  let phase = 0;
+  const models = Array.from({ length: 7 }, (_, i) => ({ id: `luna-${i}`, label: `Luna ${i}` }));
+  await page.route("**/api/chat/models?**", (route) => {
+    if (!phase) return route.fulfill({ status: 503, json: { error: "temporary failure" } });
+    const astra = { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", efforts: ["ultra", "persistent"] };
+    return route.fulfill({
+      json: { models: phase === 1 ? models : [...models, astra], warning: null },
+    });
+  });
+  await page.clock.install();
+  await gotoView(page, "activity");
+  await page.goto("/?chat=open");
+  await page.getByTestId("chat-input").fill("Keep this draft");
+  await openChatModel(page);
+  await expect(page.getByTestId("chat-model-warning")).toBeVisible();
+  await page.keyboard.press("Escape");
+  phase = 1;
+  await openChatModel(page);
+  await expect(page.getByTestId("chat-model-option-luna-0")).toBeVisible();
+  await page.keyboard.press("Escape");
+  phase = 2;
+  await page.clock.fastForward(121_000);
+  await openChatModel(page);
+  await page.getByTestId("chat-model-search").fill("astra6.3");
+  await page.getByTestId("chat-model-option-gpt-6.3-astra").click();
+  await openChatModel(page);
+  await expect(page.getByTestId("chat-effort-option-persistent")).toHaveText("Persistent");
+  await expect(page.getByTestId("chat-effort-option-ultra")).toBeVisible();
+  await expect(page.getByTestId("chat-input")).toHaveValue("Keep this draft");
 });

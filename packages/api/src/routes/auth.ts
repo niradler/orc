@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { UnauthorizedError, ValidationError } from "@orc/core/errors";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
+import { UnauthorizedError, ValidationError } from "@orcai/core/errors";
 import type { Context } from "hono";
 import {
   accessTokenExpiry,

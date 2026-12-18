@@ -3,20 +3,35 @@ import type {
   ChannelInbound,
   ChannelMessage,
   ChannelProviderInfo,
-} from "@orc/core/channels";
-import { OrcError, ValidationError } from "@orc/core/errors";
-import { UPLOAD_MAX_BYTES, type UploadFile } from "@orc/core/session-file-types";
+} from "@orcai/core/channels";
+import { OrcError, ValidationError } from "@orcai/core/errors";
+import { UPLOAD_MAX_BYTES, type UploadFile } from "@orcai/core/session-file-types";
 
 export type NativePayload = Record<string, unknown>;
 export type ProviderIdentity = { id: string; name: string };
 export type ChannelAttachment = NonNullable<ChannelInbound["attachments"]>[number];
 export type ChannelButton = { label: string; value: string };
 export type RenderedMessage = { payloads: NativePayload[]; warnings: string[] };
+export type SlackContextOptions = {
+  authors?: readonly string[] | undefined;
+  after?: string | undefined;
+  bootstrap?: boolean | undefined;
+  parentOnly?: boolean | undefined;
+  seen?: ReadonlySet<string> | undefined;
+};
+export type SlackContext = {
+  destination?: string | undefined;
+  parent?: string | undefined;
+  history?: string | undefined;
+  through?: string | undefined;
+};
 export type ChannelTransport = {
+  readSlackContext?(message: ChannelInbound, options: SlackContextOptions): Promise<SlackContext>;
   downloadFile?(file: ChannelAttachment): Promise<UploadFile>;
   identity(): Promise<ProviderIdentity>;
   send(payload: NativePayload): Promise<string>;
   edit(id: string, payload: NativePayload): Promise<void>;
+  react?(chat: string, ts: string, name: string, on: boolean): Promise<void>;
   start(receive: (message: ChannelInbound) => void, failed: (code: string) => void): Promise<void>;
   stop(): Promise<void>;
 };

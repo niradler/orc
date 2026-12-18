@@ -82,19 +82,26 @@ function buffer(): OutputBuffer {
 
 const bytes = (...values: number[]) => new Uint8Array(values);
 
-test("coalesces a frame's chunks into one ordered write", () => {
+function recorder() {
+  const writes: number[][] = [];
+  return { writes, write: (data: Uint8Array) => writes.push([...data]) };
+}
+
+test("writes the first chunk at once and coalesces the rest of the frame into one write", () => {
   const out = buffer();
   const clock = fakeFrames();
-  const writes: Uint8Array[] = [];
-  const write = (data: Uint8Array) => writes.push(data);
+  const { writes, write } = recorder();
   queueOutputChunk(out, bytes(1, 2), write, clock.frames);
+  expect(writes).toEqual([[1, 2]]);
   queueOutputChunk(out, bytes(3), write, clock.frames);
   queueOutputChunk(out, bytes(4, 5, 6), write, clock.frames);
-  expect(writes.length).toBe(0);
+  expect(writes).toHaveLength(1);
   expect(clock.size).toBe(1);
   clock.fire();
-  expect(writes.length).toBe(1);
-  expect([...writes[0]]).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(writes).toEqual([
+    [1, 2],
+    [3, 4, 5, 6],
+  ]);
   expect(out.pendingBytes).toBe(0);
   expect(out.outputFrame).toBeNull();
 });
@@ -105,37 +112,34 @@ test("a lone chunk is written without copying", () => {
   const writes: Uint8Array[] = [];
   const chunk = bytes(9, 9);
   queueOutputChunk(out, chunk, (data) => writes.push(data), clock.frames);
-  clock.fire();
   expect(writes[0]).toBe(chunk);
 });
 
 test("a large burst flushes immediately instead of waiting for the frame", () => {
   const out = buffer();
   const clock = fakeFrames();
-  const writes: Uint8Array[] = [];
-  const write = (data: Uint8Array) => writes.push(data);
+  const { writes, write } = recorder();
   queueOutputChunk(out, bytes(1), write, clock.frames, 4);
-  expect(writes.length).toBe(0);
-  queueOutputChunk(out, bytes(2, 3, 4), write, clock.frames, 4);
-  expect(writes.length).toBe(1);
-  expect([...writes[0]]).toEqual([1, 2, 3, 4]);
+  queueOutputChunk(out, bytes(2), write, clock.frames, 4);
+  expect(writes).toEqual([[1]]);
+  queueOutputChunk(out, bytes(3, 4, 5), write, clock.frames, 4);
+  expect(writes).toEqual([[1], [2, 3, 4, 5]]);
   expect(clock.size).toBe(0);
   expect(out.pendingBytes).toBe(0);
 });
 
-test("explicit flush writes once and cancels the scheduled frame", () => {
+test("explicit flush writes the pending chunks once and cancels the scheduled frame", () => {
   const out = buffer();
   const clock = fakeFrames();
-  const writes: Uint8Array[] = [];
-  const write = (data: Uint8Array) => writes.push(data);
+  const { writes, write } = recorder();
   queueOutputChunk(out, bytes(1), write, clock.frames);
   queueOutputChunk(out, bytes(2), write, clock.frames);
+  queueOutputChunk(out, bytes(3), write, clock.frames);
   flushOutputBuffer(out, write, clock.frames);
-  expect(writes.length).toBe(1);
-  expect([...writes[0]]).toEqual([1, 2]);
+  expect(writes).toEqual([[1], [2, 3]]);
   expect(clock.cancelled.length).toBe(1);
   clock.fire();
-  expect(writes.length).toBe(1);
+  expect(writes).toHaveLength(2);
 });
 
 test("flush with nothing queued is a no-op", () => {
@@ -147,47 +151,43 @@ test("flush with nothing queued is a no-op", () => {
   expect(clock.cancelled.length).toBe(0);
 });
 
-test("clear drops queued chunks without writing, as on reconnect", () => {
+test("clear drops queued chunks without writing, as on a reset replay", () => {
   const out = buffer();
   const clock = fakeFrames();
-  let writes = 0;
-  queueOutputChunk(out, bytes(1), () => writes++, clock.frames);
+  const { writes, write } = recorder();
+  queueOutputChunk(out, bytes(1), write, clock.frames);
+  queueOutputChunk(out, bytes(2), write, clock.frames);
   clearOutputBuffer(out, clock.frames);
   clock.fire();
-  expect(writes).toBe(0);
+  expect(writes).toEqual([[1]]);
   expect(out.pendingBytes).toBe(0);
   expect(out.outputFrame).toBeNull();
 });
 
-test("chunks after a flush schedule a fresh frame", () => {
+test("the first chunk after a quiet frame is written at once again", () => {
   const out = buffer();
   const clock = fakeFrames();
-  const writes: Uint8Array[] = [];
-  const write = (data: Uint8Array) => writes.push(data);
+  const { writes, write } = recorder();
   queueOutputChunk(out, bytes(1), write, clock.frames);
   clock.fire();
   queueOutputChunk(out, bytes(2), write, clock.frames);
+  expect(writes).toEqual([[1], [2]]);
   expect(clock.size).toBe(1);
-  clock.fire();
-  expect(writes.length).toBe(2);
-  expect([...writes[1]]).toEqual([2]);
 });
 
 test("writes immediately while frames are paused so hidden tabs still answer queries", () => {
   const out = buffer();
   const clock = fakeFrames();
-  const writes: Uint8Array[] = [];
-  const write = (data: Uint8Array) => writes.push(data);
-  queueOutputChunk(out, bytes(1), write, clock.frames);
+  const { writes, write } = recorder();
   clock.state.hidden = true;
+  queueOutputChunk(out, bytes(1), write, clock.frames);
   queueOutputChunk(out, bytes(0x1b, 0x5b, 0x36, 0x6e), write, clock.frames);
-  expect(writes.length).toBe(1);
-  expect([...writes[0]]).toEqual([1, 0x1b, 0x5b, 0x36, 0x6e]);
+  expect(writes).toEqual([[1], [0x1b, 0x5b, 0x36, 0x6e]]);
   expect(clock.size).toBe(0);
   expect(out.pendingBytes).toBe(0);
 });
 
-test("a coalesced burst restores the scrolled-back viewport once", () => {
+test("a coalesced burst restores the scrolled-back viewport once per write", () => {
   const out = buffer();
   const clock = fakeFrames();
   const term = terminal(30, "normal", 2);
@@ -196,6 +196,6 @@ test("a coalesced burst restores the scrolled-back viewport once", () => {
   queueOutputChunk(out, bytes(2), write, clock.frames);
   queueOutputChunk(out, bytes(3), write, clock.frames);
   clock.fire();
-  expect(term.restored).toEqual([32]);
-  expect(term.viewportY).toBe(32);
+  expect(term.restored).toEqual([32, 34]);
+  expect(term.viewportY).toBe(34);
 });

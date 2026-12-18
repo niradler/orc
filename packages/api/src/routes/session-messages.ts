@@ -1,6 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { changes } from "@orc/core/changes";
-import { ValidationError } from "@orc/core/errors";
+import { changes } from "@orcai/core/changes";
+import { ChatQuestionSchema } from "@orcai/core/chat";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   SessionLineageSchema,
   SessionMessageCreateSchema,
@@ -14,19 +15,21 @@ import {
   SessionSubagentsSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
-} from "@orc/core/session-messages";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { SessionMessageStore } from "@orc/db/session-messages";
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { AgentProjectAccess, SessionMessageStore } from "@orcai/db/session-messages";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import {
-  requireAncestor,
+  deliverSessionMessageNow,
   sendToSession,
   sessionLineage,
   sessionSubagents,
 } from "../sessions/control.js";
-import { chatStatus, spawnChat, stopChat } from "./chat.js";
+import { resolveSessionRef } from "../sessions/resolve.js";
+import { chatControl } from "../sessions/turns.js";
+import { chatStatus, spawnChat, stopSession } from "./chat.js";
 
 const app = createRouter();
 app.use("/session-messages/*", bodyLimit({ maxSize: 20000 }));
@@ -83,13 +86,13 @@ app.openapi(
     method: "post",
     path: "/sessions/live/{id}/messages",
     tags: ["Sessions"],
-    summary: "Queue a message for a live or idle session",
+    summary: "Send a message to a live or idle session (steers by default, queues as fallback)",
     request: {
       params,
       body: {
         content: {
           "application/json": {
-            schema: SessionMessageCreateSchema.omit({ session_id: true, backend: true }),
+            schema: SessionMessageCreateSchema.omit({ session_id: true }),
           },
         },
       },
@@ -119,7 +122,8 @@ app.openapi(
     method: "post",
     path: "/session-messages",
     tags: ["Sessions"],
-    summary: "Queue a message from an agent session; pass X-ORC-Session for sender identity",
+    summary:
+      "Send a message from an agent session (steers by default, queues as fallback); pass X-ORC-Session for sender identity",
     request: {
       body: { content: { "application/json": { schema: SessionMessageCreateSchema } } },
     },
@@ -172,6 +176,18 @@ app.openapi(
   },
 );
 
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/session-messages/{id}/deliver",
+    tags: ["Sessions"],
+    summary: "Steer a queued session message into the active turn now",
+    request: { params },
+    responses: message,
+  }),
+  async (c) => c.json(await deliverSessionMessageNow(c.req.valid("param").id), 200),
+);
+
 function callerSession(identifier: string | undefined): string {
   if (!identifier)
     throw new ValidationError("Pass X-ORC-Session with the calling session id to start sessions");
@@ -221,7 +237,47 @@ app.openapi(
     request: { params },
     responses: status,
   }),
-  (c) => c.json(chatStatus(c.req.valid("param").id), 200),
+  (c) => {
+    const current = chatStatus(c.req.valid("param").id);
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(current.project_id);
+    return c.json(current, 200);
+  },
+);
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/sessions/live/{id}/question",
+    tags: ["Sessions"],
+    summary:
+      "The question a chat-run session is waiting on; answer it with POST /chat/runs/{run_id}/answer",
+    request: { params },
+    responses: {
+      200: {
+        description: "Pending question",
+        content: {
+          "application/json": {
+            schema: z.object({
+              session_id: z.string(),
+              run_id: z.string(),
+              question: ChatQuestionSchema,
+            }),
+          },
+        },
+      },
+      404: { description: "Session not found or not waiting on a question" },
+    },
+  }),
+  (c) => {
+    const current = chatStatus(c.req.valid("param").id);
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(current.project_id);
+    const pending = chatControl().question?.(current.session_id);
+    if (!pending) throw new NotFoundError("Pending question", current.session_id);
+    return c.json(
+      { session_id: current.session_id, run_id: pending.runId, question: pending.question },
+      200,
+    );
+  },
 );
 
 app.openapi(
@@ -240,15 +296,26 @@ app.openapi(
       },
     },
   }),
-  (c) =>
-    c.json(
+  (c) => {
+    const id = c.req.valid("param").id;
+    const resolved = resolveSessionRef(id);
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    const ids = new Set<string>([id]);
+    if (resolved) {
+      for (const candidate of [resolved.chatId, resolved.liveId, resolved.nativeId]) {
+        if (candidate) ids.add(candidate);
+      }
+    }
+    return c.json(
       {
         sessions: new ChatStore(getSqlite())
-          .children([c.req.valid("param").id])
-          .map((child) => chatStatus(child.id)),
+          .children([...ids])
+          .map((child) => chatStatus(child.id))
+          .filter((child) => access.allows(child.project_id)),
       },
       200,
-    ),
+    );
+  },
 );
 
 app.openapi(
@@ -296,8 +363,15 @@ function waitFor(
   mode: "all" | "any",
   timeoutSecs: number,
   signal: AbortSignal,
+  callerId: string | undefined,
 ): Promise<{ sessions: SessionStatus[]; timedOut: boolean }> {
-  const initial = ids.map((id) => chatStatus(id));
+  const access = new AgentProjectAccess(getSqlite(), callerId);
+  const read = (id: string) => {
+    const current = chatStatus(id);
+    access.require(current.project_id);
+    return current;
+  };
+  const initial = ids.map(read);
   const done = (current: SessionStatus[]) => {
     const flags = current.map((status, index) =>
       settled(status, initial[index] as SessionStatus, until),
@@ -319,7 +393,7 @@ function waitFor(
     const abort = () => finish(true);
     signal.addEventListener("abort", abort);
     finish = (timedOut) => {
-      const current = ids.map((id) => chatStatus(id));
+      const current = ids.map(read);
       if (!timedOut && !done(current)) return;
       unsubscribe();
       clearTimeout(timer);
@@ -359,6 +433,7 @@ app.openapi(
       "all",
       timeout_s,
       c.req.raw.signal,
+      c.req.header("X-ORC-Session"),
     );
     return c.json({ ...(result.sessions[0] as SessionStatus), timed_out: result.timedOut }, 200);
   },
@@ -385,7 +460,14 @@ app.openapi(
   }),
   async (c) => {
     const { session_ids, until, mode, timeout_s } = c.req.valid("json");
-    const result = await waitFor(session_ids, until, mode, timeout_s, c.req.raw.signal);
+    const result = await waitFor(
+      session_ids,
+      until,
+      mode,
+      timeout_s,
+      c.req.raw.signal,
+      c.req.header("X-ORC-Session"),
+    );
     return c.json({ sessions: result.sessions, timed_out: result.timedOut }, 200);
   },
 );
@@ -408,11 +490,8 @@ app.openapi(
   }),
   (c) => {
     const id = c.req.valid("param").id;
-    chatStatus(id);
     const sender = caller(c.req.header("X-ORC-Session"));
-    requireAncestor(sender, id);
-    stopChat(id, c.req.valid("query").cascade === "true", sender.session_id ?? null);
-    return c.json(chatStatus(id), 200);
+    return c.json(stopSession(id, c.req.valid("query").cascade === "true", sender), 200);
   },
 );
 

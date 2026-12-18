@@ -1,7 +1,10 @@
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { expandHostPath, hostBinary, hostExec, hostIsDirectory } from "@orc/core/exec-host";
-import { CommandRunSchema, type HumanRequest } from "@orc/core/human-requests";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { expandHostPath, hostBinary, hostExec, hostIsDirectory } from "@orcai/core/exec-host";
+import { CommandRunSchema, type HumanRequest } from "@orcai/core/human-requests";
+import { getRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { getSqlite } from "@orcai/db/client";
+import { ProjectSecretStore, resolveProjectSecretEnv } from "@orcai/db/project-secrets";
 import { selectedTerminalHost } from "../terminals/host.js";
 import { launchDeps } from "../terminals/service.js";
 import { commandShell } from "./command-shell.js";
@@ -9,10 +12,10 @@ import { commandShell } from "./command-shell.js";
 // The payload, including secrets, travels on stdin. Nothing sensitive enters argv or files.
 const EXECUTE = `import {spawn,spawnSync} from "node:child_process";
 const data = await Bun.stdin.json();
-const secrets = Object.values(data.values).filter(Boolean).flatMap(value => [
+const secrets = [...new Set([...Object.values(data.values).filter(Boolean).flatMap(value => [
   value, encodeURIComponent(value), Buffer.from(value).toString("base64"),
   JSON.stringify(value).slice(1, -1),
-]).sort((a,b) => b.length-a.length);
+]), ...(data.extraSecrets ?? []).filter(Boolean)])].sort((a,b) => b.length-a.length);
 const redact = text => { for (const secret of secrets) text = text.split(secret).join("[REDACTED]"); return text; };
 let truncated = false;
 const read = async stream => {
@@ -66,7 +69,31 @@ export async function prepareCommand(request: HumanRequest, raw: unknown) {
   const bun = await hostBinary(host, "bun");
   if (!bun) throw new ValidationError("Command execution requires Bun on the selected host");
   const shell = commandShell(await launchDeps(config, host));
+  // Only arguments the agent opted in with allow_secret_ref resolve a project/<name>
+  // reference; every other value stays literal so a path like project/foo can never
+  // silently inject a credential. Resolution happens here so a missing project or
+  // secret fails the Run with a clear error, and the real value only ever travels on
+  // stdin to the redacted exec.
+  const refNames = new Set(
+    spec.arguments.filter((arg) => arg.allow_secret_ref).map((arg) => arg.name),
+  );
+  const refValues: Record<string, string> = {};
+  const literalValues: Record<string, string> = {};
+  for (const [name, value] of Object.entries(run.values)) {
+    if (refNames.has(name)) refValues[name] = value;
+    else literalValues[name] = value;
+  }
+  // Resolution does not bump last_used_at: the route calls markUsed() only after
+  // the claim CAS wins, so a Run that loses the race records no use.
+  const projectId = request.input.project_id;
+  const resolved = resolveProjectSecretEnv(getSqlite(), projectId, refValues, { touch: false });
+  const values = { ...literalValues, ...resolved.env };
   return {
+    markUsed: () => {
+      if (!projectId) return;
+      const secrets = new ProjectSecretStore(getSqlite());
+      for (const name of resolved.resolvedNames) secrets.markUsed(projectId, name);
+    },
     execute: async () => {
       try {
         const result = await hostExec(host, [bun, "--eval", EXECUTE], {
@@ -74,7 +101,8 @@ export async function prepareCommand(request: HumanRequest, raw: unknown) {
             script: run.script,
             cwd,
             shell,
-            values: run.values,
+            values,
+            extraSecrets: [...getRegisteredSecrets(), ...resolved.secrets],
             timeout: spec.timeout_seconds,
           }),
           timeoutMs: (spec.timeout_seconds + 10) * 1000,

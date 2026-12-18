@@ -10,10 +10,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentCapabilities } from "@orc/core/types";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { AcpSession, SteerNotConsumedError } from "../acp.js";
 import { OPENCODE_CAPABILITIES } from "../capabilities.js";
-import type { AgentEvent, PermissionResult, SessionOpts } from "../types.js";
+import {
+  type AgentEvent,
+  NativeSessionUnavailableError,
+  type PermissionResult,
+  type SessionOpts,
+} from "../types.js";
 
 const owned: { cwd: string; session: AcpSession }[] = [];
 afterEach(async () => {
@@ -48,6 +53,7 @@ for await (const line of createInterface({input:process.stdin})) {
  else if(m.method==='session/prompt') {
   promptId=m.id;promptIds.push(m.id);
   if(mode==='exit') { process.exit(2); }
+  else if(mode==='quota'||mode==='oauth') {console.error('Error handling request',JSON.stringify(m));emit({id:m.id,error:{code:-32603,message:'Internal error: '+(mode==='quota'?'Your token-plan 1-month quota has been exhausted. The quota will reset at 12-10 16:00:00 UTC.':'OAuth token has expired. Please obtain a new token or refresh your existing token.'),data:{service:'session',errorName:'APIError'}}});}
   else if(mode==='oversize') process.stdout.write('x'.repeat(2100000));
   else if(mode==='deny-twice'&&promptIds.length===1) {ask('p1');ask('p2');}
   else if(mode==='deny-continue'&&promptIds.length===1) ask('c1');
@@ -90,6 +96,15 @@ for await (const line of createInterface({input:process.stdin})) {
    update(session,{sessionUpdate:'tool_call',toolCallId:'ses_inner:t1',title:'Read',kind:'read',status:'pending',rawInput:{path:'b'},_meta:{'opencode/child-session':inner}});
    emit({id:promptId,result:{stopReason:'end_turn'}});
   }
+  else if(mode==='cursor-question') emit({id:'cq',method:'cursor/ask_question',params:{toolCallId:'ask-1',title:'Setup',questions:[{id:'lang',prompt:'Which language?',options:[{id:'py',label:'Python'},{id:'go',label:'Go'}]},{id:'extras',prompt:'Which extras?',allowMultiple:true,options:[{id:'tests',label:'Tests'},{id:'ci',label:'CI'}]}]}});
+  else if(mode==='cursor-plan') {
+   update(session,{sessionUpdate:'tool_call',toolCallId:'task-c',title:'Task: List files',kind:'other',status:'pending',rawInput:{_toolName:'task',description:'List files'}});
+   emit({id:'u1',method:'cursor/update_todos',params:{toolCallId:'todo-1',todos:[{id:'1',content:'write a.txt',status:'in_progress'},{id:'2',content:'write b.txt',status:'pending'}],merge:false}});
+   emit({id:'u2',method:'cursor/update_todos',params:{toolCallId:'todo-2',todos:[{id:'1',content:'write a.txt',status:'completed'}],merge:true}});
+   update(session,{sessionUpdate:'tool_call_update',toolCallId:'task-c',status:'completed',rawOutput:{}});
+   emit({id:'cp',method:'cursor/create_plan',params:{toolCallId:'plan-1',name:'Hello',overview:'Add hello',plan:'# Hello plan',todos:[]}});
+  }
+  else if(mode==='unknown-request') emit({id:'unk',method:'cursor/brand_new_extension',params:{}});
   else if(mode==='child-permission') {emit({id:'child-permission',method:'session/request_permission',params:{sessionId:session,toolCall:{toolCallId:'ses_child:run-1',title:'Run a command',kind:'execute',_meta:{'opencode/child-session':{id:'ses_child',parentID:session,depth:1,title:'Explore the codebase'}}},options:[{optionId:'native-allow',name:'Yes',kind:'allow_once'},{optionId:'native-deny',name:'No',kind:'reject_once'}]}});}
   else {
    update('other-session',{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'WRONG SESSION'}});
@@ -101,6 +116,7 @@ for await (const line of createInterface({input:process.stdin})) {
  } else if(m.id==='p1'||m.id==='p2') {if(++answered===2)emit({id:promptId,result:{stopReason:'end_turn'}});
  } else if(m.id==='c1') {update(session,{sessionUpdate:'tool_call_update',toolCallId:'late',status:'failed'});update(session,{sessionUpdate:'tool_call',toolCallId:'next-1',title:'Next step',kind:'read',status:'pending'});
  } else if(mode==='deny-continue'&&m.method==='_session/steering') {emit({id:m.id,result:{outcome:'injected'}});update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'STEERED '+m.params.prompt[0].text}});emit({id:promptId,result:{stopReason:'end_turn'}});
+ } else if(m.id==='cq'||m.id==='cp'||m.id==='unk') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result??m.error)}});emit({id:promptId,result:{stopReason:'end_turn'}});
  } else if(m.id==='permission') {
   update(session,{sessionUpdate:'tool_call_update',toolCallId:'read-1',status:'completed',rawOutput:'file contents'});
   update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result)}});
@@ -201,10 +217,13 @@ test("ACP follows a saved session the agent moved into another folder", async ()
 });
 
 test("ACP reports the agent's own session/load failure instead of a generic hint", async () => {
-  const { session } = fixture({ runtimeSessionId: "saved-session" }, "missing-session");
-  await expect(session.initialize()).rejects.toThrow(
+  const { session, cwd } = fixture({ runtimeSessionId: "saved-session" }, "missing-session");
+  const initialized = session.initialize();
+  await expect(initialized).rejects.toBeInstanceOf(NativeSessionUnavailableError);
+  await expect(initialized).rejects.toThrow(
     "ACP session/load failed: Invalid params: session not found: saved-session",
   );
+  expect(readFileSync(join(cwd, "wire.ndjson"), "utf8")).not.toContain("session/prompt");
   expect(session.alive()).toBe(false);
 });
 
@@ -441,14 +460,34 @@ test("ACP closing after an explicit Stop does not send a second session/cancel",
 });
 
 test("ACP agent exits and oversized frames fail the active consumer promptly", async () => {
-  for (const mode of ["exit", "oversize"]) {
+  for (const [mode, reason] of [
+    ["exit", /^ACP (agent exited|connection closed)\. Resume/],
+    ["oversize", /^ACP (response|protocol message) exceeded the output limit\./],
+  ] as const) {
     const { session } = fixture({}, mode);
     await session.initialize();
     await session.send("Go");
     const events = await run(session);
-    expect(events.some((e) => e.type === "error")).toBe(true);
+    expect(String(events.find((e) => e.type === "error")?.data)).toMatch(reason);
   }
 }, 5000);
+
+test("ACP fails the turn with the agent's provider error instead of a generic hint", async () => {
+  for (const [mode, reason] of [
+    [
+      "quota",
+      "Your token-plan 1-month quota has been exhausted. The quota will reset at 12-10 16:00:00 UTC.",
+    ],
+    ["oauth", "OAuth token has expired. Please obtain a new token or refresh your existing token."],
+  ] as const) {
+    const { session } = fixture({}, mode);
+    await session.initialize();
+    await session.send("Go");
+    const events = await run(session);
+    expect(events.filter((e) => e.type === "error").map((e) => e.data)).toEqual([reason]);
+    expect(events.some((e) => e.type === "result")).toBe(false);
+  }
+});
 
 test("ACP applies an advertised model config and rejects a model it cannot honor", async () => {
   const { session, cwd } = fixture({ model: "test-model" }, "model");
@@ -790,4 +829,118 @@ test("ACP names the subagent on a child session's permission request", async () 
     }
   }
   expect(events.some((e) => e.type === "result")).toBe(true);
+});
+
+test("Cursor's ask_question extension becomes an ORC question and returns the chosen option ids", async () => {
+  const { session } = fixture({}, "cursor-question");
+  await session.initialize();
+  expect(session.capabilities.questions).toBe(true);
+  await session.send("Ask me");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) {
+    events.push(event);
+    if (event.type === "question_request") {
+      expect(event.data.questions).toEqual([
+        {
+          id: "lang",
+          header: "Setup",
+          question: "Which language?",
+          multiSelect: false,
+          options: [
+            { label: "Python", description: "" },
+            { label: "Go", description: "" },
+          ],
+        },
+        {
+          id: "extras",
+          header: "Setup",
+          question: "Which extras?",
+          multiSelect: true,
+          options: [
+            { label: "Tests", description: "" },
+            { label: "CI", description: "" },
+          ],
+        },
+      ]);
+      expect(session.waitingForHuman()).toBe(true);
+      session.respondQuestion(event.data.requestId, { lang: ["Go"], extras: ["Tests", "CI"] });
+    }
+  }
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(JSON.parse(text)).toEqual({
+    outcome: {
+      outcome: "answered",
+      answers: [
+        { questionId: "lang", selectedOptionIds: ["go"] },
+        { questionId: "extras", selectedOptionIds: ["tests", "ci"] },
+      ],
+    },
+  });
+  expect(events.some((event) => event.type === "request_resolved")).toBe(true);
+});
+
+test("Cursor's ask_question passes a typed answer back as the user's own words", async () => {
+  const { session } = fixture({}, "cursor-question");
+  await session.initialize();
+  await session.send("Ask me");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) {
+    events.push(event);
+    if (event.type === "question_request")
+      session.respondQuestion(event.data.requestId, { lang: ["Zig"] });
+  }
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(JSON.parse(text)).toEqual({
+    outcome: {
+      outcome: "skipped",
+      reason: "The user answered in their own words. Which language?: Zig",
+    },
+  });
+});
+
+test("Stopping a turn cancels a pending Cursor question instead of leaving it open", async () => {
+  const { session } = fixture({}, "cursor-question");
+  await session.initialize();
+  await session.send("Ask me");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) {
+    events.push(event);
+    if (event.type === "question_request") await session.interrupt();
+  }
+  expect(session.waitingForHuman()).toBe(false);
+  expect(events.some((event) => event.type === "request_resolved")).toBe(true);
+});
+
+test("Cursor todos, tasks and plans map to ORC plan, subagent and transcript events", async () => {
+  const { session } = fixture({}, "cursor-plan");
+  await session.initialize();
+  await session.send("Plan it");
+  const events = await run(session);
+  const plans = events.flatMap((event) =>
+    event.type === "plan" && event.data.id === "todos" ? [event.data.entries] : [],
+  );
+  expect(plans.at(-1)).toEqual([
+    { id: "1", status: "completed", content: "write a.txt" },
+    { id: "2", status: "pending", content: "write b.txt" },
+  ]);
+  const task = events.findLast((event) => event.type === "subagent" && event.data.id === "task-c");
+  expect(task?.type === "subagent" && [task.data.title, task.data.status]).toEqual([
+    "List files",
+    "completed",
+  ]);
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(text).toContain("# Hello plan");
+  expect(text).toContain(JSON.stringify({ outcome: { outcome: "accepted" } }));
+});
+
+test("An unknown agent extension request is refused at once so the turn never stalls", async () => {
+  const { session } = fixture({}, "unknown-request");
+  await session.initialize();
+  const started = Date.now();
+  await session.send("Go");
+  const events = await run(session);
+  const text = events.flatMap((event) => (event.type === "text" ? [event.data] : [])).join("");
+  expect(JSON.parse(text)).toMatchObject({ code: -32601 });
+  expect(events.some((event) => event.type === "result")).toBe(true);
+  expect(Date.now() - started).toBeLessThan(5000);
 });

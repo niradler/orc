@@ -3,10 +3,11 @@ import {
   ChatProviderActivitySchema,
   ChatTurnSchema,
   readChatActivity,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import { ChevronRight, CircleAlert, EyeOff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { SubagentList } from "@/components/ChatControls";
+import { ImagePreviews } from "@/components/chat-ui/ImagePreviews";
 import { ActivityRow } from "@/components/chat-ui/tool-renderers";
 import { HelpPopover } from "@/components/HelpPopover";
 import { useNow } from "@/hooks/useNow";
@@ -27,6 +28,7 @@ import {
   parseActivityPrefs,
   windowChatItems,
 } from "@/lib/chat-activity";
+import { activityImages, MAX_TOOL_IMAGES } from "@/lib/chat-tools";
 import { liveSubagentTree, type SubagentNode, subagentState } from "@/lib/subagent-links";
 import { formatTokenCount } from "@/lib/token-count";
 import { cn } from "@/lib/utils";
@@ -146,7 +148,7 @@ function SubagentNodeRow({
         className={cn("shrink-0", tone, spin && "motion-safe:animate-spin")}
       />
       <span className="min-w-0 truncate text-on-surface">{node.title}</span>
-      <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-outline">
+      <span className="flex shrink-0 items-center gap-1.5 text-xs text-outline">
         {node.tokens ? (
           <span className="tabular-nums">{formatTokenCount(node.tokens, false)} tokens</span>
         ) : null}
@@ -262,6 +264,7 @@ export function ChatActivityList({
     [items, start, end, durationMs],
   );
   const counts = useMemo(() => activityCounts(items), [items]);
+  const images = useMemo(() => activityImages(stored.activity, MAX_TOOL_IMAGES), [stored.activity]);
   const tree = useMemo(() => {
     const live = liveSubagentTree(stored.activity);
     if (live.length) return live;
@@ -286,7 +289,7 @@ export function ChatActivityList({
         data-testid="chat-turn-fold"
         data-live={live || undefined}
         data-failed={fold.failed > 0 || undefined}
-        className="group/fold mb-1 text-xs text-on-surface-variant"
+        className="group/fold peer mb-1 text-xs text-on-surface-variant"
       >
         <summary
           data-testid="chat-turn-fold-summary"
@@ -343,6 +346,14 @@ export function ChatActivityList({
           )}
         </section>
       </details>
+      {images.length > 0 && (
+        <div
+          data-testid="chat-inline-images"
+          className="flex flex-wrap items-start gap-x-3 peer-open:hidden"
+        >
+          <ImagePreviews images={images} />
+        </div>
+      )}
       <SubagentTree roots={tree} />
     </>
   );

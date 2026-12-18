@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ConflictError, OrcError } from "@orc/core/errors";
+import { ConflictError, OrcError } from "@orcai/core/errors";
+import { userHome } from "@orcai/core/home";
 import {
   createSpecClient,
   formatPromptName,
@@ -158,7 +158,7 @@ const PromptResultSchema = z
 const featureError = z.string().nullable();
 
 let legacySpecHome: string | undefined;
-export function useLegacySpecHome(home = homedir()): void {
+export function useLegacySpecHome(home = userHome()): void {
   if (legacySpecHome && process.env.SPEC_HOME === legacySpecHome) delete process.env.SPEC_HOME;
   legacySpecHome = undefined;
   const legacy = join(home, "spec-cli-config");
@@ -397,11 +397,43 @@ app.openapi(
         ? name
         : `orc-test-${crypto.randomUUID()}`;
     const client = createSpecClient({ registry: memoryRegistryStore() });
+    const deadline = AbortSignal.timeout(15_000);
+    const timedOut = new Promise<never>((_, reject) =>
+      deadline.addEventListener(
+        "abort",
+        () => reject(new Error("No response within 15 s. Check that the server is running.")),
+        { once: true },
+      ),
+    );
+    timedOut.catch(() => {});
     let added = false;
+    let loading: Promise<unknown> = Promise.resolve();
     try {
+      if (
+        rest.type === "stdio" &&
+        !Bun.which(rest.command, {
+          cwd: rest.cwd ?? process.cwd(),
+          PATH: rest.env?.PATH ?? process.env.PATH ?? "",
+        })
+      )
+        throw new Error(`Command not found: ${rest.command}`);
+      if (url !== undefined) {
+        const reached = fetch(url, { signal: deadline }).then(
+          (response) => response.body?.cancel(),
+          (error: unknown) => {
+            if (deadline.aborted) return timedOut;
+            throw new Error(
+              `Cannot reach ${url}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          },
+        );
+        await Promise.race([reached, timedOut]);
+      }
       client.specs.add(testName, draft);
       added = true;
-      const { spec } = await client.operations.load(testName, { refresh: true });
+      const load = client.operations.load(testName, { refresh: true });
+      loading = load.catch(() => {});
+      const { spec } = await Promise.race([load, timedOut]);
       return c.json({
         status: "connected" as const,
         count: operations(spec).length,
@@ -415,8 +447,12 @@ app.openapi(
         message,
       });
     } finally {
-      await client.close();
-      if (added && testName !== name) client.specs.remove(testName);
+      const cleanup = loading.then(async () => {
+        await client.close();
+        if (added && testName !== name) client.specs.remove(testName);
+      });
+      if (deadline.aborted) cleanup.catch(() => {});
+      else await cleanup;
     }
   },
 );

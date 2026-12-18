@@ -21,6 +21,8 @@ const bootstrap = `
     const parse = JSON.parse;
     const slice = Function.call.bind(String.prototype.slice);
     const freeze = Object.freeze;
+    const hasOwn = Object.prototype.hasOwnProperty;
+    const isArray = Array.isArray;
     const Text = String;
     const Type = Error;
     const request = async (operation, name, args, connection) => {
@@ -29,6 +31,99 @@ const bootstrap = `
       const reply = parse(await rpc(payload));
       if (reply.error !== undefined) throw new Type(reply.error);
       return reply.value;
+    };
+    const callError = (code, message) => ({ ok: false, error: { code, message: slice(Text(message), 0, 512) } });
+    const callTool = async (name, args = {}, options = {}) => {
+      if (typeof name !== "string" || !name.trim()) {
+        return callError("INVALID_ARGS", "Tool name must be a non-empty string");
+      }
+      const input = args === undefined ? {} : args;
+      if (input === null || typeof input !== "object" || isArray(input)) {
+        return callError("INVALID_ARGS", "Tool arguments must be an object");
+      }
+      const opts = options == null ? {} : options;
+      if (typeof opts !== "object" || isArray(opts)) {
+        return callError("INVALID_ARGS", "Tool options must be an object");
+      }
+      if (opts.timeout_ms !== undefined && (typeof opts.timeout_ms !== "number" || !Number.isFinite(opts.timeout_ms) || opts.timeout_ms <= 0)) {
+        return callError("INVALID_ARGS", "timeout_ms must be a positive number");
+      }
+      let payload;
+      try {
+        payload = stringify({
+          operation: "call",
+          name,
+          args: input,
+          ...(opts.connection !== undefined ? { connection: opts.connection } : {}),
+          ...(opts.timeout_ms !== undefined ? { timeout_ms: opts.timeout_ms } : {}),
+        });
+      } catch {
+        return callError("INVALID_ARGS", "Tool arguments must be JSON-serializable");
+      }
+      if (payload.length > ${CODE_LIMITS.requestChars}) {
+        return callError("LIMIT_EXCEEDED", "Tool arguments are too large");
+      }
+      const reply = parse(await rpc(payload));
+      if (reply.ok === false) {
+        return callError(reply.error?.code ?? "TOOL_ERROR", reply.error?.message ?? "Tool failed");
+      }
+      if (reply.ok === true) {
+        if (reply.parseJson) {
+          return { ok: true, data: parse(reply.text), text: reply.text };
+        }
+        if ("data" in reply) {
+          return { ok: true, data: reply.data, text: reply.text ?? "" };
+        }
+        return { ok: true, data: reply.text, text: reply.text };
+      }
+      if (reply.error !== undefined) {
+        return callError("TOOL_ERROR", reply.error);
+      }
+      const value = reply.value;
+      const text = typeof value === "string" ? value : (stringify(value) ?? "");
+      return { ok: true, data: value, text };
+    };
+    const settleEntry = async (entry, defaults) => {
+      if (entry && typeof entry === "object" && typeof entry.then === "function") {
+        try {
+          const resolved = await entry;
+          if (resolved && typeof resolved === "object" && typeof resolved.ok === "boolean") {
+            return resolved;
+          }
+          const text = typeof resolved === "string" ? resolved : (stringify(resolved) ?? "");
+          return { ok: true, data: resolved, text };
+        } catch (err) {
+          return callError("TOOL_ERROR", typeof err === "string" ? err : Text(err?.message ?? "Tool failed"));
+        }
+      }
+      if (isArray(entry)) {
+        const merged = { ...defaults, ...(entry[2] ?? {}) };
+        return callTool(entry[0], entry[1] ?? {}, merged);
+      }
+      if (entry && typeof entry === "object") {
+        const merged = {
+          ...defaults,
+          ...(entry.options ?? {}),
+          ...(entry.connection !== undefined ? { connection: entry.connection } : {}),
+          ...(entry.timeout_ms !== undefined ? { timeout_ms: entry.timeout_ms } : {}),
+        };
+        return callTool(entry.name, entry.args ?? {}, merged);
+      }
+      return callError("INVALID_ARGS", "Each tools.allSettled entry must be a call descriptor or promise");
+    };
+    const pickOne = (obj, keys) => {
+      if (obj === null || typeof obj !== "object" || isArray(obj)) return obj;
+      const out = {};
+      for (const key of keys) {
+        if (typeof key !== "string" || key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        if (hasOwn.call(obj, key)) out[key] = obj[key];
+      }
+      return out;
+    };
+    const pick = (value, keys) => {
+      if (!isArray(keys)) throw new Type("tools.pick expects an array of keys");
+      if (isArray(value)) return value.map((item) => pickOne(item, keys));
+      return pickOne(value, keys);
     };
     const print = (...values) => {
       let line = "";
@@ -42,9 +137,22 @@ const bootstrap = `
     };
     return {
       tools: freeze({
-        search: (query = "", options = {}) => request("search", query, options, options.connection),
-        describe: (name, options = {}) => request("describe", name, undefined, options.connection),
-        call: (name, args = {}, options = {}) => request("call", name, args, options.connection),
+        search: (query = "", options = {}) => {
+          const opts = options == null ? {} : options;
+          return request("search", query == null ? "" : Text(query), opts, opts.connection);
+        },
+        describe: (name, options = {}) => {
+          const opts = options == null ? {} : options;
+          return request("describe", name, undefined, opts.connection);
+        },
+        call: callTool,
+        allSettled: (calls, options = {}) => {
+          if (!isArray(calls)) throw new Type("tools.allSettled expects an array");
+          const defaults = options == null ? {} : options;
+          return Promise.all(calls.map((entry) => settleEntry(entry, defaults)));
+        },
+        pick,
+        elicit: (message, requestedSchema = {}) => request("elicit", message, requestedSchema),
       }),
       console: freeze({ log: print, info: print, warn: print, error: print, debug: print }),
       errorMessage: error => slice(typeof error === "string" ? error : Text(error?.message ?? ""), 0, 512),
@@ -52,7 +160,14 @@ const bootstrap = `
         const json = stringify(value === undefined ? null : value);
         if (json === undefined) throw new Type("Return a JSON value");
         if (json.length > ${CODE_LIMITS.resultChars}) {
-          return '{"result":null,"truncated":true}';
+          return stringify({
+            result: null,
+            truncated: true,
+            result_chars: json.length,
+            limit_chars: ${CODE_LIMITS.resultChars},
+            preview: slice(json, 0, ${CODE_LIMITS.resultPreviewChars}),
+            message: "Return value was " + json.length + " characters, over the ${CODE_LIMITS.resultChars}-character tool_execute result limit, so it was dropped. Return a smaller summary from the script (pick a few fields or aggregate) instead of the full value.",
+          });
         }
         return '{"result":' + json + ',"truncated":false}';
       },
@@ -79,7 +194,7 @@ function readErrorMessage(context: QuickJSContext, result: VmCallResult<QuickJSH
 
 export async function executeCode(
   code: string,
-  deadline: number,
+  deadline: () => number,
   request: (payload: string) => Promise<string>,
   wasm?: ArrayBuffer,
 ): Promise<CodeOutput> {
@@ -92,7 +207,7 @@ export async function executeCode(
   using runtime = module.newRuntime();
   runtime.setMemoryLimit(CODE_LIMITS.memoryBytes);
   runtime.setMaxStackSize(512 * 1024);
-  runtime.setInterruptHandler(() => Date.now() >= deadline);
+  runtime.setInterruptHandler(() => Date.now() >= deadline());
   using context = runtime.newContext();
   const logs: string[] = [];
   let logsTruncated = false;
@@ -142,7 +257,7 @@ export async function executeCode(
       context.callFunction(run, context.undefined, guestTools, guestConsole),
       "Script could not start",
     );
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline()) {
       if (deliveryFailed) throw new Error("Could not deliver a tool result within sandbox limits");
       const pumped = runtime.executePendingJobs(32);
       if (pumped.error) {
@@ -157,7 +272,14 @@ export async function executeCode(
           "Script must return a JSON-serializable value within sandbox limits",
         );
         const json = context.getString(encoded);
-        if (!hasBoundedJsonShape(json)) return { result: null, logs, truncated: true };
+        if (!hasBoundedJsonShape(json))
+          return {
+            result: null,
+            logs,
+            truncated: true,
+            preview: json.slice(0, CODE_LIMITS.resultPreviewChars),
+            message: `Return value exceeded the JSON shape limit (depth ${CODE_LIMITS.jsonDepth} or ${CODE_LIMITS.jsonItems} items). Return a smaller or shallower summary instead of the full value.`,
+          };
         const result = JSON.parse(json) as Omit<CodeOutput, "logs">;
         return { ...result, logs, truncated: result.truncated || logsTruncated };
       }

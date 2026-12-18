@@ -15,11 +15,11 @@ import {
   type ChatTurn,
   type ChatWorkspace,
   ownsChatActivity,
-} from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import { projectForFolder } from "@orc/core/project-path";
-import type { ProviderProfile } from "@orc/core/providers";
-import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES } from "@orc/core/session-file-types";
+} from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import { projectForFolder } from "@orcai/core/project-path";
+import type { ProviderProfile } from "@orcai/core/providers";
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES } from "@orcai/core/session-file-types";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -34,7 +34,8 @@ import {
 } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { ApiError, api, getApiUrl } from "@/api/client";
-import { useFolderPickerSession } from "@/hooks/useFolderPickerSession";
+import { type FolderPickerSession, useFolderPickerSession } from "@/hooks/useFolderPickerSession";
+import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useProjects } from "@/hooks/useProjects";
 import { API_ACCESS_CHANGED } from "@/lib/api-credentials";
 import { activeApiHeaders } from "@/lib/api-hosts";
@@ -46,22 +47,28 @@ import {
 import { groupChatMessages } from "@/lib/chat-message-groups";
 import { permissionModes } from "@/lib/composer-chips";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
-import { reconnectDelay, waitToReconnect } from "@/lib/reconnect";
+import { reconnectDelay, waitToReconnect, watchStream } from "@/lib/reconnect";
 import { getResourceConnection, subscribeResourceConnection } from "@/lib/resource-events";
+import { SESSION_LIVE_PARAM } from "@/lib/session-home";
 import {
   CHAT_PREFERENCES_KEY,
   CHAT_TABS_KEY,
+  CHAT_THREAD_PARAM,
   type ChatConfig,
+  type ChatSurface,
+  chatSurfaceLinks,
   DEFAULT_CONFIG,
-  isChatThreadId,
+  initialChatSurfaceLinks,
   parseChatEvent,
   parseChatPreferences,
   parseChatTabs,
+  SIDE_CHAT_THREAD_PARAM,
   withPreferences,
 } from "./chat-contract";
 import { type ProviderDrafts, providerSelection } from "./chat-provider-config";
 
-export type { ChatMessage } from "@orc/core/chat";
+export type { ChatMessage } from "@orcai/core/chat";
+export { CHAT_THREAD_PARAM, type ChatSurface, SIDE_CHAT_THREAD_PARAM };
 
 function wakeOnConnectivity(wake: () => void): () => void {
   const visible = () => {
@@ -79,14 +86,12 @@ function wakeOnConnectivity(wake: () => void): () => void {
   };
 }
 
-/** URL parameter naming the open conversation, so a chat link can be shared. */
-export const CHAT_THREAD_PARAM = "chatThread";
-
 /** The dashboard page the user is chatting from, without the chat's own URL state. */
 export function currentRoute(): string {
   const params = new URLSearchParams(window.location.search);
   params.delete("chat");
   params.delete(CHAT_THREAD_PARAM);
+  params.delete(SIDE_CHAT_THREAD_PARAM);
   const query = params.toString();
   const route = `${window.location.pathname}${query ? `?${query}` : ""}`;
   // The server caps the route; a page path alone still says where the user is.
@@ -106,6 +111,7 @@ export interface ChatTab {
   workspace?: ChatWorkspace;
   createdAt?: number;
   projectId?: string | null;
+  pendingModelSaves?: number;
   /** Closed from the open list; retained in history so drafts and background work survive. */
   hidden?: boolean;
   key: string;
@@ -188,6 +194,28 @@ function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
     attention: false,
   };
 }
+// Saved conversations reopen from history. Only keep closed tabs with local work.
+function releasable(tab: ChatTab): boolean {
+  return Boolean(
+    tab.hidden &&
+      !tab.pendingModelSaves &&
+      (tab.thread || isBlank(tab)) &&
+      !tab.draft &&
+      !tab.files.length &&
+      !tab.queued.length &&
+      !tab.editingQueuedId &&
+      !tab.queuedDraft &&
+      !tab.queueHeld &&
+      !tab.streaming &&
+      !tab.reconnecting &&
+      !tab.refreshing &&
+      !tab.loadingHistory &&
+      !tab.permissions.length &&
+      !tab.questions.length &&
+      !tab.error,
+  );
+}
+
 const isBlank = (tab: ChatTab) =>
   !tab.thread &&
   !tab.messages.length &&
@@ -231,7 +259,13 @@ const BUSY_CONFLICTS = new Set([
 ]);
 
 function waitingConflict(cause: unknown): boolean {
-  return cause instanceof ApiError && cause.status === 409 && BUSY_CONFLICTS.has(cause.message);
+  return (
+    cause instanceof ApiError &&
+    cause.status === 409 &&
+    // By code, so a live turn owned by another daemon (or one that did not stop
+    // in time) queues like a local one instead of surfacing as a hard error.
+    (cause.code === "SESSION_BUSY" || BUSY_CONFLICTS.has(cause.message))
+  );
 }
 
 /** The server marks a steer whose text may already be in the conversation. */
@@ -256,8 +290,9 @@ function steersLive(tab: ChatTab): boolean {
   return tab.config.sendWhileRunning === "steer" && tab.files.length === 0 && canSteer(tab);
 }
 
-function useChatController() {
+function useChatStore(desktopViewport: boolean) {
   const [params] = useSearchParams();
+  const { pathname, search } = useLocation();
   const selectedProject = params.get("project") ?? readStorage("orc_selected_project");
   const projects = useProjects();
   const projectFolders = useMemo(
@@ -277,13 +312,17 @@ function useChatController() {
       : selectedProject && selectedProject !== "all"
         ? selectedProject
         : undefined;
-  const [initial] = useState(() =>
-    blankTab(
-      withPreferences(DEFAULT_CONFIG, parseChatPreferences(readStorage(CHAT_PREFERENCES_KEY))),
-      creationProject.current,
-    ),
-  );
-  const [tabs, setTabs] = useState<ChatTab[]>([initial]);
+  const [initials] = useState(() => {
+    const config = withPreferences(
+      DEFAULT_CONFIG,
+      parseChatPreferences(readStorage(CHAT_PREFERENCES_KEY)),
+    );
+    return {
+      page: blankTab(config, creationProject.current),
+      side: blankTab(config, creationProject.current),
+    };
+  });
+  const [tabs, setTabs] = useState<ChatTab[]>(() => [initials.page, initials.side]);
   useEffect(() => {
     if (
       !tabs.some(
@@ -298,32 +337,92 @@ function useChatController() {
     window.addEventListener("beforeunload", protectUploads);
     return () => window.removeEventListener("beforeunload", protectUploads);
   }, [tabs]);
-  const [activeKey, setActiveKey] = useState(initial.key);
-  const workspacePickerSession = useFolderPickerSession();
-  const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
-  const pickerConversation = useRef(activeKey);
-  useEffect(() => {
-    if (pickerConversation.current === activeKey) return;
-    pickerConversation.current = activeKey;
-    setWorkspacePickerOpen(false);
-    workspacePickerSession.reset("");
-  }, [activeKey, workspacePickerSession.reset]);
+  const [activeKeys, setActiveKeys] = useState<Record<ChatSurface, string>>(() => ({
+    page: initials.page.key,
+    side: initials.side.key,
+  }));
   const [ready, setReady] = useState(false);
   const [responding, setResponding] = useState(false);
   const queryClient = useQueryClient();
-  // Refs hold the latest tabs synchronously, so concurrent streams never update stale copies.
   const tabsRef = useRef(tabs);
-  const activeRef = useRef(activeKey);
-  // `cancel` waits for the server to name the run; `closed` marks a tab that is gone but
-  // whose stream is kept open only so that pending cancel can still be sent.
+  const activeKeysRef = useRef<Record<ChatSurface, string>>(activeKeys);
+  const urlState = chatSurfaceLinks(pathname, search, desktopViewport);
+  const visibleSurfacesRef = useRef({ page: urlState.pageShown, side: urlState.sideShown });
+  visibleSurfacesRef.current = { page: urlState.pageShown, side: urlState.sideShown };
+  const isTabVisible = useCallback(
+    (key: string) =>
+      (visibleSurfacesRef.current.page && activeKeysRef.current.page === key) ||
+      (visibleSurfacesRef.current.side && activeKeysRef.current.side === key),
+    [],
+  );
+  const isActiveElsewhere = useCallback(
+    (surface: ChatSurface, key: string) =>
+      activeKeysRef.current[surface === "page" ? "side" : "page"] === key,
+    [],
+  );
   const streams = useRef(
     new Map<string, { controller: AbortController; cancel: boolean; closed: boolean }>(),
   );
+  // The link loader and saved tabs can request the same conversation at startup.
+  // Share in-flight reads only, never a stale snapshot after a completed request.
+  const restoring = useRef(
+    new Map<string, { controller: AbortController; read: Promise<ChatThread> }>(),
+  );
+  const restoreThread = useCallback((id: string) => {
+    const pending = restoring.current.get(id);
+    if (pending) return pending.read;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const apiUrl = getApiUrl();
+    const read = (async () => {
+      let failures = 0;
+      for (;;) {
+        signal.throwIfAborted();
+        if (apiUrl !== getApiUrl()) throw new DOMException("API changed", "AbortError");
+        try {
+          const thread = await api.chat.get(
+            id,
+            AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          );
+          signal.throwIfAborted();
+          if (apiUrl !== getApiUrl()) throw new DOMException("API changed", "AbortError");
+          return thread;
+        } catch (cause) {
+          if (signal.aborted || (cause instanceof ApiError && cause.status < 500)) throw cause;
+          await waitToReconnect(reconnectDelay(++failures), signal, wakeOnConnectivity);
+        }
+      }
+    })().finally(() => {
+      if (restoring.current.get(id)?.controller === controller) restoring.current.delete(id);
+    });
+    restoring.current.set(id, { controller, read });
+    return read;
+  }, []);
   const queueHolds = useRef(new Map<string, AbortController>());
-  const defaults = useRef(initial.config);
+  const defaults = useRef(initials.page.config);
+  const awaitingSettings = useRef(new Set<string>());
 
+  // Retain next-turn choices independently of closed tabs and their message graphs.
+  const closedChoices = useRef(
+    new Map<string, Pick<ChatTab, "config" | "providerDrafts"> & { updatedAt: number }>(),
+  );
   const mutate = useCallback((change: (tabs: ChatTab[]) => ChatTab[]) => {
-    tabsRef.current = change(tabsRef.current);
+    tabsRef.current = change(tabsRef.current).filter((tab) => {
+      if (!releasable(tab)) return true;
+      if (
+        tab.thread &&
+        (tab.providerDrafts || JSON.stringify(tab.config) !== JSON.stringify(tab.thread.config))
+      ) {
+        const choices = closedChoices.current;
+        choices.set(tab.thread.id, {
+          updatedAt: tab.thread.updatedAt,
+          config: tab.config,
+          providerDrafts: tab.providerDrafts,
+        });
+        if (choices.size > 20) choices.delete(choices.keys().next().value as string);
+      }
+      return false;
+    });
     setTabs(tabsRef.current);
   }, []);
   const update = useCallback(
@@ -334,12 +433,27 @@ function useChatController() {
     [mutate],
   );
   const activate = useCallback(
-    (key: string) => {
-      activeRef.current = key;
-      setActiveKey(key);
+    (surface: ChatSurface, key: string) => {
+      activeKeysRef.current = { ...activeKeysRef.current, [surface]: key };
+      setActiveKeys(activeKeysRef.current);
       update(key, () => ({ attention: false, hidden: false }));
     },
     [update],
+  );
+  const handoff = useCallback(
+    (from: ChatSurface, to: ChatSurface) => {
+      if (from === to) return;
+      const fromKey = activeKeysRef.current[from];
+      const fromTab = tabsRef.current.find((tab) => tab.key === fromKey);
+      // Expanding an empty surface has nothing to carry over; keep the destination
+      // tab (and its unsent draft) instead of replacing it with a blank one.
+      if (!fromTab || isBlank(fromTab)) return;
+      activate(to, fromKey);
+      const detached = blankTab(defaults.current, creationProject.current);
+      mutate((current) => [...current, detached]);
+      activate(from, detached.key);
+    },
+    [activate, mutate],
   );
   const find = useCallback((key: string) => tabsRef.current.find((tab) => tab.key === key), []);
 
@@ -369,16 +483,21 @@ function useChatController() {
           : saved;
       }
       defaults.current = resolved;
+      const restored = awaitingSettings.current;
+      awaitingSettings.current = new Set();
       mutate((current) =>
         current.map((tab) =>
-          isBlank(tab) ? { ...tab, config: defaults.current, providerDrafts: undefined } : tab,
+          isBlank(tab) || restored.has(tab.key)
+            ? { ...tab, config: defaults.current, providerDrafts: undefined }
+            : tab,
         ),
       );
       setReady(true);
     } catch (cause) {
-      update(activeRef.current, () => ({
-        error: message(cause, "Chat settings could not be loaded."),
-      }));
+      const text = message(cause, "Chat settings could not be loaded.");
+      update(activeKeysRef.current.page, () => ({ error: text }));
+      if (activeKeysRef.current.side !== activeKeysRef.current.page)
+        update(activeKeysRef.current.side, () => ({ error: text }));
     }
   }, [mutate, update]);
   useEffect(() => {
@@ -391,6 +510,8 @@ function useChatController() {
   }, [loadSettings]);
   useEffect(
     () => () => {
+      for (const entry of restoring.current.values()) entry.controller.abort();
+      restoring.current.clear();
       for (const stream of streams.current.values()) stream.controller.abort();
       streams.current.clear();
       for (const hold of queueHolds.current.values()) hold.abort();
@@ -401,7 +522,7 @@ function useChatController() {
 
   const apply = useCallback(
     (key: string, event: ChatEvent) => {
-      const background = key !== activeRef.current;
+      const background = !isTabVisible(key);
       if (event.type === "thread") {
         const stream = streams.current.get(key);
         if (stream?.cancel)
@@ -417,24 +538,32 @@ function useChatController() {
           stream.controller.abort();
           return;
         }
-        update(key, (tab) => ({
-          thread: event.thread,
-          runId: event.runId,
-          messages: tab.messages.map((message, index) =>
-            index === tab.messages.length - 1 && message.role === "user"
-              ? {
-                  ...message,
-                  attachments: [...event.thread.messages]
-                    .reverse()
-                    .find((entry) => entry.role === "user")?.attachments,
-                }
-              : message,
-          ),
-        }));
+        update(key, (tab) => {
+          const moved = !!tab.thread?.assistant && tab.thread.id !== event.thread.id;
+          return {
+            thread: event.thread,
+            runId: event.runId,
+            ...(moved ? { historyBefore: null } : {}),
+            messages: (moved ? tab.messages.slice(-1) : tab.messages).map((message, index, list) =>
+              index === list.length - 1 && message.role === "user"
+                ? {
+                    ...message,
+                    attachments: [...event.thread.messages]
+                      .reverse()
+                      .find((entry) => entry.role === "user")?.attachments,
+                  }
+                : message,
+            ),
+          };
+        });
       } else if (event.type === "turn") update(key, () => ({ turn: event.turn }));
       else if (event.type === "capabilities")
         update(key, (tab) => ({
           thread: tab.thread ? { ...tab.thread, capabilities: event.capabilities } : tab.thread,
+        }));
+      else if (event.type === "model")
+        update(key, (tab) => ({
+          thread: tab.thread ? { ...tab.thread, runtimeModel: event.model } : tab.thread,
         }));
       else if (event.type === "text")
         update(key, (tab) => ({ streamText: tab.streamText + event.text }));
@@ -499,7 +628,7 @@ function useChatController() {
           return { activity: appendChatActivity(tab.activity, event) };
         });
     },
-    [update],
+    [isTabVisible, update],
   );
   const finish = useCallback(
     (key: string) =>
@@ -527,9 +656,9 @@ function useChatController() {
         turn: undefined,
         permissions: [],
         questions: [],
-        attention: tab.attention || (tab.streaming && key !== activeRef.current),
+        attention: tab.attention || (tab.streaming && !isTabVisible(key)),
       })),
-    [update],
+    [isTabVisible, update],
   );
   /**
    * A finished turn is assembled locally, so its message carries a client id and
@@ -573,15 +702,32 @@ function useChatController() {
       let retried = false;
       let failures = 0;
       let busy = false;
+      let historySynced = false;
       try {
         while (current() && !stream.controller.signal.aborted) {
           const connection = new AbortController();
           const signal = AbortSignal.any([stream.controller.signal, connection.signal]);
-          // The server pings every 25s. Recover a silent connection after two missed pings.
-          let idle = setTimeout(() => connection.abort(), 65_000);
+          const activity = watchStream(connection);
           let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
           try {
+            const threadId = find(key)?.thread?.id;
+            if (retried && threadId) {
+              // A replay cutoff hides pre-interjection prose: refresh the stored
+              // snapshot so a missed seal or human message is restored before the
+              // live continuation reattaches.
+              const snapshot = await api.chat.get(threadId, signal);
+              signal.throwIfAborted();
+              update(key, (tab) => ({
+                thread: snapshot,
+                messages: mergeLoadedHistory(tab.messages, snapshot.messages),
+                historyBefore: snapshot.historyBefore ?? null,
+                interjectionSegments: [],
+                streamText: "",
+                activity: [],
+              }));
+            }
             const response = await connect(signal);
+            signal.throwIfAborted();
             if (!current()) return true;
             if (response.status === 401) window.dispatchEvent(new Event(API_ACCESS_CHANGED));
             if (response.status === 204) {
@@ -593,7 +739,7 @@ function useChatController() {
                 (retried || tab?.messages[tab.messages.length - 1]?.role === "user")
               ) {
                 const loaded = find(key)?.messages ?? [];
-                const fresh = await api.chat.get(threadId);
+                const fresh = await api.chat.get(threadId, signal);
                 if (current())
                   update(key, () => ({
                     thread: fresh,
@@ -603,6 +749,7 @@ function useChatController() {
                     activity: [],
                     error: null,
                   }));
+                historySynced = true;
               }
               return false;
             }
@@ -623,7 +770,6 @@ function useChatController() {
             }
             if (!response.body) throw new Error("The agent returned no response stream.");
             onOpen?.();
-            failures = 0;
             update(key, () => ({
               reconnecting: false,
               ...(retried
@@ -642,8 +788,9 @@ function useChatController() {
             while (current() && !stream.controller.signal.aborted) {
               const { done, value } = await reader.read();
               if (!current()) return true;
-              clearTimeout(idle);
-              idle = setTimeout(() => connection.abort(), 65_000);
+              signal.throwIfAborted();
+              activity();
+              if (!done) failures = 0;
               buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
               const lines = buffer.split("\n");
               buffer = lines.pop() ?? "";
@@ -712,20 +859,6 @@ function useChatController() {
             retried = true;
             failures++;
             update(key, () => ({ reconnecting: true }));
-            // A replay cutoff hides pre-interjection prose: refresh the stored
-            // snapshot so a missed seal or human message is restored before the
-            // live continuation reattaches.
-            const snapshot = await api.chat.get(threadId).catch(() => null);
-            if (!current() || stream.controller.signal.aborted) return true;
-            if (snapshot)
-              update(key, (tab) => ({
-                thread: snapshot,
-                messages: mergeLoadedHistory(tab.messages, snapshot.messages),
-                historyBefore: snapshot.historyBefore ?? null,
-                interjectionSegments: [],
-                streamText: "",
-                activity: [],
-              }));
             // Never repeat POST /chat/stream: it may already have started a turn.
             connect = (signal) =>
               fetch(`${getApiUrl()}/chat/threads/${encodeURIComponent(threadId)}/live`, {
@@ -734,7 +867,6 @@ function useChatController() {
                 signal,
               });
           } finally {
-            clearTimeout(idle);
             connection.abort();
             void reader?.cancel().catch(() => {});
             reader?.releaseLock();
@@ -766,7 +898,7 @@ function useChatController() {
           streams.current.delete(key);
           if (!busy) {
             finish(key);
-            void syncThread(key);
+            if (!historySynced) void syncThread(key);
           }
         }
       }
@@ -799,15 +931,16 @@ function useChatController() {
   );
 
   const refresh = useCallback(
-    async (rebuild = false) => {
-      const key = activeRef.current;
+    async (surface: ChatSurface, rebuild = false, recover = false) => {
+      const key = activeKeysRef.current[surface];
       const tab = find(key);
       if (!tab?.thread || tab.refreshing) return;
       update(key, () => ({ refreshing: true, error: null }));
       try {
-        const fresh = await (rebuild ? api.chat.refresh : api.chat.get)(tab.thread.id);
-        if (!find(key)) return;
-        // Detach only this browser's reader; the server keeps the existing turn alive.
+        const fresh = await (rebuild ? api.chat.refresh : recover ? restoreThread : api.chat.get)(
+          tab.thread.id,
+        );
+        if (find(key)?.thread?.id !== tab.thread.id) return;
         const previous = streams.current.get(key);
         streams.current.delete(key);
         previous?.controller.abort();
@@ -830,18 +963,19 @@ function useChatController() {
         update(key, () => ({ refreshing: false }));
       }
     },
-    [attach, find, update],
+    [attach, find, update, restoreThread],
   );
 
   const openThread = useCallback(
     (
+      surface: ChatSurface,
       next: ChatThread,
       options: { activate?: boolean; follow?: boolean; projectId?: string | null } = {},
     ) => {
       const existing = tabsRef.current.find((tab) => tab.thread?.id === next.id);
-      // A stored project wins, including an explicit `null`; a folder that matches
-      // nothing stays unknown rather than claiming to be unassigned.
       const inferred = next.projectId === undefined ? projectForCwd(next.cwd) : next.projectId;
+      const remembered = closedChoices.current.get(next.id);
+      closedChoices.current.delete(next.id);
       const loaded = {
         projectId:
           options.projectId !== undefined
@@ -852,6 +986,9 @@ function useChatController() {
         thread: next,
         messages: next.messages,
         config: next.config,
+        ...(remembered && remembered.updatedAt === next.updatedAt
+          ? { config: remembered.config, providerDrafts: remembered.providerDrafts }
+          : {}),
         historyBefore: next.historyBefore ?? null,
         loadingHistory: false,
         error: null,
@@ -863,8 +1000,13 @@ function useChatController() {
         else if (options.projectId !== undefined)
           update(key, () => ({ projectId: options.projectId }));
       } else {
-        const active = find(activeRef.current);
-        if (active && isBlank(active) && options.activate !== false) {
+        const active = find(activeKeysRef.current[surface]);
+        if (
+          active &&
+          isBlank(active) &&
+          options.activate !== false &&
+          !isActiveElsewhere(surface, active.key)
+        ) {
           key = active.key;
           update(key, () => loaded);
         } else {
@@ -873,28 +1015,41 @@ function useChatController() {
           mutate((current) => [...current, tab]);
         }
       }
-      if (options.activate !== false) activate(key);
-      if (existing?.streaming) return;
+      if (options.activate !== false) activate(surface, key);
+      if (existing?.streaming) return key;
       if (options.follow !== false) void attach(key, next.id);
+      return key;
     },
-    [activate, attach, mutate, update, find, projectForCwd],
+    [activate, attach, isActiveElsewhere, mutate, update, find, projectForCwd],
   );
   const showThread = useCallback(
-    async (id: string) => {
+    async (surface: ChatSurface, id: string, isCurrent?: () => boolean) => {
       const open = tabsRef.current.find((tab) => tab.thread?.id === id);
-      if (open) return activate(open.key);
-      openThread(await api.chat.get(id));
+      if (open) {
+        if (!isCurrent || isCurrent()) activate(surface, open.key);
+        return;
+      }
+      const thread = await (isCurrent ? restoreThread : api.chat.get)(id);
+      if (isCurrent && !isCurrent()) return;
+      openThread(surface, thread);
     },
-    [activate, openThread],
+    [activate, openThread, restoreThread],
   );
   const newTab = useCallback(
-    (options: { projectId?: string | null; fresh?: boolean; workspace?: ChatWorkspace } = {}) => {
+    (
+      surface: ChatSurface,
+      options: { projectId?: string | null; fresh?: boolean; workspace?: ChatWorkspace } = {},
+    ) => {
       const projectId =
         options.projectId !== undefined
           ? options.projectId
           : ((options.workspace?.cwd ? projectForCwd(options.workspace.cwd) : null) ??
             creationProject.current);
-      const blank = !options.fresh && tabsRef.current.find(isBlank);
+      const blank =
+        !options.fresh &&
+        tabsRef.current.find(
+          (candidate) => isBlank(candidate) && !isActiveElsewhere(surface, candidate.key),
+        );
       if (blank) {
         update(blank.key, () => ({
           config: defaults.current,
@@ -902,17 +1057,18 @@ function useChatController() {
           ...(options.workspace ? { workspace: options.workspace } : {}),
           error: null,
         }));
-        return activate(blank.key);
+        return activate(surface, blank.key);
       }
       const tab = blankTab(defaults.current, projectId);
       if (options.workspace) tab.workspace = options.workspace;
       mutate((current) => [...current, tab]);
-      activate(tab.key);
+      activate(surface, tab.key);
     },
-    [activate, mutate, update, projectForCwd],
+    [activate, isActiveElsewhere, mutate, update, projectForCwd],
   );
   const startAgentConversation = useCallback(
     (
+      surface: ChatSurface,
       agent: string,
       providerId?: string,
       model = "",
@@ -933,13 +1089,13 @@ function useChatController() {
         creationProject.current,
       );
       mutate((current) => [...current, next]);
-      activate(next.key);
+      activate(surface, next.key);
     },
     [activate, mutate],
   );
   const selectProvider = useCallback(
-    (profile: ProviderProfile) => {
-      const current = find(activeRef.current);
+    (surface: ChatSurface, profile: ProviderProfile) => {
+      const current = find(activeKeysRef.current[surface]);
       if (!current) return;
       const next = providerSelection(current.config, current.providerDrafts, profile);
       update(current.key, () => next);
@@ -950,34 +1106,103 @@ function useChatController() {
   const closeTab = useCallback(
     (key: string) => {
       update(key, () => ({ hidden: true, queuePaused: true }));
-      if (activeRef.current !== key) return;
-      const next = tabsRef.current.find((tab) => !tab.hidden);
-      if (next) activate(next.key);
-      else {
-        const blank = blankTab(defaults.current, creationProject.current);
-        mutate((current) => [...current, blank]);
-        activate(blank.key);
+      for (const surface of ["page", "side"] as const) {
+        if (activeKeysRef.current[surface] !== key) continue;
+        const next = tabsRef.current.find(
+          (tab) => !tab.hidden && (!isBlank(tab) || !isActiveElsewhere(surface, tab.key)),
+        );
+        if (next) activate(surface, next.key);
+        else {
+          const blank = blankTab(defaults.current, creationProject.current);
+          mutate((current) => [...current, blank]);
+          activate(surface, blank.key);
+        }
       }
     },
-    [activate, mutate, update],
+    [activate, isActiveElsewhere, mutate, update],
   );
 
-  // Reopen this browser's tabs; a shared link's conversation takes focus over the stored one.
-  const linked = useRef(params.get(CHAT_THREAD_PARAM));
+  const setThreadProject = useCallback(
+    (threadId: string, projectId: string) => {
+      for (const { key, thread } of tabsRef.current)
+        if (thread?.id === threadId)
+          update(key, () => ({ projectId, thread: { ...thread, projectId } }));
+    },
+    [update],
+  );
+
+  const [stored] = useState(() => parseChatTabs(readStorage(CHAT_TABS_KEY)));
+  const pendingTabs = useRef(new Set(stored.threads));
+  const initialLinks = useRef(initialChatSurfaceLinks(pathname, search, desktopViewport));
+  const initialAssistant = useRef(new URLSearchParams(search).get("assistant"));
   useEffect(() => {
-    const stored = parseChatTabs(readStorage(CHAT_TABS_KEY));
-    void Promise.allSettled(stored.threads.map((id) => api.chat.get(id))).then((results) => {
-      for (const result of results)
-        if (result.status === "fulfilled")
-          openThread(result.value, {
-            activate: !linked.current && result.value.id === stored.active,
-            projectId: stored.projectIds?.[result.value.id],
+    // Explicit Assistant URLs own the selection even before a thread id is known.
+    // Restore drafts and tabs in the background without replacing that selection.
+    const restorePage =
+      !initialLinks.current.pageLinked &&
+      initialAssistant.current !== "1" &&
+      !(initialAssistant.current === "side" && initialLinks.current.redirecting);
+    const restoreSide = !initialLinks.current.sideLinked && initialAssistant.current !== "side";
+    const restoredDrafts = (stored.draftTabs ?? []).map((saved) => ({
+      ...blankTab(defaults.current, saved.projectId),
+      key: saved.key,
+      draft: saved.draft,
+      ...(saved.createdAt ? { createdAt: saved.createdAt } : {}),
+    }));
+    if (restoredDrafts.length) {
+      for (const tab of restoredDrafts) awaitingSettings.current.add(tab.key);
+      mutate((current) => [...current, ...restoredDrafts]);
+    }
+    if (stored.activeKey && !stored.active && restorePage) activate("page", stored.activeKey);
+    if (stored.sideActiveKey && !stored.sideActive && restoreSide)
+      activate("side", stored.sideActiveKey);
+    const restoreSideId =
+      stored.sideActive !== undefined
+        ? stored.sideActive
+        : !initialLinks.current.pageShown && initialLinks.current.sideShown
+          ? stored.active
+          : null;
+    let active = true;
+    for (const id of pendingTabs.current) {
+      void restoreThread(id).then(
+        (thread) => {
+          if (!active) return;
+          pendingTabs.current.delete(id);
+          const untouched = (surface: ChatSurface) =>
+            activeKeysRef.current[surface] === initials[surface].key &&
+            tabsRef.current.some((tab) => tab.key === initials[surface].key && isBlank(tab));
+          const activatePage = restorePage && id === stored.active && untouched("page");
+          const activateSide = restoreSide && id === restoreSideId && untouched("side");
+          const key = openThread("page", thread, {
+            activate: activatePage,
+            projectId: stored.projectIds?.[id],
           });
-    });
-  }, [openThread]);
+          const draft = stored.threadDrafts?.[id];
+          if (draft) update(key, (tab) => ({ draft: tab.draft || draft }));
+          if (activateSide) activate("side", key);
+        },
+        (cause) => {
+          if (
+            active &&
+            cause instanceof ApiError &&
+            (cause.status === 404 || cause.status === 410)
+          ) {
+            pendingTabs.current.delete(id);
+            mutate((current) => current);
+          }
+        },
+      );
+    }
+    return () => {
+      active = false;
+    };
+  }, [activate, mutate, openThread, update, initials, stored, restoreThread]);
   useEffect(() => {
     const threads = tabs.flatMap((tab) => (tab.thread && !tab.hidden ? [tab.thread.id] : []));
-    const active = tabs.find((tab) => tab.key === activeKey)?.thread?.id ?? null;
+    const activeTab = tabs.find((tab) => tab.key === activeKeys.page);
+    const sideTab = tabs.find((tab) => tab.key === activeKeys.side);
+    const active = activeTab?.thread?.id ?? null;
+    const sideActive = sideTab?.thread?.id ?? null;
     const projectIds = Object.fromEntries(
       tabs.flatMap((tab) =>
         tab.thread && !tab.hidden && tab.projectId !== undefined
@@ -985,44 +1210,94 @@ function useChatController() {
           : [],
       ),
     );
+    const threadDrafts = Object.fromEntries(
+      tabs.flatMap((tab) =>
+        tab.thread && !tab.hidden && tab.draft.trim() ? [[tab.thread.id, tab.draft]] : [],
+      ),
+    );
+    const draftTabs = tabs
+      .flatMap((tab) =>
+        !tab.thread && !tab.hidden && tab.draft.trim()
+          ? [
+              {
+                key: tab.key,
+                draft: tab.draft,
+                ...(tab.projectId !== undefined ? { projectId: tab.projectId } : {}),
+                ...(tab.createdAt ? { createdAt: tab.createdAt } : {}),
+              },
+            ]
+          : [],
+      )
+      .slice(0, 20);
+    // A slow or temporarily unavailable daemon must not erase unresolved tabs
+    // or their unsent drafts on the first render after a reload.
+    for (const id of pendingTabs.current) {
+      if (threads.includes(id)) continue;
+      threads.push(id);
+      const draft = stored.threadDrafts?.[id];
+      if (draft) threadDrafts[id] = draft;
+      const project = stored.projectIds?.[id];
+      if (project !== undefined) projectIds[id] = project;
+    }
     writeStorage(
       CHAT_TABS_KEY,
       JSON.stringify({
         threads,
-        active,
+        active:
+          activeTab && isBlank(activeTab) && stored.active && pendingTabs.current.has(stored.active)
+            ? stored.active
+            : active,
+        sideActive:
+          sideTab &&
+          isBlank(sideTab) &&
+          stored.sideActive &&
+          pendingTabs.current.has(stored.sideActive)
+            ? stored.sideActive
+            : sideActive,
+        ...(activeTab && !activeTab.thread ? { activeKey: activeTab.key } : {}),
+        ...(sideTab && !sideTab.thread ? { sideActiveKey: sideTab.key } : {}),
         ...(Object.keys(projectIds).length ? { projectIds } : {}),
+        ...(Object.keys(threadDrafts).length ? { threadDrafts } : {}),
+        ...(draftTabs.length ? { draftTabs } : {}),
       }),
     );
-  }, [tabs, activeKey]);
+  }, [tabs, activeKeys, stored]);
 
-  const tab = tabs.find((candidate) => candidate.key === activeKey) ?? tabs[0] ?? initial;
-  const permission = tab.permissions[0] ?? null;
-  const question = tab.questions[0] ?? null;
+  const tabFor = useCallback(
+    (surface: ChatSurface) =>
+      tabs.find((candidate) => candidate.key === activeKeys[surface]) ??
+      tabs[0] ??
+      initials[surface],
+    [tabs, activeKeys, initials],
+  );
 
   const setConfig = useCallback(
-    (next: ChatConfig) => {
-      update(activeRef.current, () => ({ config: next }));
+    (surface: ChatSurface, next: ChatConfig) => {
+      update(activeKeysRef.current[surface], () => ({ config: next }));
       savePreferences(next);
     },
     [update],
   );
-  const loadOlder = useCallback(async () => {
-    const key = activeRef.current;
-    const current = find(key);
-    if (!current?.thread || current.historyBefore === null || current.loadingHistory) return;
-    update(key, () => ({ loadingHistory: true, error: null }));
-    try {
-      const page = await api.chat.history(current.thread.id, current.historyBefore);
-      update(key, (tab) => ({
-        historyBefore: page.before,
-        messages: [...page.messages, ...tab.messages],
-      }));
-    } catch (cause) {
-      update(key, () => ({ error: message(cause, "Older messages could not be loaded.") }));
-    } finally {
-      update(key, () => ({ loadingHistory: false }));
-    }
-  }, [update, find]);
+  const loadOlder = useCallback(
+    async (surface: ChatSurface) => {
+      const key = activeKeysRef.current[surface];
+      const current = find(key);
+      if (!current?.thread || current.historyBefore === null || current.loadingHistory) return;
+      update(key, () => ({ loadingHistory: true, error: null }));
+      try {
+        const page = await api.chat.history(current.thread.id, current.historyBefore);
+        update(key, (tab) => ({
+          historyBefore: page.before,
+          messages: [...page.messages, ...tab.messages],
+        }));
+      } catch (cause) {
+        update(key, () => ({ error: message(cause, "Older messages could not be loaded.") }));
+      } finally {
+        update(key, () => ({ loadingHistory: false }));
+      }
+    },
+    [update, find],
+  );
 
   const releaseQueue = useCallback(
     (key: string) => {
@@ -1099,7 +1374,7 @@ function useChatController() {
           let workspace = current.workspace;
           if (!thread && !workspace) {
             const ssh = await api.ssh.get();
-            const last = folderHistory(ssh.host).last;
+            const last = current.projectId ? undefined : folderHistory(ssh.host).last;
             workspace = { host: ssh.host, ...(last ? { cwd: last } : {}), worktree: false };
           }
           if (!thread && workspace?.cwd) rememberFolder(workspace.host ?? null, workspace.cwd);
@@ -1256,7 +1531,10 @@ function useChatController() {
     },
     [ready, find, update],
   );
-  const send = useCallback((input: string) => queueFor(activeRef.current, input), [queueFor]);
+  const send = useCallback(
+    (surface: ChatSurface, input: string) => queueFor(activeKeysRef.current[surface], input),
+    [queueFor],
+  );
 
   const stop = useCallback(
     (key: string) => {
@@ -1278,16 +1556,18 @@ function useChatController() {
     [update, find],
   );
 
-  const cancel = useCallback(() => {
-    const key = activeRef.current;
-    update(key, () => ({ queuePaused: true }));
-    stop(key);
-  }, [stop, update]);
+  const cancel = useCallback(
+    (surface: ChatSurface) => {
+      const key = activeKeysRef.current[surface];
+      update(key, () => ({ queuePaused: true }));
+      stop(key);
+    },
+    [stop, update],
+  );
 
-  /** Keep the open tab's row honest while its children work after the turn ends. */
   const setChildWork = useCallback(
-    (workingChildren: number, waitingChildren: number) =>
-      update(activeRef.current, (current) =>
+    (surface: ChatSurface, workingChildren: number, waitingChildren: number) =>
+      update(activeKeysRef.current[surface], (current) =>
         current.workingChildren === workingChildren && current.waitingChildren === waitingChildren
           ? {}
           : { workingChildren, waitingChildren },
@@ -1296,8 +1576,8 @@ function useChatController() {
   );
 
   const editQueued = useCallback(
-    (id: string | null, content?: string) => {
-      const key = activeRef.current;
+    (surface: ChatSurface, id: string | null, content?: string) => {
+      const key = activeKeysRef.current[surface];
       update(key, (tab) => {
         if (id && !tab.queued.some((entry) => entry.id === id)) return {};
         if (content !== undefined && !content.trim()) return {};
@@ -1320,8 +1600,8 @@ function useChatController() {
   );
 
   const setDraft = useCallback(
-    (next: string | ((current: string) => string)) =>
-      update(activeRef.current, (tab) => {
+    (surface: ChatSurface, next: string | ((current: string) => string)) =>
+      update(activeKeysRef.current[surface], (tab) => {
         const draft = typeof next === "function" ? next(tab.draft) : next;
         return {
           draft,
@@ -1331,8 +1611,8 @@ function useChatController() {
     [update],
   );
   const removeQueued = useCallback(
-    (id: string) =>
-      update(activeRef.current, (tab) => ({
+    (surface: ChatSurface, id: string) =>
+      update(activeKeysRef.current[surface], (tab) => ({
         queued: tab.queued.filter((entry) => entry.id !== id),
         queueHeld: tab.queued.some((entry) => entry.id !== id) && tab.queueHeld,
         queuedFiles: Object.fromEntries(
@@ -1343,13 +1623,14 @@ function useChatController() {
     [update],
   );
   const setQueuedDraft = useCallback(
-    (queuedDraft: string) => update(activeRef.current, () => ({ queuedDraft })),
+    (surface: ChatSurface, queuedDraft: string) =>
+      update(activeKeysRef.current[surface], () => ({ queuedDraft })),
     [update],
   );
 
   const forceQueued = useCallback(
-    (id: string) => {
-      const key = activeRef.current;
+    (surface: ChatSurface, id: string) => {
+      const key = activeKeysRef.current[surface];
       const tab = find(key);
       const entry = tab?.queued.find((entry) => entry.id === id);
       if (!tab || !entry || tab.refreshing || tab.editingQueuedId) return;
@@ -1365,8 +1646,8 @@ function useChatController() {
     [find, stop, update],
   );
   const moveQueued = useCallback(
-    (id: string, direction: -1 | 1) => {
-      update(activeRef.current, (tab) => {
+    (surface: ChatSurface, id: string, direction: -1 | 1) => {
+      update(activeKeysRef.current[surface], (tab) => {
         const index = tab.queued.findIndex((entry) => entry.id === id);
         const target = index + direction;
         if (index < 0 || target < 0 || target >= tab.queued.length) return {};
@@ -1454,10 +1735,9 @@ function useChatController() {
     },
     [find, update, syncThread],
   );
-  /** Enter/Send: steer the live turn or queue, following the chat's send preference. */
   const deliver = useCallback(
-    async (input: string): Promise<"steered" | "queued" | "failed"> => {
-      const key = activeRef.current;
+    async (surface: ChatSurface, input: string): Promise<"steered" | "queued" | "failed"> => {
+      const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!ready || !current) return "failed";
       if (steersLive(current)) {
@@ -1469,28 +1749,34 @@ function useChatController() {
     },
     [find, queueFor, ready, steerInput],
   );
-  /** The explicit steer control; queues the message when the turn cannot take it. */
-  const steer = useCallback(async () => {
-    const key = activeRef.current;
-    const current = find(key);
-    if (
-      !current?.streaming ||
-      !current.runId ||
-      !current.draft.trim() ||
-      current.files.length ||
-      responding
-    )
-      return;
-    const input = current.draft;
-    const outcome = await steerInput(key, input);
-    if (outcome === "unavailable") await queueFor(key, input);
-    if (outcome !== "failed")
-      update(key, (tab) => ({ draft: tab.draft === input ? "" : tab.draft }));
-  }, [find, queueFor, responding, steerInput, update]);
+  const steer = useCallback(
+    async (surface: ChatSurface) => {
+      const key = activeKeysRef.current[surface];
+      const current = find(key);
+      if (
+        !current?.streaming ||
+        !current.runId ||
+        !current.draft.trim() ||
+        current.files.length ||
+        responding
+      )
+        return;
+      const input = current.draft;
+      const outcome = await steerInput(key, input);
+      if (outcome === "unavailable") await queueFor(key, input);
+      if (outcome !== "failed")
+        update(key, (tab) => ({ draft: tab.draft === input ? "" : tab.draft }));
+    },
+    [find, queueFor, responding, steerInput, update],
+  );
 
   const respondPermission = useCallback(
-    async (decision: "approved" | "session" | "denied", feedback?: string) => {
-      const key = activeRef.current;
+    async (
+      surface: ChatSurface,
+      decision: "approved" | "session" | "denied",
+      feedback?: string,
+    ) => {
+      const key = activeKeysRef.current[surface];
       const current = find(key);
       const pending = current?.permissions[0];
       if (!current || !pending || responding) return;
@@ -1509,8 +1795,8 @@ function useChatController() {
     [responding, update, find],
   );
   const respondQuestion = useCallback(
-    async (answers: Record<string, string[]>) => {
-      const key = activeRef.current;
+    async (surface: ChatSurface, answers: Record<string, string[]>) => {
+      const key = activeKeysRef.current[surface];
       const current = find(key);
       const pending = current?.questions[0];
       if (!current || !pending || responding) return;
@@ -1530,8 +1816,6 @@ function useChatController() {
               : {}),
           };
         });
-        // A response processed after the turn ended must not split the finished
-        // transcript (or the next turn's buffer); the stored thread owns the order.
         if (!live) void syncThread(key);
       } catch (cause) {
         update(key, () => ({ error: message(cause, "Answer could not be sent.") }));
@@ -1541,12 +1825,10 @@ function useChatController() {
     },
     [responding, update, find, syncThread],
   );
-  // While the agent is responding the change goes to the live run, which approves prompts
-  // the new mode would not ask for; otherwise it applies to the next message.
   const changePermissions = useCallback(
-    async (next: ChatConfig) => {
-      const key = activeRef.current;
-      setConfig(next);
+    async (surface: ChatSurface, next: ChatConfig) => {
+      const key = activeKeysRef.current[surface];
+      setConfig(surface, next);
       const current = find(key);
       const mode = next.permissionMode;
       if (!mode || !current?.streaming || !current.runId) return;
@@ -1570,9 +1852,56 @@ function useChatController() {
     },
     [setConfig, update, find],
   );
+  const changeModel = useCallback(
+    async (surface: ChatSurface, model: string) => {
+      const key = activeKeysRef.current[surface];
+      const current = find(key);
+      if (!current || model === current.config.model) return;
+      if (
+        !current.thread ||
+        (current.config.providerId &&
+          current.config.providerId !==
+            (current.thread.config.providerId ?? current.thread.config.agent))
+      ) {
+        setConfig(surface, { ...current.config, model });
+        return;
+      }
+      const threadId = current.thread.id;
+      // Keep the tab until a failed save can roll back its optimistic choice.
+      update(key, (tab) => ({
+        config: { ...tab.config, model },
+        pendingModelSaves: (tab.pendingModelSaves ?? 0) + 1,
+      }));
+      try {
+        const saved = await api.chat.configure(threadId, { model });
+        update(key, (tab) =>
+          tab.thread?.id === threadId && tab.config.model === model
+            ? {
+                thread: {
+                  ...tab.thread,
+                  config: { ...tab.thread.config, model: saved.config.model },
+                },
+              }
+            : {},
+        );
+      } catch (cause) {
+        update(key, (tab) =>
+          tab.thread?.id === threadId && tab.config.model === model
+            ? {
+                config: { ...tab.config, model: current.config.model },
+                error: message(cause, "The model could not be saved."),
+              }
+            : {},
+        );
+      } finally {
+        update(key, (tab) => ({ pendingModelSaves: (tab.pendingModelSaves ?? 1) - 1 }));
+      }
+    },
+    [find, setConfig, update],
+  );
   const changeSendMode = useCallback(
-    async (sendWhileRunning: ChatConfig["sendWhileRunning"]) => {
-      const key = activeRef.current;
+    async (surface: ChatSurface, sendWhileRunning: ChatConfig["sendWhileRunning"]) => {
+      const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!current) return;
       const previous = current.config.sendWhileRunning;
@@ -1582,7 +1911,6 @@ function useChatController() {
         const updated = await api.chat.configure(current.thread.id, { sendWhileRunning });
         update(key, (tab) => (tab.thread?.id === updated.id ? { thread: updated } : {}));
       } catch (cause) {
-        // Keep the composer on what the conversation actually stored.
         update(key, (tab) => ({
           config: { ...tab.config, sendWhileRunning: previous },
           error: message(cause, "The send preference could not be saved."),
@@ -1592,8 +1920,8 @@ function useChatController() {
     [find, update],
   );
   const applyAgentOptions = useCallback(
-    async (agent: string, options: ChatAgentOptions) => {
-      const key = activeRef.current;
+    async (surface: ChatSurface, agent: string, options: ChatAgentOptions) => {
+      const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!current) return false;
       const agentOptions = { ...current.config.agentOptions, [agent]: options };
@@ -1612,22 +1940,9 @@ function useChatController() {
     },
     [update, find],
   );
-  return {
-    projectScope: selectedProject ?? "all",
-    projectId: tab.projectId ?? null,
-    tabs,
-    activeKey,
-    selectTab: activate,
-    closeTab,
-    newTab,
-    startAgentConversation,
-    selectProvider,
-    showThread,
-    messages: tab.messages,
-    draft: tab.draft,
-    files: tab.files,
-    addFiles: (files: File[]) =>
-      update(activeRef.current, (current) => {
+  const addFiles = useCallback(
+    (surface: ChatSurface, files: File[]) =>
+      update(activeKeysRef.current[surface], (current) => {
         const next = [...new Set([...current.files, ...files])];
         if (
           next.length > UPLOAD_MAX_FILES ||
@@ -1636,10 +1951,238 @@ function useChatController() {
           return { error: "Attach at most 10 files, totaling at most 20 MB" };
         return { files: next, error: null };
       }),
-    removeFile: (index: number) =>
-      update(activeRef.current, (current) => ({
+    [update],
+  );
+  const removeFile = useCallback(
+    (surface: ChatSurface, index: number) =>
+      update(activeKeysRef.current[surface], (current) => ({
         files: current.files.filter((_, candidate) => candidate !== index),
       })),
+    [update],
+  );
+  const setWorkspace = useCallback(
+    (surface: ChatSurface, workspace: ChatWorkspace) =>
+      update(activeKeysRef.current[surface], (current) =>
+        current.thread || current.streaming
+          ? {}
+          : {
+              workspace,
+              ...(workspace.cwd
+                ? { projectId: workspace.host ? null : projectForCwd(workspace.cwd) }
+                : {}),
+            },
+      ),
+    [projectForCwd, update],
+  );
+
+  return {
+    projectScope: selectedProject ?? "all",
+    tabs,
+    activeKeys,
+    tabFor,
+    handoff,
+    selectTab: activate,
+    closeTab,
+    setThreadProject,
+    newTab,
+    startAgentConversation,
+    selectProvider,
+    showThread,
+    addFiles,
+    removeFile,
+    setDraft,
+    setQueuedDraft,
+    editQueued,
+    removeQueued,
+    moveQueued,
+    forceQueued,
+    refresh,
+    setChildWork,
+    setWorkspace,
+    setConfig,
+    changePermissions,
+    changeModel,
+    changeSendMode,
+    applyAgentOptions,
+    ready,
+    openThread,
+    loadOlder,
+    steer,
+    respondPermission,
+    respondQuestion,
+    responding,
+    send,
+    deliver,
+    cancel,
+  };
+}
+
+type ChatStore = ReturnType<typeof useChatStore>;
+
+function useChatSurfaceController(
+  store: ChatStore,
+  surface: ChatSurface,
+  workspacePicker: {
+    session: FolderPickerSession;
+    owner: { key: string; surface: ChatSurface } | null;
+    setOwner: (owner: { key: string; surface: ChatSurface } | null) => void;
+  },
+) {
+  const tab = store.tabFor(surface);
+  const activeKey = tab.key;
+  const workspacePickerSession = workspacePicker.session;
+  const { owner, setOwner } = workspacePicker;
+  const workspacePickerOpen =
+    owner?.key === activeKey &&
+    (owner.surface === surface || store.tabFor(owner.surface).key !== activeKey);
+  const setWorkspacePickerOpen = useCallback(
+    (open: boolean) => setOwner(open ? { key: activeKey, surface } : null),
+    [setOwner, activeKey, surface],
+  );
+
+  const selectTab = useCallback(
+    (key: string) => store.selectTab(surface, key),
+    [store.selectTab, surface],
+  );
+  const newTab = useCallback(
+    (options?: { projectId?: string | null; fresh?: boolean; workspace?: ChatWorkspace }) =>
+      store.newTab(surface, options),
+    [store.newTab, surface],
+  );
+  const startAgentConversation = useCallback(
+    (
+      agent: string,
+      providerId?: string,
+      model?: string,
+      options?: ChatAgentOptions,
+      permissionMode?: ChatConfig["permissionMode"],
+    ) => store.startAgentConversation(surface, agent, providerId, model, options, permissionMode),
+    [store.startAgentConversation, surface],
+  );
+  const selectProvider = useCallback(
+    (profile: ProviderProfile) => store.selectProvider(surface, profile),
+    [store.selectProvider, surface],
+  );
+  const showThread = useCallback(
+    (id: string) => store.showThread(surface, id),
+    [store.showThread, surface],
+  );
+  const openThread = useCallback(
+    (
+      next: ChatThread,
+      options?: { activate?: boolean; follow?: boolean; projectId?: string | null },
+    ) => store.openThread(surface, next, options),
+    [store.openThread, surface],
+  );
+  const addFiles = useCallback(
+    (files: File[]) => store.addFiles(surface, files),
+    [store.addFiles, surface],
+  );
+  const removeFile = useCallback(
+    (index: number) => store.removeFile(surface, index),
+    [store.removeFile, surface],
+  );
+  const setDraft = useCallback(
+    (next: string | ((current: string) => string)) => store.setDraft(surface, next),
+    [store.setDraft, surface],
+  );
+  const setQueuedDraft = useCallback(
+    (queuedDraft: string) => store.setQueuedDraft(surface, queuedDraft),
+    [store.setQueuedDraft, surface],
+  );
+  const editQueued = useCallback(
+    (id: string | null, content?: string) => store.editQueued(surface, id, content),
+    [store.editQueued, surface],
+  );
+  const removeQueued = useCallback(
+    (id: string) => store.removeQueued(surface, id),
+    [store.removeQueued, surface],
+  );
+  const moveQueued = useCallback(
+    (id: string, direction: -1 | 1) => store.moveQueued(surface, id, direction),
+    [store.moveQueued, surface],
+  );
+  const forceQueued = useCallback(
+    (id: string) => store.forceQueued(surface, id),
+    [store.forceQueued, surface],
+  );
+  const refresh = useCallback(
+    (rebuild?: boolean, recover?: boolean) => store.refresh(surface, rebuild, recover),
+    [store.refresh, surface],
+  );
+  const setChildWork = useCallback(
+    (workingChildren: number, waitingChildren: number) =>
+      store.setChildWork(surface, workingChildren, waitingChildren),
+    [store.setChildWork, surface],
+  );
+  const openWorkspacePicker = useCallback(
+    (initial: string) => {
+      workspacePickerSession.reset(initial);
+      setOwner({ key: activeKey, surface });
+    },
+    [workspacePickerSession.reset, setOwner, activeKey, surface],
+  );
+  const setWorkspace = useCallback(
+    (workspace: ChatWorkspace) => store.setWorkspace(surface, workspace),
+    [store.setWorkspace, surface],
+  );
+  const setConfig = useCallback(
+    (next: ChatConfig) => store.setConfig(surface, next),
+    [store.setConfig, surface],
+  );
+  const changePermissions = useCallback(
+    (next: ChatConfig) => store.changePermissions(surface, next),
+    [store.changePermissions, surface],
+  );
+  const changeModel = useCallback(
+    (model: string) => store.changeModel(surface, model),
+    [store.changeModel, surface],
+  );
+  const changeSendMode = useCallback(
+    (sendWhileRunning: ChatConfig["sendWhileRunning"]) =>
+      store.changeSendMode(surface, sendWhileRunning),
+    [store.changeSendMode, surface],
+  );
+  const applyAgentOptions = useCallback(
+    (agent: string, options: ChatAgentOptions) => store.applyAgentOptions(surface, agent, options),
+    [store.applyAgentOptions, surface],
+  );
+  const loadOlder = useCallback(() => store.loadOlder(surface), [store.loadOlder, surface]);
+  const steer = useCallback(() => store.steer(surface), [store.steer, surface]);
+  const respondPermission = useCallback(
+    (decision: "approved" | "session" | "denied", feedback?: string) =>
+      store.respondPermission(surface, decision, feedback),
+    [store.respondPermission, surface],
+  );
+  const respondQuestion = useCallback(
+    (answers: Record<string, string[]>) => store.respondQuestion(surface, answers),
+    [store.respondQuestion, surface],
+  );
+  const send = useCallback((input: string) => store.send(surface, input), [store.send, surface]);
+  const deliver = useCallback(
+    (input: string) => store.deliver(surface, input),
+    [store.deliver, surface],
+  );
+  const cancel = useCallback(() => store.cancel(surface), [store.cancel, surface]);
+
+  return {
+    surface,
+    projectScope: store.projectScope,
+    projectId: tab.projectId ?? null,
+    tabs: store.tabs,
+    activeKey,
+    selectTab,
+    closeTab: store.closeTab,
+    setThreadProject: store.setThreadProject,
+    newTab,
+    startAgentConversation,
+    selectProvider,
+    showThread,
+    messages: tab.messages,
+    draft: tab.draft,
+    files: tab.files,
+    addFiles,
+    removeFile,
     setDraft,
     queued: tab.queued,
     queuePaused: tab.queuePaused,
@@ -1662,40 +2205,28 @@ function useChatController() {
     workspacePickerSession,
     workspacePickerOpen,
     setWorkspacePickerOpen,
-    openWorkspacePicker: (initial: string) => {
-      workspacePickerSession.reset(initial);
-      setWorkspacePickerOpen(true);
-    },
-    setWorkspace: (workspace: ChatWorkspace) =>
-      update(activeRef.current, (current) =>
-        current.thread || current.streaming
-          ? {}
-          : {
-              workspace,
-              ...(workspace.cwd
-                ? { projectId: workspace.host ? null : projectForCwd(workspace.cwd) }
-                : {}),
-            },
-      ),
+    openWorkspacePicker,
+    setWorkspace,
     config: tab.config,
     setConfig,
     changePermissions,
+    changeModel,
     changeSendMode,
     canSteerLive: steersLive(tab),
     steerAvailable: canSteer(tab),
     applyAgentOptions,
-    ready,
+    ready: store.ready,
     thread: tab.thread,
     openThread,
     historyBefore: tab.historyBefore,
     loadingHistory: tab.loadingHistory,
     loadOlder,
-    permission,
+    permission: tab.permissions[0] ?? null,
     steer,
     respondPermission,
-    question,
+    question: tab.questions[0] ?? null,
     respondQuestion,
-    responding,
+    responding: store.responding,
     send,
     deliver,
     cancel,
@@ -1704,45 +2235,105 @@ function useChatController() {
     turn: tab.turn,
   };
 }
-const ChatContext = createContext<ReturnType<typeof useChatController> | null>(null);
 
-/** Keeps `?chatThread=` naming the open conversation while chat is shown, and opens linked ones. */
-function useChatLink(chat: ReturnType<typeof useChatController>) {
+type ChatController = ReturnType<typeof useChatSurfaceController>;
+
+const ChatStoreContext = createContext<ChatStore | null>(null);
+const ChatContext = createContext<ChatController | null>(null);
+const ChatPageContext = createContext<ChatController | null>(null);
+const ChatSideContext = createContext<ChatController | null>(null);
+
+function useChatLinks(store: ChatStore, desktopViewport: boolean) {
   const [params, setParams] = useSearchParams();
-  const { pathname } = useLocation();
-  const param = params.get(CHAT_THREAD_PARAM);
-  const linked = param && isChatThreadId(param) ? param : null;
-  // The thread is written to the URL for the side panel and for the chat page.
-  const chatShown = !!params.get("chat") || pathname === "/chat";
-  // While a linked conversation loads the link leads; once it has opened (or failed to), the
-  // shown conversation does.
-  const loading = useRef<string | null>(null);
-  const [_settled, setSettled] = useState(0);
-  const { showThread } = chat;
-  const current = chat.thread?.id ?? null;
+  const { pathname, search } = useLocation();
+  const links = chatSurfaceLinks(pathname, search, desktopViewport);
+  const hasLiveLink = params.has(SESSION_LIVE_PARAM);
+  const loadingPage = useRef<string | null>(null);
+  const loadingSide = useRef<string | null>(null);
+  const [settled, setSettled] = useState(0);
+  const { showThread } = store;
+  const pageCurrent = store.tabFor("page").thread?.id ?? null;
+  const sideCurrent = store.tabFor("side").thread?.id ?? null;
+
   useEffect(() => {
-    if (!linked || linked === loading.current) return;
-    loading.current = linked;
-    showThread(linked)
-      .catch(() => {
-        /* a stale or foreign link leaves the current conversation open */
-      })
+    const target = links.pageLinked;
+    if (links.redirecting || !target || target === loadingPage.current) return;
+    let active = true;
+    loadingPage.current = target;
+    showThread("page", target, () => active && loadingPage.current === target)
+      .catch(() => {})
       .finally(() => {
-        loading.current = null;
+        if (!active || loadingPage.current !== target) return;
+        loadingPage.current = null;
         setSettled((count) => count + 1);
       });
-  }, [linked, showThread]);
+    return () => {
+      active = false;
+      if (loadingPage.current === target) loadingPage.current = null;
+    };
+  }, [links.redirecting, links.pageLinked, showThread]);
+
   useEffect(() => {
-    if (!chatShown || loading.current || current === linked) return;
-    const next = new URLSearchParams(window.location.search);
-    if (current) next.set(CHAT_THREAD_PARAM, current);
-    else next.delete(CHAT_THREAD_PARAM);
-    setParams(next, { replace: true });
-  }, [current, chatShown, linked, setParams]);
+    const target = links.sideLinked;
+    if (links.redirecting || !target || target === loadingSide.current) return;
+    let active = true;
+    loadingSide.current = target;
+    showThread("side", target, () => active && loadingSide.current === target)
+      .catch(() => {})
+      .finally(() => {
+        if (!active || loadingSide.current !== target) return;
+        loadingSide.current = null;
+        setSettled((count) => count + 1);
+      });
+    return () => {
+      active = false;
+      if (loadingSide.current === target) loadingSide.current = null;
+    };
+  }, [links.redirecting, links.sideLinked, showThread]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: settled triggers re-sync once a link load finishes
+  useEffect(() => {
+    if (links.redirecting) return;
+    const current = new URLSearchParams(window.location.search);
+    const next = new URLSearchParams(current);
+    if (
+      links.pageShown &&
+      links.pageParam &&
+      !loadingPage.current &&
+      !hasLiveLink &&
+      pageCurrent !== links.pageLinked
+    ) {
+      if (pageCurrent) next.set(links.pageParam, pageCurrent);
+      else next.delete(links.pageParam);
+    }
+    if (
+      links.sideShown &&
+      links.sideParam &&
+      !loadingSide.current &&
+      sideCurrent !== links.sideLinked
+    ) {
+      if (sideCurrent) next.set(links.sideParam, sideCurrent);
+      else next.delete(links.sideParam);
+    }
+    if (next.toString() !== current.toString())
+      setParams(next, { replace: true, state: window.history.state?.usr });
+  }, [
+    links.redirecting,
+    links.pageShown,
+    links.pageParam,
+    links.pageLinked,
+    links.sideShown,
+    links.sideParam,
+    links.sideLinked,
+    hasLiveLink,
+    pageCurrent,
+    sideCurrent,
+    setParams,
+    settled,
+  ]);
 }
 
 const threadMessages = new WeakMap<ChatMessage, ThreadMessageLike>();
-// Reusing each stored message's converted form keeps assistant-ui's per-message cache warm while tokens stream.
 function toThreadMessage(message: ChatMessage): ThreadMessageLike {
   let converted = threadMessages.get(message);
   if (!converted) {
@@ -1755,11 +2346,9 @@ function toThreadMessage(message: ChatMessage): ThreadMessageLike {
         custom: {
           agent: message.agent,
           activity: message.activity,
-          // Kinds this build keeps verbatim, rendered as quiet rows.
           providerActivity: message.providerActivity,
           attachments: message.attachments,
-          // The message renderer needs the exact text for Copy; the parts tree
-          // alone does not expose it outside the assistant-ui slot.
+          deliveries: message.deliveries,
           content: message.content,
           turn: message.turn,
         },
@@ -1771,9 +2360,7 @@ function toThreadMessage(message: ChatMessage): ThreadMessageLike {
 }
 const asThreadMessage = (message: ThreadMessageLike) => message;
 
-export function ChatProvider({ children }: { children: ReactNode }) {
-  const chat = useChatController();
-  useChatLink(chat);
+function useSurfaceRuntime(chat: ChatController) {
   const messages = useMemo<ThreadMessageLike[]>(() => {
     const history = groupChatMessages(chat.messages).messages.map(toThreadMessage);
     if (chat.streaming)
@@ -1801,7 +2388,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     chat.activity,
     chat.turn,
   ]);
-  const runtime = useExternalStoreRuntime({
+  return useExternalStoreRuntime({
     messages,
     convertMessage: asThreadMessage,
     isRunning: chat.streaming,
@@ -1815,14 +2402,92 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     },
     onCancel: async () => chat.cancel(),
   });
+}
+
+export function ChatProvider({
+  children,
+  desktopViewport: desktopOverride,
+}: {
+  children: ReactNode;
+  desktopViewport?: boolean;
+}) {
+  const detectedDesktop = useBreakpoint("xl");
+  const desktopViewport = desktopOverride ?? detectedDesktop;
+  const store = useChatStore(desktopViewport);
+  useChatLinks(store, desktopViewport);
+  const workspacePickerSession = useFolderPickerSession();
+  const [workspacePickerOwner, setWorkspacePickerOwner] = useState<{
+    key: string;
+    surface: ChatSurface;
+  } | null>(null);
+  const workspacePicker = {
+    session: workspacePickerSession,
+    owner: workspacePickerOwner,
+    setOwner: setWorkspacePickerOwner,
+  };
+  const page = useChatSurfaceController(store, "page", workspacePicker);
+  const side = useChatSurfaceController(store, "side", workspacePicker);
+  useEffect(() => {
+    if (
+      workspacePickerOwner &&
+      workspacePickerOwner.key !== page.activeKey &&
+      workspacePickerOwner.key !== side.activeKey
+    )
+      setWorkspacePickerOwner(null);
+  }, [workspacePickerOwner, page.activeKey, side.activeKey]);
+  return createElement(
+    ChatStoreContext.Provider,
+    { value: store },
+    createElement(
+      ChatPageContext.Provider,
+      { value: page },
+      createElement(
+        ChatSideContext.Provider,
+        { value: side },
+        createElement(ChatContext.Provider, { value: page }, children),
+      ),
+    ),
+  );
+}
+
+export function ChatSurfaceProvider({
+  surface,
+  children,
+}: {
+  surface: ChatSurface;
+  children: ReactNode;
+}) {
+  const page = useContext(ChatPageContext);
+  const side = useContext(ChatSideContext);
+  const chat = surface === "side" ? side : page;
+  if (!chat) throw new Error("ChatSurfaceProvider must be used inside ChatProvider");
+  const runtime = useSurfaceRuntime(chat);
   return createElement(
     ChatContext.Provider,
     { value: chat },
     createElement(AssistantRuntimeProvider, { runtime }, children),
   );
 }
-export function useChat() {
-  const chat = useContext(ChatContext);
-  if (!chat) throw new Error("useChat must be used inside ChatProvider");
-  return chat;
+
+export function useChat(surface?: ChatSurface) {
+  const current = useContext(ChatContext);
+  const page = useContext(ChatPageContext);
+  const side = useContext(ChatSideContext);
+  if (!current || !page || !side) throw new Error("useChat must be used inside ChatProvider");
+  if (surface === "side") return side;
+  if (surface === "page") return page;
+  return current;
+}
+
+export function useChatSurfaces() {
+  const store = useContext(ChatStoreContext);
+  if (!store) throw new Error("useChatSurfaces must be used inside ChatProvider");
+  return {
+    projectScope: store.projectScope,
+    tabs: store.tabs,
+    activeKeys: store.activeKeys,
+    page: store.tabFor("page"),
+    side: store.tabFor("side"),
+    handoff: store.handoff,
+  };
 }

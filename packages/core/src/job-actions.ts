@@ -2,13 +2,85 @@ import { z } from "zod";
 import { AgentRunSchema, optionsExceedPermissions } from "./agent-run.js";
 import { agentEffortValues } from "./chat-options.js";
 
+export const PICKUP_COMMAND = "__internal:flow-pickup__";
+
+export const LearningChangeSchema = z.strictObject({
+  source: z.string().min(1).max(250),
+  passage: z.string().trim().min(3).max(900),
+  title: z.string().trim().min(1).max(180),
+  before: z.string().max(2000),
+  replacement: z.string().trim().min(1).max(2000),
+  reason: z.string().trim().min(1).max(400),
+});
+
 export const JobActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("command"), command: z.string().trim().min(1) }).strict(),
+  z
+    .strictObject({
+      type: z.literal("flow"),
+      learning: z
+        .strictObject({
+          revision: z.number().int().positive(),
+          mode: z.enum(["suggest", "approve", "automatic"]).default("suggest"),
+          effort: z.enum(["economical", "thorough"]).default("economical"),
+          reuse_session: z.boolean().default(false),
+          target: z
+            .discriminatedUnion("kind", [
+              z.strictObject({
+                kind: z.literal("kb"),
+                document_id: z.string().trim().min(1).max(128).optional(),
+                kb_id: z.string().trim().min(1).max(128),
+              }),
+              z.strictObject({
+                kind: z.literal("memory"),
+                name: z.string().trim().min(1).max(128).optional(),
+              }),
+            ])
+            .optional(),
+          min_items: z.number().int().min(1).max(8).default(3),
+          interval_minutes: z.number().int().min(1).max(1440).default(60),
+          max_age_minutes: z.number().int().min(1).max(10080).default(1440),
+          on_completion: z.boolean().default(false),
+        })
+        .refine(
+          (l) => (l.mode === "suggest" ? !l.target : !!l.target),
+          "Specify a destination only for application",
+        )
+        .refine(
+          (l) =>
+            l.mode !== "automatic" ||
+            !(l.target?.kind === "memory" ? l.target.name : l.target?.document_id),
+          "Editing an existing record requires approval",
+        )
+        .optional(),
+      flow_id: z.string().trim().min(1).max(128),
+      event: z
+        .string()
+        .trim()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe("Signal a waiting run instead of starting a new one. Requires correlation."),
+      correlation: z
+        .string()
+        .trim()
+        .max(200)
+        .regex(/^[\w-]+(?:\.[\w-]+)*$/)
+        .optional()
+        .describe(
+          "Path to a correlation value in a signed webhook body, for example deployment.id.",
+        ),
+    })
+    .refine((action) => !action.event || !!action.correlation, {
+      message: "An event target needs a correlation path",
+      path: ["correlation"],
+    }),
   z
     .object({
       type: z.literal("agent"),
       prompt: z.string().trim().min(1).max(100000),
       ...AgentRunSchema.shape,
+      mcp: z.enum(["none", "meta", "full", "restricted"]).optional(),
     })
     .strict()
     .superRefine((action, context) => {

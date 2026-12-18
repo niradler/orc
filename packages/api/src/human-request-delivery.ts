@@ -1,14 +1,15 @@
-import { type AgentBackend, type AgentEvent, createBackend } from "@orc/agent-runtime";
-import { changes } from "@orc/core/changes";
-import { nativeChatAgent } from "@orc/core/chat";
-import { chatRuntimeFor } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { execHostFor, hostRuntime } from "@orc/core/exec-host";
-import type { HumanRequest } from "@orc/core/human-requests";
-import { createLogger } from "@orc/core/logger";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { gateway_sessions } from "@orc/db/schema";
+import { type AgentBackend, type AgentEvent, createBackend } from "@orcai/agent-runtime";
+import { changes } from "@orcai/core/changes";
+import { nativeChatAgent } from "@orcai/core/chat";
+import { chatRuntimeFor } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { createLogger } from "@orcai/core/logger";
+import type { SessionDelivery } from "@orcai/core/session-messages";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { getHandoffService } from "./handoffs/service.js";
 import { LIVE_CHAT_ID } from "./session-watcher.js";
@@ -16,6 +17,7 @@ import { codexWriterOwned } from "./sessions/ownership.js";
 import {
   activeTurns,
   type ChatTarget,
+  type ChatTurnOptions,
   chatControl,
   runChatTurn,
   turnKey,
@@ -43,7 +45,7 @@ export type DeliveryDeps = {
   idle(target: PushTarget): Promise<boolean>;
   resumed(target: PushTarget): Promise<void>;
   backend(name: string): AgentBackend;
-  chatTurn(target: PushTarget, prompt: string): Promise<void> | null;
+  chatTurn(target: PushTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;
 };
 
 function nativeBackend(name: string): string {
@@ -202,6 +204,17 @@ export function deliveryMessage(requests: HumanRequest[]): string {
       if (response.stdout) lines.push("stdout:", fence(response.stdout));
       if (response.stderr) lines.push("stderr:", fence(response.stderr));
       if (response.truncated) lines.push("Output was truncated.");
+    } else if (response?.kind === "secret") {
+      if (response.stored && response.references) {
+        const refs = Object.entries(response.references)
+          .map(([key, ref]) => `${key}=${ref}`)
+          .join(", ");
+        lines.push(`Saved as project secret references (values hidden): ${refs}`);
+      } else {
+        lines.push(
+          `Secret fields provided (${response.delivered_fields.join(", ") || "hidden"}); values are hidden.`,
+        );
+      }
     }
     return lines.join("\n");
   });
@@ -225,6 +238,7 @@ export async function runTurn(
     interactive: false,
     model: target.model ?? undefined,
     orcMcp: true,
+    orcPreviewSessionId: target.threadId ?? target.sourceId,
     orcMcpMode: loadConfig().mcp.default_mode,
     acpxAgent: target.agent,
     acpxNativeSessionId: target.backend === "acpx" ? target.runtimeId : undefined,
@@ -307,6 +321,9 @@ async function steer(
 export type DeliveryBatch<T> = {
   claim(): T[];
   prompt(items: T[]): string;
+  deliveries?(items: T[]): SessionDelivery[];
+  /** Extra turn options (origin) for deliveries that start a new turn. */
+  turnOptions?(items: T[]): Omit<ChatTurnOptions, "deliveries"> | undefined;
   delivered(items: T[], via: "chat" | "resume"): void;
   failed(items: T[], error: string): void;
   changed(): void;
@@ -333,7 +350,12 @@ export async function deliverWhenIdle<T>(
     if (!claimed.length) return;
     batch.changed();
     const prompt = batch.prompt(claimed);
-    const inChat = deps.chatTurn(target, prompt);
+    const deliveries = batch.deliveries?.(claimed);
+    const options: ChatTurnOptions = {
+      ...(deliveries?.length ? { deliveries } : {}),
+      ...(batch.turnOptions?.(claimed) ?? {}),
+    };
+    const inChat = deps.chatTurn(target, prompt, Object.keys(options).length ? options : undefined);
     if (inChat) await inChat;
     else {
       await runTurn(deps, target, prompt);

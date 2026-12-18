@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orc/core/github-sync";
-import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, projects, tasks } from "@orc/db/schema";
-import { executeTool } from "@orc/mcp";
-import { createOrcClient } from "@orc/sdk/client";
-import { updateTaskStatus } from "@orc/task-service";
+import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orcai/core/github-sync";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, projects, tasks } from "@orcai/db/schema";
+import { executeTool } from "@orcai/mcp/tools";
+import { createOrcClient } from "@orcai/sdk/client";
+import { updateTaskStatus } from "@orcai/task-service";
 import { eq } from "drizzle-orm";
 import { type GithubSyncDeps, syncGithubProject } from "../git/issue-sync.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
@@ -169,10 +169,9 @@ describe("GitHub issues as native tasks", () => {
       status: "stopped",
     });
     const linked = await req(app, "PATCH", "/sessions/live/linked-issue-session", {
-      task_id: task.id,
+      association: { target: { kind: "task", id: task.id } },
     });
     expect(linked.status).toBe(200);
-    expect((await linked.json()).task.id).toBe(task.id);
     const edited = await req(app, "PATCH", `/tasks/${task.id}`, {
       priority: "high",
       progress: 35,
@@ -216,14 +215,28 @@ describe("GitHub issues as native tasks", () => {
     expect(sessions.sessions).toHaveLength(1);
     expect(sessions.sessions[0]).toMatchObject({
       id: "linked-issue-session",
-      task: { id: task.id, title: primaryIssue.title },
     });
+    const artifacts = await (
+      await req(app, "GET", "/sessions/live/linked-issue-session/artifacts")
+    ).json();
+    expect(artifacts.tasks).toContainEqual(
+      expect.objectContaining({
+        id: task.id,
+        title: primaryIssue.title,
+        attached: true,
+        source: "github",
+      }),
+    );
     expect(
       (await (await req(app, "GET", `/tasks/${task.id}/comments`)).json()).comments[0].content,
     ).toBe("Local evidence stays attached");
     expect((await (await req(app, "GET", `/tasks/${task.id}/links`)).json()).links).toHaveLength(1);
     expect(
-      (await req(app, "PATCH", "/sessions/live/linked-issue-session", { task_id: null })).status,
+      (
+        await req(app, "PATCH", "/sessions/live/linked-issue-session", {
+          association: { target: { kind: "task", id: task.id }, action: "detach" },
+        })
+      ).status,
     ).toBe(200);
     expect(
       (await (await req(app, "GET", `/sessions/live?task_id=${task.id}&active=false`)).json())
@@ -381,13 +394,14 @@ describe("GitHub issues as native tasks", () => {
     } finally {
       await server.stop(true);
     }
-    await expect(
-      executeTool(
+    const elsewhere = JSON.parse(
+      await executeTool(
         "github_sync",
         { project: "github-sync", run: false },
         { projectScopes: [{ id: "other", name: "other" }] },
       ),
-    ).rejects.toThrow();
+    );
+    expect(elsewhere.config.enabled).toBe(true);
     const config = JSON.parse(
       await executeTool("github_sync", { project: "github-sync", run: false }),
     );

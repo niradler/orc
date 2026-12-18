@@ -1,4 +1,4 @@
-import type { ChatActivity } from "@orc/core/chat";
+import type { ChatActivity } from "@orcai/core/chat";
 import { ChevronRight, CircleDashed, type LucideIcon, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";

@@ -1,7 +1,7 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
-import { DEFAULT_ENABLED_AGENTS } from "@orc/core/coding-agents";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { DEFAULT_ENABLED_AGENTS } from "@orcai/core/coding-agents";
 import { expect, test } from "@playwright/test";
-import { chooseChatAgent } from "./_chat-ui";
+import { chooseChatAgent, openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 let previousSettings: { agents?: string[]; chat?: unknown };
@@ -101,18 +101,19 @@ test("stopping a chunked response preserves partial text and a new send finishes
     };
   });
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill("Respond after 10000ms with a chunked response");
   await page.getByTestId("chat-send-button").click();
   await expect(page.getByTestId("chat-message-content").last()).toContainText("Partial response ✓");
   await page.getByTestId("chat-agent-model-button").click();
   await expect(
     page.getByTestId("chat-model-option-default").filter({ hasText: /^Agent default$/ }),
-  ).toBeDisabled();
-  await expect(page.getByTestId("chat-model-option-custom")).toBeDisabled();
+  ).toBeEnabled();
+  await expect(page.getByTestId("chat-model-option-custom")).toBeEnabled();
+  await expect(page.getByTestId("chat-effort-option-default")).toBeDisabled();
   await page.getByTestId("chat-agent-model-help").click();
   await expect(page.getByTestId("chat-agent-model-note")).toContainText(
-    "Provider, model and effort changes are available after the current response",
+    "Model changes apply to the next response",
   );
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
@@ -170,7 +171,7 @@ test("clearing a pending chat cannot append stale output and preferences survive
     if (first) finishFirst();
   });
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   const panel = page.getByTestId("chat-panel");
   await expect(panel.getByTestId("chat-agent-model-button")).toHaveAccessibleName(/Codex/);
   await panel.getByTestId("chat-input").fill("First request");
@@ -193,7 +194,7 @@ test("clearing a pending chat cannot append stale output and preferences survive
   await expect(mobile.getByTestId("chat-message-content").last()).toContainText("fresh response");
   // The phone chat page has no close button: Back returns to the page that opened it.
   await page.goBack();
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(mobile.getByTestId("chat-message")).toHaveCount(2);
   await saveClaudeDefault(page);
   await page.reload();
@@ -243,7 +244,7 @@ for (const theme of ["dark", "light"] as const) {
         });
       });
       await page.goto("/tasks");
-      await page.getByTestId("chat-open-button").click();
+      await openChatSurface(page);
       const panel = page.getByTestId("chat-panel");
       const picker = panel.getByTestId("chat-agent-model-button");
       await expect(panel.getByTestId("chat-agent-model-button")).toHaveAccessibleName(/Codex/);

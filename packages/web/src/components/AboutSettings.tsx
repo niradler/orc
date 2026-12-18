@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -50,18 +51,23 @@ function Row({ id, label, value }: { id: string; label: string; value: string | 
 function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
   const updates = desktopBridge()?.updates;
   const [actionError, setActionError] = useState<string | null>(null);
-  const run = async (action: () => Promise<unknown>) => {
+  const [pending, setPending] = useState<"check" | "install" | null>(null);
+  const run = async (kind: "check" | "install" | "prefs", action: () => Promise<unknown>) => {
     setActionError(null);
+    if (kind !== "prefs") setPending(kind);
     try {
       await action();
+      if (kind === "check") setPending(null);
     } catch {
+      if (kind !== "prefs") setPending(null);
       setActionError("The update action failed. Please try again.");
     }
   };
   const checked = formatCheckedAt(state.lastCheckedAt);
-  const busy = state.phase === "checking" || state.phase === "downloading";
+  const busy = state.phase === "checking" || state.phase === "downloading" || pending !== null;
   const save = (channel: DesktopUpdateChannel, checksEnabled: boolean) => {
-    if (updates) void run(() => updates.setPreferences({ channel, checksEnabled }));
+    if (busy || !updates) return;
+    void run("prefs", () => updates.setPreferences({ channel, checksEnabled }));
   };
   return (
     <div className="mt-8 max-w-3xl" data-testid="about-updates">
@@ -93,7 +99,11 @@ function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
             if (value === "stable" || value === "preview") save(value, state.checksEnabled);
           }}
         >
-          <SelectTrigger id="about-update-channel" data-testid="about-update-channel">
+          <SelectTrigger
+            id="about-update-channel"
+            data-testid="about-update-channel"
+            disabled={busy}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -107,6 +117,7 @@ function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
           type="checkbox"
           className="size-4 accent-foreground"
           checked={state.checksEnabled}
+          disabled={busy}
           data-testid="about-update-checks"
           onChange={(event) => save(state.channel, event.target.checked)}
         />
@@ -126,20 +137,31 @@ function DesktopUpdates({ state }: { state: DesktopUpdateState }) {
           variant="outline"
           disabled={!state.packaged || busy}
           data-testid="about-update-check"
-          onClick={() => updates && void run(() => updates.check())}
+          onClick={() => updates && void run("check", () => updates.check())}
         >
-          Check now
+          {pending === "check" || state.phase === "checking" ? "Checking…" : "Check now"}
         </Button>
         {state.phase === "downloaded" && (
           <Button
             type="button"
+            disabled={busy}
             data-testid="about-update-install"
-            onClick={() => updates && void run(() => updates.install())}
+            onClick={() => updates && void run("install", () => updates.install())}
           >
-            Restart to update
+            <RotateCw
+              className={pending === "install" ? "mr-2 size-4 animate-spin" : "mr-2 size-4"}
+            />
+            {pending === "install" ? "Restarting…" : "Restart to update"}
           </Button>
         )}
       </div>
+      {pending === "install" && (
+        <OrcLoader
+          label="Closing ORC to install the update. The app reopens on the new version."
+          testId="about-update-install-status"
+          className="mt-3"
+        />
+      )}
     </div>
   );
 }

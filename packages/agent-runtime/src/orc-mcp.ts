@@ -1,7 +1,13 @@
+import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configuredApiSecret, loadConfig, type OrcConfig, resolveApiBase } from "@orc/core/config";
+import {
+  configuredApiSecret,
+  loadConfig,
+  type OrcConfig,
+  resolveApiBase,
+} from "@orcai/core/config";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -12,15 +18,21 @@ import {
   resolveExecHost,
   type SshExecHost,
   writeHostFile,
-} from "@orc/core/exec-host";
-import type { McpSettings } from "@orc/core/mcp-settings";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import type { McpSettings } from "@orcai/core/mcp-settings";
 
 export const ORC_MCP_SERVER_NAME = "orc";
 export const ORC_TOOL_PREFIX = `mcp__${ORC_MCP_SERVER_NAME}__`;
 // Permission rule matching every tool of the orc server; the served set is chosen by the MCP URL.
 export const ORC_TOOLS_RULE = `mcp__${ORC_MCP_SERVER_NAME}`;
+export const keepsUserMcp = (allowlist: string[]) =>
+  allowlist.some(
+    (tool) =>
+      tool.startsWith("mcp__") && tool !== ORC_TOOLS_RULE && !tool.startsWith(ORC_TOOL_PREFIX),
+  );
 
-export type OrcMcpMode = McpSettings["default_mode"];
+export type OrcMcpMode = McpSettings["default_mode"] | "restricted";
 
 export type OrcHttpMcpServer = {
   type: "http";
@@ -28,6 +40,33 @@ export type OrcHttpMcpServer = {
   headers?: Record<string, string>;
   alwaysLoad?: boolean;
 };
+
+// Only a running manager turn can issue a proof. Child sessions and caller
+// supplied session IDs never inherit it. A restarted process has no live proofs.
+type ManagerTurn = { thread: string; instance: string; proof: string };
+const turns = new Map<string, ManagerTurn>();
+const parked = new WeakMap<object, ManagerTurn>();
+
+export function beginManagerTurn(thread: string, instance: string, resident?: object | null) {
+  const previous = resident && parked.get(resident);
+  const entry =
+    previous && previous.thread === thread && previous.instance === instance
+      ? previous
+      : { thread, instance, proof: randomBytes(32).toString("base64url") };
+  turns.set(thread, entry);
+  return (session?: object | null) => {
+    if (turns.get(thread) !== entry) return;
+    turns.delete(thread);
+    if (session) parked.set(session, entry);
+  };
+}
+
+export function verifiedManager(thread?: string, proof?: string) {
+  if (!thread || !proof) return;
+  const live = turns.get(thread);
+  if (live && live.proof === proof)
+    return { kind: "agent" as const, instance: live.instance, thread };
+}
 
 export function buildOrcMcpServer(
   host: ExecHost = resolveExecHost(),
@@ -53,11 +92,18 @@ export function buildOrcMcpServer(
     query.set("preview_session", previewSession);
     query.set("session", previewSession);
   }
+  const headers: Record<string, string> = {};
+  if (secret) headers.Authorization = `Bearer ${secret}`;
+  if (previewSession) {
+    headers["X-ORC-Session"] = previewSession;
+    const turn = turns.get(previewSession);
+    if (turn && secret) headers["X-ORC-Turn"] = turn.proof;
+  }
   return {
     type: "http",
     ...(alwaysLoad ? { alwaysLoad: true } : {}),
     url: query.size ? `${base}?${query}` : base,
-    ...(secret ? { headers: { Authorization: `Bearer ${secret}` } } : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
   };
 }
 
@@ -106,7 +152,7 @@ export async function writeOrcMcpConfigFile(
     return { path, cleanup: () => removeHostFile(host, path) };
   }
   if (name) {
-    const dir = join(homedir(), ".orc", "mcp");
+    const dir = join(userHome(), ".orc", "mcp");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
       chmodSync(dir, 0o700);

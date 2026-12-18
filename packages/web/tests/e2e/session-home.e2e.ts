@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
-import { showSessionSection } from "./_chat-ui";
+import { openChatSurface, showSessionSection } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
+import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 const rowIds = [
@@ -102,7 +103,7 @@ for (const width of [1440, 390])
       await expect(page).toHaveURL(/inspector=overview/);
       const inspector = page.getByTestId("session-inspector");
       await expect(inspector).toBeVisible();
-      await expect(inspector.getByTestId("session-inspector-host")).toContainText("local");
+      await expect(inspector.getByTestId("session-inspector-host")).toHaveCount(0);
       await expect(inspector.getByTestId("session-inspector-folder")).toContainText(
         "/home/demo/acme-shop",
       );
@@ -194,8 +195,11 @@ for (const width of [1440, 390])
     });
 
     test("opens from Activity Sessions and leaving returns to that page", async ({ page }) => {
-      await mockSessionHome(page);
+      await mockSessionHome(page, Date.now(), true);
       await page.goto("/activity?project=all");
+      const billing = page.getByTestId("activity-session-group").filter({ hasText: "billing-api" });
+      await expect(billing).toContainText("6 live");
+      await billing.screenshot({ path: test.info().outputPath(`activity-live-${width}.png`) });
       await page
         .locator(`[data-testid="activity-session-link"][data-session-id="${HOME.codexLive}"]`)
         .click();
@@ -368,7 +372,7 @@ test("leaving the phone chat page with Back keeps history as it was before openi
   await mockSessionHome(page);
   await page.goto("/activity?project=all");
   await page.goto("/tasks?project=all");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("session-home")).toBeVisible();
   // Chat is a regular page on the phone: no close button, Back leaves it.
   await expect(page.getByTestId("chat-close-button")).toHaveCount(0);
@@ -493,3 +497,486 @@ test("the inspector Refresh pulls a pull request opened after the card loaded", 
     .getByTestId("session-inspector")
     .screenshot({ path: test.info().outputPath("inspector-pr-refresh.png") });
 });
+
+for (const width of [1440, 390])
+  for (const theme of ["dark", "light"]) {
+    test(`${theme === "dark" ? "@sanity " : ""}inspector session associations at ${width}px in ${theme} theme`, async ({
+      page,
+      request,
+    }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const settings = await request.patch("/api/settings", {
+        headers: { Authorization: `Bearer ${API_SECRET}` },
+        data: { theme },
+      });
+      expect(settings.ok()).toBe(true);
+      const { chats } = await mockSessionHome(page);
+      chats[0].cwd = String.raw`\\?\C:\Projects\demo-shop`;
+      const connectedIssues = [
+        {
+          reference: "demo/shop#42",
+          url: "https://github.com/demo/shop/issues/42",
+          task_id: "cart-issue",
+          title: "Checkout displays the wrong tax",
+        },
+        {
+          reference: "demo/shop#71",
+          url: "https://github.com/demo/shop/issues/71",
+          task_id: null,
+          title: null,
+        },
+      ];
+      await page.route(`**/api/sessions/live/${HOME.chatA}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        const { association } = route.request().postDataJSON();
+        const url = "https://github.com/demo/shop/issues/88";
+        expect(association.target).toEqual({ kind: "github_issue", url });
+        if (association.action === "attach") {
+          connectedIssues.push({ reference: "demo/shop#88", url, task_id: null, title: null });
+        } else {
+          expect(association.action).toBe("detach");
+          connectedIssues.splice(
+            connectedIssues.findIndex((item) => item.url === url),
+            1,
+          );
+        }
+        return route.fulfill({ json: { id: HOME.chatA } });
+      });
+      await page.route(`**/api/sessions/live/${HOME.chatA}/artifacts`, (route) =>
+        route.fulfill({
+          json: {
+            github_issues: connectedIssues,
+            scratchpads: [
+              { id: "rounding-notes", title: "Cart rounding notes" },
+              { id: "checkout-diagram", title: "Checkout interaction diagram" },
+            ],
+            tasks: [
+              {
+                id: "rounding-test",
+                title: "Cover rounding on discounted orders",
+                github_issue: null,
+                source: "orc",
+              },
+              {
+                id: "cart-issue",
+                title: "Cart total differs at checkout",
+                github_issue: "https://github.com/demo/shop/issues/12",
+                source: "github",
+              },
+            ],
+          },
+        }),
+      );
+      await page.route("**/api/github/issue?*", (route) =>
+        route.fulfill({
+          json: { title: "Checkout displays the wrong tax", state: "open", state_reason: null },
+        }),
+      );
+      await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.getByTestId("inventory-grouped").click();
+      const links = page.getByTestId("session-inspector-artifacts");
+      await expect(links).toBeVisible();
+      const issues = links.getByTestId("session-inspector-github-issues");
+      await expect(issues.getByTestId("session-inspector-github-issue").first()).toBeHidden();
+      await issues.locator("summary").click();
+      await expect(issues.getByTestId("session-inspector-github-issue")).toHaveCount(2);
+      await issues.getByTestId("session-inspector-github-issue").first().click();
+      await expect(issues.getByText("Open", { exact: true })).toBeVisible();
+      await expect(
+        issues.getByRole("link", { name: "Open ORC task for demo/shop#42" }),
+      ).toHaveAttribute("href", "/tasks/cart-issue");
+      await issues.getByRole("button", { name: "Attach issue" }).click();
+      await issues
+        .getByRole("textbox", { name: "GitHub issue URL" })
+        .fill("https://github.com/demo/shop/pull/88");
+      await expect(issues.getByRole("button", { name: "Attach", exact: true })).toBeDisabled();
+      await issues
+        .getByRole("textbox", { name: "GitHub issue URL" })
+        .fill("https://github.com/demo/shop/issues/88");
+      await issues.getByRole("button", { name: "Attach", exact: true }).click();
+      await expect(issues.getByTestId("session-inspector-github-issue")).toHaveCount(3);
+      const attached = issues
+        .getByTestId("session-inspector-github-issue")
+        .filter({ hasText: "demo/shop#88" });
+      if ((await attached.getAttribute("aria-expanded")) !== "true") await attached.click();
+      await issues.getByRole("button", { name: "Detach demo/shop#88" }).click();
+      await expect(issues.getByTestId("session-inspector-github-issue")).toHaveCount(2);
+      await issues.getByTestId("session-inspector-github-issue").first().click();
+      const prActions = await Promise.all(
+        ["review-pr", "open-pr", "pr-refresh"].map((action) =>
+          page.getByTestId(`session-inspector-${action}`).boundingBox(),
+        ),
+      );
+      const firstAction = prActions[0];
+      expect(firstAction).not.toBeNull();
+      for (const action of prActions) {
+        expect(action?.y).toBe(firstAction?.y);
+        expect(action?.height).toBeGreaterThanOrEqual(width === 390 ? 44 : 32);
+      }
+      await expect(page.getByTestId("session-inspector-folder")).toHaveText(
+        "C:/Projects/demo-shop",
+      );
+      await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toBeHidden();
+      await page.screenshot({
+        path: test.info().outputPath(`session-links-collapsed-${theme}-${width}.png`),
+      });
+      for (const kind of ["scratchpads", "tasks"]) {
+        await links.getByTestId(`session-inspector-${kind}`).locator("summary").click();
+      }
+      await expect(links.getByTestId("session-inspector-scratchpads-link").first()).toHaveAttribute(
+        "href",
+        "/knowledge/scratchpads/rounding-notes",
+      );
+      await expect(links.getByTestId("session-inspector-tasks-link").first()).toHaveAttribute(
+        "href",
+        "/tasks/rounding-test",
+      );
+      await expect(links.locator('[data-task-source="orc"]')).toHaveCount(1);
+      await expect(links.locator('[data-task-source="github"]')).toHaveCount(1);
+      await expect(links.getByTestId("session-inspector-task-github-link")).toHaveAttribute(
+        "href",
+        "https://github.com/demo/shop/issues/12",
+      );
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await page.screenshot({
+        path: test.info().outputPath(`session-links-expanded-${theme}-${width}.png`),
+      });
+    });
+  }
+
+for (const width of [1440, 390]) {
+  test(`@sanity a plain chat file path opens the Inspector Files tab at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    if (width === 1440) await mockPreviewBridge(page);
+    const { chats, terminal } = await mockSessionHome(page);
+    const root = width === 1440 ? "C:/project" : "/home/demo/acme-shop";
+    chats[0].cwd = root;
+    terminal.cwd = root;
+    const paths = ["readme.md", "./readme.md", `${root}/readme.md`];
+    chats[0].messages[1].content = `See ${paths[0]}, ${paths[1]}, or \`${paths[2]}\`.`;
+    const opened: string[] = [];
+    const resolved: string[] = [];
+    await page.route(/\/api\/terminals\/[^/]+\/files\/resolve\?/, (route) => {
+      resolved.push(new URL(route.request().url()).searchParams.get("target") ?? "");
+      return route.fulfill({ json: { path: "readme.md", directory: false } });
+    });
+    await page.route(/\/api\/terminals\/[^/]+\/files(?:\?|$)/, (route) => {
+      const path = new URL(route.request().url()).searchParams.get("path") ?? "";
+      if (path) opened.push(path);
+      const entry = { path: "readme.md", name: "readme.md", directory: false };
+      return route.fulfill({
+        json: path
+          ? {
+              root,
+              path,
+              content:
+                "# Checkout guide\n\nFollow these steps to validate the checkout flow before a release.\n\n## Before you start\n\n- Run the local tests.\n- Check the cart total, tax and shipping.\n\n## What to record\n\nWrite down the build number and the expected total.",
+              entries: null,
+              binary: false,
+            }
+          : { root, path, entries: [entry], content: null, binary: false },
+      });
+    });
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+    const links = page.getByTestId("chat-file-link");
+    await expect(links).toHaveText(paths);
+    expect(opened).toEqual([]);
+    if (width === 390) {
+      await page.screenshot({ path: test.info().outputPath("chat-file-links-390.png") });
+    }
+    for (const index of paths.keys()) {
+      if (index) await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+      await links.nth(index).click();
+      await expect(page).toHaveURL(/inspector=files/);
+      await expect(page.getByTestId("file-preview")).toContainText("Checkout guide");
+    }
+    expect(resolved).toEqual(paths);
+    expect(opened).toEqual(paths.map(() => "readme.md"));
+    const preview = page.getByTestId("file-preview");
+    const fileHeader = page.getByTestId("file-preview-header");
+    await expect(fileHeader.getByTestId("markdown-mode-edit")).toBeVisible();
+    await expect(fileHeader.getByTestId("markdown-expand")).toBeVisible();
+    await expect(fileHeader.getByTestId("file-copy-path")).toBeVisible();
+    await expect(preview.getByTestId("markdown-expand")).toHaveCount(0);
+    await expect(preview.getByTestId("markdown-preview")).toBeVisible();
+    await expect(page.getByTestId("file-save")).toHaveCount(0);
+    await expect(page.getByTestId("files-tree")).toBeHidden();
+    const readable = preview.getByTestId("markdown-preview");
+    expect(await readable.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await readable.boundingBox())?.height).toBeGreaterThan(400);
+    await page.evaluate(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "dark" }));
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.screenshot({
+      path: test.info().outputPath(`chat-file-inspector-${width}.png`),
+      animations: "disabled",
+    });
+    const copy = page.getByTestId("file-copy-path");
+    if (width === 1440) {
+      await copy.focus();
+      await copy.press("Alt+Shift+C");
+    } else {
+      await copy.click();
+    }
+    await fileHeader.getByTestId("markdown-expand").click();
+    await expect(preview.getByTestId("markdown-editor")).toHaveAttribute("data-expanded", "true");
+    await preview.getByRole("button", { name: "Exit fullscreen" }).click();
+    await expect(fileHeader.getByTestId("markdown-expand")).toBeFocused();
+    await expect(page.getByRole("status").filter({ hasText: "Path copied" })).toHaveText(
+      "Path copied",
+    );
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      width === 1440 ? "C:\\project\\readme.md" : `${root}/readme.md`,
+    );
+    if (width === 1440) {
+      await page.getByTestId("file-open-in-editor").click();
+      expect(await page.evaluate(() => Reflect.get(window, "__externalFile"))).toEqual({
+        path: `${root}/readme.md`,
+        host: null,
+      });
+    } else {
+      await expect(page.getByTestId("file-open-in-editor")).toHaveCount(0);
+      expect((await copy.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+    await page.getByTestId("file-preview-browse").click();
+    await expect(page.getByTestId("files-tree")).toBeVisible();
+    await page.getByTestId("file-entry").filter({ hasText: "readme.md" }).click();
+    await expect(page.getByTestId("files-tree")).toBeHidden();
+    await expect(preview.getByTestId("markdown-preview")).toBeVisible();
+    await fileHeader.getByTestId("markdown-mode-edit").click();
+    await expect(page.getByTestId("file-editor-input")).toBeVisible();
+    await expect(page.getByTestId("file-save")).toBeVisible();
+    const formatting = preview.getByTestId("markdown-formatting-toggle");
+    const toolbar = preview.getByTestId("markdown-toolbar");
+    await expect(formatting).toHaveAttribute("aria-expanded", "false");
+    await expect(toolbar).toHaveCount(0);
+    await page.screenshot({
+      path: test.info().outputPath(`chat-file-edit-${width}.png`),
+      animations: "disabled",
+    });
+    await formatting.click();
+    await expect(formatting).toHaveAttribute("aria-expanded", "true");
+    await expect(toolbar.getByRole("button", { name: "Bold" })).toBeVisible();
+    if (width === 390) {
+      await page.screenshot({
+        path: test.info().outputPath("chat-file-formatting-390.png"),
+        animations: "disabled",
+      });
+    }
+    await formatting.click();
+    await expect(toolbar).toHaveCount(0);
+    await expect(page.getByTestId("file-editor-input")).toContainText("Checkout guide");
+    if (width === 1440) {
+      await fileHeader.getByTestId("markdown-mode-read").click();
+      await page.evaluate(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "light" }));
+      });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await page.screenshot({
+        path: test.info().outputPath("chat-file-inspector-1440-light.png"),
+        animations: "disabled",
+      });
+    }
+  });
+
+  test(`@sanity chat and inspector share an image viewer at ${width}px`, async ({
+    page,
+    context,
+    request,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const theme = width === 1440 ? "dark" : "light";
+    const settings = await request.patch("/api/settings", {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+      data: { theme },
+    });
+    expect(settings.ok()).toBe(true);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const screenshots = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 360;
+      canvas.height = 200;
+      const preview = canvas.getContext("2d");
+      if (!preview) throw new Error("Could not create preview fixture");
+      preview.fillStyle = "#e9eff6";
+      preview.fillRect(0, 0, 360, 200);
+      preview.fillStyle = "#ffffff";
+      preview.fillRect(16, 16, 328, 168);
+      preview.fillStyle = "#1a2c47";
+      preview.font = "bold 24px sans-serif";
+      preview.fillText("Order summary", 36, 55);
+      preview.font = "16px sans-serif";
+      preview.fillText("Subtotal                $24.00", 36, 100);
+      preview.fillText("Total                       $24.00", 36, 140);
+      const first = canvas.toDataURL("image/png");
+      preview.fillStyle = "#cae8d5";
+      preview.fillRect(240, 110, 80, 35);
+      return [first, canvas.toDataURL("image/png")];
+    });
+    const { chats } = await mockSessionHome(page);
+    chats[0].messages[0].attachments = [
+      {
+        id: "report-file",
+        path: "/demo/uploads/report.png",
+        name: "report.png",
+        mimeType: "image/png",
+        size: 9400,
+      },
+    ];
+    await page.route("**/api/sessions/live/*/artifacts", (route) =>
+      route.fulfill({ json: { chat_thread_id: null, scratchpads: [], tasks: [] } }),
+    );
+    await page.route("**/api/desktop-preview/attachment-image?*", (route) =>
+      route.fulfill({
+        json: { type: "image", mimeType: "image/png", data: screenshots[0].split(",")[1] },
+      }),
+    );
+    const reply = chats[0].messages[1];
+    reply.activity = screenshots.map((screenshot, position) => ({
+      type: "tool",
+      id: `order-summary-screenshot-${position}`,
+      name: position === 0 ? "mcp__orc__session_attach_image" : "browser_screenshot",
+      input: position === 0 ? JSON.stringify({ path: "/demo/screens/order-summary.png" }) : "",
+      result: JSON.stringify([
+        { type: "image", mimeType: "image/png", data: screenshot.split(",")[1] },
+      ]),
+    }));
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+    const inline = page.getByTestId("chat-inline-images");
+    const first = inline.getByTestId("session-image-thumbnail").first();
+    await expect(inline.getByTestId("session-image-thumbnail")).toHaveCount(2);
+    await expect(first).toBeVisible();
+    await expect(page.getByTestId("chat-activity")).toBeHidden();
+    await page.screenshot({ path: test.info().outputPath(`inline-tool-screenshot-${width}.png`) });
+    await first.click();
+    const viewer = page.getByTestId("session-image-viewer");
+    await expect(viewer).toBeVisible();
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("session-image-full")
+          .evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBe(360);
+    await expect(viewer.getByRole("heading")).toHaveText("Image 1 of 2");
+    const actions = await Promise.all(
+      ["Previous image", "Next image", "Close viewer"].map((name) =>
+        viewer.getByRole("button", { name }).boundingBox(),
+      ),
+    );
+    expect(
+      actions.every(
+        (action) =>
+          action?.y === actions[0]?.y && (action?.height ?? 0) >= (width === 390 ? 44 : 32),
+      ),
+    ).toBe(true);
+    expect((await viewer.boundingBox())?.width).toBeLessThan(width);
+    await expect(viewer.getByTestId("session-image-path")).toHaveText(
+      "/demo/screens/order-summary.png",
+    );
+    await viewer.getByRole("button", { name: "Copy image path" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "/demo/screens/order-summary.png",
+    );
+    await viewer.getByRole("button", { name: "Actual size" }).click();
+    await expect(viewer.getByRole("button", { name: "Actual size", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("125%");
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("session-image-full")
+          .evaluate((image) => image.getBoundingClientRect().width),
+      )
+      .toBe(450);
+    for (let step = 0; step < 11; step++)
+      await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect(viewer.getByRole("button", { name: "Zoom in", exact: true })).toBeDisabled();
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("session-image-canvas")
+          .evaluate((canvas) => canvas.scrollWidth > canvas.clientWidth),
+      )
+      .toBe(true);
+    await page.mouse.move(4, 4);
+    await page.screenshot({ path: test.info().outputPath(`session-image-zoom-${width}.png`) });
+    await viewer.getByRole("button", { name: "Actual size", exact: true }).click();
+    await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await page.keyboard.press("+");
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("150%");
+    await page.keyboard.press("-");
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("125%");
+    await viewer.getByRole("button", { name: "Fit to window", exact: true }).click();
+    await expect(viewer.getByLabel("Image zoom", { exact: true })).toHaveText("Fit");
+    await viewer.getByRole("button", { name: "Next image" }).click();
+    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 2");
+    await expect(viewer.getByTestId("session-image-path")).toHaveText("No file path supplied");
+    await expect(viewer.getByRole("button", { name: "Copy image path" })).toHaveCount(0);
+    await expect(viewer.getByRole("link", { name: "Download image" })).toHaveAttribute(
+      "download",
+      "session-image-2.png",
+    );
+    await page.mouse.move(4, 4);
+    await page.screenshot({ path: test.info().outputPath(`session-image-viewer-${width}.png`) });
+    if (width === 1440) {
+      await page.evaluate(() => document.documentElement.classList.remove("dark"));
+      await page.screenshot({
+        path: test.info().outputPath("session-image-viewer-1440-light.png"),
+      });
+    }
+    await page.keyboard.press("Escape");
+    await expect(viewer).toBeHidden();
+    await expect(first).toBeFocused();
+
+    await page.getByTestId("chat-turn-fold-summary").click();
+    const tool = page.getByTestId("chat-tool").first();
+    await tool.locator("summary").click();
+    await tool.getByTestId("session-image-thumbnail").click();
+    await expect(viewer.getByTestId("session-image-path")).toHaveText(
+      "/demo/screens/order-summary.png",
+    );
+    await viewer.getByRole("button", { name: "Copy image path" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "/demo/screens/order-summary.png",
+    );
+    await viewer.getByRole("button", { name: "Close viewer" }).click();
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+    await page.getByTestId("inventory-grouped").click();
+    const gallery = page.getByTestId("session-inspector-images");
+    await expect(gallery).toBeVisible();
+    await expect(gallery.getByTestId("session-image-thumbnail").first()).toBeHidden();
+    await gallery.locator("summary").click();
+    await expect(gallery.getByTestId("session-image-thumbnail")).toHaveCount(3);
+    await expect(gallery.getByRole("button", { name: "Copy image path" })).toHaveCount(0);
+    await gallery.getByRole("button", { name: "Open report.png" }).click();
+    await expect(viewer.getByTestId("session-image-full")).toBeVisible();
+    await viewer.getByRole("button", { name: "Copy image path" }).click();
+    await expect(viewer.getByRole("status").filter({ hasText: "Image path copied" })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "/demo/uploads/report.png",
+    );
+    await page.mouse.move(4, 4);
+    await page.screenshot({
+      path: test.info().outputPath(`session-attachment-viewer-${width}.png`),
+    });
+    await viewer.getByRole("button", { name: "Close viewer" }).click();
+    await page.screenshot({ path: test.info().outputPath(`session-image-gallery-${width}.png`) });
+    await gallery.getByTestId("session-image-thumbnail").nth(1).click();
+    await expect(viewer.getByRole("heading")).toHaveText("Image 2 of 3");
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatB}&inspector=overview`);
+    await expect(page.getByTestId("session-inspector-images")).toHaveCount(0);
+  });
+}

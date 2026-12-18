@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { displayPath } from "@orcai/core/display-path";
 import { expect } from "@playwright/test";
 import {
   API_SECRET,
@@ -106,11 +107,22 @@ test("slice 1 terminal menu, real shell and slice 2 worktree cleanup", async ({
   await expect(page.getByText("New git worktree", { exact: true })).toBeVisible();
   await expect(page.getByTestId("terminal-browse")).toBeVisible();
   await page.getByTestId("terminal-worktree").check();
+  await expect(page.getByTestId("terminal-launch-shell")).toBeDisabled();
+  await expect(page.getByTestId("terminal-launch-shell")).toHaveAttribute(
+    "title",
+    "Shell can't open in a new worktree",
+  );
+  await page.getByTestId("terminal-worktree").uncheck();
   await page.getByTestId("terminal-launch-shell").click();
   await expect(page.getByTestId("terminal-viewport")).toBeVisible();
 
   await page.getByTestId("worktree-manager-open").click();
   const manager = page.getByTestId("worktree-manager");
+  // Opening the dialog must not focus its help trigger: the tooltip would
+  // cover the filter row and swallow the clicks below. Anchor on the mounted
+  // dialog first; the buggy tooltip opens in the same commit as the filters.
+  await expect(manager.getByTestId("worktree-filter-pr")).toBeVisible();
+  await expect(page.getByTestId("worktree-help-content")).toHaveCount(0);
   const row = manager.getByTestId("registry-worktree").filter({ hasText: "orc/e2e-clean" });
   const squashed = manager.getByTestId("registry-worktree").filter({ hasText: "orc/e2e-squash" });
   const open = manager.getByTestId("registry-worktree").filter({ hasText: "orc/e2e-open" });
@@ -154,7 +166,14 @@ test("slice 1 terminal menu, real shell and slice 2 worktree cleanup", async ({
   await expect(squashed).toHaveCount(1);
 });
 
-test("checkouts and the worktree manager stay readable on a phone", async ({ page }, testInfo) => {
+test("checkouts and the worktree manager stay readable on a phone", async ({
+  page,
+  request,
+}, testInfo) => {
+  // Register the repo here too. A failed earlier test restarts the worker and
+  // its afterAll deletes the old temp folder, so relying on the previous test's
+  // project would leave this test with a registry pointing at a gone folder.
+  await apiPost(request, "/projects", { name: tid("git-e2e-phone"), scope: repo });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(
     (secret) =>
@@ -377,7 +396,7 @@ test("Git pane selects all, switches branches and worktrees, and shows the curre
   ).toHaveAttribute("data-terminal-id", terminal.id);
   await expect(page.getByTestId("terminal-git-panel")).toContainText("other");
   await expect(page.getByTestId("git-panel-worktree").filter({ hasText: "Current" })).toContainText(
-    other,
+    displayPath(other),
   );
   await expect(page.getByTestId("git-panel-worktree").first()).toHaveAttribute(
     "aria-current",
@@ -452,11 +471,14 @@ test("slice 4 GitHub board filtering, linking, creating task and reopening saved
   await expect(page.getByTestId("github-item")).toHaveCount(2);
   await page.getByTestId("github-filter").selectOption("assigned");
   await expect(page.getByTestId("github-item")).toHaveCount(1);
+  await page.getByTestId("github-task-actions").click();
+  await page.getByTestId("github-show-link-task").click();
   await page.getByTestId("github-link-task").selectOption(task.id);
   await page.getByTestId("github-link-save").click();
   await expect(page.getByTestId("github-linked-task")).toBeVisible();
   await page.getByTestId("github-filter").selectOption("branches");
   await expect(page.getByTestId("github-item")).toContainText("Terminal worktrees");
+  await page.getByTestId("github-task-actions").click();
   await page.getByTestId("github-create-task").click();
   await expect(page.getByTestId("github-linked-task")).toBeVisible();
   await page.getByTestId("github-linked-task").click();

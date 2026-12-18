@@ -154,6 +154,44 @@ test("text edited elsewhere does not let the keyboard rewrite what the shell has
   expect(typed()).toBe("abc");
 });
 
+test("a native cut is cancelled so the mirrored line survives", () => {
+  const { textarea, fire, edit, typed } = setup();
+  edit("insertText", "ls", { data: "ls" });
+  const event = fire("beforeinput", { inputType: "deleteByCut", isComposing: false, data: null });
+  expect(event.defaultPrevented).toBe(true);
+  expect(textarea.value).toBe("ls");
+  expect(typed()).toBe("ls");
+  // The line is intact, so the next edit still mirrors normally.
+  edit("insertText", "ls -l", { data: " -l" });
+  expect(typed()).toBe("ls -l");
+});
+
+test("a slipped deleteByCut restores the mirror and never sends backspaces", () => {
+  const { textarea, fire, edit, sent, typed } = setup();
+  edit("insertText", "ls", { data: "ls" });
+  // A cut that bypassed beforeinput deleted the text; only the input event arrives.
+  textarea.value = "";
+  fire("input", { inputType: "deleteByCut", isComposing: false });
+  expect(typed()).toBe("ls");
+  // The mirror is restored to the line the shell still has, caret at the end.
+  expect(textarea.value).toBe("ls");
+  expect(textarea.selectionStart).toBe(2);
+  // The next edit deltas from the restored base and sends only the new character.
+  edit("insertText", "lsx", { data: "x" });
+  expect(typed()).toBe("lsx");
+  expect(sent[sent.length - 1]).toBe("x");
+});
+
+test("a cut during composition leaves the composed word intact", () => {
+  const { fire, edit, typed } = setup();
+  fire("compositionstart");
+  edit("insertCompositionText", "go", { isComposing: true });
+  const event = fire("beforeinput", { inputType: "deleteByCut", isComposing: true, data: null });
+  expect(event.defaultPrevented).toBe(true);
+  fire("compositionend", { data: "go" });
+  expect(typed()).toBe("go");
+});
+
 test("controlCode maps letters and shell symbols to their control characters", () => {
   expect(controlCode("c")).toBe("\x03");
   expect(controlCode("R")).toBe("\x12");

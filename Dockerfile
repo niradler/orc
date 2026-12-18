@@ -14,6 +14,8 @@ COPY packages/db/package.json             packages/db/
 COPY packages/gateway/package.json        packages/gateway/
 COPY packages/knowledge/package.json      packages/knowledge/
 COPY packages/mcp/package.json            packages/mcp/
+COPY packages/pi/package.json             packages/pi/
+COPY packages/rule-client/package.json    packages/rule-client/
 COPY packages/runner/package.json         packages/runner/
 COPY packages/sdk/package.json            packages/sdk/
 COPY packages/task-service/package.json   packages/task-service/
@@ -25,7 +27,7 @@ RUN bun install --frozen-lockfile
 COPY packages/ packages/
 COPY skills/ skills/
 
-RUN bun run --filter @orc/web build && \
+RUN bun run --filter @orcai/web build && \
     cd packages/cli && bun run build:copy-web
 
 # ── Stage 2: Runtime ──────────────────────────────────────────────────────────

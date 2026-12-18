@@ -1,4 +1,4 @@
-import type { JobEnvironment } from "@orc/core/job-settings";
+import type { JobEnvironment } from "@orcai/core/job-settings";
 import { useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";

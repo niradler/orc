@@ -10,10 +10,12 @@ import { Input } from "@/components/ui/input";
 export function TaskPicker({
   projectId,
   pending,
+  attachedIds,
   onSelect,
 }: {
   projectId: string | null;
   pending: boolean;
+  attachedIds: readonly string[];
   onSelect: (id: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
@@ -28,7 +30,7 @@ export function TaskPicker({
     try {
       await onSelect(id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not link task");
+      setError(cause instanceof Error ? cause.message : "Could not attach task");
     }
   }
   async function lookup(): Promise<void> {
@@ -43,8 +45,10 @@ export function TaskPicker({
       setLookingUp(false);
     }
   }
-  const choices = (tasks.data?.tasks ?? []).filter((task) =>
-    `${task.title} ${task.id}`.toLowerCase().includes(query.trim().toLowerCase()),
+  const choices = (tasks.data?.tasks ?? []).filter(
+    (task) =>
+      !attachedIds.includes(task.id) &&
+      `${task.title} ${task.id}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <div className="space-y-3">
@@ -94,14 +98,20 @@ export function TaskPicker({
           ))}
           {choices.length === 0 && (
             <p className="py-4 text-sm text-outline">
-              No recent task matches. Paste its exact ID to look it up.
+              {query.trim()
+                ? "No available task matches. Paste an exact ID to look it up."
+                : "No recent tasks available to attach."}
             </p>
           )}
         </div>
       )}
       {query.trim() && (
-        <Button variant="outline" disabled={pending || lookingUp} onClick={() => void lookup()}>
-          {lookingUp ? "Looking up…" : "Link by exact ID"}
+        <Button
+          variant="outline"
+          disabled={pending || lookingUp || attachedIds.includes(query.trim())}
+          onClick={() => void lookup()}
+        >
+          {lookingUp ? "Looking up…" : "Attach by exact ID"}
         </Button>
       )}
     </div>

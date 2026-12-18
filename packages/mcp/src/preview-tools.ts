@@ -2,9 +2,9 @@ import {
   BrowserActionSchema,
   BrowserSelectorSchema,
   type PreviewRequest,
-} from "@orc/core/desktop-preview";
-import { ValidationError } from "@orc/core/errors";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/desktop-preview";
+import { ValidationError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import type { ToolResult } from "./meta-tools.js";
@@ -15,7 +15,8 @@ export function previewToolContent(name: string, value: string): ToolResult["con
   if (
     name !== "preview_browser_screenshot" &&
     name !== "preview_browser_act" &&
-    name !== "preview_request_get"
+    name !== "preview_request_get" &&
+    name !== "session_attach_image"
   )
     return [{ type: "text", text: value }];
   let parsed: unknown;
@@ -26,12 +27,12 @@ export function previewToolContent(name: string, value: string): ToolResult["con
   }
   const result = z
     .object({
-      id: z.string(),
+      id: z.string().optional(),
       status: z.literal("completed"),
       session_id: z.string(),
       result: z.object({
         type: z.literal("image"),
-        mimeType: z.literal("image/jpeg"),
+        mimeType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]),
         data: z
           .string()
           .max(1_100_000)
@@ -70,19 +71,9 @@ export interface PreviewScope {
 }
 
 /** Revalidated for every request; a web tab or another conversation grants nothing. */
-export async function availablePreviewTools(
-  scope?: PreviewScope,
-  projectIds?: readonly string[],
-): Promise<Set<string>> {
+export async function availablePreviewTools(scope?: PreviewScope): Promise<Set<string>> {
   if (!scope) return new Set();
   try {
-    const session = await orcApi<{ projectId: string | null }>(
-      "GET",
-      `/desktop-preview/session?session_id=${encodeURIComponent(scope.sessionId)}`,
-      { timeoutMs: 2000 },
-    );
-    if (projectIds && (!session.projectId || !projectIds.includes(session.projectId)))
-      return new Set();
     const { clients } = await orcApi<{
       clients: { client_id: string; agent_access: boolean; browser_ready: boolean }[];
     }>("GET", `/desktop-preview/clients?session_id=${encodeURIComponent(scope.sessionId)}`, {
@@ -161,7 +152,6 @@ export const previewToolDefinitions = [
 export async function executePreviewTool(
   name: string,
   args: unknown,
-  projectIds?: readonly string[],
   scope?: PreviewScope,
 ): Promise<string> {
   const definition = previewToolDefinitions.find((tool) => tool.name === name);
@@ -182,8 +172,6 @@ export async function executePreviewTool(
       "GET",
       `/desktop-preview/session?session_id=${encodeURIComponent(sessionId)}`,
     );
-    if (projectIds && (!session.projectId || !projectIds.includes(session.projectId)))
-      throw new ValidationError("Preview session is outside the selected MCP projects");
     if (scope) {
       const bound = await orcApi<{ id: string }>(
         "GET",

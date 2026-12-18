@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { ConflictError } from "@orc/core/errors";
+import { ConflictError } from "@orcai/core/errors";
 import { AuditLog } from "./audit.js";
 
 /** A digest's job runs this sentinel command; the runner starts the KB's digest instead of a shell. */
@@ -9,7 +9,8 @@ export const kbDigestKbId = (command: string) =>
   command.startsWith(KB_DIGEST_COMMAND_PREFIX)
     ? command.slice(KB_DIGEST_COMMAND_PREFIX.length)
     : null;
-export const kbDigestJobName = (kbId: string) => `kb-digest:${kbId}`;
+export const kbDigestJobName = (kbId: string, project?: string) =>
+  project ? `kb-digest:${kbId} · ${project}` : `kb-digest:${kbId}`;
 /** Agent name the digest's own sessions are recorded under, so a run never digests itself. */
 export const KB_DIGEST_AGENT = "kb-digest";
 
@@ -52,6 +53,7 @@ export type KbDigestClaim = {
     author: string;
     created_at: number;
   }[];
+  activity: { id: string; action: string; subject_ids: string }[];
   /** Summaries of sessions in the KB's scope since the last completed run, oldest first. */
   sessions: { id: string; agent: string; summary: string; created_at: number }[];
 };
@@ -75,29 +77,53 @@ export class KbDigestStore {
     return (
       this.sqlite
         .query<{ n: number }, [string]>(
-          "SELECT count(*) AS n FROM kb_comments WHERE kb_id = ? AND status = 'open'",
+          "SELECT count(*) AS n FROM kb_comments c LEFT JOIN kb_documents d ON d.id = c.document_id WHERE c.kb_id = ? AND d.deleted_at IS NULL AND c.status = 'open'",
         )
         .get(kbId)?.n ?? 0
     );
   }
 
-  /** Whether a scheduled run has anything to look at: open comments or new activity in scope. */
+  private batch(kb: KbHead, scheduled: boolean) {
+    const seen = scheduled
+      ? `AND NOT EXISTS (
+      SELECT 1 FROM kb_digest_inputs i WHERE i.kb_id=$kb AND i.source=`
+      : "";
+    const pending = (key: string, revision: string) =>
+      scheduled
+        ? `${seen}${key} AND i.revision=${revision} AND (i.completed=1 OR i.attempts>=3))`
+        : "";
+    const comments = this.sqlite
+      .query<KbDigestClaim["comments"][number] & { updated_at: number }, { $kb: string }>(`
+      SELECT c.id,c.document_id,d.title AS document_title,c.body,c.author,c.created_at,c.updated_at
+      FROM kb_comments c LEFT JOIN kb_documents d ON d.id=c.document_id AND d.kb_id=c.kb_id
+      WHERE c.kb_id=$kb AND (c.document_id IS NULL OR (d.id IS NOT NULL AND d.deleted_at IS NULL)) AND c.status='open' ${pending("'comment:'||c.id", "c.updated_at")}
+      ORDER BY c.created_at,c.rowid LIMIT 30`)
+      .all({ $kb: kb.id });
+    const params = { $kb: kb.id, $project: kb.project_id };
+    const sessions = this.sqlite
+      .query<KbDigestClaim["sessions"][number], typeof params>(`
+      SELECT s.id,s.agent,substr(s.summary,1,2000) AS summary,s.created_at FROM sessions s
+      WHERE s.project_id IS $project AND s.agent NOT IN ('kb-digest','runner')
+      AND trim(s.summary)!='' AND s.created_at >= (SELECT coalesce(min(revision),0) FROM kb_digest_inputs WHERE kb_id=$kb AND source='baseline')
+      ${pending("'session:'||s.id", "s.created_at")}
+      ORDER BY s.created_at,s.rowid LIMIT 30`)
+      .all(params);
+    const activity = this.sqlite
+      .query<KbDigestClaim["activity"][number] & { created_at: number }, typeof params>(`
+      SELECT a.id,a.action,a.subject_ids,a.created_at FROM audit_log a
+      WHERE a.project_id IS $project AND a.entity_type='memory'
+      AND a.created_at >= (SELECT coalesce(min(revision),0) FROM kb_digest_inputs WHERE kb_id=$kb AND source='baseline')
+      ${pending("'audit:'||a.id", "a.created_at")}
+      ORDER BY a.created_at,a.rowid LIMIT 30`)
+      .all(params);
+    return { comments, sessions, activity };
+  }
+
   hasNewInput(kbId: string): boolean {
-    const digest = this.row(kbId);
     const kb = this.kb(kbId);
-    if (!digest || !kb) return false;
-    if (digest.last_success_at === null || this.openCommentCount(kbId) > 0) return true;
-    const since = Math.floor(digest.last_success_at / 1000);
-    return Boolean(
-      this.sqlite
-        .query(
-          `SELECT 1 FROM audit_log WHERE project_id IS ? AND entity_type = 'memory' AND created_at >= ?
-           UNION ALL
-           SELECT 1 FROM sessions WHERE project_id IS ? AND created_at >= ? AND agent NOT IN (?, 'runner')
-           LIMIT 1`,
-        )
-        .get(kb.project_id, since, kb.project_id, since, KB_DIGEST_AGENT),
-    );
+    if (!kb || !this.row(kbId)) return false;
+    const { comments, sessions, activity } = this.batch(kb, true);
+    return Boolean(comments.length || sessions.length || activity.length);
   }
 
   private kb(kbId: string): KbHead | null {
@@ -108,55 +134,52 @@ export class KbDigestStore {
       .get(kbId);
   }
 
-  /** Null when another run holds a live claim. */
-  claim(kbId: string, ttlSecs: number): KbDigestClaim | null {
-    return this.sqlite.transaction(() => {
-      const digest = this.row(kbId);
-      const kb = this.kb(kbId);
-      if (!digest || !kb) throw new ConflictError("Knowledge base has no digest");
-      const now = Date.now();
-      if (digest.token && (digest.expires_at ?? 0) > now) return null;
-      const token = crypto.randomUUID();
-      this.sqlite
-        .query(
-          `UPDATE kb_digests SET token = ?, claimed_at = ?, expires_at = ?, session_id = NULL,
+  /** Null for a busy digest or an empty scheduled batch. */
+  claim(kbId: string, ttlSecs: number, scheduled = false): KbDigestClaim | null {
+    return this.sqlite
+      .transaction(() => {
+        const digest = this.row(kbId);
+        const kb = this.kb(kbId);
+        if (!digest || !kb) throw new ConflictError("Knowledge base has no digest");
+        const now = Date.now();
+        if (digest.token && (digest.expires_at ?? 0) > now) return null;
+        const { comments, sessions, activity } = this.batch(kb, scheduled);
+        if (scheduled && !comments.length && !sessions.length && !activity.length) return null;
+        const token = crypto.randomUUID();
+        this.sqlite
+          .query(
+            `UPDATE kb_digests SET token = ?, claimed_at = ?, expires_at = ?, session_id = NULL,
              last_status = 'running', last_note = NULL, last_run_at = ?, last_session_id = NULL
            WHERE kb_id = ?`,
-        )
-        .run(token, now, now + ttlSecs * 1000, now, kbId);
-      const project =
-        kb.project_id === null
-          ? null
-          : (this.sqlite
-              .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id = ?")
-              .get(kb.project_id)?.name ?? null);
-      const comments = this.sqlite
-        .query<KbDigestClaim["comments"][number], [string]>(
-          `SELECT c.id, c.document_id, d.title AS document_title, c.body, c.author, c.created_at
-           FROM kb_comments c LEFT JOIN kb_documents d ON d.id = c.document_id
-           WHERE c.kb_id = ? AND c.status = 'open' ORDER BY c.created_at, c.rowid LIMIT 100`,
-        )
-        .all(kbId);
-      const sessions = this.sqlite
-        .query<KbDigestClaim["sessions"][number], [string | null, number, string]>(
-          `SELECT id, agent, substr(summary, 1, 2000) AS summary, created_at FROM (
-             SELECT rowid, id, agent, summary, created_at FROM sessions
-             WHERE project_id IS ? AND created_at >= ? AND agent NOT IN (?, 'runner')
-               AND summary IS NOT NULL AND trim(summary) != ''
-             ORDER BY created_at DESC, rowid DESC LIMIT 30
-           ) ORDER BY created_at, rowid`,
-        )
-        .all(kb.project_id, Math.floor((digest.last_success_at ?? 0) / 1000), KB_DIGEST_AGENT);
-      return {
-        token,
-        kb: { ...kb, project },
-        instructions: digest.instructions,
-        backend: digest.backend,
-        since: digest.last_success_at,
-        comments,
-        sessions,
-      };
-    })();
+          )
+          .run(token, now, now + ttlSecs * 1000, now, kbId);
+        const project =
+          kb.project_id === null
+            ? null
+            : (this.sqlite
+                .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id = ?")
+                .get(kb.project_id)?.name ?? null);
+        const reserve =
+          this.sqlite.prepare(`INSERT INTO kb_digest_inputs(kb_id,source,revision,attempts,claim)
+        VALUES(?,?,?,1,?) ON CONFLICT(kb_id,source) DO UPDATE SET
+        attempts=CASE WHEN revision=excluded.revision THEN attempts+1 ELSE 1 END,
+        completed=CASE WHEN revision=excluded.revision THEN completed ELSE 0 END,
+        revision=excluded.revision,claim=excluded.claim`);
+        for (const c of comments) reserve.run(kbId, `comment:${c.id}`, c.updated_at, token);
+        for (const s of sessions) reserve.run(kbId, `session:${s.id}`, s.created_at, token);
+        for (const a of activity) reserve.run(kbId, `audit:${a.id}`, a.created_at, token);
+        return {
+          token,
+          kb: { ...kb, project },
+          instructions: digest.instructions,
+          backend: digest.backend,
+          since: digest.last_success_at,
+          activity,
+          comments,
+          sessions,
+        };
+      })
+      .immediate();
   }
 
   attachSession(token: string, sessionId: string): void {
@@ -179,6 +202,9 @@ export class KbDigestStore {
              last_status = 'completed', last_note = ? WHERE token = ?`,
         )
         .run(`${outcome}: ${note}`, token);
+      this.sqlite
+        .query("UPDATE kb_digest_inputs SET completed=1,claim=NULL WHERE claim=?")
+        .run(token);
       new AuditLog(this.sqlite).record({
         action: "kb.digest.completed",
         project_id: this.kb(digest.kb_id)?.project_id ?? null,

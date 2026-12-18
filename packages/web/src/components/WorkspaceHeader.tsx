@@ -1,4 +1,4 @@
-import { Menu, MessageSquare } from "lucide-react";
+import { Bot, Menu } from "lucide-react";
 import { type Ref, useEffect, useRef } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { AgentNotificationBell } from "@/components/AgentNotifications";
@@ -11,21 +11,21 @@ import { workspaceDestination, workspacePage, workspaceSection } from "@/lib/wor
 export function WorkspaceHeader({
   projectId,
   onOpenNav,
-  onOpenChat,
+  onOpenAssistant,
+  assistantOpen = false,
+  assistantPage = false,
   onProjectChange,
   onShowChat,
   navButtonRef,
-  chatButtonRef,
-  chatPage = false,
 }: {
   projectId: string;
   onOpenNav: () => void;
-  onOpenChat: () => void;
+  onOpenAssistant: () => void;
+  assistantOpen?: boolean;
+  assistantPage?: boolean;
   onProjectChange: (id: string) => void;
   onShowChat: () => void;
   navButtonRef?: Ref<HTMLButtonElement>;
-  chatButtonRef?: Ref<HTMLButtonElement>;
-  chatPage?: boolean;
 }) {
   const { pathname, search } = useLocation();
   const sectionNav = useRef<HTMLElement>(null);
@@ -73,7 +73,9 @@ export function WorkspaceHeader({
         <div className="min-w-0 flex-1 truncate text-sm text-outline">
           <span className="text-on-surface">{name}</span>
           <span className="mx-2">/</span>
-          {workspacePage(pathname)?.label ?? "Projects"}
+          {assistantPage
+            ? (new URLSearchParams(search).get("agentInstance") ?? "Assistant")
+            : (workspacePage(pathname)?.label ?? "Projects")}
         </div>
         <AgentNotificationBell />
         <CommandPalette
@@ -81,19 +83,18 @@ export function WorkspaceHeader({
           onProjectChange={onProjectChange}
           onOpenChat={onShowChat}
         />
-        {!chatPage && (
-          <Button
-            ref={chatButtonRef}
-            data-testid="chat-open-button"
-            variant="ghost"
-            size="sm"
-            onClick={onOpenChat}
-          >
-            <MessageSquare />
-            <span className="hidden sm:inline">Chat</span>
-            <span className="sr-only sm:hidden">Open chat</span>
-          </Button>
-        )}
+        <Button
+          data-testid="assistant-open-button"
+          variant="ghost"
+          size="sm"
+          aria-pressed={assistantOpen}
+          aria-label="Open Assistant"
+          className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
+          onClick={onOpenAssistant}
+        >
+          <Bot />
+          <span className="hidden sm:inline">Assistant</span>
+        </Button>
       </header>
       {section && section.pages.length > 1 && (
         <nav
@@ -104,7 +105,7 @@ export function WorkspaceHeader({
           {section.pages.map((page) => (
             <NavLink
               key={page.id}
-              to={workspaceDestination(page.path, projectId, search)}
+              to={workspaceDestination(page.path, projectId, search, pathname)}
               end={page.path === "/packages"}
               data-testid={page.id === "knowledge" ? "section-knowledge" : `nav-${page.id}`}
               className={({ isActive }) =>

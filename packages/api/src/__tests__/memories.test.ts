@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "@orc/core/config";
-import { getSqlite } from "@orc/db/client";
+import { loadConfig } from "@orcai/core/config";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -248,7 +249,7 @@ describe("Memories REST API", () => {
   });
 
   test("should remove a project's memories, history and reads with the project", async () => {
-    expect((await req(app, "DELETE", `/projects/${projectId}`)).status).toBe(204);
+    expect((await req(app, "DELETE", `/projects/${projectId}?ttl_days=0`)).status).toBe(204);
     const sqlite = getSqlite();
     for (const table of ["memories", "memory_changes", "memory_usage"])
       expect(
@@ -318,4 +319,42 @@ describe("Native memory transfer API", () => {
     });
     expect(unknown.status).toBe(404);
   });
+});
+
+test("should require independent operator proof for global REST changes and grants", async () => {
+  const proof = randomBytes(32).toString("hex");
+  const previous = process.env.ORC_MEMORY_OPERATOR_SHA256;
+  process.env.ORC_MEMORY_OPERATOR_SHA256 = createHash("sha256").update(proof).digest("hex");
+  const input = {
+    project_id: "@global",
+    name: "timezone",
+    description: "fact",
+    content: "UTC",
+    author: "assistant",
+  };
+  const call = (path: string, method: string, body: unknown, key: string) =>
+    app.request(`/api/${path}`, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${process.env.ORC_API_SECRET}`,
+        "X-ORC-Memory-Operator": key,
+      },
+      body: JSON.stringify(body),
+    });
+  try {
+    expect((await create(input)).status).toBe(403);
+    expect((await call("memory-writers/helper", "PUT", { enabled: true }, "invalid")).status).toBe(
+      403,
+    );
+    const result = await call("memories", "POST", input, proof);
+    expect(result.status).toBe(201);
+    expect(await result.json()).toMatchObject({ author: "operator", project_id: "@global" });
+    expect((await call("memory-writers/helper", "PUT", { enabled: false }, proof)).status).toBe(
+      200,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.ORC_MEMORY_OPERATOR_SHA256;
+    else process.env.ORC_MEMORY_OPERATOR_SHA256 = previous;
+  }
 });

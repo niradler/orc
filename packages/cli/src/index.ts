@@ -1,13 +1,15 @@
 #!/usr/bin/env bun
 import { existsSync, statSync } from "node:fs";
-import { globalConfigPath, loadConfig } from "@orc/core/config";
-import { ORC_VERSION } from "@orc/core/version";
+import { globalConfigPath, loadConfig } from "@orcai/core/config";
+import { installationIdentity } from "@orcai/core/installation";
+import { getLogFilePath } from "@orcai/core/logger";
+import { ORC_VERSION } from "@orcai/core/version";
 import { Command } from "commander";
 import { agentCommand, agentPackageCommand } from "./commands/agent.js";
 import { attentionCommand } from "./commands/attention.js";
 import { buddyCommand } from "./commands/buddy.js";
 import { channelsCommand } from "./commands/channels.js";
-import { daemonCommand, ORC_HOME, ORC_PID, readDaemonPid } from "./commands/daemon.js";
+import { daemonCommand, logsCommand, ORC_HOME, ORC_PID, readDaemonPid } from "./commands/daemon.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { flowCommand } from "./commands/flow.js";
 import { jobCommand } from "./commands/job.js";
@@ -76,6 +78,16 @@ program.addCommand(padCommand());
 program.addCommand(jobCommand());
 program.addCommand(sessionCommand());
 program.addCommand(daemonCommand());
+program
+  .command("installation")
+  .description("Show this ORC home's persistent ID")
+  .option("--clone-of <source-id>", "Assign a new ID in an offline copy of ORC_HOME")
+  .action((options: { cloneOf?: string }) => {
+    if (options.cloneOf !== undefined && (!process.env.ORC_HOME?.trim() || readDaemonPid()))
+      throw new Error("Use an explicit offline ORC_HOME for cloning.");
+    console.log(installationIdentity(options.cloneOf).id);
+  });
+program.addCommand(logsCommand());
 program.addCommand(channelsCommand());
 program.addCommand(skillCommand());
 program.addCommand(agentCommand());
@@ -91,7 +103,7 @@ program
   .command("api")
   .description("Start the API server (use --port / --host / --db / --secret to configure)")
   .action(async () => {
-    await import("@orc/api");
+    await import("@orcai/api");
     await new Promise(() => {});
   });
 
@@ -107,6 +119,7 @@ program
       { label: "DB", path: config.db.path },
       { label: "config", path: globalConfigPath() },
       { label: "pid", path: ORC_PID },
+      { label: "orc log", path: getLogFilePath() },
       { label: "daemon log", path: `${ORC_HOME}/daemon.log` },
     ];
 
@@ -142,11 +155,11 @@ program
   .description("Start the MCP server (stdio)")
   .option("--mode <mode>", "override the configured tool mode: meta or full")
   .action(async (opts: { mode?: string }) => {
-    // Import the modules, not the @orc/mcp barrel: the bundled barrel does not await its
+    // Import the modules, not the @orcai/mcp barrel: the bundled barrel does not await its
     // async children, so the tool registry would still be undefined when clients call it.
     const [{ parseMcpMode }, { startStdioServer }] = await Promise.all([
-      import("@orc/mcp/meta-tools"),
-      import("@orc/mcp/server"),
+      import("@orcai/mcp/meta-tools"),
+      import("@orcai/mcp/server"),
     ]);
     await startStdioServer(opts.mode === undefined ? undefined : parseMcpMode(opts.mode));
   });

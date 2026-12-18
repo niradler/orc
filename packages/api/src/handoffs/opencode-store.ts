@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { type ExecHost, type HostRuntime, hostExec } from "@orc/core/exec-host";
-import type { SessionBundle, SessionHandoffRequest } from "@orc/core/session-handoff";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { type ExecHost, type HostRuntime, hostExec } from "@orcai/core/exec-host";
+import type { SessionBundle, SessionHandoffRequest } from "@orcai/core/session-handoff";
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 

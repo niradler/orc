@@ -1,14 +1,18 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type OrcConfig, resetConfig } from "@orc/core/config";
+import { loadConfig, type OrcConfig, resetConfig } from "@orcai/core/config";
 import { createTurnDetector, pcm16Wav, type TurnEvent } from "../speech/vad.js";
 import { isFillerOnly, speechSentences, speechToText, textToSpeech } from "../speech.js";
 
 const home = mkdtempSync(join(tmpdir(), "orc-voice-"));
-process.env.ORC_HOME = home;
-resetConfig();
+const originalOrcHome = process.env.ORC_HOME;
+
+beforeAll(() => {
+  process.env.ORC_HOME = home;
+  resetConfig();
+});
 
 const clip = readFileSync(join(import.meta.dir, "fixtures", "dictation.wav"));
 const speech = new Int16Array(
@@ -41,6 +45,9 @@ const origin = `http://127.0.0.1:${provider.port}`;
 
 afterAll(() => {
   provider.stop(true);
+  if (originalOrcHome === undefined) delete process.env.ORC_HOME;
+  else process.env.ORC_HOME = originalOrcHome;
+  resetConfig();
   rmSync(home, { recursive: true, force: true });
 });
 

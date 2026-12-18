@@ -18,6 +18,7 @@ export const JobTriggerTypeSchema = z.enum([
   "cron",
   "watch",
   "webhook",
+  "task",
   "manual",
   "bridge-msg",
 ]);
@@ -35,6 +36,7 @@ export const BridgePlatformSchema = z.enum([
   "telegram",
   "slack",
   "slack-user",
+  "github",
   "discord",
   "feishu",
 ]);
@@ -82,6 +84,20 @@ export const AgentCapabilitiesSchema = z.object({
   effortChoices: z
     .array(z.object({ value: z.string().min(1).max(64), label: z.string().min(1).max(120) }))
     .max(16)
+    .optional(),
+  tools: z
+    .object({
+      builtin: z.array(z.string().max(200)).max(500).optional(),
+      mcp: z
+        .array(
+          z.object({
+            name: z.string().max(200),
+            status: z.string().max(60).optional(),
+            tools: z.array(z.string().max(200)).max(500),
+          }),
+        )
+        .max(100),
+    })
     .optional(),
 });
 export type AgentCapabilities = z.infer<typeof AgentCapabilitiesSchema>;

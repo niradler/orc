@@ -15,19 +15,33 @@ mkdirSync("dist", { recursive: true });
 // 1. Build the web dashboard
 console.log("Building web dashboard...");
 {
-  const proc = Bun.spawnSync(["bun", "run", "--filter", "@orc/web", "build"], {
+  const proc = Bun.spawnSync(["bun", "run", "--filter", "@orcai/web", "build"], {
     stderr: "inherit",
     stdout: "inherit",
+    windowsHide: true,
   });
   if (proc.exitCode !== 0) process.exit(1);
 }
 
-// 2. Generate the embedded-asset manifest (import with { type: "file" })
+// 2. Bundle the OpenCode enforcement plugin, then generate the embedded-asset
+// manifests (web + plugin).
+console.log("Building OpenCode plugin...");
+{
+  const proc = Bun.spawnSync(["bun", "run", "build-opencode-plugin.ts"], {
+    stderr: "inherit",
+    stdout: "inherit",
+    windowsHide: true,
+  });
+  if (proc.exitCode !== 0) process.exit(1);
+}
+
+// 3. Generate the embedded-asset manifest (import with { type: "file" })
 console.log("Generating web asset manifest...");
 {
   const proc = Bun.spawnSync(["bun", "run", "scripts/generate-web-manifest.ts"], {
     stderr: "inherit",
     stdout: "inherit",
+    windowsHide: true,
   });
   if (proc.exitCode !== 0) process.exit(1);
 }
@@ -55,7 +69,7 @@ export const CODE_WORKER_ASSETS = { script, wasm };
 `,
 );
 
-// 3. Cross-compile standalone binaries - each embeds the web dashboard.
+// 4. Cross-compile standalone binaries - each embeds the web dashboard and plugin bundle.
 const targets = [
   { target: "bun-linux-x64", out: "dist/orc-linux-x64" },
   { target: "bun-linux-arm64", out: "dist/orc-linux-arm64" },
@@ -91,23 +105,26 @@ import vec0 from ${JSON.stringify(importPath)} with { type: "file" };
 export const VEC0_ASSET: { path: string; name: string } | null = { path: vec0, name: ${JSON.stringify(basename(vec0))} };
 `,
   );
-  const proc = Bun.spawnSync([
-    "bun",
-    "build",
-    "./src/bin-entry.ts",
-    "--compile",
-    "--minify",
-    "--target",
-    target,
-    "--outfile",
-    out,
-    // Native serial bindings cannot embed in a compiled binary; buddy serial
-    // needs the npm install, while --simulate and HTTP device mode work anywhere.
-    "--external",
-    "serialport",
-    "--define",
-    `process.env.ORC_VERSION=${JSON.stringify(pkg.version)}`,
-  ]);
+  const proc = Bun.spawnSync(
+    [
+      "bun",
+      "build",
+      "./src/bin-entry.ts",
+      "--compile",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
+      "--minify",
+      "--target",
+      target,
+      "--outfile",
+      out,
+      "--external",
+      "serialport",
+      "--define",
+      `process.env.ORC_VERSION=${JSON.stringify(pkg.version)}`,
+    ],
+    { windowsHide: true },
+  );
   if (proc.exitCode !== 0) {
     console.error(proc.stderr.toString());
     process.exit(1);

@@ -38,7 +38,7 @@ PRs are squash-merged, so the PR title becomes the commit message. Write it as w
 ## Conventions
 
 - Bun workspaces, TypeScript strict, ESM only, [Biome](https://biomejs.dev) for lint and format.
-- Zod schemas are the contract for API routes, config and CLI arguments. Shared types live in `@orc/core/types`; IDs come from `ulid()` in `@orc/core/ids`.
+- Zod schemas are the contract for API routes, config and CLI arguments. Shared types live in `@orcai/core/types`; IDs come from `ulid()` in `@orcai/core/ids`.
 - Import from the specific module; no barrel re-exports.
 - Comments only for intent the code cannot show.
 - UI work follows [DESIGN.md](https://github.com/niradler/orc/blob/master/DESIGN.md); e2e selectors use `data-testid`.
@@ -57,6 +57,13 @@ bun run docs:build    # fails on dead links
 
 - A change to user-visible behavior, a CLI command, an MCP tool, a REST route, a config key or install steps updates the matching page in `docs/docs/`.
 - A new page goes into the sidebar in `docs/.vitepress/config.ts`.
-- Screenshots live in `docs/public/screens/`. Capture them from a dev server with demo data, never from a real workspace.
+- Ask “What will the reader do differently or understand better?” Document changes to steps, choices or expectations. Keep fixes that restore expected behavior in the PR and regression tests. Put API contracts in the reference and implementation details in internal notes.
+- Keep the README text-only. Add a new guide to the [feature guide](../docs/what-is-orc.md) and agent index in `docs/public/llms.txt` where relevant.
+
+### Refresh the product tour
+
+Run `bun docs/refresh-tour.ts` from the repository root after changing a featured screen. Install ImageMagick 7 and Playwright Chromium first. The command uses the isolated browser runner and synthetic checkout data to regenerate all five assets. Never use a real workspace.
+
+Check the chart, Inspector timeline and diff in every frame. Check all four stills and preview the homepage on desktop and phone. Fix clipped controls, placeholder errors and private data before committing. Keep the same filenames when replacing a capture.
 
 After a docs change merges, a maintainer publishes it from an up-to-date `master` with `bun run docs:deploy`. It builds the site locally and pushes it to the `gh-pages` branch, which GitHub Pages serves.

@@ -1,10 +1,10 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
-import { type HumanRequest, HumanRequestSchema } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { type HumanRequest, HumanRequestSchema } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 import type { Page } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 
-const now = Date.parse("2026-11-06T09:00:00Z");
+const now = Date.now();
 export const NOTIFY_CHAT_THREAD = "60000000-0000-4000-8000-000000000001";
 
 /** Serves one saved chat thread so the bell can compare it with a chat notification. */
@@ -214,6 +214,7 @@ export async function notificationScenario(page: Page, initial: ScenarioState) {
       start() {
         win.__chimeNotes++;
       },
+      disconnect() {},
       stop() {},
     });
     win.AudioContext = class {
@@ -250,6 +251,7 @@ export async function notificationScenario(page: Page, initial: ScenarioState) {
   });
   await page.route("**/api/notifications/*", (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    if (id === "read") return route.fulfill({ json: { ok: true } });
     const item = notifications.get(id);
     if (!item) return route.fulfill({ status: 404, json: { error: "Unknown notification" } });
     const update = route.request().postDataJSON();

@@ -15,7 +15,9 @@ import {
   createWheelSteps,
   cursorMoveKeys,
   isPlainClick,
-  wheelReport,
+  MouseButton,
+  mouseButton,
+  mouseReport,
   wheelTarget,
 } from "../../src/lib/terminal-mouse";
 
@@ -77,6 +79,8 @@ function key(code: string, mods: Partial<TerminalKeyInput> = {}): TerminalKeyInp
   };
 }
 
+const LETTERS = Array.from({ length: 26 }, (_, i) => `Key${String.fromCharCode(65 + i)}`);
+
 describe("resolveTerminalKey on macOS", () => {
   test("Cmd+C copies only with a selection", () => {
     expect(resolveTerminalKey(key("KeyC", { metaKey: true }), true, true)).toBe("copy");
@@ -87,27 +91,57 @@ describe("resolveTerminalKey on macOS", () => {
     expect(resolveTerminalKey(key("KeyA", { metaKey: true }), true, false)).toBe("select-all");
   });
 
-  test("Ctrl+C always reaches the PTY", () => {
+  test("Ctrl+C always reaches the PTY, with or without a selection", () => {
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), true, true)).toBe("pass");
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), true, false)).toBe("pass");
+  });
+
+  test("every plain Ctrl+letter is shell input on macOS too", () => {
+    for (const code of LETTERS) {
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), true, false)).toBe("pass");
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), true, true)).toBe("pass");
+    }
   });
 
   test("Cmd+V is not intercepted", () => {
     expect(resolveTerminalKey(key("KeyV", { metaKey: true }), true, false)).toBe("pass");
   });
+
+  test("Alt combinations pass through", () => {
+    expect(resolveTerminalKey(key("KeyC", { metaKey: true, altKey: true }), true, true)).toBe(
+      "pass",
+    );
+  });
 });
 
 describe("resolveTerminalKey on Windows and Linux", () => {
-  test("Ctrl+C is SIGINT without a selection", () => {
+  test("plain Ctrl+C is SIGINT with and without a selection", () => {
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), false, false)).toBe("pass");
+    expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), false, true)).toBe("pass");
   });
 
-  test("Ctrl+C copies and clears with a selection", () => {
-    expect(resolveTerminalKey(key("KeyC", { ctrlKey: true }), false, true)).toBe("copy-and-clear");
+  test("every plain Ctrl+letter passes through to the shell", () => {
+    for (const code of LETTERS) {
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, false)).toBe("pass");
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, true)).toBe("pass");
+    }
+  });
+
+  test("Ctrl+X, Ctrl+Z, Ctrl+D, Ctrl+L and Ctrl+R are never intercepted", () => {
+    for (const code of ["KeyX", "KeyZ", "KeyD", "KeyL", "KeyR"]) {
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, true)).toBe("pass");
+      expect(resolveTerminalKey(key(code, { ctrlKey: true }), false, false)).toBe("pass");
+    }
   });
 
   test("Ctrl+Shift+C copies with a selection and never sends SIGINT", () => {
     const k = key("KeyC", { ctrlKey: true, shiftKey: true });
+    expect(resolveTerminalKey(k, false, true)).toBe("copy");
+    expect(resolveTerminalKey(k, false, false)).toBe("swallow");
+  });
+
+  test("Ctrl+Insert copies with a selection and swallows without one", () => {
+    const k = key("Insert", { ctrlKey: true });
     expect(resolveTerminalKey(k, false, true)).toBe("copy");
     expect(resolveTerminalKey(k, false, false)).toBe("swallow");
   });
@@ -123,6 +157,13 @@ describe("resolveTerminalKey on Windows and Linux", () => {
     expect(resolveTerminalKey(key("KeyC", { ctrlKey: true, altKey: true }), false, true)).toBe(
       "pass",
     );
+    expect(resolveTerminalKey(key("KeyX", { altKey: true }), false, false)).toBe("pass");
+  });
+
+  test("a bare letter or a non-copy chord is never intercepted", () => {
+    expect(resolveTerminalKey(key("KeyC"), false, true)).toBe("pass");
+    expect(resolveTerminalKey(key("KeyV", { ctrlKey: true }), false, false)).toBe("pass");
+    expect(resolveTerminalKey(key("KeyC", { metaKey: true }), false, true)).toBe("pass");
   });
 });
 
@@ -241,11 +282,26 @@ describe("terminal mouse", () => {
     expect(wheelTarget({ ...state, mouseTracking: true })).toBe("report");
   });
 
-  test("wheelReport encodes SGR and X10 reports at one-based cells", () => {
-    expect(wheelReport(true, { col: 4, row: 9 }, true)).toBe("\x1b[<64;5;10M");
-    expect(wheelReport(false, { col: 0, row: 0 }, true)).toBe("\x1b[<65;1;1M");
-    expect(wheelReport(true, { col: 4, row: 9 }, false)).toBe("\x1b[M`%*");
-    expect(wheelReport(false, { col: 223, row: 0 }, false)).toBe("");
+  test("mouseReport encodes SGR and X10 reports at one-based cells", () => {
+    expect(mouseReport(MouseButton.WheelUp, { col: 4, row: 9 }, true)).toBe("\x1b[<64;5;10M");
+    expect(mouseReport(MouseButton.WheelDown, { col: 0, row: 0 }, true)).toBe("\x1b[<65;1;1M");
+    expect(mouseReport(MouseButton.WheelUp, { col: 4, row: 9 }, false)).toBe("\x1b[M`%*");
+    expect(mouseReport(MouseButton.WheelDown, { col: 223, row: 0 }, false)).toBe("");
+    expect(mouseReport(MouseButton.Left, { col: 2, row: 1 }, true)).toBe("\x1b[<0;3;2M");
+    expect(mouseReport(MouseButton.Left, { col: 2, row: 1 }, true, true)).toBe("\x1b[<0;3;2m");
+    expect(mouseReport(MouseButton.Right, { col: 0, row: 0 }, false)).toBe('\x1b[M"!!');
+    expect(mouseReport(MouseButton.Right, { col: 0, row: 0 }, false, true)).toBe("\x1b[M#!!");
+  });
+
+  test("mouseButton adds the motion and modifier bits", () => {
+    const keys = { altKey: false, metaKey: false, ctrlKey: false };
+    expect(mouseButton(MouseButton.Left, false, keys)).toBe(0);
+    expect(mouseButton(MouseButton.Left, true, keys)).toBe(32);
+    expect(mouseButton(MouseButton.None, true, keys)).toBe(35);
+    expect(mouseButton(MouseButton.Middle, false, { ...keys, altKey: true, ctrlKey: true })).toBe(
+      25,
+    );
+    expect(mouseButton(MouseButton.Right, false, { ...keys, metaKey: true })).toBe(10);
   });
 
   test("wheel steps carry slow swipe remainders and drop them on reversal", () => {

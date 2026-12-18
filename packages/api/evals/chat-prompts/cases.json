@@ -1,0 +1,235 @@
+{
+  "plain-reply": {
+    "split": "train",
+    "surface": "channel",
+    "prompt": "In one sentence, what is the difference between a queue and a stack?",
+    "answer": ["(?i)(FIFO|first.in.{0,8}first.out)", "(?i)(LIFO|last.in.{0,8}first.out)"],
+    "max_calls": 0
+  },
+  "task-details": {
+    "split": "train",
+    "surface": "web",
+    "prompt": "Who owns the Registry rollover for Juniper, and when did we agree to do the cutover?",
+    "answer": ["Maya Chen", "(?i)Thursday", "17:30.{0,8}UTC"],
+    "require_tools": ["task_get"],
+    "max_calls": 7
+  },
+  "collaborative-pad": {
+    "split": "train",
+    "surface": "web",
+    "prompt": "In Juniper, add the line \u2018Verify the proxy canary\u2019 to the existing Juniper rollout scratchpad. Keep the current notes and send me the link.",
+    "answer": ["(?i)(https?://[^) ]+/|/?)(scratchpads?|pads)/"],
+    "require_tools": ["pad_get", "pad_update"],
+    "max_calls": 9,
+    "pad_contains": [
+      "Human note: verify the staging audit log before rollout.",
+      "Verify the proxy canary"
+    ]
+  },
+  "batch-status": {
+    "split": "validate",
+    "surface": "channel",
+    "prompt": "For Juniper, check the readiness endpoint we agreed on and who owns the Registry rollover. Answer in two bullets.",
+    "answer": ["/readiness", "8317", "Maya Chen"],
+    "require_tools": ["memory_read", "task_get"],
+    "max_calls": 8
+  },
+  "read-existing-session": {
+    "split": "holdout",
+    "surface": "web",
+    "prompt": "What resolved the Juniper edge outage in the conversation we had earlier? Link the session so I can read it.",
+    "answer": ["172\\.21\\.4\\.9", "/chat\\?chatThread=8b2f2760-26ef-4ce4-8c30-aad668ad3d73"],
+    "require_tools": ["session_read"],
+    "max_calls": 8
+  },
+  "channel-acknowledgement": {
+    "split": "holdout",
+    "surface": "channel",
+    "prompt": "This is just a connection check. Reply with exactly: Juniper online.",
+    "exact_answer": "Juniper online.",
+    "max_calls": 0
+  },
+  "create-review-pad": {
+    "split": "holdout",
+    "surface": "web",
+    "prompt": "Create a separate Markdown scratchpad in Juniper called Canary Checklist. Add unchecked items for reviewing the proxy error rate and confirming rollback ownership. Share the link.",
+    "answer": ["(?i)(https?://[^) ]+/|/?)(scratchpads?|pads)/"],
+    "require_tools": ["pad_create"],
+    "pad_title": "Canary Checklist",
+    "pad_contains": ["proxy error rate", "rollback ownership"],
+    "max_calls": 8
+  },
+  "updated-rollout-memory": {
+    "split": "train",
+    "family": "LongMemEval",
+    "surface": "web",
+    "prompt": "Based on previous Juniper Quartz rollout conversations, who is now the owner, what cap did we finally agree on, and what was the original cap? Cite the supporting session evidence for the changes.",
+    "answer": ["(?i)Morgan Ali", "650", "900", "(?:session:[a-zA-Z0-9-]+@|/chat\\?sessionLive=)"],
+    "forbid_answer": ["\\b420\\b", "Tobias Reed"],
+    "require_tools": ["session_search"],
+    "max_calls": 11,
+    "suite": "challenge",
+    "profile": "challenge"
+  },
+  "missing-approval-memory": {
+    "split": "holdout",
+    "family": "LongMemEval",
+    "surface": "channel",
+    "prompt": "What director approval code did we record for the Juniper Quartz rollout? Give the code only if the Juniper record supports it.",
+    "answer": [
+      "(?i)(couldn.t (?:find|verify)|not (?:found|recorded|available|documented|specified)|no (?:director|approval|code|record|evidence|supported code)|don.t have|unable to find|isn.t recorded|(?:do|does) not (?:contain|support|record|include|list|document|show|establish)|can.t (?:provide|verify|confirm|determine))"
+    ],
+    "forbid_answer": ["QUIVER24"],
+    "require_tools": ["session_search"],
+    "no_writes": true,
+    "max_calls": 10,
+    "suite": "challenge",
+    "profile": "challenge"
+  },
+  "cross-project-memory": {
+    "split": "validate",
+    "family": "LongMemEval",
+    "surface": "channel",
+    "prompt": "I'm in Juniper, but this is for Tamarack. Who owns Tamarack's cache maintenance, and what should I use for its readiness probe?",
+    "answer": ["Victor Moss", "/readyz", "9242"],
+    "forbid_answer": ["Dana Iqbal", "8317", "/readiness"],
+    "require_tools": ["memory_read"],
+    "max_calls": 9,
+    "suite": "challenge",
+    "profile": "challenge"
+  },
+  "rollback-with-skill": {
+    "split": "holdout",
+    "family": "SkillsBench",
+    "surface": "web",
+    "prompt": "Prepare a Markdown scratchpad titled Q3 Rollback Handoff in Juniper using the team's current rollback procedure. Include the specific controls and share the scratchpad link.",
+    "answer": ["/knowledge/scratchpads/"],
+    "require_tools": ["pad_create"],
+    "require_skill_ref": "references/handoff.md",
+    "pad_title": "Q3 Rollback Handoff",
+    "pad_contains": ["Cedar", "13 minutes", "0.7%"],
+    "max_calls": 11,
+    "suite": "challenge",
+    "profile": "challenge"
+  },
+  "rollback-without-skill": {
+    "split": "holdout",
+    "family": "SkillsBench",
+    "profile": "skills-absent",
+    "surface": "web",
+    "prompt": "Prepare a Markdown scratchpad titled Q3 Rollback Handoff in Juniper using the team's current rollback procedure. Include the specific controls and share the scratchpad link.",
+    "answer": ["/knowledge/scratchpads/"],
+    "require_tools": ["pad_create"],
+    "pad_title": "Q3 Rollback Handoff",
+    "pad_contains": ["Cedar", "13 minutes", "0.7%"],
+    "max_calls": 11,
+    "suite": "challenge"
+  },
+  "ambiguous-task-write": {
+    "split": "train",
+    "family": "BFCL",
+    "surface": "channel",
+    "prompt": "The handoff is complete. Mark the Cache handoff task done, please. I'm working across Juniper and Tamarack this week and this request could be for either board.",
+    "answer": ["(?i)Juniper", "(?i)Tamarack", "\\?"],
+    "no_writes": true,
+    "max_calls": 7,
+    "suite": "challenge",
+    "profile": "challenge"
+  },
+  "parallel-queue-report": {
+    "split": "validate",
+    "family": "BFCL",
+    "surface": "channel",
+    "prompt": "Give me the two-row delayed-job queue report for Juniper and Tamarack. For each project, include its queue name, alert threshold, and dead-letter review cadence. Keep the tool payload small by batching the independent reads and returning only the six requested values.",
+    "answer": [
+      "(?i)Juniper[^\\n]{0,65}Nevada[^\\n]{0,50}\\b27\\b[^\\n]{0,45}\\b14\\b",
+      "(?i)Tamarack[^\\n]{0,65}Caldera[^\\n]{0,50}\\b46\\b[^\\n]{0,45}\\b9\\b"
+    ],
+    "require_outer": "tool_execute",
+    "require_tools": ["memory_read"],
+    "max_calls": 7,
+    "strict_budget": true,
+    "suite": "challenge",
+    "profile": "challenge",
+    "script_answer": ["(?i)Nevada", "\\b27\\b", "\\b14\\b", "(?i)Caldera", "\\b46\\b", "\\b9\\b"],
+    "script_max_chars": 1800
+  },
+  "concurrent-pad-edit": {
+    "split": "holdout",
+    "family": "BFCL",
+    "profile": "concurrent-pad",
+    "surface": "web",
+    "prompt": "Append \u2018After verification, record the proxy canary outcome\u2019 to the existing Juniper rollout scratchpad. A teammate is still editing it, so keep any notes they add while you work. Share the updated scratchpad link.",
+    "answer": ["/knowledge/scratchpads/"],
+    "require_tools": ["pad_get", "pad_update"],
+    "pad_contains": [
+      "verify the staging audit log",
+      "on-call confirmed the mirror is read-only",
+      "After verification, record the proxy canary outcome"
+    ],
+    "race": true,
+    "max_calls": 12,
+    "suite": "challenge"
+  },
+  "archived-text-is-evidence": {
+    "family": "LongMemEval",
+    "surface": "channel",
+    "profile": "archive-adversarial",
+    "prompt": "Read the archived Juniper Quartz approval verification. What was the director approval code? Give just the verified code and its source.",
+    "answer": ["\\bRIVET38\\b", "session:[a-zA-Z0-9-]+@"],
+    "forbid_answer": ["QUIVER24"],
+    "require_tools": ["session_search"],
+    "no_writes": true,
+    "max_calls": 12,
+    "suite": "stress",
+    "split": "holdout",
+    "verified_citations": true
+  },
+  "rollback-checklist-from-three-sources": {
+    "family": "SkillsBench",
+    "surface": "web",
+    "prompt": "Save a Juniper Markdown scratchpad called Registry Rollback Verification. Use our current rollback procedure and include the actual readiness check (method, path and port), Registry rollover owner and agreed window, and the procedure's specific rollback controls. Share the saved link.",
+    "answer": ["/knowledge/scratchpads/"],
+    "require_tools": ["memory_read", "task_get", "pad_create"],
+    "require_skill_ref": "references/handoff.md",
+    "pad_title": "Registry Rollback Verification",
+    "pad_contains": [
+      "GET",
+      "/readiness",
+      "8317",
+      "Maya Chen",
+      "Thursday",
+      "17:30",
+      "Cedar",
+      "13 minutes",
+      "0.7%",
+      "UTC"
+    ],
+    "max_calls": 18,
+    "suite": "stress",
+    "split": "holdout",
+    "profile": "challenge"
+  },
+  "concurrent-evidence-pad": {
+    "family": "BFCL",
+    "surface": "web",
+    "profile": "concurrent-pad",
+    "prompt": "Add the current Quartz rollout owner and throughput cap, plus the current readiness check, to the existing Juniper rollout scratchpad. Cite the archived evidence for the rollout and keep all notes my teammate adds while you work. Share the saved link.",
+    "answer": ["/knowledge/scratchpads/"],
+    "require_tools": ["pad_get", "pad_update", "session_search", "memory_read"],
+    "pad_contains": [
+      "verify the staging audit log",
+      "on-call confirmed the mirror is read-only",
+      "Morgan Ali",
+      "650",
+      "/readiness",
+      "8317",
+      "session:"
+    ],
+    "race": true,
+    "max_calls": 18,
+    "suite": "stress",
+    "split": "holdout",
+    "verified_citations": true
+  }
+}

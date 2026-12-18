@@ -1,24 +1,72 @@
 import { createHash } from "node:crypto";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ChatSettingsSchema, ComposerProfilesSchema, FavoriteModelsSchema } from "@orc/core/chat";
-import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orc/core/coding-agents";
-import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orc/core/config";
-import { ConflictError } from "@orc/core/errors";
-import { McpServerSettingsSchema } from "@orc/core/mcp-prompts";
+import {
+  ChatSettingsSchema,
+  ComposerProfilesSchema,
+  FavoriteModelsSchema,
+  IdleCompactionPolicySchema,
+} from "@orcai/core/chat";
+import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orcai/core/coding-agents";
+import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orcai/core/config";
+import { ConflictError } from "@orcai/core/errors";
+import { McpServerSettingsSchema } from "@orcai/core/mcp-prompts";
+import { monitorDefaults, monitorPreferenceFields } from "@orcai/core/monitors";
+import { PortProxySettingsSchema } from "@orcai/core/port-proxy";
 import {
   applyProviderPreferencePatch,
   providerChatDefaults,
   readProviderSettings,
   saveProviderSettings,
-} from "@orc/core/provider-service";
-import { ProviderAccountsSchema, ProviderSettingsSchema } from "@orc/core/providers";
-import { getSqlite } from "@orc/db/client";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
+} from "@orcai/core/provider-service";
+import { ProviderAccountsSchema, ProviderSettingsSchema } from "@orcai/core/providers";
+import { ModelPricingMapSchema } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
+import { portProxy } from "../port-proxy/manager.js";
 import { readProviderAccounts } from "../provider-accounts.js";
 
 const app = createRouter();
+const portProxyResponse = {
+  200: {
+    description: "Dev-port proxy settings; changes take effect immediately",
+    content: { "application/json": { schema: PortProxySettingsSchema } },
+  },
+};
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/settings/port-proxy",
+    tags: ["System"],
+    summary: "Read dev-port proxy settings",
+    responses: portProxyResponse,
+  }),
+  (c) => c.json(portProxy.config()),
+);
+app.openapi(
+  createRoute({
+    method: "put",
+    path: "/settings/port-proxy",
+    tags: ["System"],
+    summary: "Replace dev-port proxy settings",
+    description: "Changed settings stop existing forwards and revoke preview access immediately.",
+    request: { body: { content: { "application/json": { schema: PortProxySettingsSchema } } } },
+    responses: portProxyResponse,
+  }),
+  (c) => {
+    const before = portProxy.config();
+    const settings = c.req.valid("json");
+    updateGlobalConfig((raw) => {
+      raw.port_proxy = settings;
+    });
+    const after = portProxy.config();
+    const diff = diffSummary(before, { ...before, ...settings }, after);
+    if (diff.changed.length)
+      recordAudit(c, { action: "settings.port_proxy_changed", subject_ids: [], snapshot: diff });
+    return c.json(after);
+  },
+);
 const providerResponse = {
   200: {
     description: "Named coding providers; secret environment values are never returned",
@@ -210,9 +258,17 @@ const PreferencesSchema = z
     theme: z.enum(["dark", "light"]).optional(),
     terminal_font: z.string().trim().max(200).optional(),
     attention_retention_hours: z.number().int().min(1).max(8760).optional(),
+    notify_external_sessions: z.boolean().optional(),
     notification_retention_days: z.number().int().min(1).max(3650).optional(),
     audit_retention_days: z.number().int().min(1).max(3650).optional(),
+    ...monitorPreferenceFields,
+    job_history_retention_days: z.number().int().min(1).max(3650).optional(),
+    request_retention_days: z.number().int().min(1).max(3650).optional(),
+    database_size_limit_mb: z.number().int().min(0).max(1_000_000).optional(),
+    database_size_action: z.enum(["warn", "prune"]).optional(),
+    scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
     chat: ChatSettingsSchema.optional(),
+    idle_compaction: IdleCompactionPolicySchema.strict().optional(),
     favorite_models: FavoriteModelsSchema.optional(),
     composer_profiles: ComposerProfilesSchema.optional(),
     composer_revision: z
@@ -225,6 +281,11 @@ const PreferencesSchema = z
       }),
     agents: z.array(z.string().regex(AGENT_ID_PATTERN)).max(64).optional(),
     provider_paths: ProviderPathsSchema.optional(),
+    model_pricing: ModelPricingMapSchema.optional(),
+    setup_dismissed: z.boolean().optional().openapi({
+      description:
+        "The first-run setup screen was dismissed; it stays hidden while no project exists.",
+    }),
   })
   .strict();
 function composerRevision(preferences: Record<string, unknown> | undefined): string {
@@ -241,6 +302,10 @@ const response = {
   },
 };
 
+function idleCompactionDefaults(value: ReturnType<typeof loadConfig>["idle_compaction"]) {
+  return value ? IdleCompactionPolicySchema.parse(value) : undefined;
+}
+
 app.openapi(
   createRoute({
     method: "get",
@@ -254,6 +319,7 @@ app.openapi(
       PreferencesSchema.parse({
         ...loadConfig().preferences,
         ...(loadConfig().providers ? { chat: providerChatDefaults() } : {}),
+        idle_compaction: idleCompactionDefaults(loadConfig().idle_compaction),
         composer_revision: composerRevision(loadConfig().preferences),
       }),
     ),
@@ -269,8 +335,9 @@ app.openapi(
     responses: response,
   }),
   (c) => {
-    const { composer_revision: revision, ...preferences } = c.req.valid("json");
-    const previous = loadConfig().preferences;
+    const { composer_revision: revision, idle_compaction, ...preferences } = c.req.valid("json");
+    const previousConfig = loadConfig();
+    const previous = previousConfig.preferences;
     const config = updateGlobalConfig((raw) => {
       const existing = PreferencesSchema.parse(raw.preferences ?? {});
       if (
@@ -279,38 +346,79 @@ app.openapi(
       )
         throw new ConflictError("Favorites or profiles changed elsewhere. Reload and try again.");
       raw.preferences = { ...existing, ...preferences };
+      if (idle_compaction)
+        raw.idle_compaction = {
+          ...OrcConfigSchema.shape.idle_compaction.parse(raw.idle_compaction),
+          ...idle_compaction,
+        };
       applyProviderPreferencePatch(raw, preferences);
     });
     const before = {
       notification_retention_days: previous.notification_retention_days ?? 30,
       audit_retention_days: previous.audit_retention_days ?? 90,
+      monitor_retention_days:
+        previous.monitor_retention_days ?? monitorDefaults.monitor_retention_days,
+      monitor_event_limit: previous.monitor_event_limit ?? monitorDefaults.monitor_event_limit,
+      monitor_log_limit_mb: previous.monitor_log_limit_mb ?? monitorDefaults.monitor_log_limit_mb,
+      job_history_retention_days: previous.job_history_retention_days ?? 90,
+      request_retention_days: previous.request_retention_days ?? 7,
+      database_size_limit_mb: previous.database_size_limit_mb ?? 500,
+      database_size_action: previous.database_size_action ?? "warn",
     };
     const after = {
       notification_retention_days: config.preferences.notification_retention_days ?? 30,
       audit_retention_days: config.preferences.audit_retention_days ?? 90,
+      monitor_retention_days:
+        config.preferences.monitor_retention_days ?? monitorDefaults.monitor_retention_days,
+      monitor_event_limit:
+        config.preferences.monitor_event_limit ?? monitorDefaults.monitor_event_limit,
+      monitor_log_limit_mb:
+        config.preferences.monitor_log_limit_mb ?? monitorDefaults.monitor_log_limit_mb,
+      job_history_retention_days: config.preferences.job_history_retention_days ?? 90,
+      request_retention_days: config.preferences.request_retention_days ?? 7,
+      database_size_limit_mb: config.preferences.database_size_limit_mb ?? 500,
+      database_size_action: config.preferences.database_size_action ?? "warn",
     };
     if (
       before.notification_retention_days !== after.notification_retention_days ||
-      before.audit_retention_days !== after.audit_retention_days
+      before.audit_retention_days !== after.audit_retention_days ||
+      before.monitor_retention_days !== after.monitor_retention_days ||
+      before.monitor_event_limit !== after.monitor_event_limit ||
+      before.monitor_log_limit_mb !== after.monitor_log_limit_mb ||
+      before.job_history_retention_days !== after.job_history_retention_days ||
+      before.request_retention_days !== after.request_retention_days ||
+      before.database_size_limit_mb !== after.database_size_limit_mb ||
+      before.database_size_action !== after.database_size_action
     )
       recordAudit(c, {
         action: "settings.retention_changed",
         subject_ids: [],
         snapshot: { before, after },
       });
+    const retentionKeys = new Set([
+      "notification_retention_days",
+      "audit_retention_days",
+      ...Object.keys(monitorPreferenceFields),
+      "job_history_retention_days",
+      "request_retention_days",
+      "database_size_limit_mb",
+      "database_size_action",
+    ]);
     const others = Object.fromEntries(
-      Object.entries(preferences).filter(([key]) => !key.endsWith("_retention_days")),
+      Object.entries(preferences).filter(([key]) => !retentionKeys.has(key)),
     );
+    const savedIdleCompaction = idleCompactionDefaults(config.idle_compaction);
     const diff = diffSummary(
-      previous as Record<string, unknown>,
-      others,
-      config.preferences as Record<string, unknown>,
+      { ...previous, idle_compaction: idleCompactionDefaults(previousConfig.idle_compaction) },
+      { ...others, ...(idle_compaction ? { idle_compaction } : {}) },
+      { ...config.preferences, idle_compaction: savedIdleCompaction },
     );
     if (diff.changed.length)
       recordAudit(c, { action: "settings.preferences_changed", subject_ids: [], snapshot: diff });
     return c.json(
       PreferencesSchema.parse({
         ...config.preferences,
+        idle_compaction: savedIdleCompaction,
         composer_revision: composerRevision(config.preferences),
       }),
     );

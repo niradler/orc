@@ -1,8 +1,8 @@
-import type { GithubTaskSync } from "@orc/core/github-sync";
-import { shortId } from "@orc/core/ids";
-import { createOrcClient } from "@orc/sdk/client";
+import type { GithubTaskSync } from "@orcai/core/github-sync";
+import { shortId } from "@orcai/core/ids";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
-import { isJson, jsonErr, jsonOut } from "../output.js";
+import { commandError, isJson, jsonErr, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";
 
 async function resolveTaskId(
@@ -10,10 +10,16 @@ async function resolveTaskId(
   input: string,
 ): Promise<string | null> {
   if (input.length === 26) return input;
-  const { data } = await client.tasks.list({ limit: 100 });
+  const { data, error } = await client.tasks.list({ limit: 100 });
+  if (error) {
+    if (isJson()) jsonErr(error);
+    commandError("Error:", error);
+    return null;
+  }
   const match = (data?.tasks ?? []).find((t) => t.id.endsWith(input) || t.id === input);
   if (!match) {
-    console.error(`Task not found: ${input}`);
+    if (isJson()) jsonErr(`Task not found: ${input}`);
+    commandError(`Task not found: ${input}`);
     return null;
   }
   return match.id;
@@ -47,8 +53,8 @@ export function taskCommand() {
         limit: Number(opts.limit),
       });
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       const tasks = data?.tasks ?? [];
       if (isJson()) return jsonOut({ tasks, project: project?.name ?? null });
@@ -130,8 +136,8 @@ export function taskCommand() {
         ...(opts.flow ? { flow_name: opts.flow } : {}),
       });
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (isJson()) return jsonOut(data);
       console.log(`Created: [${shortId(data?.id)}] ${data?.title}`);
@@ -148,8 +154,8 @@ export function taskCommand() {
         status: "done",
       });
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (isJson()) return jsonOut(data);
       console.log(`Done: [${shortId(data?.id)}] ${data?.title}`);
@@ -166,8 +172,8 @@ export function taskCommand() {
         status: "review",
       });
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (isJson()) return jsonOut(data);
       console.log(`In review: [${shortId(data?.id)}] ${data?.title}`);
@@ -183,18 +189,18 @@ export function taskCommand() {
       if (!full) return;
       const { data: task, error: getErr } = await client.tasks.get(full);
       if (getErr) {
-        if (isJson()) return jsonErr(String(getErr));
-        return console.error("Error:", getErr);
+        if (isJson()) return jsonErr(getErr);
+        return commandError("Error:", getErr);
       }
       if (task?.status !== "review") {
-        return console.error(`Task is not in review (current: ${task?.status})`);
+        return commandError(`Task is not in review (current: ${task?.status})`);
       }
       const { data, error } = await client.tasks.update(full, {
         status: "done",
       });
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (opts.comment) await client.tasks.addComment(full, opts.comment, "human");
       if (isJson()) return jsonOut(data);
@@ -211,18 +217,18 @@ export function taskCommand() {
       if (!full) return;
       const { data: task, error: getErr } = await client.tasks.get(full);
       if (getErr) {
-        if (isJson()) return jsonErr(String(getErr));
-        return console.error("Error:", getErr);
+        if (isJson()) return jsonErr(getErr);
+        return commandError("Error:", getErr);
       }
       if (task?.status !== "review") {
-        return console.error(`Task is not in review (current: ${task?.status})`);
+        return commandError(`Task is not in review (current: ${task?.status})`);
       }
       const { data, error } = await client.tasks.update(full, {
         status: "changes_requested",
       });
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (opts.reason) await client.tasks.addComment(full, opts.reason, "human");
       if (isJson()) return jsonOut(data);
@@ -239,8 +245,8 @@ export function taskCommand() {
       if (!full) return;
       const { data, error } = await client.tasks.addComment(full, text, opts.author);
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (isJson()) return jsonOut(data);
       console.log(`Comment added to [${shortId(full)}] by ${data?.author}`);
@@ -256,10 +262,10 @@ export function taskCommand() {
       if (!full) return;
       const { data: task, error } = await client.tasks.get(full);
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
-      if (!task) return console.error("Task not found");
+      if (!task) return commandError("Task not found");
 
       // Early JSON return with links
       if (isJson()) {
@@ -373,13 +379,13 @@ export function taskCommand() {
       }
 
       if (Object.keys(updates).length === 0) {
-        return console.error("No updates specified. Use --help to see options.");
+        return commandError("No updates specified. Use --help to see options.");
       }
 
       const { data, error } = await client.tasks.update(full, updates);
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (isJson()) return jsonOut(data);
       console.log(`Updated: [${shortId(data?.id)}] ${data?.title}`);
@@ -394,8 +400,8 @@ export function taskCommand() {
       if (!full) return;
       const { error } = await client.tasks.delete(full);
       if (error) {
-        if (isJson()) return jsonErr(String(error));
-        return console.error("Error:", error);
+        if (isJson()) return jsonErr(error);
+        return commandError("Error:", error);
       }
       if (isJson()) return jsonOut({ deleted: full });
       console.log(`Deleted: [${shortId(full)}]`);

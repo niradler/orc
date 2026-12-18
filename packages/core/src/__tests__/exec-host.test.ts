@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -9,9 +10,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../config.js";
+import * as execHostNs from "../exec-host.js";
 import {
   connectionSharing,
   describeSshFailure,
@@ -19,6 +21,8 @@ import {
   execHostFor,
   expandHostPath,
   forwardedEnv,
+  hostSqliteQuery,
+  hostWorkingDir,
   isSshTransportFailure,
   LOCAL_HOST,
   listHostDirectories,
@@ -34,6 +38,7 @@ import {
   sshMasterArgv,
   sshTunnelArgv,
 } from "../exec-host.js";
+import { userHome } from "../home.js";
 
 const host: SshExecHost = {
   kind: "ssh",
@@ -45,10 +50,10 @@ const host: SshExecHost = {
 };
 
 test("should resolve local home paths and list the default folder", async () => {
-  expect(await expandHostPath(LOCAL_HOST, "~")).toBe(homedir());
-  expect(await expandHostPath(LOCAL_HOST, "~/projects")).toBe(join(homedir(), "projects"));
+  expect(await expandHostPath(LOCAL_HOST, "~")).toBe(userHome());
+  expect(await expandHostPath(LOCAL_HOST, "~/projects")).toBe(join(userHome(), "projects"));
   expect(await expandHostPath(LOCAL_HOST, "/literal/path")).toBe("/literal/path");
-  expect((await listHostDirectories(LOCAL_HOST, "")).path).toBe(homedir());
+  expect((await listHostDirectories(LOCAL_HOST, "")).path).toBe(userHome());
 });
 
 test("should list files and folders for composer mentions, following folder links and hiding .git", async () => {
@@ -366,5 +371,48 @@ describe("retryTransientSqlite", () => {
     };
     await expect(retryTransientSqlite(busy, 3, 1)).rejects.toThrow("SQLITE_BUSY");
     expect(calls).toBe(3);
+  });
+});
+
+test("should read a WAL database whose writer removed its shared-memory file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orc-wal-"));
+  const file = join(dir, "state.sqlite");
+  const db = new Database(file);
+  db.run("PRAGMA journal_mode=WAL");
+  db.run("CREATE TABLE t (n INTEGER)");
+  db.run("INSERT INTO t VALUES (7)");
+  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  db.close();
+  rmSync(`${file}-shm`, { force: true });
+  rmSync(`${file}-wal`, { force: true });
+  try {
+    expect(await hostSqliteQuery(LOCAL_HOST, file, "SELECT n FROM t")).toEqual([{ n: 7 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("hostWorkingDir", () => {
+  test("redirects only a container-local cwd on an SSH host, at a path boundary", async () => {
+    const previous = process.env.ORC_HOME;
+    process.env.ORC_HOME = "/data";
+    const ssh = { kind: "ssh", alias: "lab" } as SshExecHost;
+    const homeSpy = spyOn(execHostNs, "hostHome").mockResolvedValue("/home/nir");
+    try {
+      // Local sessions keep their cwd, even under the data home.
+      expect(await hostWorkingDir(LOCAL_HOST, "/data/assistant")).toBe("/data/assistant");
+      // A host-valid folder on the SSH host is untouched.
+      expect(await hostWorkingDir(ssh, "/home/nir/project")).toBe("/home/nir/project");
+      // Container-local folders resolve to the host home.
+      expect(await hostWorkingDir(ssh, "/data")).toBe("/home/nir");
+      expect(await hostWorkingDir(ssh, "/data/assistant")).toBe("/home/nir");
+      expect(await hostWorkingDir(ssh, "/data/assistant/sub")).toBe("/home/nir");
+      // A mere string prefix that is not a path boundary is not container-local.
+      expect(await hostWorkingDir(ssh, "/database")).toBe("/database");
+    } finally {
+      homeSpy.mockRestore();
+      if (previous === undefined) delete process.env.ORC_HOME;
+      else process.env.ORC_HOME = previous;
+    }
   });
 });

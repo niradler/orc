@@ -2,14 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChangeResource, changes } from "@orc/core/changes";
-import type { ChatThread } from "@orc/core/chat";
-import { globalConfigPath, resetConfig } from "@orc/core/config";
+import { type ChangeResource, changes } from "@orcai/core/changes";
+import type { ChatThread } from "@orcai/core/chat";
+import { globalConfigPath, resetConfig } from "@orcai/core/config";
 import {
   initializeAgentPreferences,
   readProviderSettings,
   saveProviderSettings,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { continuationPrompt } from "../routes/chat.js";
 import type { createApp } from "../server.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
@@ -73,9 +73,14 @@ describe("/chat/stream contract", () => {
     // The browser suites chat through ORC_E2E_CHAT_MOCK with no agent CLI
     // installed, so an installed-but-disabled profile must not block the turn.
     const home = mkdtempSync(join(tmpdir(), "orc-chat-mock-"));
-    const previousHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    const previousHome = {
+      HOME: process.env.HOME,
+      USERPROFILE: process.env.USERPROFILE,
+      ORC_HOME: process.env.ORC_HOME,
+    };
     process.env.HOME = home;
     process.env.USERPROFILE = home;
+    process.env.ORC_HOME = join(home, ".orc");
     mkdirSync(join(home, ".orc"), { recursive: true });
     writeFileSync(globalConfigPath(), "{}");
     resetConfig();
@@ -233,14 +238,38 @@ describe("/chat/stream client message id", () => {
       unsubscribe();
     }
   });
+
+  test("announces a finished turn so a parent's child list settles", async () => {
+    const res = await app.request("/api/chat/stream", {
+      method: "POST",
+      headers: AUTH,
+      body: JSON.stringify({ messages: [{ role: "user", content: "reply after 100ms" }] }),
+    });
+    expect(res.status).toBe(200);
+    const reader = res.body?.getReader();
+    await reader?.read();
+    const seen: ChangeResource[] = [];
+    const unsubscribe = changes.subscribe(({ resources }) => seen.push(...resources));
+    try {
+      while (reader && !(await reader.read()).done) {}
+      expect(seen).toContain("sessions");
+    } finally {
+      unsubscribe();
+    }
+  });
 });
 
 describe("/chat/stream account switching", () => {
   function accountFixture() {
     const home = mkdtempSync(join(tmpdir(), "orc-chat-accounts-"));
-    const previousHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    const previousHome = {
+      HOME: process.env.HOME,
+      USERPROFILE: process.env.USERPROFILE,
+      ORC_HOME: process.env.ORC_HOME,
+    };
     process.env.HOME = home;
     process.env.USERPROFILE = home;
+    process.env.ORC_HOME = join(home, ".orc");
     mkdirSync(join(home, ".orc"), { recursive: true });
     writeFileSync(globalConfigPath(), "{}");
     resetConfig();
@@ -352,6 +381,9 @@ describe("/chat/stream account switching", () => {
     expect(fork).toContain("User (original request): message 0");
     expect(fork.length).toBeGreaterThan(prompt.length * 4);
     expect(fork.length).toBeLessThan(103_000);
+    const relaunch = continuationPrompt(messages, "relaunch");
+    expect(relaunch).toContain("[ORC Assistant relaunch]");
+    expect(relaunch).not.toContain("account switch");
     expect(continuationPrompt([])).toBeUndefined();
   });
 

@@ -88,25 +88,6 @@ export const BuddyCommandSchema = z.discriminatedUnion("cmd", [
 ]);
 export type BuddyCommand = z.infer<typeof BuddyCommandSchema>;
 
-/** Bridge → device commands (provisioning and diagnostics). Device acks each. */
-export const BuddyHostCommandSchema = z.discriminatedUnion("cmd", [
-  z
-    .object({
-      cmd: z.literal("config"),
-      /** ORC API base URL for HTTP mode, e.g. http://192.168.1.20:7700 */
-      url: z.string().min(1).max(300).optional(),
-      /** Scoped access token for HTTP mode (never the API secret). */
-      token: z.string().min(1).max(2000).optional(),
-      ssid: z.string().min(1).max(64).optional(),
-      pass: z.string().max(128).optional(),
-      name: z.string().min(1).max(40).optional(),
-    })
-    .strict(),
-  z.object({ cmd: z.literal("status") }).strict(),
-  z.object({ cmd: z.literal("unpair") }).strict(),
-]);
-export type BuddyHostCommand = z.infer<typeof BuddyHostCommandSchema>;
-
 export const BuddyAckSchema = z
   .object({
     ack: z.string().min(1).max(40),
@@ -127,8 +108,15 @@ export function encodeLine(value: unknown): string {
  */
 export class LineDecoder {
   private buffer = "";
+  private dropping = false;
 
   push(chunk: string): unknown[] {
+    if (this.dropping) {
+      const end = chunk.indexOf("\n");
+      if (end < 0) return [];
+      this.dropping = false;
+      chunk = chunk.slice(end + 1);
+    }
     this.buffer += chunk;
     const out: unknown[] = [];
     let index = this.buffer.indexOf("\n");
@@ -144,7 +132,10 @@ export class LineDecoder {
       }
       index = this.buffer.indexOf("\n");
     }
-    if (Buffer.byteLength(this.buffer, "utf8") > BUDDY_MAX_LINE_BYTES) this.buffer = "";
+    if (Buffer.byteLength(this.buffer, "utf8") > BUDDY_MAX_LINE_BYTES) {
+      this.buffer = "";
+      this.dropping = true;
+    }
     return out;
   }
 }

@@ -1,37 +1,20 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderAccount, ProviderProfile } from "@orc/core/providers";
+import type { ProviderAccount, ProviderProfile } from "@orcai/core/providers";
 import {
   readClaudeIdentity,
   readCodexIdentity,
+  readCursorIdentity,
+  readPiIdentity,
   signInCommand,
   withDuplicates,
 } from "../provider-accounts.js";
 
 const home = mkdtempSync(join(tmpdir(), "orc-provider-accounts-"));
-const oldHome = process.env.HOME;
-const oldProfile = process.env.USERPROFILE;
-const oldClaudeHome = process.env.CLAUDE_CONFIG_DIR;
-const oldCodexHome = process.env.CODEX_HOME;
 
-beforeAll(() => {
-  process.env.HOME = home;
-  process.env.USERPROFILE = home;
-  delete process.env.CLAUDE_CONFIG_DIR;
-  delete process.env.CODEX_HOME;
-});
 afterAll(() => {
-  for (const [key, value] of [
-    ["HOME", oldHome],
-    ["USERPROFILE", oldProfile],
-    ["CLAUDE_CONFIG_DIR", oldClaudeHome],
-    ["CODEX_HOME", oldCodexHome],
-  ] as const) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -48,13 +31,17 @@ const claudeProfile = (overrides: Partial<ProviderProfile> = {}): ProviderProfil
 
 const accountHome = join(home, "accounts", "claude-work");
 
-function dependencies(files: Record<string, unknown>) {
+function dependencies(
+  files: Record<string, unknown>,
+  env: Record<string, string | undefined> = {},
+) {
   const reads: string[] = [];
   return {
     reads,
     deps: {
       home,
       platform: "linux" as NodeJS.Platform,
+      env,
       read: async (path: string) => {
         reads.push(path);
         if (!(path in files)) throw new Error("private missing path");
@@ -102,6 +89,35 @@ describe("provider account identity", () => {
     expect(reads).not.toContain(join(home, ".claude", ".claude.json"));
   });
 
+  test("reads the agent config directory from the injected environment", async () => {
+    const claudeDir = join(home, "injected-claude");
+    const codexDir = join(home, "injected-codex");
+    const payload = Buffer.from(JSON.stringify({ email: "env-codex@example.com" })).toString(
+      "base64url",
+    );
+    const { deps, reads } = dependencies(
+      {
+        [join(claudeDir, ".claude.json")]: {
+          oauthAccount: { emailAddress: "env-claude@example.com" },
+        },
+        [join(codexDir, "auth.json")]: {
+          tokens: { access_token: "private-env-token", id_token: `header.${payload}.signature` },
+        },
+      },
+      { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexDir },
+    );
+    const claude = await readClaudeIdentity(claudeProfile(), deps);
+    expect(claude).toMatchObject({ status: "signed_in", label: "env-claude@example.com" });
+    const codex = await readCodexIdentity(
+      { ...claudeProfile(), id: "codex-env", agent: "codex" },
+      deps,
+    );
+    expect(codex).toMatchObject({ status: "signed_in", label: "env-codex@example.com" });
+    expect(reads).toContain(join(claudeDir, ".claude.json"));
+    expect(reads).toContain(join(codexDir, "auth.json"));
+    expect(JSON.stringify(claude) + JSON.stringify(codex)).not.toContain("private-env-token");
+  });
+
   test("reads Codex claims from CODEX_HOME and treats a missing login as signed out", async () => {
     const payload = Buffer.from(
       JSON.stringify({
@@ -126,6 +142,47 @@ describe("provider account identity", () => {
     expect(missing.status).toBe("signed_out");
   });
 
+  test("reads Pi logins per PI_CODING_AGENT_DIR without exposing credentials", async () => {
+    const workHome = join(home, "accounts", "pi-work");
+    const { deps, reads } = dependencies({
+      [join(workHome, "auth.json")]: {
+        anthropic: { type: "oauth", access: "private-pi-access" },
+        openai: { type: "api_key", key: "private-pi-key" },
+      },
+    });
+    const work = await readPiIdentity(claudeProfile({ agent: "pi", home: workHome }), deps);
+    expect(work).toMatchObject({ status: "signed_in", label: null, plan: "anthropic, openai" });
+    expect(JSON.stringify(work)).not.toContain("private-pi");
+    const personal = await readPiIdentity(claudeProfile({ agent: "pi" }), deps);
+    expect(personal.status).toBe("signed_out");
+    expect(reads).toEqual([join(workHome, "auth.json"), join(home, ".pi", "agent", "auth.json")]);
+  });
+
+  test("reads the Cursor account per CURSOR_CONFIG_DIR without reading credentials", async () => {
+    const workHome = join(home, "accounts", "cursor-work");
+    const { deps, reads } = dependencies({
+      [join(workHome, "cli-config.json")]: {
+        authInfo: { email: "work@example.com", displayName: "Work", teamName: "Acme" },
+        model: { modelId: "private-model" },
+      },
+    });
+    const work = await readCursorIdentity(claudeProfile({ agent: "cursor", home: workHome }), deps);
+    expect(work).toMatchObject({
+      status: "signed_in",
+      label: "work@example.com",
+      organization: "Acme",
+    });
+    const personal = await readCursorIdentity(claudeProfile({ agent: "cursor" }), deps);
+    expect(personal.status).toBe("signed_out");
+    expect(reads).toEqual([
+      join(workHome, "cli-config.json"),
+      join(home, ".cursor", "cli-config.json"),
+    ]);
+    const xdg = dependencies({}, { XDG_CONFIG_HOME: join(home, "xdg") });
+    await readCursorIdentity(claudeProfile({ agent: "cursor" }), xdg.deps);
+    expect(xdg.reads).toEqual([join(home, "xdg", "cursor", "cli-config.json")]);
+  });
+
   test("offers a sign-in command only for a configured directory", () => {
     expect(signInCommand(claudeProfile({ home: accountHome }), accountHome, "linux")).toBe(
       `CLAUDE_CONFIG_DIR='${accountHome}' claude`,
@@ -134,6 +191,12 @@ describe("provider account identity", () => {
       `$env:CLAUDE_CONFIG_DIR='${accountHome}'; claude`,
     );
     expect(signInCommand(claudeProfile(), accountHome, "linux")).toBeNull();
+    expect(
+      signInCommand(claudeProfile({ agent: "pi", home: accountHome }), accountHome, "linux"),
+    ).toBe(`PI_CODING_AGENT_DIR='${accountHome}' pi`);
+    expect(
+      signInCommand(claudeProfile({ agent: "cursor", home: accountHome }), accountHome, "linux"),
+    ).toBe(`CURSOR_CONFIG_DIR='${accountHome}' cursor-agent login`);
   });
 
   test("sign-in commands quote the directory as a shell literal", () => {

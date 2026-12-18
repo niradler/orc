@@ -1,10 +1,10 @@
-import type { ChannelTarget } from "@orc/core/channels";
+import type { ChannelTarget } from "@orcai/core/channels";
 import {
   NOTIFICATION_TYPES,
   type NotificationFilter,
   NotificationFilterSchema,
   type NotificationForwardingPolicy,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { api } from "@/api/client";
@@ -112,7 +112,7 @@ export function ChannelNotificationFilters({
             </fieldset>
             <fieldset>
               <legend className="text-sm font-medium">Categories</legend>
-              {options("categories", ["human", "agent", "job"])}
+              {options("categories", ["human", "agent", "job", "monitor"])}
             </fieldset>
             <fieldset>
               <legend className="text-sm font-medium">Severity</legend>
@@ -247,9 +247,8 @@ export function ChannelNotificationSettings({ active }: { active: boolean }) {
             label="Notification forwarding"
             testId="channel-notification-forwarding-help"
           >
-            Enable forwarding here and opt in each recipient below. Only new events after activation
-            are forwarded; history and events during a pause are not replayed. In-app notifications
-            stay enabled. An in-flight send may finish after pausing.
+            Enable forwarding, then opt in each recipient. Only new events are forwarded; history
+            and paused events are not replayed. In-app notifications stay on.
           </HelpPopover>
         </span>
       </summary>

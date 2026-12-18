@@ -8,7 +8,7 @@ import type {
   PreviewPreferences,
   PreviewProfile,
   PreviewProfileChoice,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import type { NotificationLevel } from "./agent-notifications";
 
 export interface DesktopNotification {
@@ -16,6 +16,7 @@ export interface DesktopNotification {
   body: string;
   path: string;
   level: NotificationLevel;
+  group?: string;
   /** ORC notification id, echoed back through onOpen so a click can mark it read. */
   id?: string;
 }

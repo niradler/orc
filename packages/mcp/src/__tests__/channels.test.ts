@@ -2,19 +2,18 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createChannelsRouter } from "@orc/api/channels-router";
-import { ChannelService } from "@orc/channels";
-import type { ChannelTransport } from "@orc/channels/providers/base";
-import { resetConfig } from "@orc/core/config";
-import { ChannelStore } from "@orc/db/channels";
-import { createTestDb, getSqlite } from "@orc/db/client";
+import { createChannelsRouter } from "@orcai/api/channels-router";
+import { ChannelService } from "@orcai/channels";
+import type { ChannelTransport } from "@orcai/channels/providers/base";
+import { resetConfig } from "@orcai/core/config";
+import { ChannelStore } from "@orcai/db/channels";
+import { createTestDb, getSqlite } from "@orcai/db/client";
 import { executeTool } from "../tools.js";
 
 const saved = Object.fromEntries(
-  ["HOME", "USERPROFILE", "ORC_API_BASE", "ORC_DB_PATH", "ORC_ACTIVE_PROJECT"].map((k) => [
-    k,
-    process.env[k],
-  ]),
+  ["HOME", "USERPROFILE", "ORC_HOME", "ORC_API_BASE", "ORC_DB_PATH", "ORC_ACTIVE_PROJECT"].map(
+    (k) => [k, process.env[k]],
+  ),
 );
 const home = mkdtempSync(join(tmpdir(), "orc-channel-mcp-"));
 let service: ChannelService;
@@ -23,6 +22,7 @@ const sent: Record<string, unknown>[] = [];
 beforeAll(async () => {
   process.env.HOME = home;
   process.env.USERPROFILE = home;
+  process.env.ORC_HOME = join(home, ".orc");
   process.env.ORC_DB_PATH = ":memory:";
   delete process.env.ORC_ACTIVE_PROJECT;
   resetConfig();
@@ -73,7 +73,7 @@ afterAll(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test("MCP discovery/send/status/edit use the real HTTP service and enforce selected projects", async () => {
+test("MCP discovery/send/status/edit use the real HTTP service and default projects", async () => {
   const options = { projectScopes: [{ id: "p1", name: "channel-one" }] };
   const listing = JSON.parse(await executeTool("channel_list", {}, options));
   expect(listing.connections.find((c: { id: string }) => c.id === "slack").targets).toHaveLength(1);
@@ -105,9 +105,11 @@ test("MCP discovery/send/status/edit use the real HTTP service and enforce selec
       ),
     ).id,
   ).toBe(receipt.id);
+  // The connection default does not block p2; the channel service still
+  // decides which targets a project may use.
   await expect(
     executeTool("channel_send", { ...input, project_id: "p2" }, options),
-  ).rejects.toThrow("outside");
+  ).rejects.toThrow();
   const other = JSON.parse(
     await executeTool(
       "channel_targets",

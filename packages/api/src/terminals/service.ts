@@ -1,13 +1,14 @@
 import { statSync } from "node:fs";
-import { homedir } from "node:os";
-import { loadConfig, type OrcConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, ValidationError } from "@orc/core/errors";
+import { join } from "node:path";
+import { loadConfig, type OrcConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
 import {
   type ExecHost,
   ensureSshMaster,
   envScript,
   execHostFor,
   forwardedEnv,
+  hostExec,
   hostIsDirectory,
   hostMakeDirectory,
   LOCAL_HOST,
@@ -17,10 +18,11 @@ import {
   resolveExecHost,
   sshArgv,
   writeHostFile,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { resolvePackageAgentBinary } from "@orc/core/package-launch";
-import { excludeOrcWorktrees, gitRunner, type SessionDirDeps } from "@orc/core/session-dir";
+} from "@orcai/core/exec-host";
+import { orcHome, userHome } from "@orcai/core/home";
+import { ulid } from "@orcai/core/ids";
+import { resolvePackageAgentBinary } from "@orcai/core/package-launch";
+import { excludeOrcWorktrees, gitRunner, type SessionDirDeps } from "@orcai/core/session-dir";
 import { forgetPreview, recordPreview } from "../workspaces/service.js";
 import type { Launch, LaunchDeps } from "./launch.js";
 import { TerminalManager } from "./manager.js";
@@ -87,7 +89,7 @@ export async function launchDeps(
         return false;
       }
     },
-    home: homedir(),
+    home: userHome(),
     shell: config.terminals.shell,
   };
 }
@@ -103,7 +105,36 @@ export function sessionDirDeps(deps: LaunchDeps, host: ExecHost = LOCAL_HOST): S
   };
 }
 
-export async function launchOnHost(host: ExecHost, launch: Launch): Promise<Launch> {
+async function openCodeTerminal(host: ExecHost, launch: Launch): Promise<Launch> {
+  if (!launch.openCode) return launch;
+  const { argv, ...overrides } = launch.openCode;
+  const binary = argv[0];
+  if (!binary) throw new ValidationError("OpenCode executable is missing");
+  const version = await hostExec(host, [binary, "--version"], { timeoutMs: 5000 });
+  if (version.code !== 0 || !/^(?:opencode\s+)?v?2\./i.test(version.stdout.trim())) return launch;
+
+  // OpenCode 2's shared server ignores per-process config, and its TUI rejects --model and --agent.
+  const raw =
+    launch.env?.OPENCODE_CONFIG_CONTENT ??
+    (host.kind === "local" ? process.env.OPENCODE_CONFIG_CONTENT : undefined);
+  let base: unknown;
+  try {
+    base = raw?.trim() ? JSON.parse(raw) : {};
+  } catch {
+    throw new ValidationError("OPENCODE_CONFIG_CONTENT must be a JSON object");
+  }
+  if (!base || typeof base !== "object" || Array.isArray(base)) {
+    throw new ValidationError("OPENCODE_CONFIG_CONTENT must be a JSON object");
+  }
+  return {
+    ...launch,
+    argv: [...argv, "--standalone"],
+    env: { ...launch.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, ...overrides }) },
+  };
+}
+
+export async function launchOnHost(host: ExecHost, input: Launch): Promise<Launch> {
+  const launch = await openCodeTerminal(host, input);
   if (host.kind === "local") return { ...launch, host: null };
   await ensureSshMaster(host);
   const envFile = remoteTempPath(".env");
@@ -172,6 +203,7 @@ export function getTerminalManager(): TerminalManager {
       answerDeviceAttributes: process.platform !== "win32",
       onPreviewUrl: recordPreview,
       onTerminalClosed: forgetPreview,
+      statePath: join(orcHome(), "terminals.json"),
     });
   }
   return manager;

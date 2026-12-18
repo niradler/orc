@@ -3,14 +3,16 @@
  * Add a new provider here — task-loop, agent-runner, and chat all use this.
  */
 
-import type { AgentFull } from "@orc/core/agent-service";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { AGENT_COMMAND_PATTERN } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { createLogger } from "@orc/core/logger";
-import { packageInstructionsForAgent } from "@orc/core/package-service";
+import type { AgentFull } from "@orcai/core/agent-service";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { AGENT_COMMAND_PATTERN } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { createLogger } from "@orcai/core/logger";
+import { packageInstructionsForAgent } from "@orcai/core/package-service";
+import { getSqlite } from "@orcai/db/client";
+import { startupMemory } from "@orcai/db/startup-memory";
 import { sessionExecHost } from "./execution-host.js";
-import { createBackend, hasBackend } from "./registry.js";
+import { backendSupportsToolAllowlist, createBackend, hasBackend } from "./registry.js";
 import type { AgentBackend, AgentBackendName, AgentSession, SessionOpts } from "./types.js";
 
 const logger = createLogger("agent-runtime:session-factory");
@@ -40,7 +42,7 @@ async function resolveBackend(
     if (preflight.ok) {
       return { backend: claudeBackend, resolvedOpts: opts };
     }
-    if (sessionExecHost(opts).kind === "ssh") {
+    if (opts.isolation || opts.requireSelectedBackend || sessionExecHost(opts).kind === "ssh") {
       throw new Error(preflight.error ?? "Claude SDK preflight failed");
     }
     logger.warn("Claude SDK preflight failed, falling back to ACPX", {
@@ -58,6 +60,36 @@ async function resolveBackend(
   return {
     backend: createBackend("acpx"),
     resolvedOpts: { ...opts, acpxAgent: opts.acpxAgent ?? name },
+  };
+}
+
+/**
+ * Whether the backend a name will **actually run on** can enforce a tool whitelist, and the
+ * name of that backend.
+ *
+ * `resolveBackend` reroutes: "claude" falls back to acpx when its preflight fails, and an
+ * unknown name runs as acpx's agent. Callers have to judge the resolved backend, because the
+ * requested name hides the fallback it is about to hit — a KB digest asking for "claude" on a
+ * machine without a working Claude install ends up on acpx and runs without the whitelist.
+ *
+ * The preflight this triggers is the same one `openAgentSession` runs a moment later.
+ */
+export async function resolveToolAllowlistSupport(
+  name: string,
+  opts: SessionOpts,
+): Promise<{ allowed: boolean; resolved: string }> {
+  let backend: AgentBackend;
+  try {
+    backend = (await resolveBackend(name, opts)).backend;
+  } catch (err) {
+    // Resolution never got to a backend (e.g. an ssh host refusing the fallback), so judge the
+    // requested name and let openAgentSession surface the real failure.
+    logger.debug(`Backend ${name} could not be resolved for a tool-whitelist check`, { err });
+    return { allowed: backendSupportsToolAllowlist(name), resolved: name };
+  }
+  return {
+    allowed: backend.profileCapabilities?.toolAllowlist === true,
+    resolved: backend.name,
   };
 }
 
@@ -81,7 +113,13 @@ export async function openAgentSession(
   const { backend, resolvedOpts } = await resolveBackend(backendName, profileOpts);
   validateProfileCapabilities(backend, resolvedOpts, profile);
   const context = profile
-    ? [renderAgentInstructions(profile), packageInstructionsForAgent(profile.path)]
+    ? [
+        renderAgentInstructions(profile),
+        packageInstructionsForAgent(profile.path),
+        profile.fields.startup_memory === true && opts.startupProjectId
+          ? startupMemory(getSqlite(), { projectId: opts.startupProjectId })
+          : "",
+      ]
         .filter(Boolean)
         .join("\n\n")
     : "";
@@ -114,6 +152,7 @@ export async function openAgentSession(
         ? { setPermissionMode: session.setPermissionMode.bind(session) }
         : {}),
       getRuntimeSessionId: () => session.getRuntimeSessionId?.(),
+      ...(session.processIds ? { processIds: session.processIds.bind(session) } : {}),
       send: (prompt, images) => {
         const prepend = pending && !AGENT_COMMAND_PATTERN.test(prompt.trim());
         if (prepend) pending = false;
@@ -128,6 +167,22 @@ export async function openAgentSession(
           }
         : {}),
       waitingForHuman: () => session.waitingForHuman?.() === true,
+      reusable: session.reusable,
+      ...(session.canStopRuntime
+        ? { canStopRuntime: () => session.canStopRuntime?.() ?? true }
+        : {}),
+      ...(session.setModel
+        ? { setModel: (model: string) => session.setModel?.(model) ?? Promise.resolve() }
+        : {}),
+      ...(session.runningBackgroundTasks
+        ? { runningBackgroundTasks: session.runningBackgroundTasks.bind(session) }
+        : {}),
+      ...(session.onResidentEvent
+        ? { onResidentEvent: session.onResidentEvent.bind(session) }
+        : {}),
+      ...(session.onUnexpectedExit
+        ? { onUnexpectedExit: (listener) => session.onUnexpectedExit?.(listener) ?? (() => {}) }
+        : {}),
       events: () => session.events(),
       alive: () => session.alive(),
       close: () => session.close(),
@@ -183,7 +238,11 @@ export function validateProfileCapabilities(
 ): void {
   if (profile?.fields.model && !backend.profileCapabilities?.model)
     throw new Error(`Backend ${backend.name} cannot honor profile model ${profile.fields.model}`);
-  if (opts.toolAllowlist !== undefined && !backend.profileCapabilities?.toolAllowlist)
+  if (
+    opts.toolAllowlist !== undefined &&
+    !backend.profileCapabilities?.toolAllowlist &&
+    !opts.toolAllowlistOptional
+  )
     throw new Error(
       `Backend ${backend.name} cannot enforce this session's tool whitelist; refusing to run unrestricted`,
     );

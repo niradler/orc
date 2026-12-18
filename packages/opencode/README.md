@@ -1,4 +1,4 @@
-# @orc/opencode
+# @orcai/opencode
 
 ORC rules for [OpenCode](https://opencode.ai). A native OpenCode plugin that enforces the
 same workspace policies as Claude, Codex, Cursor, Gemini and Pi: block dangerous tool
@@ -14,17 +14,26 @@ Add the plugin to `opencode.json` (project) or `~/.config/opencode/opencode.json
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@orc/opencode"]
+  "plugins": ["@orcai/opencode"]
 }
 ```
 
-Or drop the self-contained bundle into the project's plugin folder (no package install):
+Or point `plugins` at the plugin package directory. OpenCode 2.x resolves a plugin
+directory through its `package.json`; a single `.js` file is ignored:
 
-```bash
-cp node_modules/@orc/opencode/dist/plugin.js .opencode/plugins/orc.js
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["/absolute/path/to/@orcai/opencode"]
+}
 ```
 
-Rules must be enabled in ORC settings (`rules.enabled: true` or `ORC_RULES_ENABLED=true`),
+ORC-managed sessions need no install: ORC injects this package and its dangerous-command
+permission baseline through a session-scoped `OPENCODE_CONFIG_CONTENT` document, without
+editing the user's global configuration. See
+[the ORC OpenCode guide](https://niradler.github.io/orc/opencode.html).
+
+Rules are on by default (`rules.enabled: false` or `ORC_RULES_ENABLED=false` turns them off),
 and a policy must cover the workspace. Manage policies on the ORC **Rules** page or with
 `orc rules activate`. No `install-hook` step is needed; OpenCode loads the plugin itself.
 
@@ -64,7 +73,7 @@ Configure through the plugin entry:
 {
   "plugins": [
     {
-      "package": "@orc/opencode",
+      "package": "@orcai/opencode",
       "options": {
         "command": "orc", // ORC executable (default: ORC_COMMAND or "orc")
         "rules": true, // false loads the plugin without enforcement
@@ -85,8 +94,8 @@ rule decisions and writes are attributed to the OpenCode session.
 
 ```bash
 bun test packages/opencode     # plugin tests with a stub orc adapter
-bun run --filter @orc/opencode build
+bun run --filter @orcai/opencode build
 ```
 
-The generic hook client lives in [`@orc/rule-client`](../rule-client/README.md); the
+The generic hook client lives in [`@orcai/rule-client`](../rule-client/README.md); the
 OpenCode adapter only declares its native event map.

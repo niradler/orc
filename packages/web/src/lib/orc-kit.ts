@@ -12,7 +12,27 @@ import { ORC_KIT_ELEMENTS_JS } from "./orc-kit-elements";
 import type { DarkBackground, Theme } from "./theme";
 
 export const ORC_KIT_META_NAME = "orc-kit";
-export const ORC_KIT_VERSION = 2;
+export const ORC_KIT_VERSION = 3;
+
+// Additive aliases for every kit version. Dashboard color channels need rgb() in authored CSS.
+const colorAliases = `:root {
+  --orc-bg: rgb(var(--background));
+  --orc-surface: rgb(var(--surface));
+  --orc-fg: rgb(var(--foreground));
+  --orc-muted: rgb(var(--muted-foreground));
+  --orc-border: rgb(var(--border));
+  --orc-accent: rgb(var(--primary));
+  --orc-success: rgb(var(--success));
+  --orc-progress: rgb(var(--progress));
+  --orc-warning: rgb(var(--warning));
+  --orc-error: rgb(var(--error));
+  --orc-series-1: light-dark(#2a78d6, #3987e5);
+  --orc-series-2: light-dark(#eb6834, #d95926);
+  --orc-series-3: light-dark(#1baf7a, #199e70);
+  --orc-series-4: light-dark(#eda100, #c98500);
+  --orc-series-5: light-dark(#7c5cd6, #9b7ce8);
+  --orc-series-6: light-dark(#6b7280, #9ca3af);
+}`;
 
 const ORC_KIT_1_CSS = `
 :root {
@@ -241,9 +261,32 @@ const ORC_KIT_2_CSS = ORC_KIT_1_CSS.replace(
 * {`,
   );
 
+/** `orc-chart` draws inline SVG, so its marks are plain classes the theme tokens can fill. */
+const ORC_KIT_3_CSS = `${ORC_KIT_2_CSS}
+.orc-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.orc-chart-grid { stroke: var(--chart-grid); stroke-width: 1; }
+.orc-chart-text { fill: var(--chart-text); font-size: 11px; font-family: inherit; }
+.orc-chart-series {
+  fill: none;
+  stroke: var(--chart-line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.orc-chart-area { fill: var(--chart-line); stroke: none; opacity: 0.14; }
+.orc-chart-bar { fill: var(--chart-line); opacity: 0.85; }
+.orc-chart-point { fill: var(--chart-line); stroke: rgb(var(--surface)); stroke-width: 1.5; }
+`;
+
 export const ORC_KIT_STYLESHEETS: Readonly<Record<number, string>> = {
   1: ORC_KIT_1_CSS,
   2: ORC_KIT_2_CSS,
+  3: ORC_KIT_3_CSS,
 };
 
 /** Selects tabs by pointer or keyboard; initialization waits for the head-injected markup. */
@@ -325,7 +368,7 @@ export function withOrcKit(
       ? `document.documentElement.classList.add("dark");document.documentElement.dataset.darkBackground=${JSON.stringify(darkBackground)};`
       : "";
   const tags =
-    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}</style>` +
+    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}${colorAliases}</style>` +
     `<script id="orc-kit-js">${dark}${ORC_KIT_JS}</script>`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   return doctype ? `${doctype[0]}${tags}${html.slice(doctype[0].length)}` : `${tags}${html}`;

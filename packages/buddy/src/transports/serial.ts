@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import type { BuddyTransport } from "../bridge.js";
 import { LineDecoder } from "../protocol.js";
 
@@ -36,12 +37,13 @@ export async function openSerialTransport(
   });
 
   const decoder = new LineDecoder();
+  const utf8 = new StringDecoder("utf8");
   const messageHandlers: ((value: unknown) => void)[] = [];
   const closeHandlers: (() => void)[] = [];
   let closed = false;
 
   port.on("data", (chunk: Buffer) => {
-    for (const value of decoder.push(chunk.toString("utf8"))) {
+    for (const value of decoder.push(utf8.write(chunk))) {
       for (const handler of messageHandlers) handler(value);
     }
   });

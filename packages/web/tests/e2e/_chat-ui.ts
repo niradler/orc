@@ -1,5 +1,17 @@
 import { expect, type Page } from "@playwright/test";
 
+/** Open chat on the current page through the chat=open deep link, without a
+ * reload so in-memory drafts, queued edits and workspace panes survive. */
+export async function openChatSurface(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("chat", "open");
+    window.history.pushState(null, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page.getByTestId("chat-panel").filter({ visible: true }).first()).toBeVisible();
+}
+
 export async function openChatAgentModel(page: Page): Promise<void> {
   if (!(await page.getByTestId("chat-agent-model-picker").isVisible()))
     await page.getByTestId("chat-agent-model-button").filter({ visible: true }).click();

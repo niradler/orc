@@ -68,14 +68,10 @@ function resolveVec0(req: NodeRequire): string | null {
 // compiled build or a shipped prebuild, both relative to that package's own dir.
 function resolveSerialBindings(req: NodeRequire): string | null {
   try {
-    const pkgDir = dirname(req.resolve("@serialport/bindings-cpp/package.json"));
-    for (const rel of [
-      "build/Release/bindings.node",
-      `prebuilds/${process.platform}-${process.arch}/node.napi.node`,
-    ]) {
-      const candidate = join(pkgDir, rel);
-      if (existsSync(candidate)) return candidate;
-    }
+    const serial = createRequire(req.resolve("serialport"));
+    const binding = serial.resolve("@serialport/bindings-cpp/package.json");
+    const loader = createRequire(binding)("node-gyp-build") as { path: (dir: string) => string };
+    return loader.path(dirname(binding));
   } catch {
     /* missing package */
   }
@@ -253,7 +249,7 @@ if (tarball && failures.length === 0) {
     } else {
       ok("installed orc-ai ships dist/index.js");
     }
-    for (const name of ["orc-platform", "orc-sdlc"]) {
+    for (const name of ["orc-platform", "orc-sdlc", "orc-assistant", "memory-digest"]) {
       const entry = join(tmp, "node_modules", "orc-ai", "dist", "skills", name, "SKILL.md");
       if (existsSync(entry)) ok(`installed package ships ${name}`);
       else fail(`installed package is missing required built-in skill ${name}`);

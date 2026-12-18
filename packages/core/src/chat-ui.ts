@@ -171,6 +171,19 @@ export const chatUiCatalog = defineCatalog(schema, {
       description:
         "Live context usage for a session id: latest request input tokens and cached share; figures are omitted when the session records none.",
     },
+    FlowPreview: {
+      props: z
+        .strictObject({
+          draftId: EntityId.optional(),
+          runId: EntityId.optional(),
+          taskId: EntityId.optional(),
+        })
+        .refine((props) => Object.values(props).filter(Boolean).length === 1, {
+          message: "Choose exactly one of draftId, runId or taskId",
+        }),
+      description:
+        "Choose one: draftId for drafts, runId for Assistant factory runs only, taskId for the latest task run.",
+    },
   },
   actions: {
     "task.update": {
@@ -208,7 +221,9 @@ export const CHAT_UI_CONFIRMED_ACTIONS: ReadonlySet<ChatUiActionName> = new Set(
   "job.run",
 ]);
 
-export type ChatUiParseResult = { ok: true; spec: Spec } | { ok: false; error: string };
+export type ChatUiParseResult =
+  | { ok: true; spec: Spec }
+  | { ok: false; error: string; padId?: string };
 
 const BindingSchema = z
   .object({
@@ -230,6 +245,7 @@ const SpecSchema = z
     root: z.string(),
     elements: z.record(z.string(), ElementSchema),
     state: z.record(z.string(), z.unknown()).optional(),
+    source: z.strictObject({ padId: EntityId }).optional(),
   })
   .strict();
 
@@ -238,7 +254,7 @@ function actionBinding(binding: z.infer<typeof BindingSchema>) {
 }
 
 /** Parses a fenced spec and checks structure, component props and action names. */
-export function parseChatUiSpec(source: string): ChatUiParseResult {
+export function parseChatUiSpec(source: string, data?: Record<string, unknown>): ChatUiParseResult {
   if (source.length > 1_000_000) return { ok: false, error: "Spec exceeds 1 MB" };
   let raw: unknown;
   try {
@@ -248,6 +264,9 @@ export function parseChatUiSpec(source: string): ChatUiParseResult {
   }
   const input = SpecSchema.safeParse(raw);
   if (!input.success) return { ok: false, error: issueText("spec", input.error) };
+  const padId = input.data.source?.padId;
+  if (padId && input.data.state) return { ok: false, error: "Choose source or state" };
+  if (padId && !data) return { ok: false, error: "Scratchpad data required", padId };
   const normalized: Spec = {
     root: input.data.root,
     ...(input.data.state ? { state: input.data.state } : {}),
@@ -310,6 +329,49 @@ export function parseChatUiSpec(source: string): ChatUiParseResult {
   for (const [key, element] of Object.entries(spec.elements)) {
     if (!Object.keys(components).includes(element.type))
       return { ok: false, error: `Unknown component: ${element.type}` };
+    if (padId && data) {
+      // Only presentation props may read data. Never interpret it as markup, actions or entity IDs.
+      if (
+        ![
+          "Metric",
+          "Progress",
+          "Chart",
+          "Sparkline",
+          "Table",
+          "KeyValue",
+          "Callout",
+          "Stack",
+          "Html",
+        ].includes(element.type)
+      )
+        return { ok: false, error: "Scratchpad sources support presentation components only" };
+      if (element.type !== "Html" && element.type !== "Stack") {
+        for (const [name, value] of Object.entries(element.props)) {
+          if (!isRecord(value) || !Object.prototype.propertyIsEnumerable.call(value, "$state"))
+            continue;
+          const path = value.$state;
+          if (typeof path !== "string" || !path || Object.keys(value).length !== 1)
+            return { ok: false, error: "Expected a $state path such as /progress" };
+          let field: unknown = data;
+          const parts = path.startsWith("/")
+            ? path
+                .slice(1)
+                .split("/")
+                .map((token) => token.replace(/~1/g, "/").replace(/~0/g, "~"))
+            : [path];
+          for (const part of parts) {
+            if (
+              !field ||
+              typeof field !== "object" ||
+              !Object.prototype.propertyIsEnumerable.call(field, part)
+            )
+              return { ok: false, error: `Missing data for ${key}.${name}` };
+            field = (field as Record<string, unknown>)[part];
+          }
+          element.props[name] = field;
+        }
+      }
+    }
     const props = components[element.type as keyof typeof components].props.safeParse(
       element.props,
     );
@@ -384,6 +446,9 @@ function typeLabel(node: JsonNode): string {
   return [node.type ?? "any"].flat().join("|");
 }
 
+const renderingGuidance = `Markdown prose, Mermaid for diagrams. Prefer native ORC components. Html only if needed: responsive, var(--orc-fg), var(--orc-bg).
+Live visuals: reuse JSON doc tagged chat-data, pad_update patch on milestones. Html listens to orc-data (event.detail).`;
+
 /**
  * Agent-facing component reference. "lean" rides in every webchat system prompt; "full" adds
  * composition examples for the render-ui MCP prompt.
@@ -401,16 +466,14 @@ export function chatUiCatalogText(detail: "lean" | "full" = "full"): string {
       : `- ${name} ${describe(def.params)} — ${def.description}`,
   );
   const example = `\`\`\`${CHAT_UI_FENCE}
-{"root":"task","elements":{"task":{"type":"Task","props":{"id":"<task-id>"}}}}
+{"root":"p","source":{"padId":"<id>"},"elements":{"p":{"type":"Progress","props":{"value":{"$state":"/progress"}}}}}
 \`\`\``;
   if (detail === "lean")
     return `# ORC chat UI components (webchat only)
 
-Use only when <orc-context> says source: webchat and live monitoring, direct interaction or a saved
-scratchpad artifact adds value; otherwise Markdown. Resolve real ids with ORC tools first. Reply with
-an orc-ui fence; text outside it is Markdown. Only Stack takes children; actions need a Button press.
-Metric, Progress, Table, Sparkline, Chart, KeyValue, Callout and Html only show data you pass.
-Html runs sandboxed with no ORC access or scripted requests.
+${renderingGuidance}
+Resolve ids. Only Stack has children. Actions need Button press. Html sandboxed.
+FlowPreview runId is for Assistant factory runs only. Use taskId for task flows.
 ${example}
 
 Components:
@@ -421,22 +484,20 @@ ${actionLines.join("\n")}
 `;
   return `# ORC chat UI components
 
-Webchat only: use components only when <orc-context> says source: webchat.
-Default to Markdown, including links and static status summaries. Use components
-for live monitoring, direct API interaction or rendering saved scratchpad artifacts.
-Entity components load as the signed-in user and stay live. Resolve ids first.
+Only for source: webchat in <orc-context>.
+${renderingGuidance}
+Resolve ids first. Live data uses the signed-in user's access.
 
-Reply with an orc-ui fence; ordinary text outside it is Markdown:
+Live example (omit source for literal props):
 ${example}
 
 Rules:
 - root and every child key must exist; only Stack accepts children. Max ${CHAT_UI_MAX_ELEMENTS} rendered elements.
 - Button actions: "on":{"press":{"action":"task.update","params":{"id":"<id>","status":"done"}}}.
 - Actions run only on press, as the signed-in user; delete/run require confirmation.
-- Entity components are live; Metric, Progress, Table, Sparkline, Chart, KeyValue, Callout and Html only show the data in the spec.
+- source is for presentation only. Bind whole props. Never put secrets in chat-data.
 - Every table row needs one cell per column; every chart series needs one value per label.
-- Keep replies small. No galleries, duplicated entity fields, watchers or repeaters.
-- Invalid specs display raw JSON and an error. Channels use Markdown.
+- Keep replies small. Channels use Markdown.
 
 ## Components
 ${componentLines.join("\n")}
@@ -449,7 +510,7 @@ A task with a one-press completion:
 \`\`\`${CHAT_UI_FENCE}
 {"root":"s","elements":{"s":{"type":"Stack","children":["t","b"]},"t":{"type":"Task","props":{"id":"<task-id>"}},"b":{"type":"Button","props":{"label":"Mark done","variant":"primary"},"on":{"press":{"action":"task.update","params":{"id":"<task-id>","status":"done"}}}}}}
 \`\`\`
-In-progress tasks for a project next to its recent sessions:
+Tasks and sessions:
 \`\`\`${CHAT_UI_FENCE}
 {"root":"s","elements":{"s":{"type":"Stack","props":{"direction":"horizontal"},"children":["tasks","sessions"]},"tasks":{"type":"TaskList","props":{"projectId":"<project-id>","status":"doing","limit":5}},"sessions":{"type":"SessionList","props":{"projectId":"<project-id>","limit":5}}}}
 \`\`\`

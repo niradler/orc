@@ -1,12 +1,15 @@
-import type {
-  UsageBucket,
-  UsageModelBreakdown,
-  UsageReport,
-  UsageTokenTotals,
-} from "@orc/core/usage";
-import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  DEFAULT_MODEL_PRICING,
+  type ModelPrice,
+  type ModelPricingMap,
+  type UsageBucket,
+  type UsageModelBreakdown,
+  type UsageReport,
+  type UsageTokenTotals,
+} from "@orcai/core/usage";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, RefreshCw } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -18,6 +21,7 @@ import {
 } from "recharts";
 import { api } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
+import { UsageQuotaOverview } from "@/components/UsageQuotaOverview";
 import { Button } from "@/components/ui/button";
 import { formatTokenCount } from "@/lib/live-sessions";
 import { cn } from "@/lib/utils";
@@ -31,11 +35,6 @@ const agentNames: Record<string, string> = {
   gemini: "Gemini",
   cursor: "Cursor",
   pi: "Pi",
-};
-const quotaNames: Record<string, string> = {
-  codex: "Codex",
-  claude: "Claude",
-  alibaba: "Alibaba Cloud",
 };
 const AGENT_COLORS = [
   "var(--color-series-1)",
@@ -287,18 +286,26 @@ function ModelRow({
   onToggle: () => void;
 }) {
   const value = tokenTotal(row);
+  const detailId = useId();
+  const input = row.input_tokens + row.cache_read_tokens + row.cache_write_tokens;
   return (
     <div className="border-b border-border">
       <button
         type="button"
         data-testid="usage-model-row"
         aria-expanded={expanded}
+        aria-controls={detailId}
         onClick={onToggle}
         className="flex min-h-11 w-full flex-col justify-center gap-1.5 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-0"
       >
         <span className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-          <span className="min-w-0 break-words text-sm">
-            {modelLabel(row.model)}
+          <span className="flex min-w-0 items-baseline gap-1.5 text-sm">
+            <ChevronDown
+              aria-hidden="true"
+              size={12}
+              className={cn("shrink-0 self-center transition-transform", !expanded && "-rotate-90")}
+            />
+            <span className="min-w-0 break-words">{modelLabel(row.model)}</span>
             <span className="ml-2 text-xs text-muted-foreground">{agentName(row.agent)}</span>
           </span>
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -310,9 +317,15 @@ function ModelRow({
           color={color}
           label={`${modelLabel(row.model)} share`}
         />
+        <span className="text-xs text-muted-foreground">
+          {count.format(row.requests)} requests · {count.format(row.sessions)} sessions
+        </span>
       </button>
       {expanded && (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border/60 px-1 py-3 text-xs sm:grid-cols-4">
+        <div
+          id={detailId}
+          className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border/60 px-1 py-3 text-xs sm:grid-cols-4"
+        >
           {TOKEN_TYPES.map((type) => (
             <div key={type.key}>
               <p className="text-muted-foreground">{type.label}</p>
@@ -331,13 +344,25 @@ function ModelRow({
             <p className="text-muted-foreground">Estimated</p>
             <p className="tabular-nums">{count.format(row.estimated_requests)}</p>
           </div>
+          <div>
+            <p className="text-muted-foreground">Tokens / request</p>
+            <p className="tabular-nums">
+              {row.requests ? count.format(Math.round(value / row.requests)) : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-muted-foreground">Cache hit</p>
+            <p className="tabular-nums">
+              {input ? `${((row.cache_read_tokens / input) * 100).toFixed(1)}%` : "—"}
+            </p>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-export function UsageSettings() {
+export function UsageSettings({ active }: { active: boolean }) {
   const [days, setDays] = useState("30");
   const [granularity, setGranularity] = useState<Granularity>("day");
   const [agent, setAgent] = useState("");
@@ -346,7 +371,10 @@ export function UsageSettings() {
   const [expandedModel, setExpandedModel] = useState<string | null>(null);
   const [showAllModels, setShowAllModels] = useState(false);
 
+  // Reports are a snapshot. Live events can invalidate it without fetching again.
   const report = useQuery({
+    enabled: false,
+    retry: false,
     queryKey: ["usage-report", days, granularity, agent, model],
     queryFn: () =>
       api.settings.usageReport({
@@ -355,13 +383,22 @@ export function UsageSettings() {
         ...(agent ? { agent } : {}),
         ...(model ? { model } : {}),
       }),
-    staleTime: 30_000,
   });
   const quotas = useQuery({
-    queryKey: ["usage-quotas"],
-    queryFn: api.settings.usageQuotas,
-    staleTime: 60_000,
+    enabled: false,
+    retry: false,
+    queryKey: ["usage-quotas", "settings-snapshot"],
+    queryFn: () => api.settings.usageQuotas(true),
   });
+  const { refetch: refreshReport } = report;
+  const { refetch: refreshQuotas } = quotas;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Refetch has stable identity across filter keys.
+  useEffect(() => {
+    if (active) void refreshReport({ cancelRefetch: false });
+  }, [active, days, granularity, agent, model, refreshReport]);
+  useEffect(() => {
+    if (active) void refreshQuotas({ cancelRefetch: false });
+  }, [active, refreshQuotas]);
   const busy = report.isFetching || quotas.isFetching;
   const data = report.data;
   const totals = data?.totals;
@@ -390,6 +427,7 @@ export function UsageSettings() {
   const agentsTotal = agents.reduce((sum, row) => sum + tokenTotal(row), 0);
   const selectedModel = model ? models.find((row) => modelKey(row.model) === model) : undefined;
   const filtered = Boolean(agent || model);
+  const accounts = quotas.data?.accounts ?? [];
 
   function chooseDays(value: string) {
     setDays(value);
@@ -417,24 +455,8 @@ export function UsageSettings() {
             Usage
           </h2>
           <HelpPopover label="Token usage" testId="usage-help">
-            <p>
-              Tokens are indexed per request from local Claude, Codex, Pi, OpenCode, Gemini and
-              Cursor sessions. Filtering, model distribution and time buckets use the request time,
-              not the session start date.
-            </p>
-            <p className="mt-2">
-              Gemini exposes only message totals, and Cursor exposes a context estimate, so those
-              requests are marked estimated. Sessions that have not been indexed yet are reported
-              separately and are not included in the distribution.
-            </p>
-            <p className="mt-2">
-              Raw requests are kept for 95 days. Older usage is rolled up per session, day and
-              model, so All time keeps totals and shares without storing every request.
-            </p>
-            <p className="mt-2">
-              No billed cost is shown: ORC has no reliable price source for every provider and plan.
-              Token counts are exact where the CLI records them.
-            </p>
+            Tokens recorded in local sessions, grouped by request time. Older requests roll up after
+            95 days. Refresh loads the latest account quotas and indexed activity.
           </HelpPopover>
         </div>
         <Button
@@ -442,8 +464,8 @@ export function UsageSettings() {
           data-testid="usage-refresh"
           disabled={busy}
           onClick={() => {
-            void report.refetch();
-            void quotas.refetch();
+            void refreshReport({ cancelRefetch: false });
+            void refreshQuotas({ cancelRefetch: false });
           }}
         >
           <RefreshCw size={14} aria-hidden="true" />
@@ -451,6 +473,9 @@ export function UsageSettings() {
         </Button>
       </div>
 
+      <UsageQuotaOverview accounts={accounts} loading={quotas.isPending} error={quotas.isError} />
+
+      <h3 className="text-sm font-medium">Session activity</h3>
       <section aria-label="Filters" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           Period
@@ -591,19 +616,24 @@ export function UsageSettings() {
             />
           </dl>
 
-          {totals.requests === 0 ? (
-            <div className="space-y-2 border-b border-border pb-4">
-              <p className="text-sm text-muted-foreground">
-                No request-level usage in this period yet. New sessions are indexed on the next
-                sync.
-              </p>
-              {data.coverage.unindexed_sessions > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  {count.format(data.coverage.unindexed_sessions)} sessions started in this period
-                  still have only lifetime totals.
-                </p>
-              )}
+          {(data.coverage.unindexed_sessions > 0 || totals.estimated_requests > 0) && (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span>
+                {data.coverage.unindexed_sessions > 0 ? "Partial usage" : "Includes estimates"}
+              </span>
+              <HelpPopover label="Usage data coverage" testId="usage-coverage-help">
+                {data.coverage.unindexed_sessions > 0 &&
+                  `${count.format(data.coverage.unindexed_sessions)} sessions started in this period are awaiting indexing. `}
+                {totals.estimated_requests > 0 &&
+                  "Estimates use the session totals or unsplit usage available from the agent."}
+              </HelpPopover>
             </div>
+          )}
+
+          {totals.requests === 0 ? (
+            <p className="border-b border-border pb-4 text-sm text-muted-foreground">
+              No usage recorded for these filters.
+            </p>
           ) : (
             <>
               <UsageChart points={points} granularity={granularity} />
@@ -757,137 +787,388 @@ export function UsageSettings() {
               </div>
             )}
           </section>
-
-          <section
-            aria-labelledby="coverage-title"
-            className="space-y-1.5 border-t border-border pt-4"
-          >
-            <h3 id="coverage-title" className="text-sm font-medium">
-              Coverage
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              {count.format(data.coverage.indexed_sessions)} sessions with request-level usage.
-              {data.coverage.unindexed_sessions > 0 && (
-                <>
-                  {" "}
-                  {count.format(data.coverage.unindexed_sessions)} sessions started in this period
-                  have not been indexed yet
-                  {data.coverage.unindexed_tokens > 0
-                    ? `; their ${count.format(data.coverage.unindexed_tokens)} lifetime tokens are excluded from the distribution`
-                    : ""}
-                  .
-                </>
-              )}
-              {data.coverage.unsupported_sessions > 0 &&
-                ` ${count.format(data.coverage.unsupported_sessions)} use agents that do not report per-request usage.`}
-              {data.coverage.unknown_sessions > 0 &&
-                ` ${count.format(data.coverage.unknown_sessions)} have no recorded token count.`}
-            </p>
-            {data.coverage.estimated_sessions > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Cursor sessions with estimated counts:{" "}
-                {count.format(data.coverage.estimated_sessions)}. Gemini messages are also estimated
-                because only a total is available.
-              </p>
-            )}
-          </section>
         </>
       )}
 
-      <details className="border-t border-border pt-4" data-testid="usage-quotas">
-        <summary className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-          <span className="flex items-center gap-1">
-            Account quotas
-            <HelpPopover label="account quotas" testId="usage-quotas-help">
-              Local CLI accounts on the API host. SSH accounts are excluded. Credentials stay on the
-              server.
-            </HelpPopover>
-          </span>
-          <span className="text-xs font-normal text-muted-foreground">
-            {quotas.isPending
-              ? "Loading…"
-              : quotas.isError
-                ? "Unavailable"
-                : `${count.format(quotas.data?.accounts.length ?? 0)} accounts · refresh to update`}
-          </span>
-        </summary>
-        {quotas.isPending && (
-          <p role="status" className="mt-3 text-sm text-muted-foreground">
-            Loading account quotas…
-          </p>
-        )}
-        {quotas.isError && (
-          <p role="alert" className="mt-3 text-sm text-error">
-            Account quotas could not be loaded. Use Refresh to retry.
-          </p>
-        )}
-        {quotas.data?.accounts.map((account) => (
-          <div
-            key={account.provider_id ?? account.provider}
-            data-testid={`usage-quota-${account.provider_id ?? account.provider}`}
-            className="border-b border-border py-3 last:border-b-0"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h4 className="text-sm font-medium">
-                {quotaNames[account.provider] ?? account.provider}
-                {account.provider_id && account.provider_id !== account.provider && account.name
-                  ? ` · ${account.name}`
-                  : ""}
-              </h4>
-              <span className="text-xs text-muted-foreground">
-                Checked {new Date(account.checked_at).toLocaleTimeString()}
-              </span>
-            </div>
-            {account.status !== "available" && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {account.message ?? "Quota data is unavailable."}
-              </p>
-            )}
-            {account.windows.map((window) => {
-              const tone =
-                window.used_percent >= 90
-                  ? "bg-error"
-                  : window.used_percent >= 70
-                    ? "bg-warning"
-                    : "bg-foreground";
-              return (
-                <div
-                  key={window.label}
-                  className="mt-3 grid min-w-0 gap-1.5 sm:grid-cols-[140px_minmax(0,1fr)_80px] sm:items-center sm:gap-x-4"
-                >
-                  <span className="text-xs">{window.label}</span>
-                  <div
-                    role="progressbar"
-                    aria-label={`${quotaNames[account.provider] ?? account.provider} ${window.label} used`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={window.used_percent}
-                    className="h-1.5 overflow-hidden rounded-full bg-muted"
-                  >
-                    <div
-                      className={cn("h-full", tone)}
-                      style={{ width: `${window.used_percent}%` }}
-                    />
-                  </div>
-                  <span className="text-xs tabular-nums sm:text-right">
-                    {window.used_percent}% used
-                  </span>
-                  <span className="text-xs text-muted-foreground sm:col-span-3">
-                    {window.resets_at
-                      ? `Resets ${new Date(window.resets_at).toLocaleString()}`
-                      : "Reset time unavailable"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-        {!quotas.isPending && !quotas.isError && !quotas.data?.accounts.length && (
-          <p className="mt-3 text-sm text-muted-foreground">
-            No supported local account logins were found.
-          </p>
-        )}
-      </details>
+      <ModelPricingSection
+        observedModels={models.map((row) => row.model).filter((m): m is string => Boolean(m))}
+      />
     </section>
+  );
+}
+
+type PriceDraft = {
+  model: string;
+  inputPerMillion: string;
+  outputPerMillion: string;
+  cacheReadPerMillion: string;
+  cacheWritePerMillion: string;
+};
+
+const FORBIDDEN_MODEL_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function formatRate(value: number | undefined): string {
+  if (value === undefined) return "—";
+  return `$${value}`;
+}
+
+function ModelPricingSection({ observedModels }: { observedModels: string[] }) {
+  const queryClient = useQueryClient();
+  const settings = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settings.get,
+    staleTime: 30_000,
+  });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState<PriceDraft | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const saveMutation = useMutation({
+    mutationFn: (nextPricing: ModelPricingMap) => api.settings.save({ model_pricing: nextPricing }),
+    onSuccess: () => {
+      setEditing(null);
+      setDraft(null);
+      setFormError(null);
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["chat-analytics"] });
+    },
+    onError: (error) => {
+      setFormError(error instanceof Error ? error.message : "Could not save model pricing.");
+    },
+  });
+
+  const canMutate = settings.isSuccess && !saveMutation.isPending;
+  const overrides = settings.data?.model_pricing ?? {};
+  const overrideEntries = Object.entries(overrides).sort(([a], [b]) => a.localeCompare(b));
+  const defaultEntries = Object.entries(DEFAULT_MODEL_PRICING).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  const modelSuggestions = useMemo(
+    () =>
+      [...new Set([...observedModels, ...Object.keys(DEFAULT_MODEL_PRICING)])].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [observedModels],
+  );
+
+  function startEdit(model = "", existing?: ModelPrice) {
+    if (!settings.isSuccess) return;
+    setFormError(null);
+    setEditing(model || "__new__");
+    setDraft({
+      model,
+      inputPerMillion: existing ? String(existing.inputPerMillion) : "",
+      outputPerMillion: existing ? String(existing.outputPerMillion) : "",
+      cacheReadPerMillion:
+        existing?.cacheReadPerMillion !== undefined ? String(existing.cacheReadPerMillion) : "",
+      cacheWritePerMillion:
+        existing?.cacheWritePerMillion !== undefined ? String(existing.cacheWritePerMillion) : "",
+    });
+  }
+
+  function submitDraft(event: React.FormEvent) {
+    event.preventDefault();
+    if (!draft || !settings.isSuccess) return;
+    const modelId = draft.model.trim();
+    if (!modelId) {
+      setFormError("Enter a model name.");
+      return;
+    }
+    if (FORBIDDEN_MODEL_KEYS.has(modelId.toLowerCase())) {
+      setFormError("That model name is reserved.");
+      return;
+    }
+    const parseRequired = (raw: string, label: string): number | null => {
+      const value = Number(raw.trim());
+      if (!raw.trim() || !Number.isFinite(value) || value < 0) {
+        setFormError(`${label} must be a non-negative number.`);
+        return null;
+      }
+      return value;
+    };
+    const parseOptional = (raw: string, label: string): number | undefined | null => {
+      if (!raw.trim()) return undefined;
+      const value = Number(raw.trim());
+      if (!Number.isFinite(value) || value < 0) {
+        setFormError(`${label} must be a non-negative number.`);
+        return null;
+      }
+      return value;
+    };
+    const input = parseRequired(draft.inputPerMillion, "Input rate");
+    if (input === null) return;
+    const output = parseRequired(draft.outputPerMillion, "Output rate");
+    if (output === null) return;
+    const cacheRead = parseOptional(draft.cacheReadPerMillion, "Cache read rate");
+    if (cacheRead === null) return;
+    const cacheWrite = parseOptional(draft.cacheWritePerMillion, "Cache write rate");
+    if (cacheWrite === null) return;
+
+    const entries = Object.entries(overrides).filter(
+      ([key]) => !(editing && editing !== "__new__" && editing !== modelId && key === editing),
+    );
+    const nextPrice: ModelPrice = {
+      inputPerMillion: input,
+      outputPerMillion: output,
+      ...(cacheRead !== undefined ? { cacheReadPerMillion: cacheRead } : {}),
+      ...(cacheWrite !== undefined ? { cacheWritePerMillion: cacheWrite } : {}),
+    };
+    const nextMap = Object.fromEntries([
+      ...entries.filter(([key]) => key !== modelId),
+      [modelId, nextPrice],
+    ]) as ModelPricingMap;
+    saveMutation.mutate(nextMap);
+  }
+
+  function removeOverride(modelId: string) {
+    if (!settings.isSuccess) return;
+    setFormError(null);
+    const nextMap = Object.fromEntries(
+      Object.entries(overrides).filter(([key]) => key !== modelId),
+    ) as ModelPricingMap;
+    saveMutation.mutate(nextMap);
+  }
+
+  return (
+    <details className="border-t border-border pt-4" data-testid="usage-model-pricing">
+      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+        <span className="flex items-center gap-1">
+          Model pricing
+          <HelpPopover label="model pricing" testId="usage-pricing-help">
+            USD per million tokens for session cost estimates. Custom entries override built-in
+            rates per model and cache class.
+          </HelpPopover>
+        </span>
+        <span className="text-xs font-normal text-muted-foreground">
+          {settings.isPending
+            ? "Loading…"
+            : settings.isError
+              ? "Unavailable"
+              : overrideEntries.length > 0
+                ? `${count.format(overrideEntries.length)} custom · built-in defaults`
+                : `${count.format(defaultEntries.length)} built-in defaults`}
+        </span>
+      </summary>
+
+      <div className="mt-3 space-y-3">
+        {settings.isPending && (
+          <p role="status" className="text-xs text-muted-foreground">
+            Loading saved pricing overrides…
+          </p>
+        )}
+        {settings.isError && (
+          <p role="alert" className="text-xs text-error">
+            Saved pricing settings could not be loaded. Reload or retry before editing.
+          </p>
+        )}
+        {formError && (
+          <p role="alert" data-testid="usage-pricing-error" className="text-xs text-error">
+            {formError}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            Prices are USD per 1M tokens. Unpriced models show - in session analytics.
+          </p>
+          {!draft && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="usage-pricing-add"
+              disabled={!canMutate}
+              onClick={() => startEdit()}
+              className="min-h-11 sm:min-h-8"
+            >
+              Add model price
+            </Button>
+          )}
+        </div>
+
+        {draft && (
+          <form
+            data-testid="usage-pricing-form"
+            onSubmit={submitDraft}
+            className="space-y-3 rounded-md border border-border p-3"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground sm:col-span-2">
+                Model
+                <input
+                  type="text"
+                  list="usage-pricing-models"
+                  data-testid="usage-pricing-model-input"
+                  value={draft.model}
+                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+                  placeholder="e.g. claude-sonnet-4-5 or acme/custom-v1"
+                  className="form-control min-h-11 w-full text-base sm:min-h-9 sm:text-sm"
+                />
+                <datalist id="usage-pricing-models">
+                  {modelSuggestions.map((modelId) => (
+                    <option key={modelId} value={modelId} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                Input ($ / 1M)
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  data-testid="usage-pricing-input-rate"
+                  value={draft.inputPerMillion}
+                  onChange={(event) => setDraft({ ...draft, inputPerMillion: event.target.value })}
+                  className="form-control min-h-11 w-full text-base sm:min-h-9 sm:text-sm"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                Output ($ / 1M)
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  data-testid="usage-pricing-output-rate"
+                  value={draft.outputPerMillion}
+                  onChange={(event) => setDraft({ ...draft, outputPerMillion: event.target.value })}
+                  className="form-control min-h-11 w-full text-base sm:min-h-9 sm:text-sm"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                Cache read ($ / 1M, optional)
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  data-testid="usage-pricing-cache-read-rate"
+                  value={draft.cacheReadPerMillion}
+                  onChange={(event) =>
+                    setDraft({ ...draft, cacheReadPerMillion: event.target.value })
+                  }
+                  className="form-control min-h-11 w-full text-base sm:min-h-9 sm:text-sm"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                Cache write ($ / 1M, optional)
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  data-testid="usage-pricing-cache-write-rate"
+                  value={draft.cacheWritePerMillion}
+                  onChange={(event) =>
+                    setDraft({ ...draft, cacheWritePerMillion: event.target.value })
+                  }
+                  className="form-control min-h-11 w-full text-base sm:min-h-9 sm:text-sm"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                data-testid="usage-pricing-save"
+                disabled={!canMutate}
+                className="min-h-11 sm:min-h-8"
+              >
+                {saveMutation.isPending ? "Saving…" : "Save price"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={saveMutation.isPending}
+                onClick={() => {
+                  setEditing(null);
+                  setDraft(null);
+                  setFormError(null);
+                }}
+                className="min-h-11 sm:min-h-8"
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {overrideEntries.length > 0 && (
+          <div data-testid="usage-pricing-overrides" className="divide-y divide-border/60">
+            {overrideEntries.map(([modelId, price]) => (
+              <div
+                key={modelId}
+                data-testid="usage-pricing-override-row"
+                className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-mono text-xs">{modelId}</p>
+                  <p className="text-muted-foreground tabular-nums">
+                    In {formatRate(price.inputPerMillion)} · Out{" "}
+                    {formatRate(price.outputPerMillion)} · Cache R{" "}
+                    {formatRate(price.cacheReadPerMillion)} / W{" "}
+                    {formatRate(price.cacheWritePerMillion)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={!canMutate}
+                    onClick={() => startEdit(modelId, price)}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={!canMutate}
+                    onClick={() => removeOverride(modelId)}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <details className="border-t border-border/60 pt-2">
+          <summary className="flex min-h-11 cursor-pointer items-center py-1 text-xs text-muted-foreground sm:min-h-0">
+            Built-in defaults ({count.format(defaultEntries.length)})
+          </summary>
+          <div className="mt-1 divide-y divide-border/60">
+            {defaultEntries.map(([modelId, price]) => (
+              <div
+                key={modelId}
+                className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-mono text-xs">{modelId}</p>
+                  <p className="text-muted-foreground tabular-nums">
+                    In {formatRate(price.inputPerMillion)} · Out{" "}
+                    {formatRate(price.outputPerMillion)} · Cache R{" "}
+                    {formatRate(price.cacheReadPerMillion)} / W{" "}
+                    {formatRate(price.cacheWritePerMillion)}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!canMutate}
+                  onClick={() => startEdit(modelId, overrides[modelId] ?? price)}
+                  className="min-h-11 sm:min-h-8"
+                >
+                  Override
+                </Button>
+              </div>
+            ))}
+          </div>
+        </details>
+      </div>
+    </details>
   );
 }

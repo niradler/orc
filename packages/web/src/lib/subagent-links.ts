@@ -1,5 +1,5 @@
-import { type ChatActivity, type ChatSubagentStatus, readChatActivity } from "@orc/core/chat";
-import type { SessionSubagents } from "@orc/core/session-messages";
+import { type ChatActivity, type ChatSubagentStatus, readChatActivity } from "@orcai/core/chat";
+import type { SessionSubagents } from "@orcai/core/session-messages";
 import { type AgentState, moreUrgent } from "./agent-state";
 
 export type SessionSubagent = SessionSubagents["subagents"][number];

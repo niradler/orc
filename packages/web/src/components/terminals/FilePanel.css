@@ -90,3 +90,24 @@
     border-top: 0;
   }
 }
+
+.file-panel[data-reader="true"]
+  .file-panel-body[data-preview="true"][data-browser-open="false"]
+  .file-panel-tree {
+  display: none;
+}
+
+.file-panel[data-reader="true"] .file-panel-preview {
+  max-height: none;
+  border-top: 0;
+}
+
+@container (max-width: 459px) {
+  .file-panel[data-reader="true"] .file-panel-body[data-browser-open="true"] .file-panel-preview {
+    display: none;
+  }
+
+  .file-panel[data-reader="true"] .file-panel-body[data-browser-open="true"] .file-panel-tree {
+    flex: 1;
+  }
+}

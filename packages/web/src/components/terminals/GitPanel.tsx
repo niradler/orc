@@ -1,3 +1,4 @@
+import { displayPath } from "@orcai/core/display-path";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -383,7 +384,7 @@ export function GitPanelBody({
                   aria-label="Worktree"
                   value={currentTree?.path ?? data.root}
                   disabled={busy}
-                  title={currentTree?.path ?? data.root}
+                  title={displayPath(currentTree?.path ?? data.root)}
                   className="block min-h-11 rounded-md w-full border border-control-border bg-background p-2 text-on-surface"
                   onChange={(event) => {
                     if (!sameCheckout(event.target.value, data.root))
@@ -392,7 +393,7 @@ export function GitPanelBody({
                 >
                   {!currentTree && (
                     <option value={data.root}>
-                      {data.branch ?? "detached"} · {data.root} · Current
+                      {data.branch ?? "detached"} · {displayPath(data.root)} · Current
                     </option>
                   )}
                   {worktrees.map((tree) => (
@@ -402,7 +403,7 @@ export function GitPanelBody({
                       value={tree.path}
                       aria-current={sameCheckout(tree.path, data.root) ? "true" : undefined}
                     >
-                      {tree.branch ?? "detached"} · {tree.path}
+                      {tree.branch ?? "detached"} · {displayPath(tree.path)}
                       {sameCheckout(tree.path, data.root) ? " · Current" : ""}
                       {tree.dirty ? " · dirty" : ""}
                     </option>
@@ -416,7 +417,7 @@ export function GitPanelBody({
                 onClick={() => action.mutate("worktree")}
                 className="shrink-0 min-h-11 rounded-md px-2 text-sm text-primary hover:bg-surface disabled:opacity-40"
               >
-                New worktree
+                {action.isPending && action.variables === "worktree" ? "Creating…" : "New worktree"}
               </button>
             </div>
             {trees.error && <p role="alert">{trees.error.message}</p>}
@@ -705,7 +706,7 @@ export function GitPanelBody({
               onClick={() => action.mutate("stage")}
               className="git-stage-action"
             >
-              Stage selected
+              {action.isPending && action.variables === "stage" ? "Staging…" : "Stage selected"}
               {paths.length > 0
                 ? ` (${visibleFiles.filter((file) => paths.includes(file.path)).length})`
                 : ""}
@@ -725,7 +726,8 @@ export function GitPanelBody({
                 disabled={!message.trim() || conflicts || busy || stagedCount === 0}
                 onClick={() => action.mutate("commit")}
               >
-                Commit{stagedCount > 0 ? ` (${stagedCount})` : ""}
+                {action.isPending && action.variables === "commit" ? "Committing…" : "Commit"}
+                {stagedCount > 0 ? ` (${stagedCount})` : ""}
               </button>
             </div>
           </div>

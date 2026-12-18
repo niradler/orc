@@ -1,6 +1,14 @@
 {
-  "name": "@orc/sdk",
-  "version": "0.1.70",
+  "name": "@orcai/sdk",
+  "version": "0.1.84",
+  "description": "TypeScript client for the ORC HTTP API",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/niradler/orc.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://niradler.github.io/orc/docs/api",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
@@ -8,15 +16,19 @@
     "./client": "./src/client.ts",
     "./types": "./src/types.ts"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "generate": "bun scripts/generate.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "bun test",
+    "pack:sdk": "bun scripts/build-package.ts",
+    "test": "bun test --parallel",
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/core": "workspace:*"
+    "@orcai/core": "workspace:*"
   },
   "devDependencies": {
     "openapi-typescript": "^7.13.0",

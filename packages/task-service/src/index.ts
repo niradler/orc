@@ -4,4 +4,6 @@ export {
   type TransitionOpts,
   type TransitionResult,
   updateTaskStatus,
+  writeFlowTaskStatus,
+  writeTaskComment,
 } from "./transitions.js";

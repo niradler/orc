@@ -1,5 +1,7 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import { currentHumanRequest, type HumanRequestStore } from "@orc/db/human-requests";
+import { changes } from "@orcai/core/changes";
+import { type HumanRequest, parseSnoozeDurationSeconds } from "@orcai/core/human-requests";
+import { currentHumanRequest, type HumanRequestStore } from "@orcai/db/human-requests";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
 import { redactSecrets } from "./redact.js";
 import type { GatewayAdapter, IncomingMessage, SupportsInlineButtons } from "./types.js";
 
@@ -65,12 +67,28 @@ function approvalInput(action: NonNullable<HumanRequest["input"]["action"]>): un
 
 /** Uses the existing gateway's authorized targets and event dispatch. No agent listener. */
 export class HumanRequestChannels {
-  constructor(private readonly store: HumanRequestStore) {}
+  constructor(
+    private readonly store: HumanRequestStore,
+    private readonly webBaseUrl?: string,
+  ) {}
+
+  private configuredWebBaseUrl(): string {
+    const explicit = this.webBaseUrl?.trim();
+    if (explicit) return explicit.replace(/\/+$/, "");
+    try {
+      return new NotificationDeliveryStore(this.store.db)
+        .policy()
+        .base_url.trim()
+        .replace(/\/+$/, "");
+    } catch {
+      return "";
+    }
+  }
 
   async notify(adapters: ReadonlyMap<string, GatewayAdapter>, targets: Target[]): Promise<void> {
     for (const entry of this.store.list()) {
       const request = currentHumanRequest(this.store, entry.id);
-      if (request.status !== "pending") continue;
+      if (request.status !== "pending" || this.store.isSnoozed(request)) continue;
       for (const target of targets) {
         const source = request.input.origin.channel;
         if (
@@ -89,6 +107,45 @@ export class HumanRequestChannels {
           continue;
         const adapter = adapters.get(target.platform);
         if (!adapter) continue;
+        const key = destination(target.chat_id, target.thread_id);
+
+        if (request.input.kind === "secret") {
+          if (!this.store.reserveNotification(request, target.platform, key, false)) continue;
+          const webBase = this.configuredWebBaseUrl();
+          const fieldLabels = (request.input.fields ?? []).map((field) => field.label).join(", ");
+          const text = webBase
+            ? [
+                `Notifications · Secret request`,
+                request.input.title ?? "Credentials requested",
+                fieldLabels ? `Fields: ${fieldLabels}` : "",
+                `Open ORC to enter securely: ${webBase}/notifications?request=${encodeURIComponent(request.id)}`,
+                "Do not reply with secrets in chat.",
+              ]
+                .filter(Boolean)
+                .join("\n")
+            : "Open ORC to answer this secret request";
+          try {
+            await adapter.send(target.chat_id, text, {
+              threadId: target.thread_id ?? undefined,
+              projectId: request.input.project_id,
+            });
+            this.store.notificationSent(request.id, target.platform, key);
+            if (!webBase && request.input.origin.channel) {
+              try {
+                const latest = currentHumanRequest(this.store, request.id);
+                if (latest.status === "pending") {
+                  this.store.unavailable(
+                    latest.id,
+                    latest.version,
+                    "Open ORC to answer this secret request",
+                  );
+                }
+              } catch {}
+            }
+          } catch {}
+          continue;
+        }
+
         const action = request.input.action;
         const sensitive = privateInput(request.input);
         const detail = sensitive
@@ -105,7 +162,6 @@ export class HumanRequestChannels {
               .filter(Boolean)
               .join("\n\n");
         const canReply = !sensitive && detail.length <= 2400 && !request.input.multi_select;
-        const key = destination(target.chat_id, target.thread_id);
         if (!this.store.reserveNotification(request, target.platform, key, canReply)) continue;
         const command = `/attention ${request.id} ${request.version}`;
         const instructions = !canReply
@@ -150,7 +206,7 @@ export class HumanRequestChannels {
   /** Must only be called after the gateway verifies the current authorized user. */
   replyToPendingQuestion(
     message: IncomingMessage,
-    policy?: { attention: boolean; project_ids: string[] },
+    policy?: { attention: boolean; project_ids: string[]; sideSessions?: ReadonlySet<string> },
   ): string | null {
     if (!message.text.trim() || message.text.trim().startsWith("/")) return null;
     const pending = this.store.list().filter((request) => {
@@ -178,16 +234,18 @@ export class HumanRequestChannels {
 
   reply(
     message: IncomingMessage,
-    policy?: { attention: boolean; project_ids: string[] },
+    policy?: { attention: boolean; project_ids: string[]; sideSessions?: ReadonlySet<string> },
   ): string | null {
     if (!/^\/attention(?:@\w+)?(?:\s|$)/.test(message.text.trim())) return null;
     if (policy && !policy.attention)
       return "Questions and approvals are disabled for this recipient. Review the request in ORC.";
     const match = message.text
       .trim()
-      .match(/^\/attention(?:@\w+)?\s+(\S+)\s+(\d+)\s+(approve|deny|answer)(?:\s+([\s\S]+))?$/);
+      .match(
+        /^\/attention(?:@\w+)?\s+(\S+)\s+(\d+)\s+(approve|deny|answer|snooze)(?:\s+([\s\S]+))?$/,
+      );
     if (!match)
-      return "Use /attention <request-id> <version> answer <text>, approve, or deny. Open Notifications in ORC for request details.";
+      return "Use /attention <request-id> <version> answer <text>, approve, deny, or snooze <duration>. Open Notifications in ORC for request details.";
     const [, id = "", rawVersion, operation, answer] = match;
     const version = Number(rawVersion);
     try {
@@ -203,11 +261,30 @@ export class HumanRequestChannels {
       const request: HumanRequest = currentHumanRequest(this.store, id);
       if (
         policy?.project_ids.length &&
+        !(
+          policy.sideSessions?.has(request.input.origin.session_id) &&
+          request.input.origin.channel &&
+          `${request.input.origin.channel.connection}:${request.input.origin.channel.target}` ===
+            (message.connectionId ?? message.platform) &&
+          request.input.origin.channel.chat_id === message.chatId &&
+          (request.input.origin.channel.thread_id ?? null) === (message.threadId ?? null)
+        ) &&
         (!request.input.project_id || !policy.project_ids.includes(request.input.project_id))
       )
         return "This recipient no longer has access to the request project. Review it in ORC.";
       if (request.input.origin.channel && request.input.origin.channel.sender_id !== message.userId)
         return "Only the originating sender may answer this request.";
+      if (request.input.kind === "secret") {
+        return "Secrets cannot be sent in chat. Open ORC to answer this secret request.";
+      }
+      if (operation === "snooze") {
+        const seconds = answer ? parseSnoozeDurationSeconds(answer) : null;
+        if (!seconds)
+          return "Use /attention <request-id> <version> snooze <duration> (for example 15m, 1h, 3h).";
+        this.store.snooze(id, version, this.store.currentTime() + seconds * 1000);
+        changes.publish("human-requests", "notifications");
+        return `Request snoozed for ${answer?.trim()}. You can still answer earlier here or in ORC.`;
+      }
       if (request.input.kind === "question") {
         if (operation !== "answer" || !answer?.trim()) return "This question needs an answer.";
         this.store.respond(id, version, { kind: "question", answer });
@@ -215,6 +292,7 @@ export class HumanRequestChannels {
         if (operation === "answer") return "This action needs approve or deny.";
         this.store.respond(id, version, { kind: "approval", approved: operation === "approve" });
       }
+      changes.publish("human-requests", "notifications");
       return "Response saved. ORC will deliver it to the originating agent; check Notifications for delivery status.";
     } catch {
       return "This request is stale, cancelled, expired, or already answered. Reload Notifications in ORC.";

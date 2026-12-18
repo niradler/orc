@@ -11,7 +11,7 @@ import {
 } from "@excalidraw/excalidraw";
 import type { NonDeletedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { type Scratchpad, scratchpadFilename } from "@orc/core/scratchpad";
+import { type Scratchpad, scratchpadFilename } from "@orcai/core/scratchpad";
 import { Check, Copy, ImageDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";

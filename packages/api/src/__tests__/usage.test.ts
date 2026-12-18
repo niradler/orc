@@ -1,20 +1,21 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { changes } from "@orc/core/changes";
-import { OrcError } from "@orc/core/errors";
+import { changes } from "@orcai/core/changes";
+import { OrcError } from "@orcai/core/errors";
 import {
   CLAUDE_TOKENS_VERSION,
   USAGE_EVENT_VERSION,
   USAGE_RAW_RETENTION_DAYS,
   UsageHistorySchema,
   UsageReportSchema,
-} from "@orc/core/usage";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+} from "@orcai/core/usage";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { Hono } from "hono";
 import { bearerAuth } from "../middleware/auth";
 import { usageRouter } from "../routes/usage";
 import { LIVE_CHAT_ID, runSync } from "../session-watcher";
 import type { SessionAdapter } from "../sessions/types";
 import { maintainUsageRetention, writeSessionUsage } from "../sessions/usage-events";
+import { lifetimeUsage, parseClaudeUsage, parseCodexUsage } from "../sessions/usage-parsers";
 import {
   createQuotaReader,
   createTargetQuotaReader,
@@ -46,6 +47,8 @@ test("should protect both usage endpoints and reject invalid periods", async () 
       (await app.request(`/api/usage/history?days=${encodeURIComponent(days)}`, { headers }))
         .status,
     ).toBe(400);
+  expect((await app.request("/api/usage/quotas?refresh=true")).status).toBe(401);
+  expect((await app.request("/api/usage/quotas?refresh=invalid", { headers })).status).toBe(400);
 });
 
 test("should aggregate imported sessions once, preserve unknown and estimated counts, and filter by start date", async () => {
@@ -176,8 +179,14 @@ test("should report request totals, model facets and time buckets with filters",
   expect(data.buckets[0]?.bucket.endsWith(":00Z")).toBe(true);
   expect(data.agents.map((row) => row.agent)).toEqual(["codex"]);
   expect(data.models.map((row) => row.model).sort()).toEqual(["model-a", "model-b"]);
-  expect(data.coverage.unindexed_sessions).toBeGreaterThanOrEqual(1);
-  expect(data.coverage.unknown_sessions).toBeGreaterThanOrEqual(1);
+  expect(data.coverage).toEqual({
+    indexed_sessions: 1,
+    unindexed_sessions: 0,
+    unknown_sessions: 0,
+    unsupported_sessions: 0,
+    unindexed_tokens: 0,
+    estimated_sessions: 0,
+  });
   const baselineCoverage = UsageReportSchema.parse(
     await (await app.request("/api/usage/report?days=30", { headers })).json(),
   ).coverage;
@@ -190,7 +199,7 @@ test("should report request totals, model facets and time buckets with filters",
   ).coverage;
   // An attempted session with no requests is no longer pending; it stays unknowable.
   expect(attemptedCoverage.unindexed_sessions).toBe(baselineCoverage.unindexed_sessions - 1);
-  expect(attemptedCoverage.unknown_sessions).toBe(baselineCoverage.unknown_sessions);
+  expect(attemptedCoverage.unknown_sessions).toBe(baselineCoverage.unknown_sessions + 1);
 
   const unknown = UsageReportSchema.parse(
     await (
@@ -199,6 +208,7 @@ test("should report request totals, model facets and time buckets with filters",
   );
   expect(unknown.totals.total_tokens).toBe(30);
   expect(unknown.totals.estimated_requests).toBe(1);
+  expect(unknown.coverage.estimated_sessions).toBe(1);
   expect(unknown.models[0]?.model).toBeNull();
 
   const all = UsageReportSchema.parse(
@@ -500,6 +510,101 @@ test("should decode Alibaba Cloud token-plan ratios and skip accounts without qu
   expect(() => decodeAlibabaQuota({ per1MonthPercentage: -1 })).toThrow();
 });
 
+test("should retain every Alibaba allowance rather than only the monthly limit", () => {
+  expect(
+    decodeAlibabaQuota({
+      hasQuotaData: true,
+      per5HourPercentage: 0,
+      per5HourResetTime: 1_800_000_000_000,
+      per1WeekPercentage: 0.724,
+      per1MonthPercentage: 1.2,
+      per3DayPercentage: null,
+    }),
+  ).toEqual([
+    {
+      label: "5-hour token plan",
+      used_percent: 0,
+      resets_at: new Date(1_800_000_000_000).toISOString(),
+    },
+    { label: "1-week token plan", used_percent: 72.4, resets_at: null },
+    { label: "Monthly token plan", used_percent: 100, resets_at: null },
+  ]);
+});
+
+test("should retain Claude scoped allowances and enabled extra usage", () => {
+  const windows = decodeClaudeQuota({
+    five_hour: { utilization: 10 },
+    seven_day: { utilization: 50 },
+    model_scoped: [{ display_name: "Opus", utilization: 80, resets_at: null }],
+    extra_usage: { is_enabled: true, utilization: 20, used_credits: 300, monthly_limit: 1000 },
+  });
+  expect(windows.map((window) => [window.label, window.used_percent])).toEqual([
+    ["5-hour window", 10],
+    ["7-day window", 50],
+    ["Opus · 7 days", 80],
+    ["Monthly extra usage", 30],
+  ]);
+  expect(decodeClaudeQuota({ extra_usage: { is_enabled: false, utilization: 75 } })).toEqual([]);
+});
+
+test("should decode Claude HTTP scoped limits without duplicating legacy windows", () => {
+  const windows = decodeClaudeQuota({
+    five_hour: { utilization: 10 },
+    seven_day_opus: { utilization: 40 },
+    limits: [
+      { kind: "session", percent: 10, scope: null },
+      { kind: "weekly_scoped", percent: 45, scope: { model: { display_name: "Opus" } } },
+      { kind: "weekly_scoped", percent: 20, scope: { model: { display_name: "Sonnet" } } },
+    ],
+  });
+  expect(windows.map((window) => [window.label, window.used_percent])).toEqual([
+    ["5-hour window", 10],
+    ["Opus · 7 days", 45],
+    ["Sonnet · 7 days", 20],
+  ]);
+});
+
+test("should not report remaining Claude spend capacity for zero or uncapped budgets", () => {
+  for (const monthlyLimit of [0, null]) {
+    expect(
+      decodeClaudeQuota({
+        five_hour: { utilization: 20 },
+        extra_usage: {
+          is_enabled: true,
+          monthly_limit: monthlyLimit,
+          used_credits: 0,
+          utilization: 0,
+        },
+      }),
+    ).toEqual([{ label: "5-hour window", used_percent: 20, resets_at: null }]);
+  }
+  expect(decodeClaudeQuota({ extra_usage: { is_enabled: true, utilization: 35 } })).toEqual([
+    { label: "Monthly extra usage", used_percent: 35, resets_at: null },
+  ]);
+  expect(
+    decodeClaudeQuota({
+      extra_usage: { is_enabled: true, monthly_limit: 1000, used_credits: 250, utilization: 20 },
+    }),
+  ).toEqual([{ label: "Monthly extra usage", used_percent: 25, resets_at: null }]);
+});
+
+test("should keep Codex model allowances separate from account windows", () => {
+  expect(
+    decodeCodexQuota({
+      rate_limit: { primary_window: { used_percent: 30, limit_window_seconds: 18000 } },
+      additional_rate_limits: [
+        {
+          limit_name: "Fast model",
+          rate_limit: { primary_window: { used_percent: 90, limit_window_seconds: 18000 } },
+        },
+      ],
+    }).map((window) => [window.label, window.used_percent]),
+  ).toEqual([
+    ["5-hour window", 30],
+    ["Fast model · 5-hour window", 90],
+  ]);
+});
+
 test("should read the first quota object from Bailian CLI output and ignore update notices", () => {
   const stdout = `{
   "per1MonthPercentage": 0.25,
@@ -619,8 +724,91 @@ test("should cache concurrent reads, use only fixed HTTPS endpoints, and never r
     "https://chatgpt.com/backend-api/wham/usage",
     "https://api.anthropic.com/api/oauth/usage",
   ]);
-  expect(first.map((account) => account.status)).toEqual(["available", "unavailable"]);
+  expect(first.map((account) => account.status)).toEqual(["available", "signed_out"]);
   expect(JSON.stringify(first)).not.toContain("private-");
+});
+
+test("should read Claude Keychain logins without mixing config directories", async () => {
+  const calls: string[][] = [];
+  const reader = createTargetQuotaReader(
+    {
+      home: "/fixture",
+      platform: "darwin",
+      read: async () => {
+        throw new Error("no credential file");
+      },
+      run: async (command, args) => {
+        expect(command).toBe("/usr/bin/security");
+        calls.push(args);
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ claudeAiOauth: { accessToken: "private-keychain-token" } }),
+          stderr: "",
+        };
+      },
+      fetch: async (_url, { headers }) => {
+        expect(new Headers(headers).get("Authorization")).toBe("Bearer private-keychain-token");
+        return Response.json({ seven_day: { utilization: 37.5 } });
+      },
+    },
+    () => [{ provider: "claude" }, { provider: "claude", home: "/accounts/work" }],
+  );
+  const quotas = await reader();
+  expect(calls.map((args) => args[args.indexOf("-s") + 1])).toEqual([
+    "Claude Code-credentials",
+    "Claude Code-credentials-" +
+      new Bun.CryptoHasher("sha256").update("/accounts/work").digest("hex").slice(0, 8),
+  ]);
+  expect(quotas.map(({ status, windows }) => [status, windows[0]?.used_percent])).toEqual([
+    ["available", 37.5],
+    ["available", 37.5],
+  ]);
+  expect(JSON.stringify(quotas)).not.toContain("private-keychain-token");
+});
+
+test("should keep real Codex windows when optional limits lack a name or duration", () => {
+  expect(
+    decodeCodexQuota({
+      rate_limit: { primary_window: { used_percent: 17.5, limit_window_seconds: 604800 } },
+      additional_rate_limits: [
+        {
+          metered_feature: "Model preview",
+          rate_limit: {
+            primary_window: {
+              used_percent: 0,
+              limit_window_seconds: null,
+            },
+          },
+        },
+        { rate_limit: { primary_window: { used_percent: 42 } } },
+        { limit_name: "Optional limit", rate_limit: { primary_window: { used_percent: null } } },
+      ],
+    }),
+  ).toEqual([
+    { label: "7-day window", used_percent: 17.5, resets_at: null },
+    { label: "Model preview · Primary window", used_percent: 0, resets_at: null },
+  ]);
+});
+
+test("should bypass a cached quota on explicit refresh and coalesce concurrent refreshes", async () => {
+  let calls = 0;
+  const reader = createTargetQuotaReader(
+    {
+      home: "fixture",
+      read: async () => JSON.stringify({ tokens: { access_token: "private" } }),
+      fetch: async () => {
+        calls++;
+        return Response.json({ rate_limit: { primary_window: { used_percent: calls * 10 } } });
+      },
+    },
+    () => [{ provider: "codex" }],
+  );
+  expect((await reader())[0]?.windows[0]?.used_percent).toBe(10);
+  expect((await reader())[0]?.windows[0]?.used_percent).toBe(10);
+  const [first, second] = await Promise.all([reader(true), reader(true)]);
+  expect(first).toEqual(second);
+  expect(first[0]?.windows[0]?.used_percent).toBe(20);
+  expect(calls).toBe(2);
 });
 
 test("should handle absent logins without network calls and isolate failed providers", async () => {
@@ -747,5 +935,119 @@ test("should publish usage changes for new sessions and completed ledger writes"
     ).toBe(1);
   } finally {
     unsubscribe();
+  }
+});
+
+test("should preserve historical model/day rows when reindexing falls back to lifetime totals", () => {
+  const sqlite = getSqlite();
+  const now = Date.now();
+  sqlite.run(
+    "INSERT INTO gateway_sessions (id, chat_id, backend, mode, created_at) VALUES ('fallback-history', ?, 'codex', 'direct', ?)",
+    [LIVE_CHAT_ID, Math.floor(now / 1000)],
+  );
+  const events = [100, 200].map((tokens, index) => ({
+    key: `request-${index}`,
+    ts: now - (120 - index) * 86_400_000,
+    model: `model-${index}`,
+    inputTokens: tokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    otherTokens: 0,
+    estimated: false,
+  }));
+  writeSessionUsage(
+    "fallback-history",
+    "codex",
+    { events, tokens: 300, model: "model-1" },
+    USAGE_EVENT_VERSION - 1,
+    now,
+  );
+  const rows = () =>
+    sqlite
+      .query<
+        {
+          model: string | null;
+          ts: number;
+          total_tokens: number;
+          requests: number;
+          estimated: number;
+        },
+        []
+      >(
+        "SELECT model, ts, total_tokens, requests, estimated FROM usage_events WHERE session_id = 'fallback-history' ORDER BY ts",
+      )
+      .all();
+  const original = rows();
+  expect(original).toHaveLength(2);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(300, now), USAGE_EVENT_VERSION, now);
+  expect(rows()).toEqual(original);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(0, now), USAGE_EVENT_VERSION, now);
+  expect(rows()).toEqual(original);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(500, now), USAGE_EVENT_VERSION, now);
+  expect(rows().slice(0, 2)).toEqual(original);
+  expect(rows()[2]).toMatchObject({ model: null, total_tokens: 200, requests: 1, estimated: 1 });
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(500, now), USAGE_EVENT_VERSION, now);
+  expect(rows()).toHaveLength(3);
+  writeSessionUsage("fallback-history", "codex", lifetimeUsage(550, now), USAGE_EVENT_VERSION, now);
+  expect(rows()[2]?.total_tokens).toBe(250);
+  expect(rows().reduce((sum, row) => sum + row.total_tokens, 0)).toBe(550);
+  expect(
+    sqlite
+      .query<{ model: string; usage_version: number }, []>(
+        "SELECT model, usage_version FROM gateway_sessions WHERE id = 'fallback-history'",
+      )
+      .get(),
+  ).toEqual({ model: "model-1", usage_version: USAGE_EVENT_VERSION });
+});
+
+test("should retain recorded consumption when a readable Claude or Codex transcript has no usable usage", () => {
+  const sqlite = getSqlite();
+  const now = Date.now();
+  const scans = [
+    { agent: "claude", usage: parseClaudeUsage("{broken transcript", now) },
+    { agent: "codex", usage: parseCodexUsage("{broken transcript", 300, now) },
+    { agent: "codex", usage: parseCodexUsage("", null, now) },
+  ];
+  for (const [index, scan] of scans.entries()) {
+    const id = `unusable-history-${index}`;
+    sqlite.run(
+      "INSERT INTO gateway_sessions (id, chat_id, backend, mode, created_at) VALUES (?, ?, ?, 'direct', ?)",
+      [id, LIVE_CHAT_ID, scan.agent, Math.floor(now / 1000)],
+    );
+    writeSessionUsage(
+      id,
+      scan.agent,
+      {
+        events: [
+          {
+            key: "known",
+            ts: now - 120 * 86_400_000,
+            model: "known-model",
+            inputTokens: 300,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+            otherTokens: 0,
+            estimated: false,
+          },
+        ],
+        tokens: 300,
+        model: "known-model",
+      },
+      USAGE_EVENT_VERSION - 1,
+      now,
+    );
+    const row = () =>
+      sqlite
+        .query<{ model: string; ts: number; requests: number; total_tokens: number }, [string]>(
+          "SELECT model, ts, requests, total_tokens FROM usage_events WHERE session_id = ?",
+        )
+        .all(id);
+    const original = row();
+    writeSessionUsage(id, scan.agent, scan.usage, USAGE_EVENT_VERSION, now);
+    expect(row()).toEqual(original);
   }
 });

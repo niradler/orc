@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import {
   API_SECRET,
@@ -98,8 +99,9 @@ test("knowledge base document links use real documents and edits reopen after th
         .getByRole("button", { name: "Browse", exact: true })
         .click();
       await expect(page.getByTestId("kb-sidebar")).toBeVisible();
-      await page.locator(`[data-testid="kb-nav-document"][data-document-title="${from}"]`).click();
+      await page.locator(`[data-testid="kb-row"][data-kb-name="${kb.name}"]`).click();
       await expect(page.getByTestId("kb-sidebar")).not.toBeVisible();
+      await page.locator(`[data-testid="kb-document-row"][data-document-title="${from}"]`).click();
       await expect(page.getByTestId("markdown-preview")).toContainText("Task flows");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
@@ -119,7 +121,7 @@ test("Codex chat streams and keeps history while switching between desktop and m
     API_SECRET,
   );
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(
     page.getByTestId("chat-agent-model-button").filter({ visible: true }),
   ).toHaveAccessibleName(/Codex/);
@@ -132,15 +134,18 @@ test("Codex chat streams and keeps history while switching between desktop and m
   );
   await page.getByRole("button", { name: "Close chat", exact: true }).click();
   await expect(page.getByTestId("chat-panel")).toBeHidden();
+  // Below 1280px the chat button opens the Chat page, and the side chat and the
+  // Chat page hold independent sessions: the closed side chat is not carried over.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId("chat-open-button").click();
-  await expect(page.getByTestId("session-home")).toContainText(marker);
+  await openChatSurface(page);
+  await expect(page.getByTestId("session-home")).toBeVisible();
   // The phone chat page has no close button: Back returns to the page that opened it.
   await page.goBack();
   await expect(page.getByTestId("session-home")).toHaveCount(0);
   await expect(page).toHaveURL(/\/tasks\?/);
+  // The desktop side chat still holds its own conversation.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("chat-messages")).toContainText(marker);
 });
 
@@ -187,17 +192,7 @@ test("a conflicting knowledge base document save keeps its draft and explicit di
     await row.click();
     await page.getByTestId("markdown-mode-edit").click();
     await page.getByTestId("kb-document-content").fill("# My unsaved draft");
-    let sameNoteDialogs = 0;
-    const unexpectedDiscard = async (dialog: import("@playwright/test").Dialog) => {
-      sameNoteDialogs++;
-      await dialog.dismiss();
-    };
-    page.on("dialog", unexpectedDiscard);
-    // Picking the open document again from the sidebar is not a navigation away from the draft.
-    await page.locator(`[data-testid="kb-nav-document"][data-document-title="${title}"]`).click();
-    expect(sameNoteDialogs).toBe(0);
     await expect(page.getByTestId("document-save-status")).toHaveText("Unsaved changes");
-    page.off("dialog", unexpectedDiscard);
     await apiPatch(request, `/kb/documents/${doc.id}`, {
       expected_revision: doc.revision,
       content: "# New external revision",

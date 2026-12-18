@@ -1,16 +1,34 @@
-import { type ChatAgentCommand, ChatModelSchema } from "@orc/core/chat";
-import { supportsModelDiscovery } from "@orc/core/coding-agents";
-import { type ExecHost, hostBinary, hostExec, hostSpawn } from "@orc/core/exec-host";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ChatAgentCommand, ChatModelSchema } from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import { supportsModelDiscovery } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import {
+  type ExecHost,
+  hostBinary,
+  hostExec,
+  hostMakeDirectory,
+  hostSpawn,
+  remoteTempPath,
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
 import {
   providerExecutable,
   providerForAgent,
   providerProcessEnvironment,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { z } from "zod";
-import { type AcpEffortChoice, probeOpenCodeEffortChoices } from "./acp.js";
+import {
+  type AcpEffortChoice,
+  type AcpModelChoice,
+  probeCursorModels,
+  probeOpenCodeEffortChoices,
+} from "./acp.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
-import { resolveCodexLaunch } from "./codex.js";
+import { buildCodexEnv, codexCommand } from "./codex.js";
 import { endStdin, writeToStdin } from "./io.js";
 import { piCommand } from "./pi.js";
 import { PiRpc } from "./pi-rpc.js";
@@ -20,6 +38,7 @@ export interface AgentModel {
   label: string;
   description?: string;
   efforts?: string[];
+  isDefault?: boolean;
 }
 
 /** Live effort levels for a new OpenCode chat; null when the agent exposes none. */
@@ -36,6 +55,93 @@ export async function discoverOpenCodeEffortChoices(
     ...(executable ? { providerExecutable: executable } : {}),
     env: resolveProviderEnvironment(profile).env,
   });
+}
+
+export function cursorModelCatalog(choices: readonly AcpModelChoice[]): AgentModel[] {
+  const counts = new Map<string, number>();
+  for (const choice of choices) counts.set(choice.name, (counts.get(choice.name) ?? 0) + 1);
+  return parseAgentModels(
+    choices.map((choice) => ({
+      id: choice.id,
+      displayName: (counts.get(choice.name) ?? 0) > 1 ? choice.id : choice.name,
+    })),
+    "cursor",
+  );
+}
+
+const cursorCatalogs = new Map<string, AgentModel[]>();
+
+export async function discoverCursorModels(
+  host: ExecHost,
+  profile: ReturnType<typeof providerForAgent>,
+): Promise<AgentModel[]> {
+  const executable = providerExecutable(profile);
+  const env = resolveProviderEnvironment(profile).env;
+  const version = await hostExec(host, [executable ?? "cursor-agent", "--version"], {
+    env,
+    passEnv: Object.keys(env),
+    timeoutMs: 10_000,
+  })
+    .then((result) => (result.code === 0 ? result.stdout.trim() : ""))
+    .catch(() => "");
+  const key = JSON.stringify([
+    host.kind === "ssh" ? host.alias : null,
+    executable ?? null,
+    loadConfig().agent_loop.acp_commands?.cursor ?? null,
+    version,
+    env,
+  ]);
+  const cached = version ? cursorCatalogs.get(key) : undefined;
+  if (cached) return cached;
+  const local = host.kind === "local";
+  const cwd = local
+    ? realpathSync(mkdtempSync(join(tmpdir(), "orc-cursor-models-")))
+    : remoteTempPath("-cursor-models");
+  if (!local) await hostMakeDirectory(host, cwd);
+  let sessionId: string | undefined;
+  try {
+    const probe = await probeCursorModels({
+      cwd,
+      executionHost: host.kind === "ssh" ? host.alias : null,
+      ...(executable ? { providerExecutable: executable } : {}),
+      env,
+    });
+    sessionId = probe.sessionId;
+    const models = cursorModelCatalog(probe.models);
+    if (version && models.length) {
+      if (cursorCatalogs.size >= 16) cursorCatalogs.clear();
+      cursorCatalogs.set(key, models);
+    }
+    return models;
+  } finally {
+    const probeSession =
+      sessionId && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId) ? sessionId : undefined;
+    if (local) {
+      rmSync(cwd, { recursive: true, force: true });
+      const merged = { ...process.env, ...env };
+      const config =
+        merged.CURSOR_CONFIG_DIR?.trim() ||
+        (merged.XDG_CONFIG_HOME?.trim()
+          ? join(merged.XDG_CONFIG_HOME, "cursor")
+          : join(userHome(), ".cursor"));
+      if (probeSession)
+        rmSync(join(config, "acp-sessions", probeSession), { recursive: true, force: true });
+    } else {
+      await hostExec(host, ["rm", "-rf", "--", cwd], { login: false }).catch(() => undefined);
+      if (probeSession)
+        await hostExec(
+          host,
+          [
+            "sh",
+            "-c",
+            'd="$CURSOR_CONFIG_DIR"; [ -n "$d" ] || { [ -n "$XDG_CONFIG_HOME" ] && d="$XDG_CONFIG_HOME/cursor" || d="$HOME/.cursor"; }; rm -rf -- "$d/acp-sessions/$1"',
+            "sh",
+            probeSession,
+          ],
+          { env, passEnv: Object.keys(env) },
+        ).catch(() => undefined);
+    }
+  }
 }
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -60,9 +166,74 @@ export function informativeDescription(description: string, label: string, agent
   return !found.length || found.some((word) => !known.has(word)) ? description : "";
 }
 
-export function parseAgentModels(value: unknown, agent: string): AgentModel[] {
+export function isCustomAnthropicEndpoint(env?: Record<string, string | undefined>): boolean {
+  const raw = env?.ANTHROPIC_BASE_URL?.trim();
+  if (!raw) return false;
+  try {
+    const host = new URL(raw).hostname.toLowerCase();
+    return host !== "api.anthropic.com" && !host.endsWith(".anthropic.com");
+  } catch {
+    return true;
+  }
+}
+
+export function configuredClaudeEnvModel(
+  env?: Record<string, string | undefined>,
+): string | undefined {
+  const raw = env?.ANTHROPIC_MODEL?.trim();
+  if (!raw) return undefined;
+  const parsed = ChatModelSchema.safeParse(raw);
+  return parsed.success && parsed.data ? parsed.data : undefined;
+}
+
+function claudeEnvTierOverrides(env?: Record<string, string | undefined>): Record<string, string> {
+  const map: Record<string, string> = {};
+  const pairs: [string, string | undefined][] = [
+    ["opus", env?.ANTHROPIC_DEFAULT_OPUS_MODEL],
+    ["sonnet", env?.ANTHROPIC_DEFAULT_SONNET_MODEL],
+    ["haiku", env?.ANTHROPIC_DEFAULT_HAIKU_MODEL],
+  ];
+  for (const [tier, raw] of pairs) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    const parsed = ChatModelSchema.safeParse(trimmed);
+    if (parsed.success && parsed.data) map[tier] = parsed.data;
+  }
+  return map;
+}
+
+export function parseAgentModels(
+  value: unknown,
+  agent: string,
+  env?: Record<string, string | undefined>,
+): AgentModel[] {
   if (!Array.isArray(value)) throw new Error("The agent returned no model catalog.");
+  const customAnthropic = agent === "claude" && isCustomAnthropicEndpoint(env);
+  const envClaudeModel = agent === "claude" ? configuredClaudeEnvModel(env) : undefined;
+  const tierOverrides = agent === "claude" ? claudeEnvTierOverrides(env) : {};
   const models = new Map<string, AgentModel>();
+
+  if (agent === "claude" && envClaudeModel) {
+    models.set(envClaudeModel, {
+      id: envClaudeModel,
+      label: envClaudeModel,
+      description: customAnthropic
+        ? "Configured via ANTHROPIC_MODEL for custom endpoint"
+        : "Configured via ANTHROPIC_MODEL",
+    });
+  }
+  for (const overrideModel of Object.values(tierOverrides)) {
+    if (!models.has(overrideModel)) {
+      models.set(overrideModel, {
+        id: overrideModel,
+        label: overrideModel,
+        description: customAnthropic
+          ? "Configured custom endpoint model"
+          : "Configured in environment",
+      });
+    }
+  }
+
   for (const item of value.slice(0, 500)) {
     const row = object(item);
     if (!row || row.hidden === true) continue;
@@ -76,7 +247,43 @@ export function parseAgentModels(value: unknown, agent: string): AgentModel[] {
           : (row.model ?? row.id),
     );
     if (!parsed.success || !parsed.data) continue;
-    const label = printable(row.displayName ?? row.name, 120) || parsed.data;
+    const id = parsed.data;
+    if (agent === "claude" && customAnthropic) {
+      if (id === "default") {
+        models.set(id, {
+          id,
+          label: envClaudeModel ? `Default (${envClaudeModel})` : "Default",
+          description: envClaudeModel
+            ? `Uses ${envClaudeModel} on custom endpoint`
+            : "Custom endpoint default",
+        });
+        continue;
+      }
+      const lower = id.toLowerCase();
+      const matchedTier = (["opus", "sonnet", "haiku"] as const).find(
+        (tier) => lower === tier || lower.startsWith(`${tier}[`),
+      );
+      if (matchedTier) {
+        const mapped = tierOverrides[matchedTier];
+        if (mapped) {
+          models.set(id, {
+            id,
+            label: `${mapped} (${id})`,
+            description: "Mapped via environment on custom endpoint",
+          });
+        }
+        continue;
+      }
+    }
+    if (agent === "claude" && !customAnthropic && id === "default" && envClaudeModel) {
+      models.set(id, {
+        id,
+        label: `Default (${envClaudeModel})`,
+        description: "Configured via ANTHROPIC_MODEL",
+      });
+      continue;
+    }
+    const label = printable(row.displayName ?? row.name, 120) || id;
     const description = informativeDescription(printable(row.description, 300), label, agent);
     const efforts = (
       Array.isArray(row.supportedEffortLevels)
@@ -90,14 +297,28 @@ export function parseAgentModels(value: unknown, agent: string): AgentModel[] {
           typeof effort === "string" && /^[a-z][a-z0-9_-]{0,63}$/i.test(effort),
       )
       .slice(0, 16);
-    models.set(parsed.data, {
-      id: parsed.data,
+    models.set(id, {
+      id,
       label,
       ...(description ? { description } : {}),
       ...(efforts.length ? { efforts } : {}),
+      ...(row.isDefault === true ? { isDefault: true } : {}),
     });
   }
   return [...models.values()];
+}
+
+const CODEX_CONFIG_READ_ID = 100;
+
+function withConfiguredDefault(models: AgentModel[], configured: unknown): AgentModel[] {
+  if (typeof configured !== "string" || !configured.trim()) return models;
+  const marked = models.map(
+    ({ isDefault: _default, ...model }): AgentModel =>
+      model.id === configured ? { ...model, isDefault: true } : model,
+  );
+  return marked.some((model) => model.isDefault)
+    ? marked
+    : [{ id: configured, label: configured, isDefault: true }, ...marked];
 }
 
 /** Metadata handshake only: never sends a user prompt or starts an inference turn. */
@@ -106,9 +327,11 @@ export async function discoverAgentModels(
   host: ExecHost,
   cwd: string,
   providerId?: string,
+  options?: ChatAgentOptions,
 ): Promise<AgentModel[]> {
   if (!supportsModelDiscovery(agent)) return [];
   const profile = providerForAgent(agent, providerId, true);
+  if (agent === "cursor") return discoverCursorModels(host, profile);
   if (agent === "pi") {
     const environment = resolveProviderEnvironment(profile).env;
     const executable = providerExecutable(profile);
@@ -153,13 +376,11 @@ export async function discoverAgentModels(
   // `opencode models` prints a plain `provider/model` list; no protocol handshake exists.
   if (agent === "opencode")
     return readTextModelCatalog(host, [...command, "models"], cwd, environment);
-  return readAgentModelCatalog(
-    agent,
-    host,
-    [...command, ...agentProtocolArgs(agent)],
-    cwd,
-    environment,
-  );
+  const launchOptions = options ?? profile?.options;
+  const protocolArgs = agentProtocolArgs(agent);
+  if (agent === "codex" && launchOptions?.runtime === "codex")
+    protocolArgs.push(...launchOptions.args);
+  return readAgentModelCatalog(agent, host, [...command, ...protocolArgs], cwd, environment);
 }
 
 async function agentCommand(
@@ -168,10 +389,10 @@ async function agentCommand(
   profile: ReturnType<typeof providerForAgent>,
 ): Promise<string[]> {
   const custom = host.kind === "local" ? providerExecutable(profile) : undefined;
+  if (agent === "codex") return codexCommand(host, custom);
   const binary = custom ? Bun.which(custom) : await hostBinary(host, agent);
   if (!binary) throw new Error("The selected agent is not installed on its execution host.");
   if (host.kind !== "local" || agent === "opencode") return [binary];
-  if (agent === "codex") return resolveCodexLaunch(binary);
   const launch = resolveClaudeSdkLaunch(true, (name) =>
     name === "claude" ? binary : Bun.which(name),
   );
@@ -211,14 +432,10 @@ export async function discoverAgentCommands(
   const command = await agentCommand(agent, host, profile);
   const environment = resolveProviderEnvironment(profile).env;
   if (agent === "opencode") return readOpenCodeCommands(host, command, cwd, environment);
-  return readAgentCatalog(
-    "commands",
-    agent,
-    host,
-    [...command, ...agentProtocolArgs(agent)],
-    cwd,
-    environment,
-  );
+  const args = agentProtocolArgs(agent);
+  if (agent === "codex" && profile?.options?.runtime === "codex")
+    args.push(...profile.options.args);
+  return readAgentCatalog("commands", agent, host, [...command, ...args], cwd, environment);
 }
 
 export async function readOpenCodeCommands(
@@ -278,6 +495,8 @@ export async function readOpenCodeCommands(
     child.kill();
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
+    // On Windows the catalog process keeps its working directory locked until exit.
+    if (process.platform === "win32" && host.kind === "local") await child.proc.exited;
   }
 }
 
@@ -377,6 +596,8 @@ export async function readTextModelCatalog(
     child.kill();
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
+    // On Windows the catalog process keeps its working directory locked until exit.
+    if (process.platform === "win32" && host.kind === "local") await child.proc.exited;
   }
 }
 
@@ -406,11 +627,13 @@ export async function readAgentCatalog(
   cwd: string,
   environment: Record<string, string> = {},
 ): Promise<AgentModel[] | ChatAgentCommand[]> {
+  const effectiveEnv =
+    agent === "codex" ? buildCodexEnv(environment) : providerProcessEnvironment(environment);
   const child = await hostSpawn(host, command, {
     cwd,
     stdin: "pipe",
     stderr: "ignore",
-    env: providerProcessEnvironment(environment),
+    env: effectiveEnv,
     passEnv: Object.keys(environment),
   });
   const send = (value: unknown) =>
@@ -464,10 +687,15 @@ export async function readAgentCatalog(
               throw new Error(`The agent could not list its ${kind}.`);
             const catalog = object(response.response);
             return kind === "models"
-              ? parseAgentModels(catalog?.models, agent)
+              ? parseAgentModels(catalog?.models, agent, effectiveEnv)
               : parseAgentCommands(catalog?.commands, agent);
           }
           if (message.id !== 1 && message.id !== requestId) continue;
+          if (message.id === CODEX_CONFIG_READ_ID)
+            return withConfiguredDefault(
+              models,
+              object(object(object(message.result)?.config))?.model,
+            );
           if (message.error) throw new Error(`The agent could not list its ${kind}.`);
           if (message.id === 1) {
             send({ method: "initialized", params: {} });
@@ -491,7 +719,15 @@ export async function readAgentCatalog(
           } else {
             const result = object(message.result);
             models.push(...parseAgentModels(result?.data, agent));
-            if (!result?.nextCursor) return models;
+            if (!result?.nextCursor) {
+              requestId = CODEX_CONFIG_READ_ID;
+              send({
+                id: requestId,
+                method: "config/read",
+                params: { cwd, includeLayers: false },
+              });
+              continue;
+            }
             if (requestId >= 11 || typeof result.nextCursor !== "string")
               throw new Error("The agent model catalog has too many pages.");
             requestId++;
@@ -516,5 +752,7 @@ export async function readAgentCatalog(
     child.kill();
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
+    // Windows keeps the local working directory locked until process exit.
+    if (host.kind === "local" && process.platform === "win32") await child.proc.exited;
   }
 }

@@ -1,9 +1,9 @@
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { buildGoalFlow, GOAL_CHECK_NODE, type GoalSpec, goalStatusFromRun } from "@orc/core/goal";
-import { ulid } from "@orc/core/ids";
-import { getDb, getSqlite } from "@orc/db/client";
-import { goals, tasks } from "@orc/db/schema";
-import { withTaskAudit } from "@orc/db/task-audit";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { buildGoalFlow, GOAL_CHECK_NODE, type GoalSpec, goalStatusFromRun } from "@orcai/core/goal";
+import { ulid } from "@orcai/core/ids";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { goals, tasks } from "@orcai/db/schema";
+import { withTaskAudit } from "@orcai/db/task-audit";
 import { desc, eq } from "drizzle-orm";
 import {
   cancelFlowRun,

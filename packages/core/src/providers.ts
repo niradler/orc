@@ -4,6 +4,10 @@ import { ChatAgentOptionsSchema, chatRuntime } from "./chat-options.js";
 import { AGENT_ID_PATTERN } from "./coding-agents.js";
 
 export const ProviderIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+export function providerCompactionRange(agent: string): { min: number; max: number } | undefined {
+  if (agent === "claude") return { min: 100_000, max: 1_000_000 };
+  if (agent === "codex" || agent === "opencode") return { min: 1, max: 10_000_000 };
+}
 export function providerSecretName(name: string): boolean {
   return /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS?|AUTHORIZATION)(?:_|$)/i.test(name);
 }
@@ -85,21 +89,36 @@ export const ProviderProfileSchema = z
       .default(""),
     home: AgentHomeSchema,
     model: ChatModelSchema.default(""),
+    context_compaction_tokens: z.number().int().positive().max(10_000_000).optional(),
     options: ChatAgentOptionsSchema.optional(),
     environment: ProviderEnvironmentSchema.default([]),
   })
   .strict()
   .superRefine((profile, context) => {
+    const tokens = profile.context_compaction_tokens;
+    const range = providerCompactionRange(profile.agent);
+    if (tokens !== undefined && (!range || tokens < range.min || tokens > range.max))
+      context.addIssue({
+        code: "custom",
+        path: ["context_compaction_tokens"],
+        message: range
+          ? `Enter between ${range.min.toLocaleString()} and ${range.max.toLocaleString()} tokens`
+          : "This adapter does not accept a compaction token setting",
+      });
     const expected = chatRuntime(profile.agent);
-    // OpenCode moved from ACPX to direct ACP; keep older saved profiles parseable.
-    const legacyAcp = expected === "opencode" && profile.options?.runtime === "acpx";
+    // OpenCode and Cursor moved from ACPX to direct ACP; keep older saved profiles parseable.
+    const legacyAcp =
+      (expected === "opencode" || expected === "cursor") && profile.options?.runtime === "acpx";
     if (profile.options && profile.options.runtime !== expected && !legacyAcp)
       context.addIssue({
         code: "custom",
         path: ["options"],
         message: "Launch options must match the selected adapter",
       });
-    if (profile.executable && !["claude", "codex", "opencode", "pi"].includes(profile.agent))
+    if (
+      profile.executable &&
+      !["claude", "codex", "opencode", "cursor", "pi"].includes(profile.agent)
+    )
       context.addIssue({
         code: "custom",
         path: ["executable"],

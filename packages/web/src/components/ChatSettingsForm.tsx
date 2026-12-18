@@ -1,9 +1,11 @@
-import { type ChatSettings, ChatSettingsSchema } from "@orc/core/chat";
+import { type ChatSettings, ChatSettingsSchema, type IdleCompactionPolicy } from "@orcai/core/chat";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";
 import { ChatSendModeSelect } from "@/components/ChatSendModeSelect";
+import { ChatSpawnNotifySelect } from "@/components/ChatSpawnNotifySelect";
 import { HelpPopover } from "@/components/HelpPopover";
+import { IdleCompactionSettings } from "@/components/IdleCompactionSettings";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +15,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
   const [models, setModels] = useState("");
   const [feedback, setFeedback] = useState("");
   const [pending, setPending] = useState(false);
+  const [idleCompaction, setIdleCompaction] = useState<IdleCompactionPolicy>({});
   useEffect(() => {
     let disposed = false;
     void api.settings
@@ -21,6 +24,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
         if (disposed) return;
         const saved = ChatSettingsSchema.parse(preferences.chat ?? {});
         setConfig(saved);
+        setIdleCompaction(preferences.idle_compaction ?? {});
         setModels(saved.models.map((model) => `${model.agent}: ${model.id}`).join("\n"));
       })
       .catch((error) => {
@@ -120,10 +124,8 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
             <div className="flex items-center gap-1">
               <Label htmlFor="chat-mcp">Tools connection</Label>
               <HelpPopover label="Tools connection" testId="chat-mcp-help">
-                The ORC connection uses server credentials internally and serves meta tools that
-                search, describe and invoke every ORC tool on demand. Host configuration may include
-                other MCP servers; this setting does not disable them. Protected workspaces may also
-                require ORC tools.
+                Uses server credentials and serves meta tools that search, describe and invoke ORC
+                tools on demand. Other MCP servers from host config still apply.
               </HelpPopover>
             </div>
             <select
@@ -139,6 +141,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
           </div>
           <ChatPermissionSelect config={config} onChange={setConfig} disabled={pending} />
           <ChatSendModeSelect config={config} onChange={setConfig} disabled={pending} />
+          <ChatSpawnNotifySelect config={config} onChange={setConfig} disabled={pending} />
           <Button data-testid="chat-settings-save" disabled={pending} onClick={() => void save()}>
             {pending ? "Saving…" : "Save chat defaults"}
           </Button>
@@ -153,6 +156,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
           {feedback}
         </p>
       )}
+      {config && <IdleCompactionSettings initial={idleCompaction} />}
     </section>
   );
 }

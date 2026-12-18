@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ChatPermissionModeSchema } from "./chat-options.js";
 import { ID_LEN } from "./id-format.js";
 
 export const HANDOFF_ID_PATTERN = new RegExp(`^[a-z0-9]{${ID_LEN}}$`);
@@ -42,6 +43,7 @@ export const SessionHandoffInputSchema = z
     // One-time handoff briefing delivered with the first resumed chat turn:
     // where the session came from, branch and commit, files left on the source.
     briefing: z.string().trim().min(1).max(16000).optional(),
+    permission_mode: ChatPermissionModeSchema.optional(),
   })
   .strict();
 

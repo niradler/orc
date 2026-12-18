@@ -1,12 +1,19 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type PiLiveSession = {
   id: string;
   cwd: string;
+  project?: string | undefined;
   transcriptPath?: string | undefined;
   createdAt: number;
 };
+
+export function removePiLiveSession(dir: string, id: string): void {
+  try {
+    rmSync(join(dir, `pi-${id}.json`), { force: true });
+  } catch {}
+}
 
 export function writePiLiveSession(
   dir: string,
@@ -25,6 +32,7 @@ export function writePiLiveSession(
         pid: process.pid,
         title: "Pi session",
         cwd: session.cwd,
+        ...(session.project ? { project: session.project } : {}),
         ...(session.transcriptPath ? { transcriptPath: session.transcriptPath } : {}),
         status,
         createdAt: session.createdAt,

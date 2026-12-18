@@ -2,6 +2,39 @@ import { expect, test } from "bun:test";
 import { IndexDb } from "../index-db.js";
 import { cosineDistance, encodeVector } from "../vector.js";
 
+test("Trash preserves shared embeddings only while another active chunk needs them", async () => {
+  const index = await IndexDb.open(":memory:");
+  try {
+    for (const id of ["one", "two"])
+      index.replaceDocument({
+        document_id: id,
+        kb_id: "kb",
+        title: "Shared",
+        revision: 1,
+        labels: [],
+        media_type: "text/plain",
+        chunks: [{ ordinal: 0, text: "Same", heading_path: [], locator: null }],
+      });
+    const rows = index
+      .pendingEmbeddings("profile", 10)
+      .map((c) => ({ chunk_id: c.id, hash: c.input_hash, vector: encodeVector([1, 0]) }));
+    const first = rows[0];
+    if (!first) throw new Error("Missing shared chunk");
+    index.putVectors("profile", rows);
+    index.hideDocument("one");
+    expect(index.cachedEmbedding("profile", first.hash)).not.toBeNull();
+    expect(index.matchingDocuments({ kb_ids: ["kb"] })).toEqual(["two"]);
+    index.hideDocument("two");
+    expect(index.getChunks(rows.map((r) => r.chunk_id))).toEqual([]);
+    index.putVectors("profile", rows);
+    expect(index.cachedEmbedding("profile", first.hash)).toBeNull();
+    expect(index.pendingEmbeddings("profile", 10)).toEqual([]);
+    expect(index.semantic([1, 0], "profile", { kb_ids: ["kb"] }, 5)).toEqual([]);
+  } finally {
+    index.close();
+  }
+});
+
 test("native and fallback cosine search agree with scope filters and per-document caps", async () => {
   const index = await IndexDb.open(":memory:");
   try {

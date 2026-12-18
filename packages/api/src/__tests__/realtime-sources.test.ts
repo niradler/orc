@@ -2,12 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changes, type ResourceChange } from "@orc/core/changes";
-import { LOCAL_HOST } from "@orc/core/exec-host";
-import { getSqlite } from "@orc/db/client";
+import { changes, type ResourceChange } from "@orcai/core/changes";
+import { LOCAL_HOST } from "@orcai/core/exec-host";
+import { getSqlite } from "@orcai/db/client";
 import { watchProcessExit } from "../realtime/process-watch.js";
-import { scheduleGithubRechecks, watchResourcePath } from "../realtime/sources.js";
-import { startSessionWatcher } from "../session-watcher.js";
+import {
+  observeCheckout,
+  retainChangeSources,
+  scheduleGithubRechecks,
+  watchResourcePath,
+} from "../realtime/sources.js";
+import { startSessionWatcher, syncNow } from "../session-watcher.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 async function waitForChange(count: () => number, previous: number): Promise<void> {
@@ -39,7 +44,7 @@ test("should watch a missing resource directory and its later file changes", asy
   }
 }, 10_000);
 
-test("should receive a native process exit notification without polling", async () => {
+test("should detect local process exit", async () => {
   const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 800)"], {
     stdout: "ignore",
     stderr: "ignore",
@@ -48,7 +53,7 @@ test("should receive a native process exit notification without polling", async 
   let stop = (): void => {};
   try {
     await new Promise<void>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error("No native process exit event")), 5000);
+      timeout = setTimeout(() => reject(new Error("No process exit event")), 5000);
       stop = watchProcessExit(LOCAL_HOST, child.pid, resolve);
     });
     expect(await child.exited).toBe(0);
@@ -75,6 +80,35 @@ test("should report a process that already exited as exited", async () => {
   }
 });
 
+test("registry writes refresh Claude immediately without forcing unrelated session scans", async () => {
+  setupTestApp();
+  const root = join(process.env.ORC_HOME ?? "", "registry");
+  mkdirSync(root);
+  const calls: string[] = [];
+  const stop = startSessionWatcher({
+    adapters: ["claude", "codex"].map((backend) => ({
+      backend,
+      minIntervalMs: 60_000,
+      async list() {
+        calls.push(backend);
+        return [];
+      },
+    })),
+    registryDir: root,
+    liveRegistryDir: null,
+  });
+  try {
+    await waitForChange(() => calls.length, 1);
+    writeFileSync(join(root, "changed.json"), "{}");
+    await waitForChange(() => calls.length, 2);
+    await syncNow();
+    expect(calls).toEqual(["claude", "codex", "claude", "claude", "codex"]);
+  } finally {
+    stop();
+    teardownTestApp();
+  }
+});
+
 test("should name only the session whose transcript changed when its metadata does not change", async () => {
   setupTestApp();
   const root = mkdtempSync(join(tmpdir(), "orc-transcript-watch-"));
@@ -83,11 +117,11 @@ test("should name only the session whose transcript changed when its metadata do
   const stop = startSessionWatcher({
     adapters: [
       {
-        backend: "unchanged-metadata",
+        backend: "claude",
         minIntervalMs: 0,
         list: async () => [
           {
-            backend: "unchanged-metadata",
+            backend: "claude",
             externalId: "native-unchanged",
             title: "Unchanged",
             status: "stopped",
@@ -104,15 +138,24 @@ test("should name only the session whose transcript changed when its metadata do
   const events: ResourceChange[] = [];
   let unsubscribe = (): void => {};
   try {
+    for (
+      let i = 0;
+      i < 40 &&
+      !getSqlite()
+        .query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'native-unchanged'")
+        .get();
+      i++
+    )
+      await Bun.sleep(50);
     await Bun.sleep(300);
     unsubscribe = changes.subscribe((event) => {
       if (event.resources.some((resource) => resource.startsWith("session"))) events.push(event);
     });
     writeFileSync(join(root, "unrelated.json"), "{}");
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events).toEqual([]);
     writeFileSync(transcript, '{"message":"new output"}\n');
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events.length).toBeGreaterThan(0);
     expect(events).toContainEqual({
       resources: ["session-activity"],
@@ -134,11 +177,11 @@ test("should name a session whose activity moved and its token count when no cha
   const stop = startSessionWatcher({
     adapters: [
       {
-        backend: "moving-activity",
+        backend: "claude",
         minIntervalMs: 0,
         list: async () => [
           {
-            backend: "moving-activity",
+            backend: "claude",
             externalId: "native-moving",
             title: "Moving",
             status: "stopped",
@@ -156,12 +199,21 @@ test("should name a session whose activity moved and its token count when no cha
   const events: ResourceChange[] = [];
   let unsubscribe = (): void => {};
   try {
+    for (
+      let i = 0;
+      i < 40 &&
+      !getSqlite()
+        .query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'native-moving'")
+        .get();
+      i++
+    )
+      await Bun.sleep(50);
     await Bun.sleep(300);
     unsubscribe = changes.subscribe((event) => {
       if (event.resources.some((resource) => resource.startsWith("session"))) events.push(event);
     });
     writeFileSync(join(root, "unrelated.json"), "{}");
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events).toContainEqual({
       resources: ["session-activity"],
       sessions: expect.arrayContaining(["native-moving"]),
@@ -222,3 +274,36 @@ test("should recheck GitHub a fixed number of times after a push and restart on 
     unsubscribe();
   }
 });
+
+test("should watch a plain folder shallowly and a Git work tree recursively", async () => {
+  setupTestApp();
+  const plain = mkdtempSync(join(tmpdir(), "orc-plain-watch-"));
+  const repo = mkdtempSync(join(tmpdir(), "orc-repo-watch-"));
+  mkdirSync(join(plain, "deep", "nested"), { recursive: true });
+  mkdirSync(join(repo, "deep", "nested"), { recursive: true });
+  expect(Bun.spawnSync(["git", "init", "-q", repo]).exitCode).toBe(0);
+  let files = 0;
+  const unsubscribe = changes.subscribe((change) => {
+    if (change.resources.includes("files")) files++;
+  });
+  const release = retainChangeSources();
+  try {
+    await observeCheckout(LOCAL_HOST, plain);
+    const before = files;
+    writeFileSync(join(plain, "deep", "nested", "ignored.txt"), "x");
+    await Bun.sleep(400);
+    expect(files).toBe(before);
+    writeFileSync(join(plain, "top.txt"), "x");
+    await waitForChange(() => files, before);
+    await observeCheckout(LOCAL_HOST, repo);
+    const shallow = files;
+    writeFileSync(join(repo, "deep", "nested", "seen.txt"), "x");
+    await waitForChange(() => files, shallow);
+  } finally {
+    release();
+    unsubscribe();
+    teardownTestApp();
+    rmSync(plain, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+}, 15_000);

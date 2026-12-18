@@ -13,7 +13,7 @@ const workspace = join(directory, "workspace");
 mkdirSync(workspace, { recursive: true });
 loadConfig({
   db: { path: join(directory, "orc.db") },
-  rules: { enabled: true },
+  rules: OrcConfigSchema.shape.rules.parse({ enabled: true }),
   activeProject: "",
   api: { ...OrcConfigSchema.parse({}).api, host: "127.0.0.1", port: 7711, secret: randomUUID() },
 });

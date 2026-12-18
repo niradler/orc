@@ -1,3 +1,11 @@
+import { setDefaultTimeout } from "bun:test";
+
+// The homelab runner is roughly four times slower than a dev machine on tests
+// that probe agent binaries and round-trip SQLite (6.1s against 1.6s locally).
+// Give every api test a bounded budget so machine load is not reported as a
+// failure, while a real hang still fails.
+setDefaultTimeout(20_000);
+
 // Tests must never dial the production API port (the config default, 7700).
 // Whatever else owns that port on a dev box can hang stray dials or amplify them
 // into a socket cascade; with the prod daemon up, tests would create real human

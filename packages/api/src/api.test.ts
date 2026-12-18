@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { createApp } from "./server.js";
 
 let app: ReturnType<typeof createApp>;
@@ -226,22 +226,17 @@ describe("Sessions", () => {
     expect(Array.isArray(body.sessions)).toBe(true);
   });
 
-  test("POST /mcp/tool session_log writes a session with agent_version", async () => {
-    const res = await app.request("/api/mcp/tool", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: AUTH },
-      body: JSON.stringify({
-        name: "session_log",
-        args: {
-          agent: "cursor",
-          agent_version: "cursor/1.0",
-          summary: "CLI integration test session",
-        },
-      }),
+  test("POST /sessions writes a session with agent_version", async () => {
+    const res = await req("POST", "/sessions", {
+      agent: "cursor",
+      agent_version: "cursor/1.0",
+      summary: "CLI integration test session",
     });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { result: string };
-    expect(body.result).toMatch(/^Session logged:/);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { id: string; agent: string; agent_version: string | null };
+    expect(body.id).toBeTruthy();
+    expect(body.agent).toBe("cursor");
+    expect(body.agent_version).toBe("cursor/1.0");
   });
 
   test("GET /sessions shows the logged session with agent_version", async () => {
@@ -261,14 +256,11 @@ describe("Sessions", () => {
 
   test("GET /sessions paginates with offset and reports total", async () => {
     for (const n of [1, 2]) {
-      await app.request("/api/mcp/tool", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: AUTH },
-        body: JSON.stringify({
-          name: "session_log",
-          args: { agent: "pager-agent", summary: `pager session ${n}` },
-        }),
+      const created = await req("POST", "/sessions", {
+        agent: "pager-agent",
+        summary: `pager session ${n}`,
       });
+      expect(created.status).toBe(201);
     }
     const first = await req("GET", "/sessions?agent=pager-agent&limit=1&offset=0");
     const second = await req("GET", "/sessions?agent=pager-agent&limit=1&offset=1");
@@ -287,9 +279,7 @@ describe("Sessions", () => {
 });
 
 describe("Sessions - job_run_id filter", () => {
-  let runId: string;
-
-  test("POST /jobs/:id/trigger creates a run and auto-logs a session", async () => {
+  test("GET /sessions?job_run_id= returns the session logged by a triggered job", async () => {
     const jobRes = await req("POST", "/jobs", {
       name: "session-link-test-job",
       command: "echo session-link",
@@ -300,28 +290,27 @@ describe("Sessions - job_run_id filter", () => {
 
     const triggerRes = await req("POST", `/jobs/${job.id}/trigger`);
     expect(triggerRes.status).toBe(202);
-    const trig = (await triggerRes.json()) as { run_id: string };
-    runId = trig.run_id;
+    const { run_id: runId } = (await triggerRes.json()) as { run_id: string };
 
-    await Bun.sleep(600);
-  }, 10_000);
-
-  test("GET /sessions?job_run_id= returns auto-logged session from executor", async () => {
-    const res = await req("GET", `/sessions?job_run_id=${runId}`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      sessions: {
-        agent: string;
-        job_run_id: string | null;
-        summary: string | null;
-      }[];
-    };
-    expect(body.sessions.length).toBeGreaterThanOrEqual(1);
-    const sess = body.sessions[0];
+    type RunnerSession = { agent: string; job_run_id: string | null; summary: string | null };
+    // The executor writes the session only after the shell exits; shell startup
+    // balloons under parallel-worker load, so poll on the suite's 20s budget
+    // (#598) instead of a fixed idle-machine deadline.
+    const deadline = Date.now() + 15_000;
+    let sess: RunnerSession | undefined;
+    do {
+      const res = await req("GET", `/sessions?job_run_id=${runId}`);
+      expect(res.status).toBe(200);
+      const { sessions } = (await res.json()) as { sessions: RunnerSession[] };
+      sess = sessions[0];
+      if (sess) break;
+      await Bun.sleep(50);
+    } while (Date.now() < deadline);
+    expect(sess).toBeDefined();
     expect(sess?.agent).toBe("runner");
     expect(sess?.job_run_id).toBe(runId);
     expect(sess?.summary).toContain("session-link-test-job");
-  });
+  }, 20_000);
 });
 
 describe("Jobs - cron trigger (no repeat_secs)", () => {

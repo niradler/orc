@@ -1,8 +1,16 @@
-import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orc/core/chat-options";
-import { agentLabel } from "@orc/core/coding-agents";
+import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orcai/core/chat-options";
+import { agentLabel } from "@orcai/core/coding-agents";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, GitBranch, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import {
+  FolderOpen,
+  GitBranch,
+  LoaderCircle,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import {
   ApiError,
@@ -16,12 +24,13 @@ import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { RecentFolders } from "@/components/RecentFolders";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
-import { useComposerPreferences, useProviders } from "@/hooks/useAgents";
+import { useProviders } from "@/hooks/useAgents";
 import { useFolderPickerSession } from "@/hooks/useFolderPickerSession";
 import { useRemoveWorktree, useWorktrees } from "@/hooks/useGit";
 import { useSsh } from "@/hooks/useSsh";
 import { agentEffortChoices, type PermissionMode, permissionText } from "@/lib/composer-chips";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import {
   CWD_KEY,
@@ -30,7 +39,6 @@ import {
   readLaunchPrefs,
   saveLaunchPref,
   terminalModes,
-  terminalProfileOptions,
   WORKTREE_KEY,
 } from "@/lib/terminal-launch";
 import { cn } from "@/lib/utils";
@@ -73,8 +81,7 @@ function LaunchOptions({
   const catalog = useQuery({
     queryKey: ["chat-models", agent, providerId, undefined, host],
     queryFn: () => api.chat.models(agent, undefined, host, undefined, providerId),
-    staleTime: 120_000,
-    retry: false,
+    ...modelCatalogQuery,
   });
   const models = catalog.data?.models ?? [];
   const efforts = TERMINAL_LAUNCH_SUPPORT[agent]?.effort
@@ -179,7 +186,11 @@ function useDebounced(value: string, ms: number): string {
   return debounced;
 }
 
-export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean) {
+export function useTerminalLaunchDraft(
+  defaultHost: string | null,
+  open: boolean,
+  projectFolder?: string,
+) {
   const [prefs] = useState(() => readLaunchPrefs(storage));
   const [host, setHost] = useState<string | null>(defaultHost);
   const [cwd, setCwd] = useState(
@@ -212,6 +223,9 @@ export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean
     setCwd(folders.current.get(defaultHost) ?? folderHistory(defaultHost).last);
     setRemoteBrowsing(false);
   }, [defaultHost]);
+  useEffect(() => {
+    if (open && projectFolder && host === defaultHost) setCwd(projectFolder);
+  }, [open, host, defaultHost, projectFolder]);
   return {
     host,
     setHost,
@@ -256,7 +270,6 @@ export function NewTerminalMenu({
   const [localError, setLocalError] = useState<string | null>(null);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [optionsFor, setOptionsFor] = useState<string | null>(null);
-  const { profiles } = useComposerPreferences();
   const rootRef = useRef<HTMLDivElement>(null);
   const folderTrigger = useRef<HTMLButtonElement>(null);
   const { data: ssh, error: hostsError } = useSsh();
@@ -592,7 +605,12 @@ export function NewTerminalMenu({
                       <button
                         type="button"
                         data-testid={`terminal-launch-${entry.id}`}
-                        disabled={busy}
+                        disabled={busy || (worktree && kind === "shell")}
+                        title={
+                          worktree && kind === "shell"
+                            ? "Shell can't open in a new worktree"
+                            : undefined
+                        }
                         onClick={() => void launch(kind, entry.providerId, name)}
                         className="flex-1 min-w-0 flex items-center gap-2 min-h-11 px-2 py-1.5 rounded-md font-label text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-50"
                       >
@@ -628,35 +646,6 @@ export function NewTerminalMenu({
                   </div>
                 );
               })}
-              {profiles
-                .filter((profile) => launchers.includes(profile.agent))
-                .map((profile) => {
-                  const { icon: Icon } = terminalKind(profile.agent);
-                  const provider = providerSettings.data?.providers.find(
-                    (item) => item.id === profile.providerId && item.enabled,
-                  );
-                  return (
-                    <button
-                      key={profile.id}
-                      type="button"
-                      data-testid={`terminal-profile-${profile.id}`}
-                      disabled={busy}
-                      onClick={() =>
-                        void launch(
-                          profile.agent,
-                          provider?.id,
-                          profile.name,
-                          terminalProfileOptions(profile),
-                        )
-                      }
-                      className="w-full flex items-center gap-2 min-h-11 px-2 py-1.5 rounded-md font-label text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-50"
-                    >
-                      <Icon size={14} />
-                      <span className="truncate">{profile.name}</span>
-                      <span className="ml-auto shrink-0">Profile</span>
-                    </button>
-                  );
-                })}
               {launchers.length === 0 && (
                 <p className="min-h-11 px-2 py-1 font-body text-base sm:text-sm text-on-surface-variant">
                   No launchers available
@@ -740,6 +729,16 @@ export function NewTerminalMenu({
                   ))}
                 </ul>
               </div>
+            )}
+            {pending && (
+              <p
+                role="status"
+                data-testid="terminal-launch-pending"
+                className="flex items-center gap-2 px-1 font-body text-xs text-on-surface-variant"
+              >
+                <LoaderCircle size={12} aria-hidden className="motion-safe:animate-spin" />
+                Starting terminal…
+              </p>
             )}
             {shownError && (
               <p role="alert" className="px-1 font-body text-xs text-error wrap-break-word">

@@ -1,25 +1,25 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { changes } from "@orc/core/changes";
-import { loadConfig, type OrcConfig } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
+import { changes } from "@orcai/core/changes";
+import { loadConfig, type OrcConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { userHome } from "@orcai/core/home";
+import { ulid } from "@orcai/core/ids";
 import type {
   ArchiveSearch,
   ArchiveSearchResult,
   ArchiveSession,
   ArchiveUpload,
-} from "@orc/core/session-archive";
-import { ArchiveUploadSchema } from "@orc/core/session-archive";
-import { getSqlite } from "@orc/db/client";
-import { splitPassageText } from "@orc/knowledge/chunker";
-import { embedPendingBatch } from "@orc/knowledge/embedding-batch";
-import { createEmbeddingProvider, type EmbeddingProvider } from "@orc/knowledge/embeddings";
-import { IndexDb } from "@orc/knowledge/index-db";
-import { parseTranscriptContent, type TranscriptTurn } from "./transcript.js";
+} from "@orcai/core/session-archive";
+import { ArchiveUploadSchema } from "@orcai/core/session-archive";
+import { getSqlite } from "@orcai/db/client";
+import { splitPassageText } from "@orcai/knowledge/chunker";
+import { embedPendingBatch } from "@orcai/knowledge/embedding-batch";
+import { createEmbeddingProvider, type EmbeddingProvider } from "@orcai/knowledge/embeddings";
+import { IndexDb } from "@orcai/knowledge/index-db";
+import { hasTranscriptReader, parseTranscriptContent, type TranscriptTurn } from "./transcript.js";
 
 type Row = Omit<ArchiveSession, "metadata"> & { metadata: string };
 type Revision = {
@@ -32,6 +32,7 @@ type Revision = {
   created_at: string;
 };
 type FileHashes = Record<string, string[]>;
+const rewritable = new Set(["opencode", "gemini"]);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const dto = (row: Row): ArchiveSession => ({ ...row, metadata: JSON.parse(row.metadata) });
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -48,6 +49,8 @@ function canonical(value: unknown): string {
 }
 
 function fingerprints(upload: ArchiveUpload): FileHashes {
+  if (!hasTranscriptReader(upload.agent))
+    throw new ValidationError("Sessions of this agent cannot be archived");
   const files: FileHashes = {};
   for (const file of upload.bundle.files) {
     if (
@@ -57,17 +60,25 @@ function fingerprints(upload: ArchiveUpload): FileHashes {
     )
       throw new ValidationError("Unsupported or duplicate session file path");
     const rows: Record<string, unknown>[] = [];
-    for (const line of file.content.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      let value: unknown;
+    let document: Record<string, unknown> | undefined;
+    if (upload.agent === "gemini" && file.content.trimStart().startsWith("{"))
       try {
-        value = JSON.parse(line);
-      } catch {
-        throw new ValidationError("Invalid session JSONL; upload complete records only");
+        const value: unknown = JSON.parse(file.content);
+        if (object(value) && Array.isArray(value.messages)) document = value;
+      } catch {}
+    if (document) rows.push(...(document.messages as unknown[]).filter(object));
+    else
+      for (const line of file.content.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          throw new ValidationError("Invalid session JSONL; upload complete records only");
+        }
+        if (!object(value)) throw new ValidationError("Session records must be objects");
+        rows.push(value);
       }
-      if (!object(value)) throw new ValidationError("Session records must be objects");
-      rows.push(value);
-    }
     if (!rows.length) throw new ValidationError("Session file is empty");
     if (file.path === "session.jsonl") {
       if (upload.agent === "codex") {
@@ -78,12 +89,23 @@ function fingerprints(upload: ArchiveUpload): FileHashes {
           rows.filter((r) => r.type === "session_meta").length !== 1
         )
           throw new ValidationError("Codex session identity does not match");
+      } else if (upload.agent === "pi") {
+        if (
+          rows[0]?.type !== "session" ||
+          rows[0].id !== upload.session_id ||
+          rows.filter((r) => r.type === "session").length !== 1
+        )
+          throw new ValidationError("Pi session identity does not match");
+      } else if (upload.agent === "gemini") {
+        if (document && document.sessionId !== upload.session_id)
+          throw new ValidationError("Gemini session identity does not match");
       } else if (
-        !rows.some(
+        upload.agent === "claude" &&
+        (!rows.some(
           (r) =>
             r.sessionId === upload.session_id && ["user", "assistant"].includes(String(r.type)),
         ) ||
-        rows.some((r) => typeof r.sessionId === "string" && r.sessionId !== upload.session_id)
+          rows.some((r) => typeof r.sessionId === "string" && r.sessionId !== upload.session_id))
       )
         throw new ValidationError("Claude session identity does not match");
     }
@@ -105,7 +127,13 @@ function turnText(turn: TranscriptTurn): string {
 
 async function chunksOf(upload: ArchiveUpload, key: string, version: number) {
   if (version !== 1 && version !== 2) throw new Error("Unsupported passage chunking version");
-  const chunks: { ordinal: number; heading_path: string[]; locator: null; text: string }[] = [];
+  const chunks: {
+    ordinal: number;
+    heading_path: string[];
+    locator: null;
+    text: string;
+    turn_time: string | null;
+  }[] = [];
   for (const file of [...upload.bundle.files].sort((a, b) => a.path.localeCompare(b.path))) {
     const turns = await parseTranscriptContent(
       file.content,
@@ -127,6 +155,10 @@ async function chunksOf(upload: ArchiveUpload, key: string, version: number) {
           heading_path: [`turn:${turn.index}`, turn.role, file.path],
           locator: null,
           text: passage,
+          turn_time:
+            turn.time && Number.isFinite(Date.parse(turn.time))
+              ? new Date(turn.time).toISOString()
+              : null,
         });
     }
   }
@@ -198,6 +230,25 @@ export class SessionArchive {
 
   bundle(id: string, revision?: number): ArchiveUpload {
     const row = this.revision(id, revision);
+    if (!row.blob) {
+      const latest = this.bundle(id);
+      const counts: Record<string, number> = JSON.parse(row.file_hashes);
+      return {
+        ...latest,
+        bundle: {
+          ...latest.bundle,
+          files: Object.entries(counts).map(([path, count]) => {
+            const lines = (latest.bundle.files.find((f) => f.path === path)?.content ?? "")
+              .split(/\r?\n/)
+              .filter((line) => line.trim())
+              .slice(0, count);
+            if (lines.length !== count)
+              throw new NotFoundError("Session revision", String(revision));
+            return { path, content: `${lines.join("\n")}\n` };
+          }),
+        },
+      };
+    }
     return ArchiveUploadSchema.parse(
       JSON.parse(readFileSync(join(this.root, "blobs", row.blob), "utf8")),
     );
@@ -222,6 +273,7 @@ export class SessionArchive {
     const digest = hash(canonical(files));
     const encoded = JSON.stringify(upload);
     const blob = `${hash(encoded)}.json`;
+    const superseded: string[] = [];
     const result = this.db.transaction(() => {
       const old = this.db
         .query<Row, [string, string, string]>(
@@ -241,11 +293,11 @@ export class SessionArchive {
       const previous: FileHashes | null = old
         ? JSON.parse(this.revision(old.id).file_hashes)
         : null;
-      if (old && previous && prefix(files, previous))
+      if (old && previous && !rewritable.has(upload.agent) && prefix(files, previous))
         return { session: dto(old), outcome: "stale" as const };
       const conflict =
         !!old &&
-        ((!!previous && !prefix(previous, files)) ||
+        ((!!previous && !rewritable.has(upload.agent) && !prefix(previous, files)) ||
           (upload.expected_revision !== undefined && upload.expected_revision !== old.revision));
       const now = new Date().toISOString();
       let id = old?.id ?? ulid();
@@ -308,8 +360,29 @@ export class SessionArchive {
           id,
         ],
       );
+      if (!rewritable.has(upload.agent))
+        for (const stale of this.db
+          .query<Pick<Revision, "revision" | "file_hashes" | "blob">, [string, number]>(
+            "SELECT revision, file_hashes, blob FROM session_archive_revisions WHERE session_id = ? AND revision < ? AND conflict = 0 AND blob != ''",
+          )
+          .all(id, revision)) {
+          const counts = Object.fromEntries(
+            Object.entries(JSON.parse(stale.file_hashes) as FileHashes).map(([path, rows]) => [
+              path,
+              rows.length,
+            ]),
+          );
+          this.db.run(
+            "UPDATE session_archive_revisions SET blob = '', file_hashes = ? WHERE session_id = ? AND revision = ?",
+            [JSON.stringify(counts), id, stale.revision],
+          );
+          superseded.push(stale.blob);
+        }
       return { session: this.get(id), outcome: old ? ("updated" as const) : ("created" as const) };
     })();
+    for (const stale of superseded)
+      if (!this.db.query("SELECT 1 FROM session_archive_revisions WHERE blob = ?").get(stale))
+        rmSync(join(this.root, "blobs", stale), { force: true });
     this.kick();
     changes.publish("sessions");
     return result;
@@ -322,16 +395,21 @@ export class SessionArchive {
         .catch(() => {})
         .finally(() => {
           this.job = null;
+          if (this.stopped) return;
           this.kickEmbeddings();
-          if (
-            !this.stopped &&
-            this.db
-              .query(
-                "SELECT 1 FROM session_archives WHERE revision != index_revision AND (embedding_error IS NULL OR embedding_error NOT LIKE 'Session indexing failed%') LIMIT 1",
-              )
-              .get()
-          )
-            this.kick();
+          try {
+            if (
+              this.db
+                .query(
+                  "SELECT 1 FROM session_archives WHERE revision != index_revision AND (embedding_error IS NULL OR embedding_error NOT LIKE 'Session indexing failed%') LIMIT 1",
+                )
+                .get()
+            )
+              this.kick();
+          } catch {
+            this.stopped = true;
+            clearInterval(this.timer);
+          }
         });
     this.kickEmbeddings();
   }
@@ -368,6 +446,34 @@ export class SessionArchive {
           this.revision(row.id, row.revision).chunk_version,
         );
         if (this.get(row.id).revision !== row.revision) continue;
+        // Append-only revisions are prefixes of the current transcript. Rewrites can
+        // remove turns, so retain their independently readable historical passages.
+        if (rewritable.has(row.agent)) {
+          const revisions = this.db
+            .query<{ revision: number; chunk_version: number }, [string, number]>(
+              "SELECT revision, chunk_version FROM session_archive_revisions WHERE session_id = ? AND revision < ? AND conflict = 0",
+            )
+            .all(row.id, row.revision);
+          for (const old of revisions) {
+            const documentId = `${row.id}@${old.revision}`;
+            if (
+              this.index.db
+                .query("SELECT 1 FROM chunks WHERE document_id = ? LIMIT 1")
+                .get(documentId)
+            )
+              continue;
+            const upload = this.bundle(row.id, old.revision);
+            this.index.replaceDocument({
+              document_id: documentId,
+              kb_id: row.project_id ?? "unassigned",
+              revision: old.revision,
+              title: upload.title,
+              labels: [row.agent],
+              media_type: "application/x-orc-session-revision",
+              chunks: await chunksOf(upload, documentId, old.chunk_version),
+            });
+          }
+        }
         this.index.replaceDocument({
           document_id: row.id,
           kb_id: row.project_id ?? "unassigned",
@@ -424,13 +530,41 @@ export class SessionArchive {
           : "";
     const args =
       projectIds ?? (req.project_id && req.project_id !== "unassigned" ? [req.project_id] : []);
+    const sessionFilter = req.session ? "AND id = ?" : "";
+    if (req.session) args.push(req.session);
+    const scope = this.db
+      .query<{ project_id: string | null }, string[]>(
+        `SELECT DISTINCT project_id FROM session_archives WHERE 1=1 ${projectFilter} ${sessionFilter}`,
+      )
+      .all(...args)
+      .map((row) => row.project_id ?? "unassigned");
+    const filter = {
+      kb_ids: scope,
+      document_family: req.session,
+      media_types: req.session
+        ? ["application/x-orc-session", "application/x-orc-session-revision"]
+        : ["application/x-orc-session"],
+      after: req.after,
+      before: req.before,
+      ...(req.agent ? { labels: [req.agent] } : {}),
+    };
+    const bounded = !!(req.after || req.before);
     if (!req.q) {
+      const timeFilter = bounded ? "AND id IN (SELECT value FROM json_each(?))" : "";
       const provider = this.provider();
       const rows = this.db
         .query<Row, (string | number)[]>(
-          `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${req.agent ? "AND agent = ?" : ""} ORDER BY updated_at DESC, id LIMIT ? OFFSET ?`,
+          `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${sessionFilter} ${timeFilter} ${req.agent ? "AND agent = ?" : ""} ORDER BY updated_at DESC, id LIMIT ? OFFSET ?`,
         )
-        .all(...args, ...(req.agent ? [req.agent] : []), req.limit + 1, req.offset);
+        .all(
+          ...args,
+          ...(bounded
+            ? [JSON.stringify(this.index.matchingDocuments(filter).map((id) => id.split("@")[0]))]
+            : []),
+          ...(req.agent ? [req.agent] : []),
+          req.limit + 1,
+          req.offset,
+        );
       return {
         sessions: rows.slice(0, req.limit).map((row) => ({ ...dto(row), score: 0, passages: [] })),
         mode: "lexical",
@@ -439,13 +573,6 @@ export class SessionArchive {
         has_more: rows.length > req.limit,
       };
     }
-    const scope = this.db
-      .query<{ project_id: string | null }, string[]>(
-        `SELECT DISTINCT project_id FROM session_archives WHERE 1=1 ${projectFilter}`,
-      )
-      .all(...args)
-      .map((r) => r.project_id ?? "unassigned");
-    const filter = { kb_ids: scope, ...(req.agent ? { labels: [req.agent] } : {}) };
     let degraded: string | undefined;
     let mode: ArchiveSearchResult["mode"] = "lexical";
     const scores = new Map<number, number>();
@@ -496,12 +623,12 @@ export class SessionArchive {
     for (const c of this.index
       .getChunks([...scores.keys()])
       .sort((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0))) {
-      const row = this.get(c.document_id);
-      if (row.revision !== c.revision) continue;
+      const row = this.get(req.session ?? c.document_id);
+      if (c.document_id === row.id && row.revision !== c.revision) continue;
       const hit = grouped.get(row.id) ?? { score: scores.get(c.id) ?? 0, passages: [] };
       if (hit.passages.length < 3)
         hit.passages.push({
-          citation: `session:${row.id}@${row.revision}#${c.ordinal}`,
+          citation: `session:${row.id}@${c.revision}#${c.ordinal}`,
           ordinal: c.ordinal,
           text: c.text,
           snippet: c.text.slice(0, 240),
@@ -514,11 +641,18 @@ export class SessionArchive {
       ? "AND (title LIKE ? ESCAPE '\\' OR json_extract(metadata, '$.cwd') LIKE ? ESCAPE '\\')"
       : "";
     const needle = `%${req.q.replace(/[\\%_]/g, "\\$&")}%`;
-    const rows = this.db
-      .query<Row, (string | number)[]>(
-        `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${req.agent ? "AND agent = ?" : ""} ${titleSql} ORDER BY updated_at DESC, id LIMIT ?`,
-      )
-      .all(...args, ...(req.agent ? [req.agent] : []), ...(req.q ? [needle, needle] : []), count);
+    const rows = bounded
+      ? []
+      : this.db
+          .query<Row, (string | number)[]>(
+            `SELECT * FROM session_archives WHERE 1=1 ${projectFilter} ${sessionFilter} ${req.agent ? "AND agent = ?" : ""} ${titleSql} ORDER BY updated_at DESC, id LIMIT ?`,
+          )
+          .all(
+            ...args,
+            ...(req.agent ? [req.agent] : []),
+            ...(req.q ? [needle, needle] : []),
+            count,
+          );
     for (const row of rows)
       if (!grouped.has(row.id)) grouped.set(row.id, { score: req.q ? 0.02 : 0, passages: [] });
     const ordered = [...grouped.entries()]
@@ -555,30 +689,48 @@ export class SessionArchive {
     };
   }
 
-  async close() {
+  stopBackground() {
     this.stopped = true;
     clearInterval(this.timer);
+  }
+
+  async close() {
+    this.stopBackground();
     await Promise.all([this.job, this.embeddingJob]);
     this.index.close();
   }
 }
 
-let instance: { db: Database; service: Promise<SessionArchive> } | undefined;
+let instance:
+  | { db: Database; service: Promise<SessionArchive>; resolved?: SessionArchive }
+  | undefined;
 export function getSessionArchive(): Promise<SessionArchive> {
   const db = getSqlite();
   if (!instance || instance.db !== db) {
     const previous = instance;
-    if (previous) void previous.service.then((service) => service.close()).catch(() => {});
+    if (previous) {
+      previous.resolved?.stopBackground();
+      void previous.service.then((service) => service.close()).catch(() => {});
+    }
     const config = loadConfig();
     const root = join(
-      config.knowledge.root || join(dirname(config.db.path.replace(/^~/, homedir())), "knowledge"),
+      config.knowledge.root || join(dirname(config.db.path.replace(/^~/, userHome())), "knowledge"),
       "sessions",
     );
-    instance = { db, service: SessionArchive.open({ db, root }) };
-    const current = instance;
-    void current.service.catch(() => {
-      if (instance === current) instance = undefined;
-    });
+    const current: NonNullable<typeof instance> = {
+      db,
+      service: SessionArchive.open({ db, root }),
+    };
+    instance = current;
+    void current.service.then(
+      (service) => {
+        current.resolved = service;
+        if (instance !== current) void service.close().catch(() => {});
+      },
+      () => {
+        if (instance === current) instance = undefined;
+      },
+    );
   }
   return instance.service;
 }
@@ -586,5 +738,6 @@ export function getSessionArchive(): Promise<SessionArchive> {
 export async function closeSessionArchive() {
   const old = instance;
   instance = undefined;
+  old?.resolved?.stopBackground();
   if (old) await (await old.service).close();
 }

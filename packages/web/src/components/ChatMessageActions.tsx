@@ -1,4 +1,4 @@
-import type { ChatThread } from "@orc/core/chat";
+import type { ChatThread } from "@orcai/core/chat";
 import {
   Bookmark,
   Check,
@@ -7,6 +7,8 @@ import {
   GitFork,
   LoaderCircle,
   MessageSquareText,
+  Pin,
+  RotateCcw,
   SquarePlus,
   TextCursor,
 } from "lucide-react";
@@ -14,6 +16,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { ChatTurnMeta } from "@/components/ChatTurnMeta";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useInventoryPins } from "@/hooks/useInventoryPins";
 import {
   boundedText,
   type ChatSelectionAction,
@@ -86,6 +89,8 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   threadTitle,
   agent,
   timestamp,
+  onRetry,
+  retryHint,
   onSelectionAction,
 }: {
   threadId: string | undefined;
@@ -101,6 +106,8 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   threadTitle?: string | undefined;
   agent?: string | undefined;
   timestamp?: number | undefined;
+  onRetry?: (() => void) | undefined;
+  retryHint?: string | undefined;
   onSelectionAction?: (action: ChatSelectionAction, text: string, source: SelectionSource) => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -183,12 +190,14 @@ export const ChatMessageActions = memo(function ChatMessageActions({
     }
   }
 
+  const { pins, toggle } = useInventoryPins(threadId);
   const selectionMenu = content.trim() ? (
     <Popover open={menuOpen} onOpenChange={setMenuOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           data-testid="chat-message-selection-menu"
+          data-can-pin={!!threadId}
           aria-label="Selection actions"
           aria-haspopup="menu"
           title="Selection actions"
@@ -236,6 +245,16 @@ export const ChatMessageActions = memo(function ChatMessageActions({
           "Save",
           () => runMenuAction("save"),
         )}
+        {threadId &&
+          menuItem(
+            "chat-message-pin",
+            <Pin size={14} />,
+            pins.includes(messageId) ? "Unpin message" : "Pin to Inspector",
+            () => {
+              setMenuOpen(false);
+              if (!toggle(messageId)) setError("Could not save pin in this browser.");
+            },
+          )}
         {menuItem(
           "chat-message-selection-copy",
           <ClipboardCopy aria-hidden="true" size={14} />,
@@ -276,6 +295,21 @@ export const ChatMessageActions = memo(function ChatMessageActions({
             ) : (
               <Copy aria-hidden="true" size={14} />
             )}
+          </button>
+        )}
+        {role === "assistant" && onRetry && (
+          <button
+            type="button"
+            data-testid="chat-message-retry"
+            aria-label="Retry this prompt"
+            title={
+              retryHint ??
+              "Send this prompt again. The response was interrupted and the agent may repeat work it already did."
+            }
+            onClick={onRetry}
+            className={button}
+          >
+            <RotateCcw aria-hidden="true" size={14} />
           </button>
         )}
         {role === "assistant" && (

@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ScopeQuerySchema } from "@orc/core/scope";
-import { AuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
+import { ScopeQuerySchema } from "@orcai/core/scope";
+import { AuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
 import { createRouter } from "../lib/router.js";
 import { resolveScopeProject } from "../lib/scope.js";
 
@@ -37,6 +37,7 @@ app.openapi(
             "kb",
             "notification",
             "human_request",
+            "project_secret",
             "job_run",
             "settings",
             "task",

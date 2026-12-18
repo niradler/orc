@@ -22,8 +22,14 @@ import { ActionHelp } from "@/components/ActionHelp";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { Highlight } from "@/components/Highlight";
+import {
+  SessionDetailsHint,
+  SessionHistoryDetails,
+  tapsDetailsHint,
+} from "@/components/SessionHistoryDetails";
 import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
 import {
+  AutomaticSessionIcon,
   SessionRowContent,
   SessionRunChip,
   SubagentChip,
@@ -70,7 +76,8 @@ export function ChatSessionPicker({
 }) {
   const history = useSessionHistory({ enabled, docked, rail, home });
   const {
-    chat,
+    newSession,
+    attention,
     open,
     setOpen,
     search,
@@ -156,10 +163,7 @@ export function ChatSessionPicker({
             data-testid="chat-clear-button"
             aria-label="New session"
             disabled={pending}
-            onClick={() => {
-              chat.newTab();
-              home?.go({ terminalId: null });
-            }}
+            onClick={newSession}
           >
             <SquarePen size={16} />
           </Button>
@@ -205,7 +209,9 @@ export function ChatSessionPicker({
       open={open}
       onOpenChange={setOpen}
       onCollapse={home ? () => home.go({ listHidden: true }) : undefined}
-      onNew={() => home?.go({ terminalId: null })}
+      onNew={newSession}
+      pending={attention}
+      compactTrigger={history.compactTrigger}
       newDisabled={pending}
     >
       {selectedArchive ? (
@@ -309,7 +315,7 @@ export function ChatSessionPicker({
             </select>
             <ActionHelp
               label="Show hidden sessions"
-              description="Hidden sessions stay out of the list until you show and restore them."
+              description="Include hidden sessions in the list. A robot marks sessions ORC started automatically."
             >
               <Button
                 type="button"
@@ -326,14 +332,14 @@ export function ChatSessionPicker({
             </ActionHelp>
           </div>
           {deepSearching && searchMeta && (
-            <p data-testid="chat-session-search-meta" className="text-[11px] text-muted-foreground">
+            <p data-testid="chat-session-search-meta" className="text-xs text-muted-foreground">
               {searchMeta.rg
                 ? `Searched conversation content in ${(searchMeta.ms / 1000).toFixed(1)}s`
                 : "Titles and summaries only. Install ripgrep to search conversation content."}
             </p>
           )}
           {archive.data?.degraded && (
-            <p data-testid="chat-session-degraded" className="text-[11px] text-outline">
+            <p data-testid="chat-session-degraded" className="text-xs text-outline">
               {archive.data.degraded}
             </p>
           )}
@@ -417,12 +423,10 @@ export function ChatSessionPicker({
                         data-testid={`chat-session-agent-group-${group.agent}`}
                         className="min-w-0"
                       >
-                        <p className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-2 text-[11px] font-medium uppercase tracking-wide text-outline">
-                          <AgentIcon
-                            agent={group.agent}
-                            title={agentDisplayName(group.agent)}
-                            className="size-3.5"
-                          />
+                        <p className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-2 text-xs font-medium text-outline">
+                          <ActionHelp label={`${agentDisplayName(group.agent)} sessions`}>
+                            <AgentIcon agent={group.agent} className="size-3.5" />
+                          </ActionHelp>
                           <span className="min-w-0 truncate">{agentDisplayName(group.agent)}</span>
                           <span className="tabular-nums">{group.rows.length}</span>
                         </p>
@@ -562,9 +566,13 @@ function SessionHistoryFrame({
   onOpenChange,
   onCollapse,
   onNew,
+  pending,
+  compactTrigger,
   children,
   newDisabled,
 }: {
+  pending: number;
+  compactTrigger: boolean;
   newDisabled: boolean;
   docked: boolean;
   wide: boolean;
@@ -575,12 +583,6 @@ function SessionHistoryFrame({
   onNew: () => void;
   children: ReactNode;
 }) {
-  const chat = useChat();
-  const pending = chat.tabs.filter(
-    (tab) =>
-      tab.key !== chat.activeKey &&
-      (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
-  ).length;
   const content = useRef<HTMLDivElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const [sidebarMax, setSidebarMax] = useState(640);
@@ -607,11 +609,7 @@ function SessionHistoryFrame({
       className="max-sm:size-11 pointer-coarse:size-11"
       aria-label="New session"
       disabled={newDisabled}
-      onClick={() => {
-        chat.newTab();
-        onNew();
-        onOpenChange(false);
-      }}
+      onClick={onNew}
     >
       <span data-testid={docked ? "chat-clear-button" : undefined} className="inline-flex">
         <SquarePen size={16} />
@@ -627,7 +625,7 @@ function SessionHistoryFrame({
       className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-surface"
     >
       <History size={16} />
-      <span>Sessions</span>
+      <span className={compactTrigger ? "sr-only" : undefined}>Sessions</span>
       {pending > 0 && <span className="rounded bg-surface px-1 text-warning">{pending}</span>}
     </button>
   );
@@ -683,10 +681,7 @@ function SessionHistoryFrame({
             data-testid="chat-clear-button"
             aria-label="New session"
             disabled={newDisabled}
-            onClick={() => {
-              chat.newTab();
-              onNew();
-            }}
+            onClick={onNew}
           >
             <SquarePen size={16} />
           </Button>
@@ -717,13 +712,14 @@ function SessionHistoryFrame({
 
 function ProviderMark({ agent }: { agent: string }) {
   return (
-    <AgentIcon
-      agent={agent}
-      title={agentDisplayName(agent)}
-      data-testid="chat-session-provider"
-      data-provider={agent || "unknown"}
-      className="size-5 text-muted-foreground"
-    />
+    <ActionHelp label={`${agentDisplayName(agent)} session`}>
+      <AgentIcon
+        agent={agent}
+        data-testid="chat-session-provider"
+        data-provider={agent || "unknown"}
+        className="size-5 text-muted-foreground"
+      />
+    </ActionHelp>
   );
 }
 
@@ -826,9 +822,8 @@ export function HistoryRow({
   const tab = entry.kind === "local" ? entry.tab : null;
   const open = !!tab && !tab.hidden;
   const agent = entryAgent(entry);
-  const status = AGENT_STATES[state].label;
-  const hidden = entry.kind === "native" && !!entry.session.hidden;
   const live = entry.kind === "native" ? entry.session : null;
+  const [rowFocused, setRowFocused] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -853,86 +848,86 @@ export function HistoryRow({
       )}
     >
       <div className={sessionRowClass}>
-        <ActionHelp label={`${agent || "Unknown provider"} · ${status}`} description={entry.title}>
-          <button
-            type="button"
-            data-testid={testId}
-            aria-current={selected ? "true" : undefined}
-            disabled={pending}
-            onClick={onSelect}
-            className={sessionRowButtonClass}
-          >
-            <SessionRowContent
-              agent={agent}
-              title={
-                query.trim().length >= 2 ? (
-                  <Highlight text={entry.title} query={query} />
-                ) : (
-                  entry.title
-                )
-              }
-              state={state}
-              stateTestId="chat-session-status"
-              mode={entry.kind === "native" ? entry.session.permission_mode : null}
-              model={sessionModelName(entry)}
-              badge={
-                entry.subagents || live?.waiting_for || live?.background_work ? (
-                  <>
-                    <SessionRunChip session={live} />
-                    <SubagentChip count={entry.subagents} />
-                  </>
-                ) : undefined
-              }
-              marker={
+        <button
+          type="button"
+          data-testid={testId}
+          aria-current={selected ? "true" : undefined}
+          disabled={pending}
+          onClick={(event) => {
+            if (!tapsDetailsHint(event)) onSelect();
+          }}
+          onFocus={(event) => setRowFocused(event.currentTarget.matches(":focus-visible"))}
+          onBlur={() => setRowFocused(false)}
+          className={sessionRowButtonClass}
+        >
+          <SessionRowContent
+            agent={agent}
+            title={
+              query.trim().length >= 2 ? (
+                <Highlight text={entry.title} query={query} />
+              ) : (
+                entry.title
+              )
+            }
+            state={state}
+            stateTestId="chat-session-status"
+            mode={entry.kind === "native" ? entry.session.permission_mode : null}
+            model={sessionModelName(entry)}
+            details={
+              <SessionDetailsHint rowFocused={rowFocused}>
+                <SessionHistoryDetails entry={entry} state={state} />
+              </SessionDetailsHint>
+            }
+            badge={
+              entry.subagents || live?.waiting_for || live?.background_work ? (
                 <>
-                  {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
-                    <span data-testid="handoff-ready" className="shrink-0 text-[10px] text-primary">
-                      Ready to resume
-                    </span>
-                  )}
-                  {entry.kind === "native" &&
-                    entry.session.send &&
-                    entry.session.send.status !== "error" && (
-                      <span
-                        data-testid="session-sent"
-                        className="shrink-0 text-[10px] text-outline"
-                        title={`Continue this session on ${entry.session.send.host_label}`}
-                      >
+                  <SessionRunChip session={live} />
+                  <SubagentChip count={entry.subagents} />
+                </>
+              ) : undefined
+            }
+            marker={
+              <>
+                {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
+                  <span data-testid="handoff-ready" className="shrink-0 text-xs text-primary">
+                    Ready to resume
+                  </span>
+                )}
+                {entry.kind === "native" &&
+                  entry.session.send &&
+                  entry.session.send.status !== "error" && (
+                    <ActionHelp label={`Continue this session on ${entry.session.send.host_label}`}>
+                      <span data-testid="session-sent" className="shrink-0 text-xs text-outline">
                         Sent to {entry.session.send.host_label}
                       </span>
-                    )}
-                  {hidden && (
+                    </ActionHelp>
+                  )}
+                {entry.automatic && <AutomaticSessionIcon />}
+                {terminal && (
+                  <ActionHelp label="Terminal open">
                     <span
-                      data-testid="chat-session-hidden-badge"
-                      className="shrink-0 text-[10px] text-outline"
+                      data-testid="chat-session-terminal"
+                      className="inline-flex shrink-0 text-muted-foreground"
                     >
-                      Hidden
+                      <SquareTerminal size={13} aria-hidden="true" />
                     </span>
-                  )}
-                  {terminal && (
-                    <SquareTerminal
-                      size={13}
-                      aria-hidden="true"
-                      className="shrink-0 text-muted-foreground"
-                    />
-                  )}
-                </>
-              }
-            />
-            <span className="sr-only">
-              {agent ? ` · ${agent}` : ""}
-              {terminal ? " · Terminal" : ""}
-              {hidden ? " · Hidden" : ""}
-              {tab?.draft ? " · Draft" : ""}
-              {entry.kind === "archive" ? " · Import and resume" : ""}
+                  </ActionHelp>
+                )}
+              </>
+            }
+          />
+          <span className="sr-only">
+            {agent ? ` · ${agent}` : ""}
+            {terminal ? " · Terminal" : ""}
+            {tab?.draft ? " · Draft" : ""}
+            {entry.kind === "archive" ? " · Import and resume" : ""}
+          </span>
+          {entry.kind === "saved" && entry.thread.running && (
+            <span data-testid="chat-thread-running" className="sr-only">
+              Running
             </span>
-            {entry.kind === "saved" && entry.thread.running && (
-              <span data-testid="chat-thread-running" className="sr-only">
-                Running
-              </span>
-            )}
-          </button>
-        </ActionHelp>
+          )}
+        </button>
         {!(open && tab) && (
           <span aria-hidden className="size-8 shrink-0 max-sm:size-11 pointer-coarse:size-11" />
         )}
@@ -956,7 +951,7 @@ export function HistoryRow({
       {entry.snippets?.[0] && (
         <p
           data-testid="chat-session-snippet"
-          className="truncate pl-8 pr-2 pb-1 text-[11px] text-muted-foreground"
+          className="truncate pl-8 pr-2 pb-1 text-xs text-muted-foreground"
           title={entry.snippets[0]}
         >
           <Highlight text={entry.snippets[0]} query={query} />
@@ -989,7 +984,7 @@ export function SubagentList({
         aria-expanded={open}
         aria-label={`${open ? "Hide" : "Show"} ${label}`}
         onClick={() => setOpen(!open)}
-        className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground hover:bg-surface-highest hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
+        className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-surface-highest hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
       >
         <ChevronRight
           size={12}

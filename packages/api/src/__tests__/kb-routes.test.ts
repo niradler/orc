@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath, loadConfig, resetConfig } from "@orc/core/config";
-import { getDb } from "@orc/db/client";
-import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
+import { globalConfigPath, loadConfig, resetConfig } from "@orcai/core/config";
+import { getDb } from "@orcai/db/client";
+import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
 import type { createApp } from "../server.js";
 import { closeSessionArchive } from "../sessions/archive.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -101,6 +101,13 @@ describe("/api/kb", () => {
     expect(global.knowledge_bases.map((k: { id: string }) => k.id)).toEqual([learnId]);
   });
 
+  test("CLI selected owner rejects mismatched direct and nested targets", async () => {
+    const headers = { "X-Orc-Source": "cli", "X-Orc-Kb-Owner": "other" };
+    for (const suffix of ["", "/documents", "/digest"])
+      expect((await call("GET", `/kb/bases/${kbId}${suffix}`, undefined, headers)).status).toBe(
+        403,
+      );
+  });
   test("project deletion refuses while it owns a KB", async () => {
     const res = await req(app, "DELETE", `/projects/${projectId}`);
     expect(res.status).toBe(409);
@@ -117,7 +124,7 @@ describe("/api/kb", () => {
       sqlite.run("INSERT INTO knowledge_collections (name, project_id) VALUES ('old', ?)", [
         project.id,
       ]);
-      expect((await req(app, "DELETE", `/projects/${project.id}`)).status).toBe(204);
+      expect((await req(app, "DELETE", `/projects/${project.id}?ttl_days=0`)).status).toBe(204);
       expect(sqlite.query("SELECT name, project_id FROM knowledge_collections").all()).toEqual([
         { name: "old", project_id: null },
       ]);
@@ -168,6 +175,27 @@ describe("/api/kb", () => {
     expect(revs.revisions.map((r: { revision: number }) => r.revision).sort()).toEqual([1, 2]);
     const r1 = await (await call("GET", `/kb/documents/${docId}/revisions/1`)).json();
     expect(r1.content).toContain("Run vault rotate.");
+    const path = `/kb/documents/${docId}`;
+    const ui = { "X-Orc-Source": "ui" };
+    expect((await call("DELETE", path, undefined, ui)).status).toBe(204);
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("GET", `${path}/revisions/1`)).status).toBe(404);
+    const trash = await (await call("GET", `/kb/bases/${kbId}/trash`, undefined, ui)).json();
+    expect(trash[0].id).toBe(docId);
+    expect(trash[0]).not.toHaveProperty("content");
+    expect(
+      (
+        await call(
+          "POST",
+          `${path}/purge`,
+          { confirm: trash[0].path, deleted_at: trash[0].deleted_at },
+          ui,
+        )
+      ).status,
+    ).toBe(403);
+    expect((await call("POST", `${path}/undelete`, {}, agent)).status).toBe(403);
+    expect((await call("POST", `${path}/undelete`, {}, ui)).status).toBe(200);
+    expect(await (await call("GET", `${path}/revisions`)).json()).toEqual(revs);
   });
 
   test("a KB refuses edits from sources outside editable_by", async () => {
@@ -312,6 +340,74 @@ describe("/api/kb", () => {
     await call("PATCH", `/kb/bases/${kbId}`, { editable_by: ["ui", "cli", "api"] });
   });
 
+  test("OKF ingest, trust properties, bulk labels/move, label management, export and assets", async () => {
+    const res = await call("POST", `/kb/bases/${kbId}/documents`, {
+      title: "Release runbook",
+      path: "okf/release.md",
+      content:
+        "---\ntype: runbook\ntags: [release, ops]\nverified: true\nstatus: active\nstale_after: 2027-01-01\nsources: [git:docs/release.md]\n---\n\n# Release\n",
+    });
+    expect(res.status).toBe(201);
+    const okf = await res.json();
+    expect(okf.labels.sort()).toEqual(["ops", "release", "runbook"]);
+    const read = await (
+      await call("GET", `/kb/documents/${okf.id}`, undefined, { "X-Orc-Source": "ui" })
+    ).json();
+    expect(read.properties).toMatchObject({
+      type: "runbook",
+      verified: true,
+      status: "active",
+      stale_after: "2027-01-01",
+    });
+    expect(read.properties.extra.sources).toEqual(["git:docs/release.md"]);
+
+    const asset = new FormData();
+    asset.set(
+      "file",
+      new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "paste.png", {
+        type: "image/png",
+      }),
+    );
+    const uploaded = await call("POST", `/kb/bases/${kbId}/assets`, asset);
+    expect(uploaded.status).toBe(201);
+    const image = await uploaded.json();
+    expect(image.path).toMatch(/^\/api\/kb\/assets\//);
+    const bytes = await call("GET", image.path.replace(/^\/api/, ""));
+    expect(bytes.status).toBe(200);
+    expect(bytes.headers.get("content-type")).toBe("image/png");
+
+    const bulk = await call("POST", `/kb/bases/${kbId}/bulk`, {
+      ids: [docId, okf.id],
+      action: "label",
+      labels: ["bulk"],
+    });
+    expect(bulk.status).toBe(200);
+    expect((await bulk.json()).updated).toBe(2);
+    const renamed = await call("POST", `/kb/bases/${kbId}/labels/manage`, {
+      action: "rename",
+      label: "bulk",
+      to: "bulk-renamed",
+    });
+    expect((await renamed.json()).updated).toBe(2);
+    const labels = await (await call("GET", `/kb/bases/${kbId}/documents`)).json();
+    expect(labels.labels.map((l: { label: string }) => l.label)).toContain("bulk-renamed");
+
+    const moved = await call("POST", `/kb/bases/${kbId}/bulk`, {
+      ids: [okf.id],
+      action: "move",
+      folder: "archive",
+    });
+    expect((await moved.json()).updated).toBe(1);
+    const after = await (await call("GET", `/kb/documents/${okf.id}`)).json();
+    expect(after.path).toBe("archive/release.md");
+
+    const bundle = await call("GET", `/kb/bases/${kbId}/export/okf`);
+    expect(bundle.status).toBe(200);
+    expect(bundle.headers.get("content-type")).toBe("application/zip");
+    const zip = new Uint8Array(await bundle.arrayBuffer());
+    expect(String.fromCharCode(...zip.slice(0, 2))).toBe("PK");
+  });
+
   test("status, parsers and settings; MCP cannot change settings; the key is stored encrypted", async () => {
     const status = await call("GET", "/kb/status");
     expect(status.status).toBe(200);
@@ -329,7 +425,7 @@ describe("/api/kb", () => {
     expect((await call("PATCH", "/kb/settings", { parser: "nonexistent" })).status).toBe(400);
 
     // Guard: never touch the developer's real config.
-    expect(globalConfigPath().startsWith(tmpdir())).toBe(true);
+    expect(globalConfigPath().startsWith(realpathSync(tmpdir()))).toBe(true);
     const patched = await call("PATCH", "/kb/settings", { parser_timeout_secs: 90 });
     expect(patched.status).toBe(200);
     expect((await patched.json()).parser_timeout_secs).toBe(90);
@@ -358,6 +454,56 @@ describe("/api/kb", () => {
     expect((await cleared.json()).embedding.api_key_set).toBe(false);
   });
 
+  test("adds a web page by URL, refetches it, and records failed fetches as comments", async () => {
+    let page =
+      "<html><head><title>URL Fixture</title></head><body><h1>URL Fixture</h1><p>url intake zebrapage.</p></body></html>";
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/missing") return new Response("gone", { status: 404 });
+        return new Response(page, { headers: { "Content-Type": "text/html" } });
+      },
+    });
+    try {
+      const url = `http://127.0.0.1:${fixture.port}/page.html`;
+      const added = await call("POST", `/kb/bases/${kbId}/url`, { url, labels: ["web"] });
+      expect(added.status).toBe(201);
+      const doc = await added.json();
+      expect(doc.source_url).toBe(url);
+      expect(doc.fetched_at).toBeGreaterThan(0);
+      expect(doc.title).toBe("URL Fixture");
+      await idle();
+      const read = await (await call("GET", `/kb/documents/${doc.id}`)).json();
+      expect(read.content).toContain("zebrapage");
+
+      const again = await call("POST", `/kb/bases/${kbId}/url`, { url });
+      expect((await again.json()).id).toBe(doc.id);
+
+      page = page.replace("zebrapage", "quailpage");
+      const refetched = await call("POST", `/kb/documents/${doc.id}/refetch`);
+      expect(refetched.status).toBe(200);
+      expect((await refetched.json()).revision).toBe(2);
+      await idle();
+
+      expect((await call("POST", `/kb/documents/${docId}/refetch`)).status).toBe(400);
+      expect((await call("POST", `/kb/bases/${kbId}/url`, { url: "ftp://x.dev/a" })).status).toBe(
+        400,
+      );
+
+      const failed = await call("POST", `/kb/bases/${kbId}/url`, {
+        url: `http://127.0.0.1:${fixture.port}/missing`,
+      });
+      expect(failed.status).toBe(400);
+      const comments = await (await call("GET", `/kb/bases/${kbId}/comments`)).json();
+      expect(JSON.stringify(comments)).toContain("/missing");
+      expect((await call("DELETE", `/kb/documents/${doc.id}`)).status).toBe(204);
+    } finally {
+      fixture.stop(true);
+    }
+  });
+
   test("delete document and KBs; then the project can be deleted", async () => {
     expect((await call("DELETE", `/kb/documents/${docId}`)).status).toBe(204);
     expect((await call("GET", `/kb/documents/${docId}`)).status).toBe(404);
@@ -365,6 +511,6 @@ describe("/api/kb", () => {
     expect((await call("DELETE", `/kb/bases/${kbId}`)).status).toBe(204);
     expect((await call("DELETE", `/kb/bases/${learnId}`)).status).toBe(204);
     expect(existsSync(join(home, "knowledge", "bases", kbId))).toBe(false);
-    expect((await req(app, "DELETE", `/projects/${projectId}`)).status).toBe(204);
+    expect((await req(app, "DELETE", `/projects/${projectId}?ttl_days=0`)).status).toBe(204);
   });
 });

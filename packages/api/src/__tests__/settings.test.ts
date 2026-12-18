@@ -2,18 +2,20 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath, resetConfig } from "@orc/core/config";
-import { OrcError } from "@orc/core/errors";
-import { ProviderSettingsSchema } from "@orc/core/providers";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { OrcError } from "@orcai/core/errors";
+import { ProviderSettingsSchema } from "@orcai/core/providers";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { Hono } from "hono";
 import { bearerAuth } from "../middleware/auth";
+import { portProxy } from "../port-proxy/manager";
 import { mcpRouter } from "../routes/mcp";
 import { settingsRouter } from "../routes/settings";
 
 const originalHome = process.env.HOME;
 const originalProfile = process.env.USERPROFILE;
 const originalOrcHome = process.env.ORC_HOME;
+const originalApiSecret = process.env.ORC_API_SECRET;
 const privateHome = mkdtempSync(join(tmpdir(), "orc-settings-test-"));
 const app = new Hono();
 app.onError((error, c) =>
@@ -27,7 +29,79 @@ app.route("/api", settingsRouter);
 app.route("/", mcpRouter);
 const headers = { Authorization: "Bearer test-secret", "Content-Type": "application/json" };
 
+test("should authenticate, validate and persist proxy settings without changing runtime or secrets", async () => {
+  const previous = readFileSync(globalConfigPath(), "utf8");
+  const url = "/api/settings/port-proxy";
+  const settings = {
+    enabled: true,
+    dashboard_origin: "https://orc.example.com",
+    hostname_template: "https://p-{id}.example.com",
+    allowed_ports: [5173, 3000],
+    max_ttl_minutes: 90,
+    max_forwards: 16,
+  };
+  try {
+    for (const method of ["GET", "PUT"])
+      expect(
+        (
+          await app.request(url, {
+            method,
+            body: method === "PUT" ? JSON.stringify(settings) : undefined,
+          })
+        ).status,
+      ).toBe(401);
+    expect(
+      (await app.request(url, { method: "PUT", headers, body: JSON.stringify(settings) })).status,
+    ).toBe(200);
+    resetConfig();
+    expect(await (await app.request(url, { headers })).json()).toEqual(settings);
+    const persisted = readFileSync(globalConfigPath(), "utf8");
+    for (const invalid of [
+      { ...settings, allowed_ports: [22] },
+      { ...settings, max_ttl_minutes: 0 },
+      { ...settings, max_forwards: 257 },
+      { ...settings, dashboard_origin: "http://example.com" },
+      { ...settings, dashboard_origin: "not a URL" },
+      { ...settings, hostname_template: "{id} is not a URL" },
+      { ...settings, hostname_template: "https://example.com/{id}" },
+      { ...settings, hostname_template: "https://test.example/{id}/.." },
+      { ...settings, api: { port: 7777 } },
+      { ...settings, secret: "unexpected" },
+    ])
+      expect(
+        (await app.request(url, { method: "PUT", headers, body: JSON.stringify(invalid) })).status,
+      ).toBe(400);
+    expect(readFileSync(globalConfigPath(), "utf8")).toBe(persisted);
+    expect(JSON.parse(persisted).api).toEqual(JSON.parse(previous).api);
+    expect(JSON.parse(persisted).custom).toEqual({ keep: true });
+    const markerTemplate = {
+      ...settings,
+      hostname_template: "https://orcmarker-preview-{id}.example",
+    };
+    expect(
+      (await app.request(url, { method: "PUT", headers, body: JSON.stringify(markerTemplate) }))
+        .status,
+    ).toBe(200);
+    resetConfig();
+    expect(await (await app.request(url, { headers })).json()).toEqual(markerTemplate);
+    const { hostname_template: _hostname, ...pathOnly } = settings;
+    await app.request(url, { method: "PUT", headers, body: JSON.stringify(pathOnly) });
+    resetConfig();
+    expect(await (await app.request(url, { headers })).json()).toEqual(pathOnly);
+    expect(
+      getSqlite()
+        .query("SELECT COUNT(*) AS count FROM audit_log WHERE action='settings.port_proxy_changed'")
+        .get(),
+    ).toEqual({ count: 3 });
+  } finally {
+    portProxy.close();
+    writeFileSync(globalConfigPath(), previous);
+    resetConfig();
+  }
+});
+
 beforeAll(() => {
+  delete process.env.ORC_API_SECRET;
   process.env.ORC_DB_PATH = ":memory:";
   createTestDb();
   process.env.HOME = privateHome;
@@ -42,6 +116,8 @@ beforeAll(() => {
   resetConfig();
 });
 afterAll(() => {
+  if (originalApiSecret === undefined) delete process.env.ORC_API_SECRET;
+  else process.env.ORC_API_SECRET = originalApiSecret;
   closeDb();
   delete process.env.ORC_DB_PATH;
   if (originalHome === undefined) delete process.env.HOME;
@@ -87,6 +163,28 @@ test("should persist only validated provider executable paths without exposing c
 
 const patchSettings = (body: unknown) =>
   app.request("/api/settings", { method: "PATCH", headers, body: JSON.stringify(body) });
+
+test("should update global idle compaction while preserving scoped overrides", async () => {
+  const previous = readFileSync(globalConfigPath(), "utf8");
+  try {
+    updateGlobalConfig((raw) => {
+      raw.idle_compaction = { providers: { claude: { mode: "off" } } };
+    });
+    const saved = await patchSettings({ idle_compaction: { mode: "observe", idle_seconds: 90 } });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { idle_compaction: unknown }).idle_compaction).toEqual({
+      mode: "observe",
+      idle_seconds: 90,
+    });
+    expect(loadConfig().idle_compaction?.providers).toEqual({ claude: { mode: "off" } });
+    expect((await patchSettings({ idle_compaction: { lead_seconds: 0 } })).status).toBe(400);
+    expect((await patchSettings({ idle_compaction: { providers: {} } })).status).toBe(400);
+  } finally {
+    writeFileSync(globalConfigPath(), previous);
+    resetConfig();
+  }
+});
+
 const profile = (id: string, name = id) => ({ id, name, agent: "claude", model: "opus" });
 
 test("favorites and profiles saved from two tabs never drop a change", async () => {
@@ -222,7 +320,9 @@ test("should persist MCP defaults and serve DB prompts over HTTP and MCP", async
       (tool: { name: string }) => tool.name,
     ),
   ).toEqual(["tool_search", "tool_describe", "tool_invoke"]);
-  expect((await rpc("resources/list")).error).toBeDefined();
+  // Resources exist for Skills over MCP; the UI catalog is not one of them.
+  const resources = (await rpc("resources/list")).result.resources as { uri: string }[];
+  expect(resources.every((resource) => resource.uri.startsWith("skill://"))).toBe(true);
   expect((await rpc("prompts/list")).result.prompts).toEqual([
     {
       name: "render-ui",

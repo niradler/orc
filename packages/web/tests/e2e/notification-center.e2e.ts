@@ -1,5 +1,5 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import type { NotificationPage } from "@orc/core/notifications";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import type { NotificationPage } from "@orcai/core/notifications";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 import {
   API_BASE,
@@ -10,7 +10,6 @@ import {
   closeNotificationInbox,
   gotoView,
   notificationInbox,
-  repoRoot,
   tid,
 } from "./_helpers";
 
@@ -88,7 +87,7 @@ for (const theme of ["dark", "light"] as const)
         origin: { backend: "test", session_id: tid("approval"), request_id: "migration" },
         action: {
           tool: "command",
-          cwd: repoRoot(),
+          cwd: "/home/demo/acme-shop",
           host: "local",
           input: { command: "echo migration" },
         },
@@ -211,6 +210,35 @@ test("read state is shared across pages and survives reload", async ({ page, req
   }
 });
 
+test("a read request stays under Needs you until it is answered", async ({ page, request }) => {
+  const source = await apiPost<HumanRequest>(request, "/human-requests", {
+    kind: "question",
+    title: "Still waiting on you",
+    prompt: "Answer me after a reload",
+    origin: { backend: "test", session_id: tid("pending-read"), request_id: "pending-read" },
+  });
+  try {
+    await gotoView(page, "notifications");
+    await notificationInbox(page)
+      .locator(`[data-source-id="${source.id}"]`)
+      .getByTestId("attention-review")
+      .click();
+    await expect
+      .poll(
+        async () =>
+          (await apiGet<NotificationPage>(request, "/notifications?limit=100")).notifications.find(
+            (item) => item.source_id === source.id,
+          )?.read_at,
+      )
+      .not.toBeNull();
+    await page.reload();
+    await notificationInbox(page).getByRole("button", { name: "Needs you" }).click();
+    await expect(notificationInbox(page).locator(`[data-source-id="${source.id}"]`)).toBeVisible();
+  } finally {
+    await apiPost(request, `/human-requests/${source.id}/cancel`, { version: source.version });
+  }
+});
+
 test("a request created by another client appears in an open inbox without polling", async ({
   page,
   request,
@@ -295,7 +323,7 @@ test("clicking a desktop OS notification marks it read and still navigates", asy
   }
 });
 
-test("reading a request preserves the active draft and focus as its inbox row disappears", async ({
+test("reading a request keeps its selected card, draft and focus until closed", async ({
   page,
   request,
 }) => {
@@ -322,9 +350,12 @@ test("reading a request preserves the active draft and focus as its inbox row di
       .getByTestId("attention-answer");
     await answer.fill("Tomorrow at 09:00");
     releaseRead();
-    await expect(row).toHaveCount(0);
+    await expect(row.getByRole("img", { name: "Unread", exact: true })).toHaveCount(0);
+    await expect(row).toHaveCount(1);
     await expect(answer).toHaveValue("Tomorrow at 09:00");
     await expect(answer).toBeFocused();
+    await row.getByTestId("attention-review").click();
+    await expect(row).toHaveCount(0);
   } finally {
     releaseRead();
   }
@@ -372,7 +403,7 @@ for (const theme of ["dark", "light"] as const)
       await toggle.click();
       await expect(rows).toHaveCount(2);
       await first.getByTestId("attention-review").click();
-      await expect(first).toHaveCount(0);
+      await expect(first).toHaveCount(1);
       await expect(
         page.getByTestId(`attention-request-${sources[0]?.id}`).getByTestId("attention-answer"),
       ).toBeVisible();
@@ -411,19 +442,50 @@ test("notification and audit retention save in Settings with defaults and an aud
 }) => {
   await request.patch(`${API_BASE}/settings`, {
     headers: AUTH_HEADERS,
-    data: { notification_retention_days: 30, audit_retention_days: 90 },
+    data: {
+      notification_retention_days: 30,
+      audit_retention_days: 90,
+      job_history_retention_days: 90,
+      monitor_retention_days: 7,
+      monitor_event_limit: 100,
+      monitor_log_limit_mb: 10,
+      request_retention_days: 7,
+      database_size_limit_mb: 500,
+      database_size_action: "warn",
+    },
   });
   await gotoView(page, "settings");
   await page.goto("/settings?settingsSection=notifications");
   await expect(page.getByTestId("notification-retention-days")).toHaveValue("30");
   await expect(page.getByTestId("audit-retention-days")).toHaveValue("90");
+  await expect(page.getByTestId("job-history-retention-days")).toHaveValue("90");
+  await expect(page.getByTestId("request-retention-days")).toHaveValue("7");
+  await expect(page.getByTestId("database-size-limit-mb")).toHaveValue("500");
+  await expect(page.getByTestId("database-size-action")).toHaveValue("warn");
+  await expect(page.getByTestId("monitor-retention-days")).toHaveValue("7");
+  await expect(page.getByTestId("monitor-event-limit")).toHaveValue("100");
+  await expect(page.getByTestId("monitor-log-limit-mb")).toHaveValue("10");
+  await page.getByTestId("monitor-retention-days").fill("3");
+  await page.getByTestId("monitor-event-limit").fill("50");
+  await page.getByTestId("monitor-log-limit-mb").fill("5");
   await page.getByTestId("notification-retention-days").fill("2");
   await page.getByTestId("audit-retention-days").fill("7");
+  await page.getByTestId("job-history-retention-days").fill("120");
+  await page.getByTestId("request-retention-days").fill("3");
+  await page.getByTestId("database-size-limit-mb").fill("700");
+  await page.getByTestId("database-size-action").selectOption("prune");
   await page.getByTestId("retention-save").click();
   await expect(page.getByRole("status")).toContainText("Retention saved.");
   await page.reload();
   await expect(page.getByTestId("notification-retention-days")).toHaveValue("2");
   await expect(page.getByTestId("audit-retention-days")).toHaveValue("7");
+  await expect(page.getByTestId("job-history-retention-days")).toHaveValue("120");
+  await expect(page.getByTestId("request-retention-days")).toHaveValue("3");
+  await expect(page.getByTestId("monitor-retention-days")).toHaveValue("3");
+  await expect(page.getByTestId("monitor-event-limit")).toHaveValue("50");
+  await expect(page.getByTestId("monitor-log-limit-mb")).toHaveValue("5");
+  await expect(page.getByTestId("database-size-limit-mb")).toHaveValue("700");
+  await expect(page.getByTestId("database-size-action")).toHaveValue("prune");
   const audit = await apiGet<{ entries: { action: string }[] }>(
     request,
     "/audit?scope=all&entity_type=settings&snapshot=preview",
@@ -431,6 +493,81 @@ test("notification and audit retention save in Settings with defaults and an aud
   expect(audit.entries.some((entry) => entry.action === "settings.retention_changed")).toBe(true);
   await request.patch(`${API_BASE}/settings`, {
     headers: AUTH_HEADERS,
-    data: { notification_retention_days: 30, audit_retention_days: 90 },
+    data: {
+      notification_retention_days: 30,
+      audit_retention_days: 90,
+      job_history_retention_days: 90,
+      monitor_retention_days: 7,
+      monitor_event_limit: 100,
+      monitor_log_limit_mb: 10,
+      request_retention_days: 7,
+      database_size_limit_mb: 500,
+      database_size_action: "warn",
+    },
   });
 });
+
+for (const width of [1440, 390]) {
+  test(`monitor retention controls and help at ${width}px`, async ({ browser, request }) => {
+    const phone = width === 390;
+    const theme = phone ? "dark" : "light";
+    const context = await browser.newContext({
+      viewport: { width, height: phone ? 844 : 900 },
+      hasTouch: phone,
+      isMobile: phone,
+      reducedMotion: "reduce",
+    });
+    try {
+      const preview = await context.newPage();
+      await request.patch(`${API_BASE}/settings`, { headers: AUTH_HEADERS, data: { theme } });
+      await preview.addInitScript((t) => localStorage.setItem("orc_theme", t), theme);
+      await gotoView(preview, "settings");
+      await preview.goto("/settings?settingsSection=notifications");
+      const external = preview.getByTestId("notification-external");
+      await expect(external).toBeEnabled();
+      await expect(external).not.toBeChecked();
+      await external.check();
+      await expect(external).toBeEnabled();
+      await expect(external).toBeChecked();
+      await preview.reload();
+      await expect(external).toBeChecked();
+      await external.uncheck();
+      await expect(external).toBeEnabled();
+      await expect(external).not.toBeChecked();
+      const externalHelp = preview.getByTestId("notification-external-help");
+      if (phone) await externalHelp.tap();
+      else await externalHelp.hover();
+      await expect(preview.getByTestId("notification-external-help-content").first()).toBeVisible();
+      if (process.env.ORC_SCREENSHOT_DIR)
+        await preview.screenshot({
+          path: `${process.env.ORC_SCREENSHOT_DIR}/external-${width}.png`,
+        });
+      await preview.keyboard.press("Escape");
+      const section = preview.getByTestId("retention-section");
+      const help = section.getByTestId("monitor-retention-help");
+      const info = preview.getByTestId("monitor-retention-help-content").first();
+      await expect(section.getByTestId("retention-save")).toBeEnabled();
+      await section.scrollIntoViewIfNeeded();
+      expect(await section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const dir = process.env.ORC_SCREENSHOT_DIR;
+      if (dir) await section.screenshot({ path: `${dir}/monitor-settings-${width}.png` });
+      if (phone) {
+        expect((await help.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        await help.tap();
+      } else {
+        await help.hover();
+        await expect(info).toBeVisible();
+        await section.getByTestId("monitor-event-limit").hover();
+        await section.getByTestId("monitor-log-limit-mb").hover();
+        await expect(info).toBeHidden();
+        await help.focus();
+      }
+      await expect(info).toBeVisible();
+      if (phone) await section.getByTestId("monitor-event-limit").tap();
+      else await preview.keyboard.press("Escape");
+      await expect(info).toBeHidden();
+    } finally {
+      await context.close();
+    }
+  });
+}

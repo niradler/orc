@@ -1,18 +1,21 @@
-import { nativeChatAgent } from "@orc/core/chat";
-import { projectForFolder } from "@orc/core/project-path";
-import type { ArchiveSession } from "@orc/core/session-archive";
+import { nativeChatAgent } from "@orcai/core/chat";
+import { projectForFolder } from "@orcai/core/project-path";
+import type { ArchiveSession } from "@orcai/core/session-archive";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
+import { AssistantSessionContext } from "@/components/AssistantSessions";
+import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
+import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useProjects } from "@/hooks/useProjects";
 import { type SessionHomeNav, useSessionHome } from "@/hooks/useSessionHome";
 import { useSessionSeen } from "@/hooks/useSessionSeen";
 import { useSessionSearch } from "@/hooks/useSessions";
 import { useSsh } from "@/hooks/useSsh";
 import { useStableOrder } from "@/hooks/useStableOrder";
-import type { AgentState } from "@/lib/agent-state";
+import { type AgentState, moreUrgent } from "@/lib/agent-state";
 import {
   type ChatHistoryEntry,
   chatHistoryList,
@@ -34,6 +37,7 @@ import {
 } from "@/lib/session-filter";
 import { sessionHomeSearch } from "@/lib/session-home";
 import { markSeen } from "@/lib/session-seen";
+import { pendingRequestsForSession } from "@/lib/snooze";
 import { terminalPath } from "@/lib/terminal-links";
 import { useTerminals } from "@/lib/terminals";
 
@@ -136,13 +140,16 @@ export function useSessionHistory({
   home?: SessionHomeNav;
 }) {
   const chat = useChat();
+  const leaveAssistant = useLeaveAssistantView();
   const navigate = useNavigate();
   const location = useLocation();
   const { terminals } = useTerminals();
-  const projectScope = chat.projectScope;
+  const assistant = useContext(AssistantSessionContext);
+  const projectScope = assistant ? (chat.thread?.projectId ?? "all") : chat.projectScope;
   const navigation = useSessionHome();
-  const setOpen = (next: boolean) => navigation.go({ listOpen: next });
-  const open = enabled && (forceOpen || docked || rail || navigation.listOpen);
+  const [localOpen, setLocalOpen] = useState(false);
+  const setOpen = (next: boolean) => (home ? home.go({ listOpen: next }) : setLocalOpen(next));
+  const open = enabled && (forceOpen || docked || rail || (home ? home.listOpen : localOpen));
   const [search, setSearch] = useState("");
   const [visibleCount, setVisibleCount] = useState(50);
   const [pending, setPending] = useState(false);
@@ -190,6 +197,11 @@ export function useSessionHistory({
   const [branch, setBranch] = useState("");
   const [commit, setCommit] = useState("");
   const [subdirectory, setSubdirectory] = useState("");
+  const conversations = useQuery({
+    queryKey: ["sessions", "conversations", assistant?.instance],
+    queryFn: () => (assistant ? api.agentInstances.conversations(assistant.instance) : []),
+    enabled: open && !!assistant,
+  });
   const threads = useQuery({
     queryKey: ["chat-threads", open, includeHidden],
     queryFn: () => api.chat.list(includeHidden),
@@ -252,6 +264,7 @@ export function useSessionHistory({
         setRefreshError(cause instanceof Error ? cause.message : "Sessions could not be synced.");
       }
       await Promise.all([
+        assistant && conversations.refetch(),
         threads.refetch(),
         live.refetch(),
         archive.refetch(),
@@ -270,7 +283,9 @@ export function useSessionHistory({
     setPending(true);
     setError("");
     try {
-      chat.openThread(await load(), { projectId });
+      const thread = await load();
+      leaveAssistant();
+      chat.openThread(thread, { projectId });
       setOpen(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Session could not be opened.");
@@ -303,12 +318,12 @@ export function useSessionHistory({
     chat.tabs,
     threads.data?.threads ?? [],
     deepSearching ? (contentSearch.data?.hits ?? []) : (live.data?.sessions ?? []),
-    archive.data?.sessions ?? [],
+    archive.data?.sessions.filter((session) => includeHidden || !session.hidden) ?? [],
     search,
     projectScope,
     terminals,
-    !!home,
     activeProjects,
+    assistant ? (conversations.data ?? []) : undefined,
   );
   /** Display and filter by the coding agent, so Cursor CLI and Cursor IDE are one choice. */
   const agentOf = (entry: ChatHistoryEntry): string => {
@@ -345,10 +360,43 @@ export function useSessionHistory({
     if (home?.viewId) return entry.seenKeys.includes(`native:${home.viewId}`);
     return entry.id === selectedChatId;
   };
+  const humanRequests = useHumanRequests();
+  const hasPendingRequest = (entry: ChatHistoryEntry) => {
+    if (!humanRequests.data?.length) return false;
+    if (entry.kind === "local" && entry.tab.thread)
+      return (
+        pendingRequestsForSession(humanRequests.data, {
+          threadId: entry.tab.thread.id,
+          sourceId: entry.tab.thread.sourceId,
+          runtimeId: entry.tab.thread.runtimeId,
+          backend: entry.tab.thread.backend,
+          host: entry.tab.thread.host,
+        }).length > 0
+      );
+    if (entry.kind === "saved")
+      return (
+        pendingRequestsForSession(humanRequests.data, {
+          threadId: entry.thread.id,
+          sourceId: entry.thread.sourceId,
+          backend: entry.thread.agent || entry.provider,
+        }).length > 0
+      );
+    if (entry.kind === "native")
+      return (
+        pendingRequestsForSession(humanRequests.data, {
+          sourceId: entry.session.id,
+          runtimeId: entry.session.session_id,
+          backend: entry.session.agent,
+          host: entry.session.host,
+        }).length > 0
+      );
+    return false;
+  };
   const states = new Map(
-    scopedEntries
-      .flatMap(withDescendants)
-      .map((entry) => [entry.id, historyEntryState(entry, seen, isSelected(entry))]),
+    scopedEntries.flatMap(withDescendants).map((entry) => {
+      const base = historyEntryState(entry, seen, isSelected(entry));
+      return [entry.id, hasPendingRequest(entry) ? moreUrgent(base, "needs-you") : base] as const;
+    }),
   );
   const listed = orderedEntries.filter(
     (entry) =>
@@ -371,6 +419,7 @@ export function useSessionHistory({
   );
   const counts = filterCounts(scopedEntries.map((entry) => states.get(entry.id) ?? "idle"));
   const loading =
+    conversations.isLoading ||
     threads.isLoading ||
     live.isLoading ||
     archive.isLoading ||
@@ -381,7 +430,7 @@ export function useSessionHistory({
     id: (entry) => entry.id,
     version: (entry) => String(entry.updatedAt),
     lookup: (id) => byId.get(id),
-    resetKey: `${filter}\n${search}\n${projectScope}\n${sort}\n${agentFilter}\n${deep}\n${includeHidden}`,
+    resetKey: `${assistant?.instance ?? ""}\n${filter}\n${search}\n${projectScope}\n${sort}\n${agentFilter}\n${deep}\n${includeHidden}`,
     loading,
   });
   const shown = stable.items.slice(0, visibleCount);
@@ -493,6 +542,16 @@ export function useSessionHistory({
     return () => markSeen(keys);
   }, [activeKeys, activeUpdated]);
   const selectEntry = (entry: ChatHistoryEntry) => {
+    if (assistant) {
+      const threadId =
+        entry.kind === "local"
+          ? entry.tab.thread?.id
+          : entry.kind === "saved"
+            ? entry.thread.id
+            : undefined;
+      if (threadId) assistant.choose({ action: "resume", threadId }, () => setOpen(false));
+      return;
+    }
     const terminalId = home || entry.kind === "terminal" ? entry.terminalId : undefined;
     if (
       terminalId ||
@@ -504,11 +563,13 @@ export function useSessionHistory({
       if (home) home.go({ terminalId });
       else navigate(terminalPath(terminalId));
     } else if (entry.kind === "local") {
+      leaveAssistant();
       chat.selectTab(entry.tab.key);
       home?.go({ terminalId: null }, { chatThread: entry.tab.thread?.id });
       setOpen(false);
     } else if (entry.kind === "saved") {
       if (home) {
+        leaveAssistant();
         home.go({ terminalId: null }, { chatThread: entry.thread.id });
         setOpen(false);
       } else void select(() => api.chat.get(entry.thread.id), entry.projectId, entry);
@@ -518,6 +579,7 @@ export function useSessionHistory({
           navigate(`/chat${sessionHomeSearch(location.search, { viewId: entry.session.id })}`);
           return;
         }
+        leaveAssistant();
         navigation.go({
           viewId: entry.session.id,
           terminalId: null,
@@ -539,6 +601,8 @@ export function useSessionHistory({
     }
   };
   const newProjectSession = (project: { id: string; scope?: string | null }) => {
+    if (assistant) return newSession();
+    leaveAssistant();
     chat.newTab({
       projectId: project.id,
       fresh: true,
@@ -568,6 +632,8 @@ export function useSessionHistory({
     });
   };
   const newSession = () => {
+    if (assistant) return assistant.choose({ action: "new" }, () => setOpen(false));
+    leaveAssistant();
     chat.newTab();
     home?.go({ terminalId: null });
     setOpen(false);
@@ -576,6 +642,8 @@ export function useSessionHistory({
   const listError =
     error ||
     refreshError ||
+    assistant?.error ||
+    conversations.error?.message ||
     threads.error?.message ||
     live.error?.message ||
     archive.error?.message ||
@@ -598,7 +666,14 @@ export function useSessionHistory({
       section === "projects"
         ? expandedGroups.some((rows) => rows.length > visibleCount)
         : stable.items.length > visibleCount,
-    pending,
+    attention: chat.tabs.filter(
+      (tab) =>
+        tab.key !== chat.activeKey &&
+        tab.thread?.assistant?.id === assistant?.instance &&
+        (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
+    ).length,
+    compactTrigger: !!assistant && chat.surface === "side",
+    pending: pending || !!assistant?.disabled,
     error,
     setError,
     listError,

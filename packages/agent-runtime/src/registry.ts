@@ -1,12 +1,42 @@
+import { chatBackendFor } from "./capabilities.js";
 import { withHumanRequests } from "./human-requests.js";
-import { providerSessionOptions, withProviderRedaction } from "./provider-session.js";
+import {
+  providerSessionOptions,
+  redactedProviderError,
+  withProviderRedaction,
+} from "./provider-session.js";
 import { sessionRules } from "./rules.js";
 import type { AgentBackend, AgentBackendName, SessionOpts } from "./types.js";
 
 const registry = new Map<AgentBackendName, () => AgentBackend>();
 
+function withSessionEnv(opts: SessionOpts): SessionOpts {
+  const sessionId = opts.orcPreviewSessionId ?? opts.attentionContext?.chatThreadId;
+  if (!sessionId || opts.env?.ORC_SESSION_ID) return opts;
+  return { ...opts, env: { ...opts.env, ORC_SESSION_ID: sessionId } };
+}
+
 export function registerBackend(name: AgentBackendName, factory: () => AgentBackend): void {
   registry.set(name, factory);
+}
+
+/**
+ * A backend that cannot enforce a whitelist normally refuses the session. When the caller marked
+ * the allowlist optional (a KB digest: any backend is a valid choice), drop it and run with the
+ * backend's own tools instead; the caller is responsible for warning about it.
+ */
+function resolveToolAllowlist(name: string, opts: SessionOpts, supported: boolean): SessionOpts {
+  if (opts.toolAllowlist === undefined || supported) return opts;
+  if (!opts.toolAllowlistOptional)
+    throw new Error(
+      `Backend ${name} cannot enforce this session's tool whitelist; refusing to run unrestricted`,
+    );
+  return { ...opts, toolAllowlist: undefined };
+}
+
+function requireIsolation(name: string, opts: SessionOpts, backend: AgentBackend): void {
+  if (opts.isolation && !backend.isolation?.includes(opts.isolation))
+    throw new Error(`${name} cannot run isolated ${opts.isolation} conversations`);
 }
 
 /**
@@ -43,11 +73,13 @@ export function createBackend(name: AgentBackendName): AgentBackend {
           : result;
       },
       startSession: async (opts) => {
-        opts = providerSessionOptions(String(name), opts);
-        if (opts.toolAllowlist !== undefined && !backend.profileCapabilities?.toolAllowlist)
-          throw new Error(
-            `Backend ${name} cannot enforce this session's tool whitelist; refusing to run unrestricted`,
-          );
+        opts = withSessionEnv(providerSessionOptions(String(name), opts));
+        requireIsolation(String(name), opts, backend);
+        opts = resolveToolAllowlist(
+          String(name),
+          opts,
+          backend.profileCapabilities?.toolAllowlist === true,
+        );
         return withHumanRequests(
           withProviderRedaction(
             await backend
@@ -65,20 +97,19 @@ export function createBackend(name: AgentBackendName): AgentBackend {
         );
       },
       resumeSession: async (id, opts) => {
-        opts = providerSessionOptions(String(name), opts, true);
-        if (opts.toolAllowlist !== undefined && !backend.profileCapabilities?.toolAllowlist)
-          throw new Error(
-            `Backend ${name} cannot enforce this session's tool whitelist; refusing to run unrestricted`,
-          );
+        opts = withSessionEnv(providerSessionOptions(String(name), opts, true));
+        requireIsolation(String(name), opts, backend);
+        opts = resolveToolAllowlist(
+          String(name),
+          opts,
+          backend.profileCapabilities?.toolAllowlist === true,
+        );
         return withHumanRequests(
           withProviderRedaction(
             await backend
               .resumeSession(id, await sessionRules(String(name), opts))
               .catch((error: unknown) => {
-                throw new Error(
-                  opts.redactOutput?.(error instanceof Error ? error.message : String(error)) ??
-                    String(error),
-                );
+                throw redactedProviderError(error, opts.redactOutput ?? ((text) => text));
               }),
             opts,
           ),
@@ -89,11 +120,13 @@ export function createBackend(name: AgentBackendName): AgentBackend {
       ...(forkSession
         ? {
             forkSession: async (sourceRuntimeId: string, opts: SessionOpts) => {
-              opts = providerSessionOptions(String(name), opts, true);
-              if (opts.toolAllowlist !== undefined && !backend.profileCapabilities?.toolAllowlist)
-                throw new Error(
-                  `Backend ${name} cannot enforce this session's tool whitelist; refusing to run unrestricted`,
-                );
+              opts = withSessionEnv(providerSessionOptions(String(name), opts, true));
+              requireIsolation(String(name), opts, backend);
+              opts = resolveToolAllowlist(
+                String(name),
+                opts,
+                backend.profileCapabilities?.toolAllowlist === true,
+              );
               return withHumanRequests(
                 withProviderRedaction(
                   await forkSession
@@ -127,4 +160,35 @@ export function hasBackend(name: AgentBackendName): boolean {
 
 export function listRegisteredBackends(): AgentBackendName[] {
   return [...registry.keys()];
+}
+
+/**
+ * Whether a registered backend can restrict a session to an explicit tool whitelist.
+ *
+ * Callers use this to warn (a KB digest) or validate (an agent package profile) up front.
+ */
+export function backendSupportsToolAllowlist(name: string): boolean {
+  const factory = registry.get(name as AgentBackendName);
+  if (!factory) return false;
+  try {
+    return factory().profileCapabilities?.toolAllowlist === true;
+  } catch {
+    return false;
+  }
+}
+
+export function backendSupportsIsolation(
+  agent: string,
+  isolation: NonNullable<SessionOpts["isolation"]>,
+): boolean {
+  const factory = registry.get(chatBackendFor(agent) as AgentBackendName);
+  try {
+    return !!factory?.().isolation?.includes(isolation);
+  } catch {
+    return false;
+  }
+}
+
+export function toolAllowlistBackends(): string[] {
+  return listRegisteredBackends().filter((name) => backendSupportsToolAllowlist(name));
 }

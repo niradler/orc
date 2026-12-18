@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { watch } from "node:fs";
 import { basename, dirname } from "node:path";
-import { type ChangeResource, changes } from "@orc/core/changes";
-import { createLogger } from "@orc/core/logger";
+import { type ChangeResource, changes } from "@orcai/core/changes";
+import { createLogger } from "@orcai/core/logger";
 
 const logger = createLogger("db:changes");
 const TABLE_RESOURCES: Record<string, ChangeResource> = {
@@ -10,6 +10,9 @@ const TABLE_RESOURCES: Record<string, ChangeResource> = {
   tasks: "tasks",
   comments: "tasks",
   task_links: "tasks",
+  factory_flows: "flows",
+  factory_runs: "flows",
+  factory_steps: "flows",
   flow_runs: "tasks",
   flow_node_runs: "tasks",
   goals: "tasks",
@@ -28,6 +31,7 @@ const TABLE_RESOURCES: Record<string, ChangeResource> = {
   gateway_sessions: "sessions",
   session_handoffs: "sessions",
   bridge_chats: "sessions",
+  chat_threads: "sessions",
   bridge_messages: "session-messages",
   bridge_permissions: "sessions",
   audit_log: "audit",
@@ -52,6 +56,7 @@ const TABLE_RESOURCES: Record<string, ChangeResource> = {
   session_messages: "session-messages",
   scratchpads: "scratchpads",
   workspace_environments: "workspaces",
+  project_secrets: "project-secrets",
 };
 const observers = new WeakMap<Database, () => void>();
 
@@ -96,6 +101,7 @@ export function installChangeTracking(sqlite: Database, path: string): void {
       .query<{ name: string }, []>(`PRAGMA table_info("${table}")`)
       .all()
       .map((column) => column.name)
+      .filter((name) => table !== "chat_threads" || name === "title")
       .filter(
         (name) =>
           ![

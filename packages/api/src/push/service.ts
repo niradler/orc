@@ -1,10 +1,14 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import { createLogger } from "@orc/core/logger";
-import type { PushMessage, PushTopic } from "@orc/core/push";
-import { getSqlite } from "@orc/db/client";
-import { currentHumanRequest, HumanRequestStore, humanRequestFolder } from "@orc/db/human-requests";
-import { notificationProjectLabel } from "@orc/db/notification-producers";
-import { PushStore, type PushTarget } from "@orc/db/push";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { createLogger } from "@orcai/core/logger";
+import type { PushMessage, PushTopic } from "@orcai/core/push";
+import { getSqlite } from "@orcai/db/client";
+import {
+  currentHumanRequest,
+  HumanRequestStore,
+  humanRequestFolder,
+} from "@orcai/db/human-requests";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { PushStore, type PushTarget } from "@orcai/db/push";
 import webpush from "web-push";
 
 const logger = createLogger("push");
@@ -138,7 +142,7 @@ export async function notifyPendingAttention(
   if (!targets.length) return;
   for (const entry of humanRequests.list()) {
     const request = currentHumanRequest(humanRequests, entry.id);
-    if (request.status !== "pending") continue;
+    if (request.status !== "pending" || humanRequests.isSnoozed(request)) continue;
     const project = notificationProjectLabel(
       humanRequests.db,
       request.input.project_id,

@@ -1,12 +1,12 @@
-import { loadConfig, resolveApiBase } from "@orc/core/config";
-import type { HumanResponse } from "@orc/core/human-requests";
-import { createOrcClient } from "@orc/sdk/client";
-import type { ApiResult } from "@orc/sdk/types";
+import { loadConfig, resolveApiBase } from "@orcai/core/config";
+import type { HumanResponse } from "@orcai/core/human-requests";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { ApiResult } from "@orcai/sdk/types";
 import type { ChatPendingRequest } from "./snapshot.js";
 
 export type BuddyApiOptions = {
   baseUrl?: string | undefined;
-  /** API secret; used directly as Bearer and to mint device tokens. */
+  /** Host-side API secret. */
   secret?: string | undefined;
   /** An already-minted access token; takes precedence over the secret. */
   token?: string | undefined;
@@ -77,7 +77,21 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 export function createBuddyApi(options: BuddyApiOptions = {}) {
   const config = loadConfig();
   const baseUrl = (options.baseUrl ?? resolveApiBase(config)).replace(/\/$/, "");
-  const secret = options.secret ?? config.api.secret;
+  const target = new URL(baseUrl);
+  if (
+    target.username ||
+    target.password ||
+    target.search ||
+    target.hash ||
+    (target.protocol !== "https:" &&
+      !(
+        target.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)
+      ))
+  )
+    throw new Error("Buddy requires HTTPS or a loopback API URL.");
+  const secret =
+    options.secret ??
+    (target.origin === new URL(resolveApiBase(config)).origin ? config.api.secret : undefined);
   const credential = options.token ?? secret;
   const headers: Record<string, string> = credential
     ? { Authorization: `Bearer ${credential}` }
@@ -109,7 +123,7 @@ export function createBuddyApi(options: BuddyApiOptions = {}) {
     chatWaiting: async () =>
       (await raw<{ waiting: ChatWaitingEntry[] }>("GET", "/chat/waiting")).waiting,
     projects: async () => {
-      const page = unwrap(await client.projects.list({ limit: 200 }));
+      const page = unwrap(await client.projects.list({ limit: 100 }));
       return page.projects.map((project) => ({ id: project.id, name: project.name }));
     },
     tokensToday: async (): Promise<number | null> => {
@@ -119,7 +133,10 @@ export function createBuddyApi(options: BuddyApiOptions = {}) {
       return history.daily.find((day) => day.date === local)?.tokens ?? null;
     },
     /** Reads the current version first: respond is optimistic-locked on it. */
-    respondHuman: async (id: string, response: HumanResponse): Promise<void> => {
+    respondHuman: async (
+      id: string,
+      response: Extract<HumanResponse, { kind: "approval" | "question" }>,
+    ): Promise<void> => {
       const request = unwrap(await client.humanRequests.get(id));
       unwrap(await client.humanRequests.respond(id, request.version, response));
     },
@@ -135,14 +152,6 @@ export function createBuddyApi(options: BuddyApiOptions = {}) {
       }),
     markRead: async (id: string): Promise<void> => {
       unwrap(await client.notifications.update(id, { read: true }));
-    },
-    createToken: async (days: number): Promise<{ token: string; expires_at: number }> => {
-      if (!secret) throw new Error("Creating a device token needs the API secret (api.secret).");
-      const expiresAt = Math.floor(Date.now() / 1000) + days * 86400;
-      return raw<{ token: string; expires_at: number }>("POST", "/auth/token", {
-        secret,
-        expires_at: expiresAt,
-      });
     },
   };
 }
@@ -202,7 +211,7 @@ export function watchChatThread(
     let runId: string | null = null;
     let title = "Chat session";
     let projectId: string | null = null;
-    const permissions = new Map<string, { tool: string; command: string }>();
+    const permissions = new Map<string, { tool: string; command: string; complete: boolean }>();
     const questions = new Map<
       string,
       { hint: string; choices: string[]; answerable: boolean; questionIds: string[] }
@@ -221,7 +230,7 @@ export function watchChatThread(
           hint: request.command ? `${request.tool}: ${request.command}` : request.tool,
           projectId,
           choices: [],
-          answerable: true,
+          answerable: request.complete,
         })),
         ...[...questions.entries()].map(([requestId, question]) => ({
           runId: currentRunId,
@@ -263,8 +272,19 @@ export function watchChatThread(
           title = thread?.title || "Chat session";
           projectId = thread?.projectId ?? null;
         } else if (event.type === "permission_request") {
-          const data = event.data as { requestId: string; tool: string; command: string };
-          permissions.set(data.requestId, { tool: data.tool, command: data.command });
+          const data = event.data as {
+            requestId: string;
+            tool: string;
+            command: string;
+            input?: Record<string, unknown>;
+          };
+          const complete =
+            !!data.command &&
+            (!data.input ||
+              Object.keys(data.input).every(
+                (k) => k === "command" && data.input?.[k] === data.command,
+              ));
+          permissions.set(data.requestId, { tool: data.tool, command: data.command, complete });
           emit();
         } else if (event.type === "question_request") {
           const data = event.data as {
@@ -273,14 +293,22 @@ export function watchChatThread(
               id: string;
               question: string;
               options?: { label: string }[] | null;
+              isSecret?: boolean;
+              multiSelect?: boolean;
+              multi_select?: boolean;
             }[];
           };
           const first = data.questions[0];
+          if (data.questions.some((q) => q.isSecret)) continue;
           const choices = (first?.options ?? []).map((option) => option.label);
           questions.set(data.requestId, {
             hint: first?.question ?? "The agent is waiting for your answer.",
             choices,
-            answerable: data.questions.length === 1 && choices.length > 0,
+            answerable:
+              data.questions.length === 1 &&
+              !first?.multiSelect &&
+              !first?.multi_select &&
+              choices.length > 0,
             questionIds: data.questions.map((question) => question.id),
           });
           emit();

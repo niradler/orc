@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { parseFlowDefinition } from "@orc/core/flow";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { parseFlowDefinition } from "@orcai/core/flow";
 import {
   createFlow,
   FlowConflictError,
@@ -10,9 +10,9 @@ import {
   listBrokenFlows,
   listFlows,
   readFlow,
-} from "@orc/core/flow-service";
-import { getDb } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
+} from "@orcai/core/flow-service";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
 
@@ -86,6 +86,17 @@ const FlowRunSchema = z
   })
   .openapi("FlowRun");
 
+const TaskFlowRunSummarySchema = FlowRunSchema.pick({
+  id: true,
+  task_id: true,
+  flow_name: true,
+  flow_source: true,
+  status: true,
+  started_at: true,
+})
+  .extend({ task_title: z.string() })
+  .openapi("TaskFlowRunSummary");
+
 const CreateFlowSchema = z
   .object({
     definition: z.record(z.string(), z.unknown()),
@@ -128,6 +139,7 @@ const listRoute = createRoute({
     query: z.object({
       q: z.string().optional(),
       source: z.enum(["builtin", "user", "project"]).optional(),
+      project_id: z.string().optional(),
       // Not z.coerce.boolean(): that turns "false" and "0" into true.
       reload: z
         .enum(["true", "false", "1", "0"])
@@ -159,7 +171,10 @@ const readRoute = createRoute({
   path: "/flows/{name}",
   tags: ["Flows"],
   summary: "Read a flow definition",
-  request: { params: z.object({ name: z.string() }) },
+  request: {
+    params: z.object({ name: z.string() }),
+    query: z.object({ project_id: z.string().optional() }),
+  },
   responses: {
     200: {
       description: "Flow",
@@ -207,18 +222,37 @@ const validateRoute = createRoute({
   },
 });
 
+const listTaskFlowRunsRoute = createRoute({
+  method: "get",
+  path: "/projects/{projectId}/task-flow-runs",
+  tags: ["Flows"],
+  summary: "List up to five recent runs per custom task flow in a project",
+  request: { params: z.object({ projectId: z.string().min(1) }) },
+  responses: {
+    200: {
+      description: "Custom task flow run history",
+      content: {
+        "application/json": { schema: z.object({ runs: z.array(TaskFlowRunSummarySchema) }) },
+      },
+    },
+  },
+});
+
 const getTaskFlowRoute = createRoute({
   method: "get",
   path: "/tasks/{id}/flow",
   tags: ["Flows"],
-  summary: "Get a task's most recent flow run and its ledger",
-  request: { params: z.object({ id: z.string() }) },
+  summary: "Get a selected or most recent task flow run and its ledger",
+  request: {
+    params: z.object({ id: z.string() }),
+    query: z.object({ run_id: z.string().min(1).optional() }),
+  },
   responses: {
     200: {
       description: "Flow run",
-      content: { "application/json": { schema: FlowRunSchema } },
+      content: { "application/json": { schema: FlowRunSchema.nullable() } },
     },
-    404: { description: "No flow run for this task" },
+    404: { description: "That flow run belongs to another task" },
   },
 });
 
@@ -302,23 +336,45 @@ const haltRoute = createRoute({
 
 // --- Handlers ---
 
+app.openapi(listTaskFlowRunsRoute, (c) => {
+  const { projectId } = c.req.valid("param");
+  const runs = getSqlite()
+    .query<z.infer<typeof TaskFlowRunSummarySchema>, [string]>(`
+    WITH recent AS (
+      SELECT run.id, run.task_id, run.flow_name, run.flow_source, run.status, run.started_at,
+             task.title AS task_title, run.rowid AS created_order,
+             row_number() OVER (
+               PARTITION BY run.flow_name, run.flow_source ORDER BY run.started_at DESC, run.rowid DESC
+             ) AS rank
+      FROM flow_runs run JOIN tasks task ON task.id = run.task_id
+      WHERE run.project_id = ? AND run.flow_source != 'builtin'
+    )
+    SELECT id, task_id, flow_name, flow_source, status, started_at, task_title
+    FROM recent WHERE rank <= 5 ORDER BY started_at DESC, created_order DESC
+  `)
+    .all(projectId);
+  return c.json({ runs });
+});
+
 app.openapi(listRoute, (c) => {
-  const { q, source, reload } = c.req.valid("query");
+  const { q, source, reload, project_id } = c.req.valid("query");
+  const projectDir = projectFolder(project_id);
   const flows = listFlows({
     q,
     source: source as FlowSource | undefined,
     reload,
+    projectDir,
   });
   return c.json({
     flows,
-    broken: listBrokenFlows(),
+    broken: listBrokenFlows(projectDir),
     default_flow: loadConfig().agent_loop.default_flow,
   });
 });
 
 app.openapi(readRoute, (c) => {
   const { name } = c.req.valid("param");
-  const flow = readFlow(name);
+  const flow = readFlow(name, projectFolder(c.req.valid("query").project_id));
   if (!flow) throw new NotFoundError("Flow", name);
   return c.json({
     ...flow,
@@ -351,9 +407,11 @@ app.openapi(createFlowRoute, (c) => {
 
 app.openapi(getTaskFlowRoute, async (c) => {
   const { id } = c.req.valid("param");
-  const { getLatestFlowRunForTask } = await import("@orc/runner/flow-runner");
-  const run = getLatestFlowRunForTask(id);
-  if (!run) throw new NotFoundError("Flow run for task", id);
+  const { run_id } = c.req.valid("query");
+  const { getLatestFlowRunForTask, getFlowRunView } = await import("@orcai/runner/flow-runner");
+  const run = run_id ? getFlowRunView(run_id) : getLatestFlowRunForTask(id);
+  if (!run && !run_id) return c.json(null);
+  if (!run || run.task_id !== id) throw new NotFoundError("Flow run for task", id);
   return c.json({
     ...run,
     definition: (run.definition ?? null) as Record<string, unknown> | null,
@@ -386,7 +444,8 @@ app.openapi(attachRoute, async (c) => {
     attached = parsed.definition.name;
   } else {
     const flowName = name as string;
-    if (!readFlow(flowName)) throw new NotFoundError("Flow", flowName);
+    if (!readFlow(flowName, projectFolder(task.project_id)))
+      throw new NotFoundError("Flow", flowName);
     await db
       .update(tasks)
       .set({ flow_name: flowName, flow_override: null, updated_at: new Date() })
@@ -402,7 +461,7 @@ app.openapi(attachRoute, async (c) => {
     );
   }
 
-  const { startFlowForTask, drainPendingNodes } = await import("@orc/runner/flow-runner");
+  const { startFlowForTask, drainPendingNodes } = await import("@orcai/runner/flow-runner");
   const result = await startFlowForTask(id);
   if (result.ok) await drainPendingNodes();
   return c.json({
@@ -416,7 +475,7 @@ app.openapi(attachRoute, async (c) => {
 app.openapi(resumeRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { outcome, summary, vars, author } = c.req.valid("json");
-  const { resumeHumanNode, drainPendingNodes } = await import("@orc/runner/flow-runner");
+  const { resumeHumanNode, drainPendingNodes } = await import("@orcai/runner/flow-runner");
   const result = await resumeHumanNode({
     taskId: id,
     outcome,
@@ -432,7 +491,7 @@ app.openapi(resumeRoute, async (c) => {
 app.openapi(haltRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { reason } = c.req.valid("json");
-  const { haltFlowRunForTask } = await import("@orc/runner/flow-runner");
+  const { haltFlowRunForTask } = await import("@orcai/runner/flow-runner");
   const halted = await haltFlowRunForTask(id, reason ?? "halted via API", "human");
   return c.json({ halted });
 });

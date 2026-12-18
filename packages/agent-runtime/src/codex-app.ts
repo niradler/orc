@@ -1,12 +1,13 @@
 import {
   ChatAnswersSchema,
+  ChatModelSchema,
   type ChatQuestion,
   ChatQuestionSchema,
   type ChatSubagentPayload,
-} from "@orc/core/chat";
-import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orc/core/chat-options";
-import { type ExecHost, ensureSshMaster, hostSpawn } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
+} from "@orcai/core/chat";
+import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
+import { type ExecHost, ensureSshMaster, hostSpawn } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
 import { CODEX_CAPABILITIES } from "./capabilities.js";
 import { buildCodexEnv, codexCommand, hasConfiguredOrcMcp } from "./codex.js";
 import { elicitationForm } from "./elicitation.js";
@@ -19,6 +20,7 @@ import {
   type AgentSession,
   type ImageAttachment,
   type LivePermissionMode,
+  NativeSessionUnavailableError,
   type PermissionResult,
   permissionModeAllows,
   type SessionOpts,
@@ -39,6 +41,16 @@ function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function codexErrorText(message: unknown): string {
+  const text = String(message ?? "Codex turn failed.");
+  try {
+    const body = object(JSON.parse(text));
+    const inner = object(body.error).message ?? body.message;
+    if (typeof inner === "string" && inner.trim()) return inner;
+  } catch {}
+  return text;
 }
 
 /** Interactive chat uses JSON-RPC; exec remains available for unattended callers. */
@@ -69,7 +81,7 @@ export class CodexAppSession implements AgentSession {
   private sequence = 0;
   private completedTurn = false;
   private compacting = false;
-  private readonly streamedItems = new Set<string>();
+  private readonly streamedItems = new Map<string, string>();
   /** The message whose text was streamed last; a new message starts a new paragraph. */
   private textItem: string | undefined;
   private readonly actionItems = new Map<string, Record<string, unknown>>();
@@ -83,6 +95,8 @@ export class CodexAppSession implements AgentSession {
   private nativeMode: string | undefined;
   private threadMode: LivePermissionMode | undefined;
   private nativeModel: string | undefined;
+  private nativeReasoningEffort: string | null = null;
+  private recoveredModel: string | undefined;
 
   constructor(
     private readonly opts: SessionOpts,
@@ -399,7 +413,13 @@ export class CodexAppSession implements AgentSession {
       this.turnQueued = false;
       for (const ready of this.readyWaiters) ready();
     }
-    if (method === "thread/tokenUsage/updated") {
+    if (method === "model/rerouted") {
+      const model = ChatModelSchema.safeParse(params.toModel);
+      if (model.success && model.data) {
+        this.nativeModel = model.data;
+        this.push({ type: "model", data: model.data });
+      }
+    } else if (method === "thread/tokenUsage/updated") {
       this.usage = params.tokenUsage;
     } else if (method === "turn/plan/updated") {
       const plan = Array.isArray(params.plan) ? params.plan : [];
@@ -416,8 +436,7 @@ export class CodexAppSession implements AgentSession {
         if (request.wireId === params.requestId) this.resolved(id);
     } else if (method === "item/agentMessage/delta" || method === "item/plan/delta") {
       const itemId = String(params.itemId ?? "");
-      this.streamedItems.add(itemId);
-      this.pushText(itemId, String(params.delta ?? ""));
+      if (typeof params.delta === "string" && params.delta) this.pushText(itemId, params.delta);
     } else if (method === "item/reasoning/summaryTextDelta") {
       this.push({ type: "thinking", data: String(params.delta ?? "") });
     } else if (method === "item/started" || method === "item/completed") {
@@ -432,13 +451,11 @@ export class CodexAppSession implements AgentSession {
       else if (method === "item/completed" && typeof item.id === "string")
         this.actionItems.delete(item.id);
       if (item.type === "plan" && method === "item/completed") {
-        if (!this.streamedItems.has(String(item.id)) && typeof item.text === "string" && item.text)
-          this.pushText(String(item.id), item.text);
+        this.finishText(item);
         return;
       }
       if (item.type === "agentMessage" && method === "item/completed") {
-        if (!this.streamedItems.has(String(item.id)) && typeof item.text === "string" && item.text)
-          this.pushText(String(item.id), item.text);
+        this.finishText(item);
         if (Array.isArray(item.questions) && item.questions.length) {
           const requestId = crypto.randomUUID();
           const parsed = ChatQuestionSchema.safeParse({
@@ -499,6 +516,12 @@ export class CodexAppSession implements AgentSession {
         });
     } else if (method === "turn/completed") {
       const turn = object(params.turn);
+      if (Array.isArray(turn.items)) {
+        for (const value of turn.items) {
+          const item = object(value);
+          if (item.type === "agentMessage" || item.type === "plan") this.finishText(item);
+        }
+      }
       if (this.compacting && turn.status === "completed")
         this.push({ type: "system_status", data: "Context compacted." });
       this.compacting = false;
@@ -507,7 +530,7 @@ export class CodexAppSession implements AgentSession {
       if (turn.status === "failed")
         this.push({
           type: "error",
-          data: String(object(turn.error).message ?? "Codex turn failed."),
+          data: codexErrorText(object(turn.error).message),
         });
       else if (turn.status === "interrupted")
         this.push({ type: "system_status", data: "Codex turn stopped." });
@@ -520,6 +543,7 @@ export class CodexAppSession implements AgentSession {
           type: "result",
           data: {
             runtimeSessionId: this.runtimeId,
+            ...(this.nativeModel ? { model: this.nativeModel } : {}),
             usage: this.usage,
             outcome:
               turn.status === "interrupted"
@@ -534,7 +558,7 @@ export class CodexAppSession implements AgentSession {
     } else if (method === "error" && params.willRetry !== true) {
       this.push({
         type: "error",
-        data: String(object(params.error).message ?? "Codex turn failed."),
+        data: codexErrorText(object(params.error).message),
       });
       this.completedTurn = true;
       for (const id of this.pending.keys()) this.resolved(id);
@@ -549,7 +573,18 @@ export class CodexAppSession implements AgentSession {
     this.push({ type: "subagent", data: subagent });
   }
 
+  // Terminal frames may contain the only copy of a reply or the tail of a
+  // truncated delta stream. Never replay a prefix or guess at a divergent edit.
+  private finishText(item: Record<string, unknown>): void {
+    if (typeof item.text !== "string" || !item.text) return;
+    const id = String(item.id ?? "");
+    const prefix = this.streamedItems.get(id) ?? "";
+    if (item.text.length > prefix.length && item.text.startsWith(prefix))
+      this.pushText(id, item.text.slice(prefix.length));
+  }
+
   private pushText(itemId: string, text: string): void {
+    this.streamedItems.set(itemId, (this.streamedItems.get(itemId) ?? "") + text);
     const separated = this.textItem !== undefined && this.textItem !== itemId;
     this.textItem = itemId;
     this.push({ type: "text", data: separated ? `\n\n${text}` : text });
@@ -604,6 +639,9 @@ export class CodexAppSession implements AgentSession {
         "app-server",
         "--listen",
         "stdio://",
+        ...(this.opts.contextCompactionTokens !== undefined
+          ? ["-c", `model_auto_compact_token_limit=${this.opts.contextCompactionTokens}`]
+          : []),
         ...(supplied?.runtime === "codex" ? supplied.args : []),
         "-c",
         'approvals_reviewer="user"',
@@ -623,11 +661,15 @@ export class CodexAppSession implements AgentSession {
               this.opts.orcPreviewSessionId ?? this.opts.attentionContext?.chatThreadId,
             );
       if (mcp) {
-        if (await hasConfiguredOrcMcp(this.host, command, this.opts.cwd))
+        if (await hasConfiguredOrcMcp(this.host, command, this.opts.cwd, this.opts))
           args.push("-c", "mcp_servers.orc.enabled=false");
         const key = `mcp_servers.orc_runtime_${this.id}`;
         args.push("-c", `${key}.url=${JSON.stringify(mcp.url)}`, "-c", `${key}.required=true`);
         if (mode !== "default") args.push("-c", `${key}.default_tools_approval_mode="approve"`);
+        if (mcp.headers?.["X-ORC-Turn"]) {
+          env.ORC_CODEX_TURN = mcp.headers["X-ORC-Turn"];
+          args.push("-c", `${key}.env_http_headers={"X-ORC-Turn"="ORC_CODEX_TURN"}`);
+        }
         if (mcp.headers?.Authorization) {
           env.ORC_CODEX_MCP_TOKEN = mcp.headers.Authorization.slice(7);
           args.push("-c", `${key}.bearer_token_env_var="ORC_CODEX_MCP_TOKEN"`);
@@ -639,7 +681,7 @@ export class CodexAppSession implements AgentSession {
         stdout: "pipe",
         stderr: "pipe",
         env,
-        passEnv: ["ORC_CODEX_MCP_TOKEN", ...Object.keys(this.opts.env ?? {})],
+        passEnv: ["ORC_CODEX_MCP_TOKEN", "ORC_CODEX_TURN", ...Object.keys(this.opts.env ?? {})],
       });
       const child = this.child;
       const stderr = stderrTail(child.proc.stderr, this.readerAbort.signal);
@@ -708,13 +750,25 @@ export class CodexAppSession implements AgentSession {
               ? { threadId: forkFrom, excludeTurns: true }
               : {}),
           cwd: this.opts.cwd,
-          model: this.opts.model,
+          // The composer stores Agent default as an empty string. Omit the override on the wire.
+          ...(this.opts.model ? { model: this.opts.model } : {}),
           ...CODEX_PERMISSION_PRESETS[mode],
           ...(this.opts.systemPromptAppend
             ? { developerInstructions: this.opts.systemPromptAppend }
             : {}),
         },
-      );
+      ).catch((error: unknown) => {
+        if (
+          this.runtimeId &&
+          error instanceof Error &&
+          /^(?:no rollout found for thread id\b|thread [^ ]+ not found\b)/i.test(error.message)
+        ) {
+          throw new NativeSessionUnavailableError("Codex could not find the saved thread.", {
+            cause: error,
+          });
+        }
+        throw error;
+      });
       const id = object(result.thread).id;
       if (
         typeof id !== "string" ||
@@ -728,6 +782,15 @@ export class CodexAppSession implements AgentSession {
       const nativeMode = object(result.collaborationMode).mode;
       this.nativeMode = typeof nativeMode === "string" ? nativeMode : undefined;
       this.nativeModel = typeof result.model === "string" ? result.model : undefined;
+      this.nativeReasoningEffort =
+        typeof result.reasoningEffort === "string" ? result.reasoningEffort : null;
+      // Older Codex versions persisted ORC's empty override in the native thread.
+      // A turn-level model override updates that thread while preserving its identity.
+      if (this.nativeModel === "" && !compact) {
+        this.recoveredModel = this.opts.model || (await this.configuredDefaultModel());
+        this.nativeModel = this.recoveredModel;
+      }
+      if (this.nativeModel) this.push({ type: "model", data: this.nativeModel });
     }
     this.activeTurnId = undefined;
     this.startedTurns.clear();
@@ -737,9 +800,15 @@ export class CodexAppSession implements AgentSession {
       await this.call("thread/compact/start", { threadId: this.runtimeId });
       return;
     }
+    const model = this.opts.model || this.recoveredModel;
+    if (model && this.nativeModel !== model) {
+      this.nativeModel = model;
+      this.push({ type: "model", data: model });
+    }
     const started = await this.call("turn/start", {
       threadId: this.runtimeId,
-      ...this.collaborationMode(),
+      ...(model ? { model } : {}),
+      ...this.collaborationMode(model),
       input: [
         { type: "text", text: prompt },
         ...(images ?? []).map((image) => ({
@@ -751,7 +820,19 @@ export class CodexAppSession implements AgentSession {
     this.adoptStartedTurn(started);
   }
 
-  private collaborationMode(): Record<string, unknown> {
+  private async configuredDefaultModel(): Promise<string> {
+    const { config } = await this.call("config/read", { cwd: this.opts.cwd, includeLayers: false });
+    const configured = object(config).model;
+    if (typeof configured === "string" && configured.trim()) return configured;
+    const { data } = await this.call("model/list", { limit: 100, includeHidden: false });
+    const model = Array.isArray(data)
+      ? object(data.find((entry) => object(entry).isDefault === true)).model
+      : undefined;
+    if (typeof model === "string" && model.trim()) return model;
+    throw new Error("Codex did not report a default model. Select a model in the composer.");
+  }
+
+  private collaborationMode(model = this.nativeModel): Record<string, unknown> {
     const live = this.liveMode ?? this.threadMode;
     const preset = live && CODEX_PERMISSION_PRESETS[live];
     const policy =
@@ -775,13 +856,17 @@ export class CodexAppSession implements AgentSession {
         : {};
     this.threadMode = live;
     const mode = live === "plan" ? "plan" : "default";
-    if (mode === (this.nativeMode ?? "default") || !this.nativeModel) return policy;
+    if (mode === (this.nativeMode ?? "default") || !model) return policy;
     this.nativeMode = mode;
     return {
       ...policy,
       collaborationMode: {
         mode,
-        settings: { model: this.nativeModel, reasoning_effort: null, developer_instructions: null },
+        settings: {
+          model,
+          reasoning_effort: this.nativeReasoningEffort,
+          developer_instructions: null,
+        },
       },
     };
   }
