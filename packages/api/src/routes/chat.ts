@@ -1217,11 +1217,19 @@ app.openapi(
   (c) => c.json(saveAssistantSettings(c.req.valid("json"))),
 );
 
-export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
-  return openAssistant(instanceId);
+function reanchorAssistantHost(thread: ChatThread, execAlias: string | null): ChatThread {
+  // A native session from the old host cannot be resumed, so the next turn
+  // starts fresh on the configured host (the transcript is preserved).
+  return {
+    ...thread,
+    host: execAlias,
+    runtimeId: null,
+    sourceId: null,
+    systemPromptDelivered: undefined,
+  };
 }
 
-export function openAssistant(instanceId: string, selection?: AssistantSelection): ChatThread {
+function assistantOpenContext(instanceId: string) {
   const project = assistantProject(instanceId);
   const execAlias = hostAlias(resolveExecHost());
   let existing = store().latestAssistant(instanceId);
@@ -1230,44 +1238,21 @@ export function openAssistant(instanceId: string, selection?: AssistantSelection
   if (existing && existing.host !== execAlias) {
     // Re-anchor a thread created before the Assistant followed the execution host;
     // spawned children would otherwise inherit the stale local host and run in the
-    // container. A native session from the old host cannot be resumed, so the next
-    // turn starts fresh on the configured host (the transcript is preserved).
-    existing = {
-      ...existing,
-      host: execAlias,
-      runtimeId: null,
-      sourceId: null,
-      systemPromptDelivered: undefined,
-    };
+    // container. The transcript is preserved for the next turn on the configured host.
+    existing = reanchorAssistantHost(existing, execAlias);
     store().save(existing);
   }
   void seedAssistant(project, instanceId);
-  if (selection && existing && threadRun(existing.id))
-    throw new ConflictError("Wait for the current reply to finish before switching sessions.");
-  if (selection?.action === "resume") {
-    const selected = store().get(selection.threadId);
-    if (
-      selected?.assistant?.id !== instanceId ||
-      selected.projectId !== project.id ||
-      selected.cwd !== project.scope
-    )
-      throw new NotFoundError("Conversation", selection.threadId);
-    let resumed = store().activateAssistant(instanceId, selected.id);
-    if (resumed.host !== execAlias) {
-      resumed = {
-        ...resumed,
-        host: execAlias,
-        runtimeId: null,
-        sourceId: null,
-        systemPromptDelivered: undefined,
-      };
-      store().save(resumed);
-    }
-    rearmAssistantHandoff(instanceId);
-    changes.publish("sessions");
-    return resumed;
-  }
-  if (!selection && existing && !existing.assistant?.handoff) return existing;
+  return { project, execAlias, existing };
+}
+
+function createAssistantThread(
+  instanceId: string,
+  project: { id: string; name: string; scope: string },
+  execAlias: string | null,
+  previousId: string | null,
+  fresh: boolean,
+): ChatThread {
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
@@ -1285,7 +1270,52 @@ export function openAssistant(instanceId: string, selection?: AssistantSelection
     updatedAt: Date.now(),
     projectId: project.id,
   };
-  const created = store().saveAssistant(thread, existing?.id ?? null, selection?.action === "new");
+  return store().saveAssistant(thread, previousId, fresh);
+}
+
+export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
+  return openAssistant(instanceId);
+}
+
+/**
+ * Reads the current Assistant conversation without rolling a completed handoff
+ * over to a new session. Opening the panel shows the handoff; sending the next
+ * message rolls over through currentAssistant.
+ */
+export function latestAssistantThread(instanceId = ASSISTANT_ID): ChatThread {
+  const { project, execAlias, existing } = assistantOpenContext(instanceId);
+  return existing ?? createAssistantThread(instanceId, project, execAlias, null, false);
+}
+
+export function openAssistant(instanceId: string, selection?: AssistantSelection): ChatThread {
+  const { project, execAlias, existing } = assistantOpenContext(instanceId);
+  if (selection && existing && threadRun(existing.id))
+    throw new ConflictError("Wait for the current reply to finish before switching sessions.");
+  if (selection?.action === "resume") {
+    const selected = store().get(selection.threadId);
+    if (
+      selected?.assistant?.id !== instanceId ||
+      selected.projectId !== project.id ||
+      selected.cwd !== project.scope
+    )
+      throw new NotFoundError("Conversation", selection.threadId);
+    let resumed = store().activateAssistant(instanceId, selected.id);
+    if (resumed.host !== execAlias) {
+      resumed = reanchorAssistantHost(resumed, execAlias);
+      store().save(resumed);
+    }
+    rearmAssistantHandoff(instanceId);
+    changes.publish("sessions");
+    return resumed;
+  }
+  if (!selection && existing && !existing.assistant?.handoff) return existing;
+  const created = createAssistantThread(
+    instanceId,
+    project,
+    execAlias,
+    existing?.id ?? null,
+    selection?.action === "new",
+  );
   if (existing && created.id !== existing.id) {
     clearTimeout(assistantHandoffTimers.get(existing.id));
     assistantHandoffTimers.delete(existing.id);
@@ -1406,9 +1436,9 @@ app.openapi(
     tags: ["Chat"],
     responses: response,
   }),
-  // Open through openAssistant so a thread created before the Assistant followed the
-  // execution host is re-anchored here too, not only on the first send.
-  (c) => c.json(currentAssistant()),
+  // Re-anchor a thread created before the Assistant followed the execution host,
+  // but keep a finished handoff open until the next message starts a new session.
+  (c) => c.json(latestAssistantThread()),
 );
 
 function chatPush(thread: ChatThread, status: string, body: string): PushMessage {

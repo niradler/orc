@@ -326,7 +326,11 @@ export default function Flows({ projectId }: { projectId: string }) {
               <SheetTitle>{selectedTask.name}</SheetTitle>
             </SheetHeader>
             <SheetBody>
-              <TaskFlowHistory key={selectedTaskFlow} runs={selectedTask.runs} />
+              <TaskFlowHistory
+                key={selectedTaskFlow}
+                runs={selectedTask.runs}
+                projectId={allProjects ? undefined : projectId}
+              />
             </SheetBody>
           </SheetContent>
         </Sheet>
@@ -344,7 +348,13 @@ export default function Flows({ projectId }: { projectId: string }) {
   );
 }
 
-function TaskFlowHistory({ runs }: { runs: TaskFlowRunSummary[] }) {
+function TaskFlowHistory({
+  runs,
+  projectId,
+}: {
+  runs: TaskFlowRunSummary[];
+  projectId?: string | undefined;
+}) {
   const [runId, selectRun] = useState<string>();
   const selected = runs.find((run) => run.id === runId) ?? runs[0];
   return (
@@ -371,7 +381,13 @@ function TaskFlowHistory({ runs }: { runs: TaskFlowRunSummary[] }) {
           </Button>
         ))}
       </section>
-      <FlowRunPanel key={selected.id} taskId={selected.task_id} runId={selected.id} inline />
+      <FlowRunPanel
+        key={selected.id}
+        taskId={selected.task_id}
+        projectId={projectId}
+        runId={selected.id}
+        inline
+      />
     </div>
   );
 }

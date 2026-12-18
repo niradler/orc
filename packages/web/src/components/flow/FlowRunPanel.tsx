@@ -71,12 +71,19 @@ function Chip({ children, className }: { children: React.ReactNode; className?: 
 
 interface FlowRunPanelProps {
   taskId: string;
+  projectId?: string | null | undefined;
   runId?: string;
   hideEmpty?: boolean;
   inline?: boolean;
 }
 
-export function FlowRunPanel({ taskId, runId, hideEmpty, inline = false }: FlowRunPanelProps) {
+export function FlowRunPanel({
+  taskId,
+  projectId,
+  runId,
+  hideEmpty,
+  inline = false,
+}: FlowRunPanelProps) {
   const { data: run, isLoading, error } = useTaskFlow(taskId, runId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
@@ -107,6 +114,7 @@ export function FlowRunPanel({ taskId, runId, hideEmpty, inline = false }: FlowR
       inline={inline}
       run={run}
       taskId={taskId}
+      projectId={projectId}
       selectedNodeId={selectedNodeId}
       onSelectNode={(id) => setSelectedNodeId((prev) => (prev === id ? null : id))}
     />
@@ -117,12 +125,14 @@ function FlowRunBody({
   inline,
   run,
   taskId,
+  projectId,
   selectedNodeId,
   onSelectNode,
 }: {
   inline: boolean;
   run: FlowRun;
   taskId: string;
+  projectId?: string | null | undefined;
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
 }) {
@@ -270,6 +280,7 @@ function FlowRunBody({
 
       <FlowDetailSheet
         flowName={viewingFlow ? run.flow_name : null}
+        projectId={projectId ?? undefined}
         open={viewingFlow}
         onClose={() => setViewingFlow(false)}
       />
