@@ -345,6 +345,7 @@ function useChatStore(desktopViewport: boolean) {
   const [responding, setResponding] = useState(false);
   const queryClient = useQueryClient();
   const tabsRef = useRef(tabs);
+  const textTimer = useRef<number | null>(null);
   const activeKeysRef = useRef<Record<ChatSurface, string>>(activeKeys);
   const urlState = chatSurfaceLinks(pathname, search, desktopViewport);
   const visibleSurfacesRef = useRef({ page: urlState.pageShown, side: urlState.sideShown });
@@ -355,6 +356,15 @@ function useChatStore(desktopViewport: boolean) {
       (visibleSurfacesRef.current.side && activeKeysRef.current.side === key),
     [],
   );
+  useEffect(() => {
+    if (!urlState.pageShown && !urlState.sideShown) return;
+    const publish = () => {
+      if (!document.hidden) setTabs(tabsRef.current);
+    };
+    publish();
+    document.addEventListener("visibilitychange", publish);
+    return () => document.removeEventListener("visibilitychange", publish);
+  }, [urlState.pageShown, urlState.sideShown]);
   const isActiveElsewhere = useCallback(
     (surface: ChatSurface, key: string) =>
       activeKeysRef.current[surface === "page" ? "side" : "page"] === key,
@@ -510,6 +520,8 @@ function useChatStore(desktopViewport: boolean) {
   }, [loadSettings]);
   useEffect(
     () => () => {
+      if (textTimer.current !== null) window.clearTimeout(textTimer.current);
+      textTimer.current = null;
       for (const entry of restoring.current.values()) entry.controller.abort();
       restoring.current.clear();
       for (const stream of streams.current.values()) stream.controller.abort();
@@ -565,9 +577,19 @@ function useChatStore(desktopViewport: boolean) {
         update(key, (tab) => ({
           thread: tab.thread ? { ...tab.thread, runtimeModel: event.model } : tab.thread,
         }));
-      else if (event.type === "text")
-        update(key, (tab) => ({ streamText: tab.streamText + event.text }));
-      else if (event.type === "narration")
+      else if (event.type === "text") {
+        // Interjections, tool offsets and completion read the buffer synchronously.
+        // Limit text-only renders to about 30 Hz on active surfaces. Activating a
+        // background tab already publishes the latest snapshot through update().
+        tabsRef.current = tabsRef.current.map((tab) =>
+          tab.key === key ? { ...tab, streamText: tab.streamText + event.text } : tab,
+        );
+        if (textTimer.current === null && !background && !document.hidden)
+          textTimer.current = window.setTimeout(() => {
+            textTimer.current = null;
+            setTabs(tabsRef.current);
+          }, 32);
+      } else if (event.type === "narration")
         update(key, (tab) => ({
           streamText: "",
           activity: appendChatActivity(tab.activity, event),
@@ -1239,28 +1261,26 @@ function useChatStore(desktopViewport: boolean) {
       const project = stored.projectIds?.[id];
       if (project !== undefined) projectIds[id] = project;
     }
-    writeStorage(
-      CHAT_TABS_KEY,
-      JSON.stringify({
-        threads,
-        active:
-          activeTab && isBlank(activeTab) && stored.active && pendingTabs.current.has(stored.active)
-            ? stored.active
-            : active,
-        sideActive:
-          sideTab &&
-          isBlank(sideTab) &&
-          stored.sideActive &&
-          pendingTabs.current.has(stored.sideActive)
-            ? stored.sideActive
-            : sideActive,
-        ...(activeTab && !activeTab.thread ? { activeKey: activeTab.key } : {}),
-        ...(sideTab && !sideTab.thread ? { sideActiveKey: sideTab.key } : {}),
-        ...(Object.keys(projectIds).length ? { projectIds } : {}),
-        ...(Object.keys(threadDrafts).length ? { threadDrafts } : {}),
-        ...(draftTabs.length ? { draftTabs } : {}),
-      }),
-    );
+    const snapshot = JSON.stringify({
+      threads,
+      active:
+        activeTab && isBlank(activeTab) && stored.active && pendingTabs.current.has(stored.active)
+          ? stored.active
+          : active,
+      sideActive:
+        sideTab &&
+        isBlank(sideTab) &&
+        stored.sideActive &&
+        pendingTabs.current.has(stored.sideActive)
+          ? stored.sideActive
+          : sideActive,
+      ...(activeTab && !activeTab.thread ? { activeKey: activeTab.key } : {}),
+      ...(sideTab && !sideTab.thread ? { sideActiveKey: sideTab.key } : {}),
+      ...(Object.keys(projectIds).length ? { projectIds } : {}),
+      ...(Object.keys(threadDrafts).length ? { threadDrafts } : {}),
+      ...(draftTabs.length ? { draftTabs } : {}),
+    });
+    if (snapshot !== readStorage(CHAT_TABS_KEY)) writeStorage(CHAT_TABS_KEY, snapshot);
   }, [tabs, activeKeys, stored]);
 
   const tabFor = useCallback(
@@ -2019,6 +2039,13 @@ function useChatStore(desktopViewport: boolean) {
 
 type ChatStore = ReturnType<typeof useChatStore>;
 
+// Start on a user turn so a page never splits a grouped assistant response.
+function previousPage(messages: ChatMessage[], end: number) {
+  let start = Math.max(0, end - 60);
+  while (start > 0 && messages[start]?.role === "assistant") start--;
+  return start;
+}
+
 function useChatSurfaceController(
   store: ChatStore,
   surface: ChatSurface,
@@ -2147,7 +2174,33 @@ function useChatSurfaceController(
     (agent: string, options: ChatAgentOptions) => store.applyAgentOptions(surface, agent, options),
     [store.applyAgentOptions, surface],
   );
-  const loadOlder = useCallback(() => store.loadOlder(surface), [store.loadOlder, surface]);
+  // Imported history already has a provider cursor. Saved chats have the whole
+  // transcript in memory, but only the visible page needs a rendering runtime.
+  const threadId = tab.thread?.id;
+  const [page, setPage] = useState<{ id: string | undefined; start: number }>({
+    id: undefined,
+    start: 0,
+  });
+  let start = page.start;
+  if (page.id !== threadId || (start >= tab.messages.length && start > 0)) {
+    start =
+      threadId && tab.historyBefore === null ? previousPage(tab.messages, tab.messages.length) : 0;
+    setPage({ id: threadId, start });
+  }
+  const displayMessages = useMemo(
+    () => (start ? tab.messages.slice(start) : tab.messages),
+    [start, tab.messages],
+  );
+  const loadOlder = useCallback(
+    async (messageId?: string) => {
+      if (!start) return store.loadOlder(surface);
+      // Follow an inventory link in one render instead of mounting every intervening page.
+      const target = messageId ? tab.messages.findIndex((message) => message.id === messageId) : -1;
+      const end = messageId ? target + 1 : start;
+      setPage({ id: threadId, start: previousPage(tab.messages, end) });
+    },
+    [start, store.loadOlder, surface, threadId, tab.messages],
+  );
   const steer = useCallback(() => store.steer(surface), [store.steer, surface]);
   const respondPermission = useCallback(
     (decision: "approved" | "session" | "denied", feedback?: string) =>
@@ -2179,6 +2232,8 @@ function useChatSurfaceController(
     selectProvider,
     showThread,
     messages: tab.messages,
+    displayMessages,
+    hiddenMessages: start,
     draft: tab.draft,
     files: tab.files,
     addFiles,
@@ -2361,10 +2416,15 @@ function toThreadMessage(message: ChatMessage): ThreadMessageLike {
 const asThreadMessage = (message: ThreadMessageLike) => message;
 
 function useSurfaceRuntime(chat: ChatController) {
+  const history = useMemo(
+    () => groupChatMessages(chat.displayMessages).messages.map(toThreadMessage),
+    [chat.displayMessages],
+  );
   const messages = useMemo<ThreadMessageLike[]>(() => {
-    const history = groupChatMessages(chat.messages).messages.map(toThreadMessage);
-    if (chat.streaming)
-      history.push({
+    if (!chat.streaming) return history;
+    return [
+      ...history,
+      {
         id: chat.streamingId,
         role: "assistant",
         content: [{ type: "text", text: chat.streamText }],
@@ -2377,10 +2437,10 @@ function useSurfaceRuntime(chat: ChatController) {
             live: true,
           },
         },
-      });
-    return history;
+      },
+    ];
   }, [
-    chat.messages,
+    history,
     chat.streaming,
     chat.streamingId,
     chat.streamingAgent,

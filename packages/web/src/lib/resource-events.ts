@@ -103,6 +103,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
     "settings",
     "speech-status",
     "provider-settings",
+    "agent-capabilities",
     "workspace-preferences",
     "setup-status",
   ],
@@ -199,19 +200,24 @@ export function mergeLiveRows<T extends LiveRow>(
 const livePatchCounts = new WeakMap<Query, number>();
 const fullReads = (query: Query) => query.state.dataUpdateCount - (livePatchCounts.get(query) ?? 0);
 
-async function patchLiveQueries(client: QueryClient, ids: string[]): Promise<void> {
+async function patchLiveQueries(
+  client: QueryClient,
+  ids: string[],
+  reloading: Set<Query>,
+): Promise<void> {
   const queries = client
     .getQueryCache()
-    .findAll({ predicate: (query) => Boolean(livePatchOf(query)) });
+    .findAll({ predicate: (query) => !reloading.has(query) && Boolean(livePatchOf(query)) });
   await Promise.all(
     queries.map(async (query) => {
       const patch = livePatchOf(query);
       if (!patch) return;
-      if (!query.getObserversCount()) {
-        await client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      if (query.state.fetchStatus === "fetching") await query.promise?.catch(() => {});
+      if (client.getQueryCache().get(query.queryHash) !== query) return;
+      if (!query.isActive()) {
+        query.invalidate();
         return;
       }
-      if (query.state.fetchStatus === "fetching") await query.promise?.catch(() => {});
       if (query.state.data === undefined) return;
       const before = fullReads(query);
       try {
@@ -264,6 +270,7 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
       ),
     ),
   ];
+  const reloading = new Set<Query>();
   const refreshed = refreshQueries(client, (key, query) => {
     const root = String(key[0]);
     const own =
@@ -311,8 +318,11 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
           change.resource !== "usage" &&
           refreshes(change),
       )
-    )
+    ) {
+      // A full list read for this burst already covers its scoped activity updates.
+      reloading.add(query);
       return true;
+    }
     if (
       pending.changes.some(
         (change) =>
@@ -323,10 +333,10 @@ function flushPending(client: QueryClient, pending: PendingRefresh): void {
       deferAggregate(client, query);
     return false;
   });
-  Promise.all([refreshed, patchIds.length ? patchLiveQueries(client, patchIds) : undefined]).then(
-    () => pending.resolve(),
-    pending.reject,
-  );
+  Promise.all([
+    refreshed,
+    patchIds.length ? patchLiveQueries(client, patchIds, reloading) : undefined,
+  ]).then(() => pending.resolve(), pending.reject);
 }
 
 export function invalidateResources(
@@ -364,6 +374,13 @@ export async function flushResourceChanges(client: QueryClient): Promise<void> {
   await flushAggregates(client);
 }
 
+// A snapshot already in flight can predate the event. Wait only for its own read.
+async function refreshAfterRead(client: QueryClient, query: Query): Promise<void> {
+  await query.promise?.catch(() => {});
+  if (client.getQueryCache().get(query.queryHash) !== query) return;
+  await client.invalidateQueries({ predicate: (item) => item === query }, { cancelRefetch: false });
+}
+
 export async function refreshQueries(
   client: QueryClient,
   matches: (key: QueryKey, query: Query) => boolean = () => true,
@@ -371,18 +388,22 @@ export async function refreshQueries(
   const queries = client
     .getQueryCache()
     .findAll({ predicate: (query) => matches(query.queryKey, query) });
-  await Promise.all(
-    queries.map(async (query) => {
-      // An event may arrive after the server captured an initial snapshot but before it
-      // reaches this tab. Wait for that read before invalidating so it cannot erase the event.
-      if (query.state.fetchStatus === "fetching") await query.promise?.catch(() => {});
-      if (client.getQueryCache().get(query.queryHash) !== query) return;
-      await client.invalidateQueries(
-        { queryKey: query.queryKey, exact: true },
+  // invalidateQueries scans the cache even with an exact key. Batch idle snapshots
+  // so reconnecting after a long session does not scan the entire cache per entry.
+  const ready = new Set<Query>();
+  const pending: Promise<void>[] = [];
+  for (const query of queries) {
+    if (query.state.fetchStatus === "fetching") pending.push(refreshAfterRead(client, query));
+    else ready.add(query);
+  }
+  if (ready.size)
+    pending.push(
+      client.invalidateQueries(
+        { predicate: (query) => ready.has(query) },
         { cancelRefetch: false },
-      );
-    }),
-  );
+      ),
+    );
+  await Promise.all(pending);
 }
 
 export class EventFrames {
