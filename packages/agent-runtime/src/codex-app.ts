@@ -4,6 +4,7 @@ import {
   type ChatQuestion,
   ChatQuestionSchema,
   type ChatSubagentPayload,
+  codexExploration,
 } from "@orcai/core/chat";
 import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
 import { type ExecHost, ensureSshMaster, hostSpawn } from "@orcai/core/exec-host";
@@ -498,6 +499,9 @@ export class CodexAppSession implements AgentSession {
             id,
             name: String(item.tool ?? item.type),
             input: JSON.stringify(item.arguments ?? item.command ?? item.changes ?? ""),
+            ...(item.type === "commandExecution"
+              ? codexExploration(item.commandActions, item.command)
+              : undefined),
           },
         });
       else

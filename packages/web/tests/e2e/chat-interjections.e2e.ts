@@ -120,6 +120,17 @@ async function installInterjectionFixture(
                 emit({ type: "thread", thread, runId });
                 emit({ type: "capabilities", capabilities: thread.capabilities });
                 emit({ type: "text", text: "Part one." });
+                if (kind === "steer") {
+                  emit({ type: "system_status", text: "Context compacted." });
+                  emit({
+                    type: "tool_use",
+                    data: {
+                      id: "read-after",
+                      name: "read_file",
+                      input: JSON.stringify({ path: "src/cart.ts" }),
+                    },
+                  });
+                }
                 if (kind !== "steer") {
                   emit({
                     type: "question_request",
@@ -227,6 +238,22 @@ for (const width of [390, 1440]) {
     await expect(
       page.getByTestId("chat-message-content").filter({ hasText: "Part one." }),
     ).toBeVisible();
+    const liveAnswer = page.getByTestId("chat-message-content").filter({ hasText: "Part one." });
+    await expect(liveAnswer.getByTestId("chat-turn-divider-compaction")).toHaveCount(1);
+    const latest = liveAnswer.getByTestId("chat-turn-fold");
+    await expect(latest).toHaveAttribute("data-live", "true");
+    await expect(latest).toContainText("src/cart.ts");
+    expect(
+      await liveAnswer.evaluate((el) => {
+        const divider = el.querySelector('[data-testid="chat-turn-divider-compaction"]');
+        const fold = el.querySelector('[data-testid="chat-turn-fold"]');
+        return !!(
+          divider &&
+          fold &&
+          divider.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING
+        );
+      }),
+    ).toBe(true);
     await input.fill("Focus on tests");
     await page.getByTestId("chat-send-button").filter({ visible: true }).click();
     // While the turn keeps streaming, the steer sits after the prose it followed.

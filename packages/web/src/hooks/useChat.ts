@@ -625,7 +625,7 @@ function useChatStore(desktopViewport: boolean) {
                 ),
               };
           }
-          return { activity: appendChatActivity(tab.activity, event) };
+          return { activity: appendChatActivity(tab.activity, event, tab.streamText.length) };
         });
     },
     [isTabVisible, update],

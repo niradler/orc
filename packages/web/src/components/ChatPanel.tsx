@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  Fragment,
   type ReactNode,
   useCallback,
   useContext,
@@ -142,7 +143,7 @@ import {
 import { chatBackgroundWork } from "@/lib/chat-background";
 import { commandSegments } from "@/lib/chat-commands";
 import { chatDividers } from "@/lib/chat-dividers";
-import { groupChatMessages } from "@/lib/chat-message-groups";
+
 import { retryPrompt } from "@/lib/chat-retry";
 import {
   appendDraftQuote,
@@ -770,16 +771,24 @@ export function ChatPanel({
       ? (viewed?.name ?? "Session")
       : (session.data?.title ?? thread?.title);
   const headerState = viewId ? (viewed ? liveSessionState(viewed) : null) : sessionState;
-  const dividers = useMemo(() => {
-    const raw = chatDividers(messages, contextUsage.data?.compactions ?? []);
-    const { displayId } = groupChatMessages(messages);
-    const byMessage = new Map<string, typeof raw.trailing>();
-    for (const [id, list] of raw.byMessage) {
-      const key = displayId.get(id) ?? id;
-      byMessage.set(key, [...(byMessage.get(key) ?? []), ...list]);
-    }
-    return { byMessage, trailing: raw.trailing, idleCompactionSizes: raw.idleCompactionSizes };
-  }, [messages, contextUsage.data?.compactions]);
+  const dividers = useMemo(
+    () =>
+      chatDividers(
+        messages,
+        contextUsage.data?.compactions ?? [],
+        streaming
+          ? {
+              id: streamingId,
+              role: "assistant",
+              timestamp: Number.POSITIVE_INFINITY,
+              content: streamText,
+              activity,
+              turn,
+            }
+          : undefined,
+      ),
+    [messages, contextUsage.data?.compactions, streaming, streamingId, streamText, activity, turn],
+  );
   const storedMessages = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
@@ -1585,6 +1594,7 @@ export function ChatPanel({
                             : parseSessionDeliveryEnvelope(content)
                           : null;
                       const isDelivery = !!deliveries?.length;
+                      const sections = dividers.inline.get(message.id);
                       return (
                         <>
                           {dividers.byMessage.get(message.id)?.map((divider, index) => (
@@ -1638,30 +1648,65 @@ export function ChatPanel({
                                 data-testid="chat-message-content"
                                 className="min-w-0 wrap-break-word"
                               >
-                                <ChatActivityList
-                                  value={custom.activity}
-                                  providerActivity={custom.providerActivity}
-                                  turn={custom.turn}
-                                  live={live}
-                                  subagents={subagentLinks}
-                                />
-                                {isDelivery ? (
-                                  <ChatDeliveryList
-                                    deliveries={deliveries}
-                                    timestamp={stored?.timestamp ?? message.createdAt?.getTime()}
-                                    rawContent={content}
-                                    onOpenSession={openDeliverySession}
-                                  />
-                                ) : (
+                                {sections ? (
                                   <>
                                     <ChatAttachments value={custom.attachments} />
-                                    <AgentTextStreamProvider streaming={live}>
-                                      <MessagePrimitive.Parts
-                                        components={
-                                          message.role === "user" ? userTextParts : textParts
+                                    {sections.map((section, index) => {
+                                      const last = index === sections.length - 1;
+                                      return (
+                                        // biome-ignore lint/suspicious/noArrayIndexKey: ordered boundaries in one turn
+                                        <Fragment key={index}>
+                                          {section.divider && (
+                                            <ChatTurnDivider divider={section.divider} />
+                                          )}
+                                          <ChatActivityList
+                                            value={section.activity}
+                                            providerActivity={
+                                              last ? custom.providerActivity : undefined
+                                            }
+                                            turn={last ? custom.turn : undefined}
+                                            live={last && live}
+                                            subagents={subagentLinks}
+                                          />
+                                          {section.content && (
+                                            <AgentTextStreamProvider streaming={last && live}>
+                                              <AgentMessageText>{section.content}</AgentMessageText>
+                                            </AgentTextStreamProvider>
+                                          )}
+                                        </Fragment>
+                                      );
+                                    })}
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChatActivityList
+                                      value={custom.activity}
+                                      providerActivity={custom.providerActivity}
+                                      turn={custom.turn}
+                                      live={live}
+                                      subagents={subagentLinks}
+                                    />
+                                    {isDelivery ? (
+                                      <ChatDeliveryList
+                                        deliveries={deliveries}
+                                        timestamp={
+                                          stored?.timestamp ?? message.createdAt?.getTime()
                                         }
+                                        rawContent={content}
+                                        onOpenSession={openDeliverySession}
                                       />
-                                    </AgentTextStreamProvider>
+                                    ) : (
+                                      <>
+                                        <ChatAttachments value={custom.attachments} />
+                                        <AgentTextStreamProvider streaming={live}>
+                                          <MessagePrimitive.Parts
+                                            components={
+                                              message.role === "user" ? userTextParts : textParts
+                                            }
+                                          />
+                                        </AgentTextStreamProvider>
+                                      </>
+                                    )}
                                   </>
                                 )}
                               </div>

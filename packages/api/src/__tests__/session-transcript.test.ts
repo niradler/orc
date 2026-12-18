@@ -165,6 +165,117 @@ describe("transcript readers", () => {
     expect(page.turns.map((t) => t.index)).toEqual([2, 3]);
   });
 
+  test("codex: native reads replace the exec wrapper once and keep its output", async () => {
+    const path = join(root, "native-read.jsonl");
+    const call = { type: "custom_tool_call", name: "exec", input: "wrapper", call_id: "outer" };
+    const item = {
+      type: "CommandExecution",
+      id: "inner",
+      parsed_cmd: [{ type: "read", path: "src/a.ts", cmd: "cat src/a.ts" }],
+    };
+    const output = { type: "custom_tool_call_output", call_id: "outer", output: "hello" };
+    const event = { type: "event_msg", payload: { type: "item_completed", item } };
+    const first = { type: "response_item", payload: call };
+    const last = { type: "response_item", payload: output };
+    writeFileSync(
+      path,
+      jsonl([
+        first,
+        event,
+        last,
+        { ...first, payload: { ...call, call_id: "mixed" } },
+        event,
+        event,
+        { ...last, payload: { ...output, call_id: "mixed" } },
+      ]),
+    );
+    const page = await readTranscript(path, "codex");
+    const tools = page.turns.flatMap((t) => t.blocks).filter((b) => b.type === "tool_use");
+    expect(tools.map((t) => t.name)).toEqual(["read_file", "exec"]);
+    expect(tools[0]).toMatchObject({ id: "outer", result: "hello" });
+    expect(tools[0]?.input).toContain("src/a.ts");
+  });
+
+  test("codex: restores separate reads inside a batch without mislabeling a mixed command", async () => {
+    const path = join(root, "batch.jsonl");
+    const call = (id: string) => ({
+      type: "response_item",
+      payload: { type: "custom_tool_call", name: "exec", input: "group", call_id: id },
+    });
+    const done = (id: string) => ({
+      type: "response_item",
+      payload: { type: "custom_tool_call_output", call_id: id, output: "group result" },
+    });
+    const command = (id: string, type = "read") => ({
+      type: "event_msg",
+      payload: {
+        type: "item_completed",
+        item: {
+          type: "CommandExecution",
+          id,
+          parsed_cmd: [{ type, path: id, cmd: "demo" }],
+          aggregated_output: `${id} result`,
+        },
+      },
+    });
+    writeFileSync(
+      path,
+      jsonl([
+        call("pair"),
+        command("a"),
+        command("b"),
+        done("pair"),
+        call("mixed"),
+        command("c"),
+        command("d", "unknown"),
+        done("mixed"),
+        call("edit"),
+        command("before-edit"),
+        { type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange" } } },
+        done("edit"),
+        call("batch-edit"),
+        command("first-read"),
+        command("second-read"),
+        { type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange" } } },
+        done("batch-edit"),
+        call("single"),
+        command("single-read"),
+        done("single"),
+        command("late"),
+      ]),
+    );
+    const tools = (await readTranscript(path, "codex")).turns
+      .flatMap((t) => t.blocks)
+      .filter((b) => b.type === "tool_use");
+    expect(tools.map((t) => [t.name, t.result])).toEqual([
+      ["read_file", "a result"],
+      ["read_file", "b result"],
+      ["exec", "group result"],
+      ["read_file", "c result"],
+      ["exec", "group result"],
+      ["read_file", "before-edit result"],
+      ["exec", "group result"],
+      ["read_file", "first-read result"],
+      ["read_file", "second-read result"],
+      ["read_file", "single-read result"],
+      ["read_file", "late result"],
+    ]);
+  });
+
+  test("claude: a compact summary does not create a user prompt between tool calls", async () => {
+    const path = join(root, "compact.jsonl");
+    writeFileSync(
+      path,
+      jsonl([
+        { type: "user", message: { content: "Start" } },
+        { type: "user", isCompactSummary: true, message: { content: "Summary" } },
+        { type: "assistant", message: { content: "Done" } },
+      ]),
+    );
+    const page = await readTranscript(path, "claude");
+    expect(page.turns.map((t) => t.role)).toEqual(["user", "compaction", "assistant"]);
+  });
+
   test("codex: skips developer messages, keeps calls, outputs and summaries", async () => {
     const path = join(root, "rollout.jsonl");
     writeFileSync(
