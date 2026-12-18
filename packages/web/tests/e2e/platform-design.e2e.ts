@@ -313,6 +313,10 @@ for (const width of [1440, 390]) {
     await page.getByTestId("chat-session-list").getByTestId("chat-tab-close").click();
     await expect(
       page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
+    ).toHaveCount(0);
+    await page.getByTestId("chat-session-hidden").click();
+    await expect(
+      page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
     ).toBeVisible();
     await page.getByTestId("chat-session-list").getByTestId("chat-session-select").click();
     await waitHistoryClosed(page);
@@ -324,10 +328,12 @@ for (const width of [1440, 390]) {
     await page.getByTestId("chat-input").fill("");
     await page.getByTestId("chat-clear-button").click();
     await openChatHistory(page);
+    await page.getByTestId("chat-session-hidden").click();
     await page.getByTestId("chat-session-search").fill(marker);
     const list = page.getByTestId("chat-session-list");
     await list.getByTestId("chat-tab-close").click();
     await expect(list.getByTestId("chat-tab-close")).toHaveCount(0);
+    await page.getByTestId("chat-session-hidden").click();
     const reload = page.waitForResponse(
       (response) => /\/api\/chat\/threads\/[^/?]+$/.test(response.url()) && response.ok(),
       { timeout: 5000 },

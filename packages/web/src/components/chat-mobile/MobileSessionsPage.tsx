@@ -33,7 +33,6 @@ import {
 import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useChat } from "@/hooks/useChat";
 import {
   SESSION_SORT_LABELS,
   SESSION_SORTS,
@@ -103,6 +102,7 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
     expandProject,
     loading,
     selectEntry,
+    removeEntry,
     newProjectSession,
     newSession,
     selectedArchive,
@@ -130,6 +130,7 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
         project={project}
         query={search}
         onSelect={() => selectEntry(entry)}
+        onRemove={() => removeEntry(entry)}
       />
       {entry.children?.length ? (
         <SubagentList label={nestedLabel(entry.children)}>
@@ -497,6 +498,7 @@ function MobileHistoryRow({
   project,
   query = "",
   onSelect,
+  onRemove,
 }: {
   entry: ChatHistoryEntry;
   state: AgentState;
@@ -505,6 +507,7 @@ function MobileHistoryRow({
   project: string | null;
   query?: string;
   onSelect: () => void;
+  onRemove: () => Promise<void>;
 }) {
   const tab = entry.kind === "local" ? entry.tab : null;
   const open = !!tab && !tab.hidden;
@@ -514,6 +517,7 @@ function MobileHistoryRow({
   const host = entryHost(entry);
   const model = sessionModelName(entry);
   const [rowFocused, setRowFocused] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const testId = terminal
     ? "chat-open-terminal"
     : entry.kind === "local"
@@ -623,27 +627,28 @@ function MobileHistoryRow({
       {!(open && tab) && <span aria-hidden className="size-11 shrink-0" />}
       {open && tab && (
         <ActionHelp
-          label={`Close ${entry.title} from open sessions`}
-          description="Close from open sessions; history and background work are kept"
+          label={`Remove ${entry.title} from sessions`}
+          description="Hide from the session list; history and background work are kept. Show hidden sessions brings it back."
         >
-          <CloseTabButton tabKey={tab.key} title={entry.title} />
+          <button
+            type="button"
+            data-testid="chat-tab-close"
+            aria-label={`Remove ${entry.title} from sessions`}
+            disabled={removing}
+            onClick={async () => {
+              setRemoving(true);
+              try {
+                await onRemove();
+              } finally {
+                setRemoving(false);
+              }
+            }}
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-on-surface disabled:opacity-40"
+          >
+            <X size={14} />
+          </button>
         </ActionHelp>
       )}
     </div>
-  );
-}
-
-function CloseTabButton({ tabKey, title }: { tabKey: string; title: string }) {
-  const chat = useChat();
-  return (
-    <button
-      type="button"
-      data-testid="chat-tab-close"
-      aria-label={`Close ${title} from open sessions`}
-      onClick={() => chat.closeTab(tabKey)}
-      className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-on-surface"
-    >
-      <X size={14} />
-    </button>
   );
 }

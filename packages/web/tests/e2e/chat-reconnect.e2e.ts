@@ -199,7 +199,9 @@ test("closing a session keeps background reconnect and history without cancellin
   await closeChatHistory(page);
   await page.clock.fastForward(10_000);
   expect(await page.evaluate(() => window.reconnectTest.state.attaches)).toBe(1);
-  await openChatHistory(page);
+  await page.getByTestId("chat-sessions-button").filter({ visible: true }).click();
+  await expect(page.getByTestId("chat-sessions-dialog")).toBeVisible();
+  await page.getByTestId("chat-session-hidden").click();
   await page
     .getByTestId("chat-session-list")
     .getByTestId("chat-session-select")

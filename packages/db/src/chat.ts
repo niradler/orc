@@ -95,6 +95,15 @@ export class ChatStore {
       )
       .all();
   }
+  hiddenIds(): Set<string> {
+    const rows = this.db
+      .query<{ id: string }, []>(
+        `SELECT id FROM chat_threads
+         WHERE json_valid(data) AND json_extract(data, '$.hidden') = 1`,
+      )
+      .all();
+    return new Set(rows.map((row) => row.id));
+  }
   assistantOwner(id: string): string | undefined {
     return (
       this.db

@@ -2336,7 +2336,7 @@ app.openapi(
           .optional()
           .default("false")
           .transform((v) => v === "true")
-          .openapi({ description: "Include chats whose session a human hid from the list" }),
+          .openapi({ description: "Include chats a human hid from the list" }),
       }),
     },
     responses: {
@@ -2373,6 +2373,7 @@ app.openapi(
   async (c) => {
     const { include_hidden } = c.req.valid("query");
     const threads = store().list();
+    const hiddenIds = store().hiddenIds();
     const sourceIds = [
       ...new Set(threads.flatMap((thread) => (thread.sourceId ? [thread.sourceId] : []))),
     ];
@@ -2400,7 +2401,9 @@ app.openapi(
     };
     const visible = threads.filter(
       (thread) =>
-        include_hidden || !(thread.sourceId && sourceById.get(thread.sourceId)?.hidden_at),
+        include_hidden ||
+        (!hiddenIds.has(thread.id) &&
+          !(thread.sourceId && sourceById.get(thread.sourceId)?.hidden_at)),
     );
     // One batched rollup for the whole list; summaries carry no strict thread parse,
     // so legacy and corrupt rows keep listing with zero counts.

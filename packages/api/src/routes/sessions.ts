@@ -1797,7 +1797,7 @@ app.openapi(liveUpdateRoute, async (c) => {
         .set({ ...patch, updated_at: new Date() })
         .where(eq(gateway_sessions.id, row.id));
     }
-    if (body.project_id !== undefined) changes.publish("sessions");
+    changes.publish("sessions");
     const [dto] = await toLiveDtos([
       {
         ...row,
@@ -1818,7 +1818,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     }
   }
   if (!updatedThread) throw new NotFoundError("Session", id);
-  if (!row && body.project_id !== undefined) changes.publish("sessions");
+  changes.publish("sessions");
   return c.json(threadToLiveDto(updatedThread), 200);
 });
 

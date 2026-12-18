@@ -4,7 +4,7 @@ import type { ArchiveSession } from "@orcai/core/session-archive";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { AssistantSessionContext } from "@/components/AssistantSessions";
 import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { useChat } from "@/hooks/useChat";
@@ -12,7 +12,7 @@ import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useProjects } from "@/hooks/useProjects";
 import { type SessionHomeNav, useSessionHome } from "@/hooks/useSessionHome";
 import { useSessionSeen } from "@/hooks/useSessionSeen";
-import { useSessionSearch } from "@/hooks/useSessions";
+import { useSessionSearch, useUpdateLiveSession } from "@/hooks/useSessions";
 import { useSsh } from "@/hooks/useSsh";
 import { useStableOrder } from "@/hooks/useStableOrder";
 import { type AgentState, moreUrgent } from "@/lib/agent-state";
@@ -140,6 +140,7 @@ export function useSessionHistory({
   home?: SessionHomeNav;
 }) {
   const chat = useChat();
+  const updateSession = useUpdateLiveSession();
   const leaveAssistant = useLeaveAssistantView();
   const navigate = useNavigate();
   const location = useLocation();
@@ -314,8 +315,9 @@ export function useSessionHistory({
   );
   // Folder matching stays limited to active projects; grouping resolves names for all statuses.
   const activeProjects = (projects ?? []).filter((project) => project.status === "active");
+  const listedTabs = includeHidden ? chat.tabs : chat.tabs.filter((tab) => !tab.hidden);
   const entries = chatHistoryList(
-    chat.tabs,
+    listedTabs,
     threads.data?.threads ?? [],
     deepSearching ? (contentSearch.data?.hits ?? []) : (live.data?.sessions ?? []),
     archive.data?.sessions.filter((session) => includeHidden || !session.hidden) ?? [],
@@ -600,6 +602,26 @@ export function useSessionHistory({
       setError("");
     }
   };
+  const removeEntry = async (entry: ChatHistoryEntry) => {
+    if (entry.kind !== "local") return;
+    const tab = entry.tab;
+    setPending(true);
+    setError("");
+    try {
+      if (tab.thread) {
+        try {
+          await updateSession.mutateAsync({ id: tab.thread.id, hidden: true });
+        } catch (cause) {
+          if (!(cause instanceof ApiError && cause.status === 404)) throw cause;
+        }
+      }
+      chat.closeTab(tab.key);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Session could not be removed.");
+    } finally {
+      setPending(false);
+    }
+  };
   const newProjectSession = (project: { id: string; scope?: string | null }) => {
     if (assistant) return newSession();
     leaveAssistant();
@@ -725,6 +747,7 @@ export function useSessionHistory({
       setExpandedProjects((ids) => (ids.includes(id) ? ids : [...ids, id])),
     loading,
     selectEntry,
+    removeEntry,
     select,
     newProjectSession,
     newSession,

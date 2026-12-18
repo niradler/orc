@@ -10,7 +10,7 @@ Open **Chat** and search by title or summary. Filter by agent or status. Select 
 
 Choose **Continue in chat** when available. To send a note to a running agent, use `/send <session id> <message>`. Check **Messages** in the session viewer for queued notes.
 
-You may rename or hide a session from its actions. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
+You may rename or hide a session from its actions. The X on an open session row also removes it from the session list and keeps its history and background work. Turn on **Show hidden sessions** in the session list to bring a hidden session back. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
 
 ## Handle interrupted sessions safely
 

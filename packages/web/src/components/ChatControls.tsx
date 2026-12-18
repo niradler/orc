@@ -40,7 +40,6 @@ import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { useChat } from "@/hooks/useChat";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
 import {
   SESSION_SORT_LABELS,
@@ -109,6 +108,7 @@ export function ChatSessionPicker({
     expandProject,
     loading,
     selectEntry,
+    removeEntry,
     newProjectSession,
     selectedArchive,
     deep,
@@ -135,6 +135,7 @@ export function ChatSessionPicker({
       terminal={!!(home || entry.kind === "terminal") && !!entry.terminalId}
       query={search}
       onSelect={() => selectEntry(entry)}
+      onRemove={() => removeEntry(entry)}
       nested={entry.children?.map(renderRow)}
     />
   );
@@ -807,6 +808,7 @@ export function HistoryRow({
   terminal,
   query = "",
   onSelect,
+  onRemove,
   nested,
 }: {
   entry: ChatHistoryEntry;
@@ -816,11 +818,12 @@ export function HistoryRow({
   terminal: boolean;
   query?: string;
   onSelect: () => void;
+  onRemove: () => Promise<void>;
   nested?: ReactNode[] | undefined;
 }) {
-  const chat = useChat();
   const tab = entry.kind === "local" ? entry.tab : null;
   const open = !!tab && !tab.hidden;
+  const [removing, setRemoving] = useState(false);
   const agent = entryAgent(entry);
   const live = entry.kind === "native" ? entry.session : null;
   const [rowFocused, setRowFocused] = useState(false);
@@ -933,14 +936,22 @@ export function HistoryRow({
         )}
         {open && tab && (
           <ActionHelp
-            label={`Close ${entry.title} from open sessions`}
-            description="Close from open sessions; history and background work are kept"
+            label={`Remove ${entry.title} from sessions`}
+            description="Hide from the session list; history and background work are kept. Show hidden sessions brings it back."
           >
             <button
               type="button"
               data-testid="chat-tab-close"
-              aria-label={`Close ${entry.title} from open sessions`}
-              onClick={() => chat.closeTab(tab.key)}
+              aria-label={`Remove ${entry.title} from sessions`}
+              disabled={removing}
+              onClick={async () => {
+                setRemoving(true);
+                try {
+                  await onRemove();
+                } finally {
+                  setRemoving(false);
+                }
+              }}
               className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 hover:bg-surface-highest hover:text-on-surface group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100 max-sm:size-11 pointer-coarse:size-11"
             >
               <X size={13} />
