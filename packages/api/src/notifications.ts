@@ -121,6 +121,7 @@ export function recordChatNotification(
     return;
   publishNotification(sqlite, {
     type: `agent.${kind}`,
+    session_id: thread.spawnedBy?.sessionId ?? thread.id,
     source_key: `chat:${thread.id}:${eventId}`,
     source_id: thread.id,
     title: thread.title || "Chat session",
@@ -189,26 +190,42 @@ export function recordObservedNotification(
         : null;
   if (!kind) return;
   const backends = sessionBackends(event.backend);
-  const managed = () =>
-    backends.some((backend) => {
-      const threads = new ChatStore(sqlite).byRuntime(backend, event.host, event.nativeId);
+  const shouldSuppress = () => {
+    const chat = new ChatStore(sqlite);
+    const threads = backends.flatMap((backend) =>
+      chat.byRuntime(backend, event.host, event.nativeId),
+    );
+    if (!threads.length && !loadConfig().preferences.notify_external_sessions) return true;
+    if (
+      sqlite
+        .query(
+          "SELECT 1 FROM gateway_sessions WHERE id=? AND (parent_session_id IS NOT NULL OR spawned_from_session_id IS NOT NULL)",
+        )
+        .get(event.id)
+    )
+      return true;
+
+    return backends.some((backend) => {
       return (
         activeTurns.has(turnKey(event.host, backend, event.nativeId)) ||
         threads.some(
           (thread) =>
+            thread.spawnedBy ||
+            (thread.turn?.origin && thread.turn.origin !== "human") ||
             activeTurns.has(thread.id) ||
             (kind === "finished" && thread.updatedAt >= event.activity - 10_000),
         )
       );
     });
-  if (managed()) return;
+  };
+  if (shouldSuppress()) return;
   const transitionId = ulid();
   const previous = observedTimers.get(event.id);
   if (previous) clearTimeout(previous);
   const timer = setTimeout(() => {
     observedTimers.delete(event.id);
     try {
-      if (!stillCurrent() || managed()) return;
+      if (!stillCurrent() || shouldSuppress()) return;
       if (
         kind === "question" &&
         backends.some((backend) =>

@@ -211,6 +211,15 @@ const liveListRoute = createRoute({
             "Also return the subagent sessions of the listed sessions; limit counts top-level sessions only",
         }),
       limit: z.coerce.number().int().min(1).max(5000).optional().default(100),
+      ids: z
+        .string()
+        .optional()
+        .transform((v) => (v ? [...new Set(v.split(",").filter(Boolean))] : undefined))
+        .pipe(z.array(z.string().min(1).max(200)).max(200).optional())
+        .openapi({
+          description:
+            "Comma-separated session ids: return only those that match the other filters; not with task_id or include_children",
+        }),
     }),
   },
   responses: {
@@ -222,6 +231,7 @@ const liveListRoute = createRoute({
         },
       },
     },
+    400: { description: "ids combined with task_id or include_children" },
   },
 });
 
@@ -706,8 +716,10 @@ async function toLiveDtos(rows: GatewayRow[]) {
 }
 
 app.openapi(liveListRoute, async (c) => {
-  const { agent, task_id, active, include_hidden, include_children, limit, project_id } =
+  const { agent, task_id, active, include_hidden, include_children, limit, project_id, ids } =
     c.req.valid("query");
+  if (ids && (task_id || include_children))
+    return c.json({ error: "ids cannot be combined with task_id or include_children" }, 400);
   const bodyIds = task_id ? await sessionIdsOfTask(task_id) : [];
   const linkedIds = task_id
     ? getDb()
@@ -736,6 +748,7 @@ app.openapi(liveListRoute, async (c) => {
           ? eq(gateway_sessions.project_id, project_id)
           : undefined,
       agent ? eq(gateway_sessions.backend, agent) : undefined,
+      ids ? inArray(gateway_sessions.id, ids) : undefined,
       task_id
         ? or(
             eq(gateway_sessions.task_id, task_id),

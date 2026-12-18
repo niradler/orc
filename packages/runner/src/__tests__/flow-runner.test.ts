@@ -13,6 +13,7 @@ import {
   getActiveFlowRunForTask,
   getLatestFlowRunForTask,
   onTaskStatusChangedExternally,
+  recoverOrphanedTaskStatuses,
   reportNodeOutcome,
   resumeHumanNode,
   startFlowForTask,
@@ -1536,5 +1537,113 @@ describe("flow node liveness reconciliation", () => {
     expect(retries).toHaveLength(1);
     expect(retries[0]?.retry).toBe(1);
     expect(retries[0]?.status).toBe("pending");
+  });
+});
+
+describe("recoverOrphanedTaskStatuses", () => {
+  test("returns stale doing and queued tasks to todo but leaves active work alone", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const old = new Date((now - 7200) * 1000);
+    const fresh = new Date(now * 1000);
+    const staleDoing = await makeTask({ status: "doing", updated_at: old });
+    const staleQueued = await makeTask({ status: "queued", updated_at: old });
+    const freshDoing = await makeTask({ status: "doing", updated_at: fresh });
+
+    const activeFlowTask = await makeTask();
+    const flow = await startFlowForTask(activeFlowTask);
+    if (!flow.ok) throw new Error(flow.error);
+    getSqlite()
+      .query("UPDATE tasks SET status = 'doing', updated_at = ? WHERE id = ?")
+      .run(old.getTime() / 1000, activeFlowTask);
+
+    const activeSessionTask = await makeTask({ status: "doing", updated_at: old });
+    const activeSessionId = ulid();
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?, ?)`,
+      )
+      .run(
+        activeSessionId,
+        activeSessionTask,
+        old.getTime() / 1000,
+        old.getTime() / 1000,
+        old.getTime() / 1000,
+      );
+
+    const activeFactoryTask = await makeTask({ status: "doing", updated_at: old });
+    const factoryProjectId = ulid();
+    const factoryFlowId = ulid();
+    const factoryRunId = ulid();
+    getSqlite()
+      .query("INSERT INTO projects(id,name) VALUES (?, ?)")
+      .run(factoryProjectId, `factory-${factoryProjectId}`);
+    getSqlite()
+      .query(
+        `INSERT INTO factory_flows(id,project_id,revision,definition,name,updated_at)
+         VALUES (?,?,1,'{}','factory-test',?)`,
+      )
+      .run(factoryFlowId, factoryProjectId, now);
+    getSqlite()
+      .query(
+        `INSERT INTO factory_runs(id,project_id,flow_id,revision,definition,frozen,state,status,
+           task_id,root_id,origin,correlation,cwd,started_at)
+         VALUES (?,?,?,1,'{}','{}','{}','running',?,?,?,?,?,?)`,
+      )
+      .run(
+        factoryRunId,
+        factoryProjectId,
+        factoryFlowId,
+        activeFactoryTask,
+        factoryRunId,
+        `origin-${factoryRunId}`,
+        `correlation-${factoryRunId}`,
+        "/tmp",
+        now,
+      );
+    getSqlite()
+      .query("INSERT INTO factory_links(run_id,task_id) VALUES (?,?)")
+      .run(factoryRunId, activeFactoryTask);
+
+    try {
+      expect(recoverOrphanedTaskStatuses({ nowSecs: now, graceSecs: 3600 })).toBe(2);
+      expect(taskStatus(staleDoing)).toBe("todo");
+      expect(taskStatus(staleQueued)).toBe("todo");
+      expect(
+        getSqlite()
+          .query("SELECT status, claimed_by FROM tasks WHERE id IN (?, ?) ORDER BY id")
+          .all(staleDoing, staleQueued),
+      ).toEqual([
+        { status: "todo", claimed_by: null },
+        { status: "todo", claimed_by: null },
+      ]);
+      expect(taskStatus(freshDoing)).toBe("doing");
+      expect(taskStatus(activeFlowTask)).toBe("doing");
+      expect(taskStatus(activeSessionTask)).toBe("doing");
+      expect(taskStatus(activeFactoryTask)).toBe("doing");
+      const comments = getSqlite()
+        .query("SELECT content FROM comments WHERE resource_id = ?")
+        .all(staleDoing) as { content: string }[];
+      expect(comments.some((c) => c.content.includes("Returned stale doing status to todo"))).toBe(
+        true,
+      );
+      expect(recoverOrphanedTaskStatuses({ nowSecs: now, graceSecs: 3600 })).toBe(0);
+    } finally {
+      await cancelFlowRun(flow.flowRunId, "test cleanup");
+      const sqlite = getSqlite();
+      sqlite.query("DELETE FROM gateway_sessions WHERE id = ?").run(activeSessionId);
+      sqlite.query("DELETE FROM factory_runs WHERE id = ?").run(factoryRunId);
+      sqlite.query("DELETE FROM factory_flows WHERE id = ?").run(factoryFlowId);
+      sqlite.query("DELETE FROM projects WHERE id = ?").run(factoryProjectId);
+      for (const id of [
+        staleDoing,
+        staleQueued,
+        freshDoing,
+        activeFlowTask,
+        activeSessionTask,
+        activeFactoryTask,
+      ])
+        sqlite.query("DELETE FROM tasks WHERE id = ?").run(id);
+    }
   });
 });

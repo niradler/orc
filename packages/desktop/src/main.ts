@@ -608,10 +608,10 @@ function showNeedsYou(title: string): void {
   tray?.setToolTip(count ? `orc · ${count} unread notification${count === 1 ? "" : "s"}` : "orc");
 }
 
-const notifications = new Set<Notification>();
+const notifications = new Map<Notification, string | undefined>();
 
 function closeNotifications(): void {
-  for (const notification of notifications) notification.close();
+  for (const notification of notifications.keys()) notification.close();
   notifications.clear();
 }
 
@@ -623,10 +623,12 @@ function listenForNotifications(): void {
     const notification = new Notification({
       title: request.title,
       body: request.body,
-      silent: request.level === "done",
+      silent: true, // The renderer owns the single user-configured chime.
       ...(app.isPackaged ? {} : { icon: iconPath }),
     });
-    notifications.add(notification);
+    if (request.group)
+      for (const [previous, group] of notifications) if (request.group === group) previous.close();
+    notifications.set(notification, request.group);
     notification.on("close", () => notifications.delete(notification));
     notification.on("click", () => {
       notifications.delete(notification);

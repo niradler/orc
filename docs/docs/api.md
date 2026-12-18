@@ -321,9 +321,9 @@ All paths below use the `/api` prefix and the normal API authentication.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/notifications` | Current history, `has_more` and the unread count for the same scope; optional `project_id` (or `unassigned`) scopes both |
+| `GET` | `/notifications` | Current history with optional `session_id`, `has_more` and the unread group count for the same scope; optional `project_id` (or `unassigned`) scopes both |
 | `PATCH` | `/notifications/{id}` | Shared `{read?: boolean, dismissed?: boolean}` |
-| `POST` | `/notifications/read` | Mark current notifications read; optional `project_id` (or `unassigned`) scopes it |
+| `POST` | `/notifications/read` | Mark current notifications read. Optional `session_id` selects one session and optional `project_id` (or `unassigned`) scopes it |
 
 Filter notifications with `unread=true`, or `action=true` for those that still need an answer. Use `GET /audit` to inspect actions by project, entity and time. Verify scope before combining project and global activity.
 

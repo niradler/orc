@@ -80,6 +80,7 @@ const baselineSchema = z.object({
   failureIds: z.array(z.string()),
   review: z.string(),
   decision: z.string().nullable(),
+  pending: z.array(z.string()).optional(),
 });
 
 function bounded(value: string, token: string) {
@@ -133,6 +134,11 @@ export async function observePull(
   const decision = data.reviewDecision;
   const terminal = data.state !== "OPEN";
   const details: string[] = [];
+  const pending = new Set(previous?.pending ?? []);
+  if (!failed) pending.delete("checks");
+  if (!conflict) pending.delete("conflict");
+  if (decision !== "CHANGES_REQUESTED") pending.delete("review");
+  let attention = false;
   const names = failing.slice(0, 3).map((c) => bounded("name" in c ? c.name : c.context, token));
   const ciSummary = names.length ? `failed checks: ${names.join(", ")}` : "CI failed";
   if (terminal || previous) {
@@ -146,15 +152,24 @@ export async function observePull(
         (changed || !previous.failed || failureIds.some((id) => !previous.failureIds.includes(id)))
       ) {
         details.push(ciSummary);
+        pending.add("checks");
+        attention = true;
       }
       if (
         source.events.includes("review") &&
         (previous.review !== review || decision !== previous.decision)
       ) {
+        if (decision === "CHANGES_REQUESTED" && decision !== previous.decision) {
+          pending.add("review");
+          attention = true;
+        }
         details.push(decision ? `review updated (${decision})` : "new review or comment");
       }
-      if (source.events.includes("conflict") && conflict && (changed || !previous.conflict))
+      if (source.events.includes("conflict") && conflict && (changed || !previous.conflict)) {
         details.push("merge conflict");
+        pending.add("conflict");
+        attention = true;
+      }
     }
   }
   return {
@@ -163,9 +178,18 @@ export async function observePull(
       !previous && failed && source.events.includes("checks_failed")
         ? `At start @ ${head}: ${ciSummary}`
         : undefined,
-    baseline: JSON.stringify({ head, conflict, failed, failureIds, review, decision }),
+    clearAttention: terminal || (Boolean(previous?.pending?.length) && pending.size === 0),
+    baseline: JSON.stringify({
+      head,
+      conflict,
+      failed,
+      failureIds,
+      review,
+      decision,
+      pending: [...pending],
+    }),
     event: details.length
-      ? { summary: `${pull.url} @ ${head} — ${details.join("; ")}`, attention: !terminal }
+      ? { summary: `${pull.url} @ ${head} — ${details.join("; ")}`, attention }
       : undefined,
   };
 }

@@ -71,6 +71,7 @@ Set these server-wide preferences in **Settings → Notifications → Automatic 
 
 | Config key | Default | Allowed |
 | --- | --- | --- |
+| `preferences.notify_external_sessions` | false | Include notifications from sessions discovered outside ORC |
 | `preferences.notification_retention_days` | 30 | 1–3650 |
 | `preferences.audit_retention_days` | 90 | 1–3650 |
 | `preferences.job_history_retention_days` | 90 | 1–3650 |

@@ -405,13 +405,34 @@ function enqueue(monitor: Monitor, event: MonitorEvent) {
   const path = valid
     ? `/chat?${owner.chatId ? "chatThread" : "sessionLive"}=${encodeURIComponent(owner.canonicalId)}&project=all`
     : "/notifications";
+  const pull = source.kind === "github_pr" && !wakeFailed ? githubPullReference(source.url) : null;
+  // Keep delivery receipts per event. Supersede only the visible inbox row.
+  const pending =
+    pull &&
+    db
+      .query(
+        "SELECT 1 FROM notifications WHERE source_id=? AND type='monitor.failed' AND requires_action=1 AND dismissed_at IS NULL",
+      )
+      .get(monitor.id);
+  if (pull)
+    db.query(
+      "UPDATE notifications SET dismissed_at=? WHERE source_id=? AND type IN ('monitor.finished','monitor.failed') AND dismissed_at IS NULL",
+    ).run(Date.now(), monitor.id);
   const item = publishNotification(db, {
-    type: event.attention || wakeFailed ? "monitor.failed" : "monitor.finished",
+    session_id: !job && valid ? owner.canonicalId : null,
+    requires_action: Boolean(wakeFailed || (pull && (event.attention || pending))),
+    type: pending || event.attention || wakeFailed ? "monitor.failed" : "monitor.finished",
     source_key: job ? `job:${source.run_id}` : `monitor:${event.id}`,
     source_id: job ? source.run_id : monitor.id,
     project_id: monitor.project_id,
-    title: wakeFailed ? "Monitor could not deliver to its session" : "Monitor update",
-    body: event.summary,
+    title: wakeFailed
+      ? "Monitor could not deliver to its session"
+      : pull
+        ? `PR #${pull.number}`
+        : "Monitor update",
+    body: pull
+      ? event.summary.replace(/^https:\/\/github\.com\/\S+ @ [a-f0-9]+ — /i, "")
+      : event.summary,
     level: event.attention || wakeFailed ? "needs-you" : "done",
     path,
   });
@@ -460,6 +481,7 @@ export async function checkMonitors(
       }
       if (signal.aborted) return;
       store.settle(monitor.id, lease, result);
+      if ("clearAttention" in result && result.clearAttention) changes.publish("notifications");
       if ("terminal" in result && result.terminal && store.get(monitor.id).state !== "active")
         disarm(monitor.id);
       if (("event" in result && result.event) || "error" in result) deliver();

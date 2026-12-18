@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -20,11 +21,11 @@ for (const width of [1440, 390]) {
     let secondTaskId: string | undefined;
     try {
       const projectName = tid("session-workflow");
-      execFileSync("git", ["init", cwd], { timeout: 10000, stdio: "pipe" });
+      execFileSync("git", ["init", cwd], { timeout: 10000, stdio: "pipe", windowsHide: true });
       execFileSync(
         "git",
         ["-C", cwd, "remote", "add", "origin", `https://example.invalid/${projectName}.git`],
-        { timeout: 10000 },
+        { timeout: 10000, windowsHide: true, stdio: "pipe" },
       );
       const project = await apiPost<{ id: string }>(request, "/projects", {
         name: projectName,
@@ -188,19 +189,21 @@ for (const width of [1440, 390]) {
       );
     } finally {
       try {
+        // Stop chat refreshes before retiring the project and its checkout.
+        await page.close();
         if (taskId) await apiDelete(request, `/tasks/${taskId}`);
         if (secondTaskId) await apiDelete(request, `/tasks/${secondTaskId}`);
         if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`);
       } finally {
         try {
-          rmSync(join(LIVE_REGISTRY_DIR, `codex-${externalId}.json`), {
+          await rm(join(LIVE_REGISTRY_DIR, `codex-${externalId}.json`), {
             recursive: true,
             force: true,
             maxRetries: 10,
             retryDelay: 50,
           });
         } finally {
-          rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+          await rm(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
         }
       }
     }

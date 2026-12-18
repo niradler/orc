@@ -356,6 +356,23 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   await turn(a.id, "And the second step");
   expect(prompts.at(-1)).toBe("And the second step");
 
+  const before = assistantLaunch(true, a.cwd).launch;
+  const switched = await req(app, "PATCH", `/chat/threads/${a.id}/config`, {
+    model: "assistant-model-2",
+  });
+  expect(switched.status).toBe(200);
+  expect((await switched.json()).config.model).toBe("assistant-model-2");
+  expect((await (await req(app, "GET", "/settings/assistant")).json()).settings.model).toBe(
+    "assistant-model-2",
+  );
+  expect(assistantLaunch(true, a.cwd).launch).toBe(before);
+  expect(
+    (await req(app, "PATCH", `/chat/threads/${a.id}/config`, { sendWhileRunning: "queue" })).status,
+  ).toBe(403);
+  expect(
+    (await req(app, "PATCH", `/chat/threads/${a.id}/config`, { model: "assistant-model" })).status,
+  ).toBe(200);
+
   const listed = await mcp(a.id, "tools/list");
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
   const plain = await mcp(crypto.randomUUID(), "tools/list");

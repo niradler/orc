@@ -174,6 +174,7 @@ import {
   inventoryInstructions,
   inventoryTools,
   requireProfile,
+  saveAgentSettings,
 } from "../sessions/agent-definitions.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 import {
@@ -2882,8 +2883,10 @@ app.openapi(
   (c) => {
     const thread = requireThread(c.req.valid("param").id);
     const body = c.req.valid("json");
-    if (thread.assistant)
-      throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
+    if (thread.assistant) {
+      if (body.agentOptions !== undefined || body.sendWhileRunning !== undefined)
+        throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
+    }
     // Launch options rebuild the next turn, so they wait for the running one. The
     // send preference only steers the composer and applies immediately.
     if (body.agentOptions !== undefined) {
@@ -2906,6 +2909,12 @@ app.openapi(
           "This conversation is running on another process. Try again when the turn ends.",
         );
       thread.config.model = body.model;
+      if (thread.assistant) {
+        const id = thread.assistant.id;
+        const settings = { ...assistantSettings(id).settings, model: body.model };
+        if (id === ASSISTANT_ID) saveAssistantSettings(settings);
+        else saveAgentSettings(id, settings);
+      }
     }
     // A send preference is not conversation activity, so it does not reorder recents.
     if (body.agentOptions !== undefined) thread.updatedAt = Date.now();
@@ -4293,6 +4302,8 @@ async function beginTurn(
   const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
+  const notifyUser =
+    !setup.idleCompaction && (!setup.origin || setup.origin === "human") && !thread.spawnedBy;
   try {
     delete thread.issueStart;
     leaseEpoch = store().claimTurn(
@@ -5191,7 +5202,7 @@ async function beginTurn(
       thread.updatedAt = Date.now();
       for (const requestId of [...run.permissions.keys(), ...run.questions.keys()])
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
-      if (!setup.idleCompaction && !stopped && (completed || failure))
+      if (notifyUser && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
       if (!quietStops.delete(thread.id) && !setup.idleCompaction)
         notifySpawner(
@@ -5207,7 +5218,7 @@ async function beginTurn(
         );
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
-      if (timedOut && !setup.idleCompaction) recordChatNotification(thread, runId, "failed");
+      if (timedOut && notifyUser) recordChatNotification(thread, runId, "failed");
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
@@ -5234,7 +5245,7 @@ async function beginTurn(
           }
         }
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
-        if (!setup.idleCompaction && !stopped && assistant.content)
+        if (notifyUser && !stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
         if (setup.idleCompaction) {
           logger.info("Idle compaction finished", {
