@@ -2124,6 +2124,7 @@ async function importTranscript(thread: ChatThread, source: NativeSource): Promi
     source.backend,
     thread.runtimeModel ?? thread.config.model,
     { threadId: thread.id, offset: turns.length - recent.length },
+    thread.config.system,
   );
   thread.importedMessages = thread.messages.length;
   thread.historyBefore = turns.length > recent.length ? turns.length - recent.length : null;
@@ -2986,6 +2987,7 @@ app.openapi(
       source.backend,
       thread.runtimeModel ?? thread.config.model,
       { threadId: thread.id, offset },
+      thread.config.system,
     );
     return c.json({
       messages:
@@ -3170,7 +3172,13 @@ async function forkPrefix(
     turns.reverse();
     return {
       messages: [
-        ...chatHistory(turns, thread.config.agent, thread.runtimeModel ?? thread.config.model),
+        ...chatHistory(
+          turns,
+          thread.config.agent,
+          thread.runtimeModel ?? thread.config.model,
+          undefined,
+          thread.config.system,
+        ),
         ...loaded,
       ],
       partial: start > 0,
