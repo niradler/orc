@@ -176,6 +176,74 @@ function analyticsFixture(now: number) {
         })),
       },
     },
+    contextBreakdown: {
+      contextTokens: 48_210,
+      estimatedTokens: 44_000,
+      totalTokens: 48_210,
+      estimated: false,
+      warning: null,
+      categories: [
+        {
+          id: "baseline",
+          label: "System & tools",
+          tokens: 15_000,
+          share: 15_000 / 48_210,
+          count: 1,
+          items: [],
+          itemTotal: 0,
+        },
+        {
+          id: "files",
+          label: "Files",
+          tokens: 13_210,
+          share: 13_210 / 48_210,
+          count: 4,
+          items: [{ label: "src/cart/total.ts", tokens: 9_400, count: 3 }],
+          itemTotal: 2,
+        },
+        {
+          id: "shell",
+          label: "Shell",
+          tokens: 8_000,
+          share: 8_000 / 48_210,
+          count: 3,
+          items: [{ label: "bun test src/cart", tokens: 5_400, count: 2 }],
+          itemTotal: 2,
+        },
+        {
+          id: "skills",
+          label: "Skills",
+          tokens: 6_900,
+          share: 6_900 / 48_210,
+          count: 3,
+          items: [
+            { label: "nir-collab", tokens: 4_600, count: 2 },
+            { label: "orc-track", tokens: 2_300, count: 1 },
+          ],
+          itemTotal: 2,
+        },
+        {
+          id: "messages",
+          label: "Messages",
+          tokens: 3_400,
+          share: 3_400 / 48_210,
+          count: 4,
+          items: [
+            { label: "User: Cart totals show fractions of a cent.", tokens: 1_900, count: 2 },
+          ],
+          itemTotal: 4,
+        },
+        {
+          id: "reasoning",
+          label: "Reasoning",
+          tokens: 1_700,
+          share: 1_700 / 48_210,
+          count: 2,
+          items: [{ label: "Checked the rounding boundary", tokens: 1_700, count: 1 }],
+          itemTotal: 1,
+        },
+      ],
+    },
   };
 }
 
@@ -517,6 +585,7 @@ for (const width of [1440, 390]) {
     const analytics = page.getByTestId("chat-analytics-dialog");
     await expect(analytics).toBeVisible();
     await expect(analytics.getByTestId("chat-analytics-turns")).toContainText("2");
+    await expect(analytics.getByTestId("chat-context-breakdown")).toBeVisible();
     const compaction = analytics.getByTestId("chat-compaction-row");
     await expect(compaction).toHaveCount(1);
     await expect(compaction).toContainText("122k");
@@ -564,8 +633,9 @@ for (const width of [1440, 390]) {
           animations: "disabled",
         });
       await page.getByTestId("session-analytics").locator("summary").click();
+      await expect(page.getByTestId("chat-context-map")).toBeVisible();
+      await expect(page.getByTestId("chat-token-map")).toBeVisible();
       await expect(page.getByTestId("chat-context-chart")).toBeVisible();
-      await expect(page.getByTestId("chat-tool-chart")).toBeVisible();
       await expect(page.getByTestId("chat-turn-chart")).toBeVisible();
       await expect(page.getByTestId("chat-analytics-turns")).toContainText("2");
       await page.screenshot({
@@ -574,7 +644,7 @@ for (const width of [1440, 390]) {
           : testInfo.outputPath("chat-session-analytics-desktop.png"),
         animations: "disabled",
       });
-      await page.getByTestId("chat-tool-chart").scrollIntoViewIfNeeded();
+      await page.getByTestId("chat-tool-table").scrollIntoViewIfNeeded();
       await page.waitForTimeout(200);
       await page.screenshot({
         path: CAPTURE
