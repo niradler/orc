@@ -38,18 +38,30 @@ export function chatHistory(
       ...(turnModel ? { model: turnModel } : {}),
       activity: [],
     };
+    let offset = 0;
     for (const block of turn.blocks) {
+      if (block.type === "text") offset += (offset ? 1 : 0) + block.text.length;
       if (block.type === "thinking")
-        message.activity = appendChatActivity(message.activity ?? [], {
-          type: "thinking",
-          text: block.text,
-        });
+        message.activity = appendChatActivity(
+          message.activity ?? [],
+          {
+            type: "thinking",
+            text: block.text,
+          },
+          offset,
+          message.timestamp,
+        );
       if (block.type === "tool_use") {
         const id = block.id ?? crypto.randomUUID();
-        message.activity = appendChatActivity(message.activity ?? [], {
-          type: "tool_use",
-          data: { id, name: block.name, input: block.input },
-        });
+        message.activity = appendChatActivity(
+          message.activity ?? [],
+          {
+            type: "tool_use",
+            data: { id, name: block.name, input: block.input },
+          },
+          offset,
+          message.timestamp,
+        );
         if (block.result !== undefined)
           message.activity = appendChatActivity(message.activity, {
             type: "tool_result",
@@ -65,14 +77,19 @@ export function chatHistory(
                 previous.role === "assistant" &&
                 previous.activity?.some((item) => item.type === "tool" && item.id === block.forId),
             ) ?? message;
-        owner.activity = appendChatActivity(owner.activity ?? [], {
-          type: "tool_result",
-          data: {
-            toolUseId: block.forId ?? crypto.randomUUID(),
-            content: block.text,
-            isError: false,
+        owner.activity = appendChatActivity(
+          owner.activity ?? [],
+          {
+            type: "tool_result",
+            data: {
+              toolUseId: block.forId ?? crypto.randomUUID(),
+              content: block.text,
+              isError: false,
+            },
           },
-        });
+          owner.content.length,
+          message.timestamp,
+        );
       }
     }
     if (Number.isFinite(timestamp)) timed.add(message);

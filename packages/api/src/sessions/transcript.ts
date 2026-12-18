@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { codexExploration } from "@orcai/core/chat";
 import { z } from "zod";
 import { GeminiSession, geminiText } from "./gemini.js";
 import { parsePiSession, piText } from "./pi.js";
@@ -136,6 +137,10 @@ async function* claudeTurns(content: string): AsyncGenerator<Draft> {
     const blocks = anthropicBlocks(message?.content);
     if (blocks.length === 0) continue;
     const time = (line.timestamp as string | undefined) ?? null;
+    if (type === "user" && line.isCompactSummary === true) {
+      yield { role: "compaction", time, blocks };
+      continue;
+    }
     if (type === "assistant") {
       const rawModel = typeof message?.model === "string" ? message.model.trim() : "";
       const model = rawModel && rawModel !== "<synthetic>" ? rawModel : undefined;
@@ -161,11 +166,71 @@ async function* claudeTurns(content: string): AsyncGenerator<Draft> {
 async function* codexTurns(content: string): AsyncGenerator<Draft> {
   let index = 0;
   let start = 0;
+  let codeMode = false;
+  let pending:
+    | {
+        time: string | null;
+        block: ToolUse;
+        commands: number;
+        reads: Map<string, ToolUse>;
+      }
+    | undefined;
   for await (const line of jsonLines(content)) {
     const p = line.payload as Record<string, unknown> | undefined;
     if (index++ === 0 && line.type === "session_meta")
       start = Number(p?.subagent_history_start_ordinal) || 0;
-    if (index <= start || line.type !== "response_item" || !p) continue;
+    if (index <= start || !p) continue;
+    // Code-mode rollouts nest command records inside an exec call with a different ID.
+    // Keep unknown or mixed work under the wrapper, and pair each native read with its own output.
+    if (codeMode && line.type === "event_msg" && p.type === "item_completed") {
+      const item = p.item as Record<string, unknown> | undefined;
+      if (item?.type === "CommandExecution") {
+        if (pending) pending.commands++;
+        const action = codexExploration(item.parsed_cmd);
+        if (
+          action &&
+          action.input.length <= TOOL_INPUT_MAX &&
+          typeof item.id === "string" &&
+          item.id
+        ) {
+          const read: ToolUse = {
+            type: "tool_use",
+            id: item.id,
+            ...action,
+            ...(typeof item.aggregated_output === "string"
+              ? { result: cut(item.aggregated_output, TOOL_RESULT_MAX) }
+              : {}),
+          };
+          if (pending) pending.reads.set(item.id, read);
+          // A background command may complete after the wrapper returned.
+          else if (read.result !== undefined)
+            yield {
+              role: "assistant",
+              time: typeof line.timestamp === "string" ? line.timestamp : null,
+              blocks: [read],
+            };
+        }
+      }
+    }
+    if (line.type !== "response_item") continue;
+    if (pending) {
+      const { time, block, commands, reads } = pending;
+      pending = undefined;
+      const matched = p.type === "custom_tool_call_output" && p.call_id === block.id;
+      const native = [...reads.values()];
+      if (matched && commands === 1 && native[0]) {
+        block.name = native[0].name;
+        block.input = native[0].input;
+        yield { role: "assistant", time, blocks: [block] };
+      } else {
+        const complete = native.filter((tool) => tool.result !== undefined);
+        if (matched && commands > 0 && complete.length === commands) {
+          yield { role: "assistant", time, blocks: complete };
+          continue;
+        }
+        yield { role: "assistant", time, blocks: [block, ...complete] };
+      }
+    }
     const time = (line.timestamp as string | undefined) ?? null;
     const kind = String(p.type ?? "");
     if (kind === "message") {
@@ -208,20 +273,19 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
         ],
       };
     } else if (kind.endsWith("_call")) {
-      yield {
-        role: "assistant",
-        time,
-        blocks: [
-          {
-            type: "tool_use",
-            name: String(p.name ?? kind),
-            input: cut(stringify(p.arguments ?? p.action ?? p.input ?? ""), TOOL_INPUT_MAX),
-            ...(p.call_id ? { id: String(p.call_id) } : {}),
-          },
-        ],
+      const block = {
+        type: "tool_use" as const,
+        name: String(p.name ?? kind),
+        input: cut(stringify(p.arguments ?? p.action ?? p.input ?? ""), TOOL_INPUT_MAX),
+        ...(p.call_id ? { id: String(p.call_id) } : {}),
       };
+      if (kind === "custom_tool_call" && block.name === "exec" && block.id) {
+        codeMode = true;
+        pending = { time, block, commands: 0, reads: new Map() };
+      } else yield { role: "assistant", time, blocks: [block] };
     }
   }
+  if (pending) yield { role: "assistant", time: pending.time, blocks: [pending.block] };
 }
 
 function stripCursorWrappers(text: string): string {

@@ -1,4 +1,5 @@
-import type { ChatTurn, CompactionContext } from "@orcai/core/chat";
+import type { ChatActivity, ChatMessage, CompactionContext } from "@orcai/core/chat";
+import { groupChatMessages } from "./chat-message-groups";
 import { formatTokenCount } from "./token-count";
 
 export type CompactionTrigger = "manual" | "auto" | null;
@@ -12,13 +13,58 @@ export type ChatDivider =
       trigger: CompactionTrigger;
     };
 
-type DividerMessage = {
-  id: string;
-  role: "user" | "assistant";
-  timestamp: number;
-  model?: string | undefined;
-  turn?: ChatTurn | undefined;
-};
+type Section = { activity: ChatActivity[]; content: string; divider?: ChatDivider };
+type Boundary = { at: number; divider: ChatDivider; marker?: string };
+
+function isMarker(item: ChatActivity) {
+  return (
+    item.type === "status" && item.text === "Context compacted." && item.startedAt !== undefined
+  );
+}
+
+// A display bubble can contain many imported messages or one streaming turn.
+// Keep the bubble (and its actions) intact and split only its presentation.
+function sectionsFor(messages: ChatMessage[], boundaries: Boundary[]) {
+  let section: Section = { content: "", activity: [] };
+  const sections = [section];
+  let next = 0;
+  function advance(time: number, marker?: string) {
+    while (
+      boundaries[next] &&
+      (boundaries[next].marker ? boundaries[next].marker === marker : boundaries[next].at <= time)
+    ) {
+      section = { content: "", activity: [], divider: boundaries[next++].divider };
+      sections.push(section);
+    }
+  }
+  for (const message of messages) {
+    let offset = 0;
+    const append = (end: number) => {
+      if (end <= offset) return;
+      if (!offset && section.content) section.content += "\n\n";
+      section.content += message.content.slice(offset, end);
+      offset = end;
+    };
+    let time = message.turn?.startedAt ?? message.timestamp;
+    for (const item of message.activity ?? []) {
+      if ("startedAt" in item && item.startedAt !== undefined) time = item.startedAt;
+      if ("contentOffset" in item && item.contentOffset !== undefined) append(item.contentOffset);
+      else if (messages.length === 1 && !offset && boundaries[0] && time >= boundaries[0].at)
+        append(message.content.length);
+      advance(time, item.id);
+      if (isMarker(item)) continue;
+      if (section.content) {
+        section = { content: "", activity: [] };
+        sections.push(section);
+      }
+      section.activity.push(item);
+    }
+    advance(message.timestamp);
+    append(message.content.length);
+  }
+  advance(Number.POSITIVE_INFINITY);
+  return sections;
+}
 
 type DividerCompaction = {
   recorded_at: string | null;
@@ -34,9 +80,22 @@ type DividerCompaction = {
  * out rather than guessed.
  */
 export function chatDividers(
-  messages: readonly DividerMessage[],
+  messages: ChatMessage[],
   compactions: readonly DividerCompaction[] = [],
+  live?: ChatMessage,
 ) {
+  const { displayId } = groupChatMessages(messages);
+  const inline = new Map<string, Section[]>();
+  const splits = new Map<string, Boundary[]>();
+  const groups = new Map<string, ChatMessage[]>();
+  const source = live ? [...messages, live] : messages;
+  for (const message of source) {
+    if (message.role !== "assistant") continue;
+    const id = displayId.get(message.id) ?? message.id;
+    const group = groups.get(id) ?? [];
+    group.push(message);
+    groups.set(id, group);
+  }
   const byMessage = new Map<string, ChatDivider[]>();
   const trailing: ChatDivider[] = [];
   const idleCompactionSizes = new Map<string, CompactionContext>();
@@ -45,7 +104,10 @@ export function chatDividers(
   );
   const push = (id: string | null, divider: ChatDivider) => {
     if (!id) trailing.push(divider);
-    else byMessage.set(id, [...(byMessage.get(id) ?? []), divider]);
+    else {
+      const key = displayId.get(id) ?? id;
+      byMessage.set(key, [...(byMessage.get(key) ?? []), divider]);
+    }
   };
 
   let previousModel: string | undefined;
@@ -77,14 +139,52 @@ export function chatDividers(
         });
       continue;
     }
-    push(messages.find((message) => message.timestamp >= at)?.id ?? null, {
+    const divider: ChatDivider = {
       type: "compact",
       pre: compaction.pre_tokens,
       post: compaction.post_tokens,
       trigger: compaction.trigger ?? null,
-    });
+    };
+    const target = source.find((message) => message.timestamp >= at);
+    const id = target && (displayId.get(target.id) ?? target.id);
+    const group = id ? groups.get(id) : undefined;
+    const first = group?.[0];
+    if (
+      id &&
+      first &&
+      (first.timestamp < at ||
+        (first.turn?.startedAt ?? Infinity) < at ||
+        first.activity?.some((item) => "startedAt" in item && (item.startedAt ?? Infinity) < at))
+    ) {
+      const list = splits.get(id) ?? [];
+      list.push({ at, divider });
+      splits.set(id, list);
+    } else push(target?.id ?? null, divider);
   }
-  return { byMessage, trailing, idleCompactionSizes };
+  for (const [id, group] of groups) {
+    const list = (splits.get(id) ?? []).sort((a, b) => a.at - b.at);
+    // The stream can lead the session usage snapshot. Anchor each boundary
+    // to its event, then enrich it with recorded sizes when they arrive.
+    if (group.length === 1 && !group[0]?.turn?.idleCompaction) {
+      const markers = group[0]?.activity?.filter(isMarker) ?? [];
+      const missing = Math.max(0, list.length - markers.length);
+      for (const [index, marker] of markers.entries()) {
+        if (!("startedAt" in marker) || marker.startedAt === undefined) continue;
+        // Long turns retain only the newest activity. Do not move an older
+        // recorded boundary forward to a newer, surviving status event.
+        const boundary = list[missing + index];
+        if (boundary) boundary.marker = marker.id;
+        else
+          list.push({
+            at: marker.startedAt,
+            marker: marker.id,
+            divider: { type: "compact", pre: null, post: null, trigger: null },
+          });
+      }
+    }
+    if (list.length) inline.set(id, sectionsFor(group, list));
+  }
+  return { byMessage, trailing, idleCompactionSizes, inline };
 }
 
 /**

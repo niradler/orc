@@ -1301,6 +1301,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -1314,9 +1316,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -1342,6 +1347,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -1355,9 +1362,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -2028,6 +2038,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2041,9 +2053,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -2069,6 +2084,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -2082,9 +2099,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -2276,7 +2296,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Include chats whose session a human hid from the list */
+                    /** @description Include chats a human hid from the list */
                     include_hidden?: "true" | "false";
                 };
                 header?: never;
@@ -2560,6 +2580,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2573,9 +2595,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -2601,6 +2626,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -2614,9 +2641,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -3025,6 +3055,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -3038,9 +3070,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -3066,6 +3101,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -3079,9 +3116,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -3493,6 +3533,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -3506,9 +3548,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -3534,6 +3579,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -3547,9 +3594,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -4020,6 +4070,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -4033,9 +4085,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -4061,6 +4116,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -4074,9 +4131,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -4494,6 +4554,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -4507,9 +4569,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -4535,6 +4600,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -4548,9 +4615,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -5281,6 +5351,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -5294,9 +5366,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -5322,6 +5397,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -5335,9 +5412,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -5820,6 +5900,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -5833,9 +5915,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -5861,6 +5946,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -5874,9 +5961,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -6111,6 +6201,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -6124,9 +6216,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -6152,6 +6247,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -6165,9 +6262,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -6483,6 +6583,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -6496,9 +6598,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -6524,6 +6629,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -6537,9 +6644,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -7006,6 +7116,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -7019,9 +7131,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -7047,6 +7162,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -7060,9 +7177,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -7310,6 +7430,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -7323,9 +7445,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -7351,6 +7476,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -7364,9 +7491,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -21255,6 +21385,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -21268,9 +21400,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -21296,6 +21431,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -21309,9 +21446,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -21760,6 +21900,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -21773,9 +21915,12 @@ export interface paths {
                                     result?: string;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -21801,6 +21946,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -21814,9 +21961,12 @@ export interface paths {
                                         result?: string;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
