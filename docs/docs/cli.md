@@ -117,7 +117,7 @@ See [Human requests](./human-requests.md).
 
 ## Desktop buddy
 
-Run `orc buddy --list-ports` and then `orc buddy --port COM3` with your port. Use `--simulate` for a terminal preview or `--stdio` for a trusted adapter. See [Desktop buddy](./buddy.md) for pairing, project scope and device controls.
+Run `orc buddy --list-ports` and then `orc buddy --device COM3` with your port. Use `--simulate` for a terminal preview or `--stdio` for a trusted adapter. See [Desktop buddy](./buddy.md) for pairing, project scope and device controls.
 
 ## Memory
 

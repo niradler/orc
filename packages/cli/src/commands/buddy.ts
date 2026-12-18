@@ -7,7 +7,7 @@ import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 
 type BuddyOpts = {
-  port?: string;
+  device?: string;
   baud?: string;
   simulate?: boolean;
   url?: string;
@@ -44,7 +44,7 @@ export function buddyCommand(): Command {
   );
 
   command
-    .option("--port <path>", "Serial device path (COM5, /dev/ttyUSB0, …)")
+    .option("--device <path>", "Serial device path (COM5, /dev/ttyUSB0, …)")
     .option("--baud <n>", "Serial baud rate", "115200")
     .option("--simulate", "Render the buddy in the terminal instead of a device")
     .option("--url <url>", "ORC API base URL (default: config)")
@@ -60,9 +60,9 @@ export function buddyCommand(): Command {
           console.log(`${port.path.padEnd(10)} ${port.manufacturer ?? ""}`.trimEnd());
         return;
       }
-      if ([opts.port, opts.simulate, opts.stdio].filter(Boolean).length !== 1) {
+      if ([opts.device, opts.simulate, opts.stdio].filter(Boolean).length !== 1) {
         console.error(
-          "Pick one of --port <path>, --stdio or --simulate. --list-ports shows yours.",
+          "Pick one of --device <path>, --stdio or --simulate. --list-ports shows yours.",
         );
         process.exitCode = 1;
         return;
@@ -78,7 +78,7 @@ export function buddyCommand(): Command {
         ? stdioTransport()
         : opts.simulate
           ? createSimulatorTransport()
-          : await openSerialTransport(opts.port as string, Number(opts.baud ?? 115200));
+          : await openSerialTransport(opts.device as string, Number(opts.baud ?? 115200));
       const bridge = await runBridge({
         api,
         transport,

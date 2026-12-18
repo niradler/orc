@@ -3,7 +3,7 @@
 Connect a Freenove FNK0104B to your computer by USB. Run `orc buddy --list-ports`, then start the bridge with the port you found.
 
 ```sh
-orc buddy --port COM3
+orc buddy --device COM3
 ```
 
 The display shows live session counts, active work, daily token usage and alerts. Tap **Inbox** to review an item. Tap **Feed** to see recent notifications and mark one read. Buddy starts muted. Tap **Muted** for a short chime and audible alerts, or **Sound** to mute again. A disconnected Buddy clears its live view after 30 seconds without a fresh snapshot.

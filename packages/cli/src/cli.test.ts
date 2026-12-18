@@ -54,6 +54,12 @@ afterAll(() => {
   resetConfig();
 });
 
+test("Buddy keeps the device path separate from the global API port", async () => {
+  const result = await cli("buddy", "--device", "COM3", "--baud", "0");
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("Invalid serial baud rate");
+});
+
 test("schema uses the user API settings when run from a workspace", async () => {
   const directory = mkdtempSync(join(tmpdir(), "orc-cli-api-config-"));
   try {
