@@ -5,6 +5,8 @@ export function useSsh() {
   return useQuery({
     queryKey: ["ssh"],
     queryFn: () => api.ssh.get(),
+    staleTime: 5_000,
+    refetchOnMount: true,
   });
 }
 

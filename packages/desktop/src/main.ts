@@ -682,7 +682,10 @@ function firstRunSetup(): void {
     }
     const { binDir } = installCli({ bin: orcBin(), version: displayVersion });
     if (process.platform === "win32") {
-      if (systemSetup) ensureOnWindowsUserPath(binDir);
+      if (systemSetup)
+        void ensureOnWindowsUserPath(binDir).catch((error) => {
+          console.error("[orc-desktop] PATH setup failed", error);
+        });
     } else {
       ensureOnPath({});
     }

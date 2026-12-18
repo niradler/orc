@@ -102,6 +102,23 @@ async function publish(
 }
 
 describe("live list on the event stream", () => {
+  test("an open but disabled list becomes stale without fetching a patch", async () => {
+    const list = liveList(
+      () => [row("a", "2026-12-17T10:00:00Z")],
+      () => [],
+    );
+    try {
+      await list.observer.refetch();
+      list.observer.setOptions({ ...list.observer.options, enabled: false });
+      await publish(list.client, ["session-activity"], ["a"]);
+      expect(list.calls.patch).toEqual([]);
+      expect(list.observer.getCurrentQuery().state.isInvalidated).toBe(true);
+    } finally {
+      list.unsubscribe();
+      list.client.clear();
+    }
+  });
+
   test("a scoped activity event patches only the changed rows", async () => {
     let tokens = 1;
     const list = liveList(
@@ -259,6 +276,12 @@ describe("live list on the event stream", () => {
       expect(list.calls.full).toBe(2);
       await invalidateResources(list.client, ["sessions", "session-activity"]);
       expect(list.calls.full).toBe(3);
+      // A structural refresh in the same window already includes the changed rows.
+      const structural = invalidateResources(list.client, ["sessions"]);
+      await publish(list.client, ["session-activity"], ["a"]);
+      await structural;
+      expect(list.calls.full).toBe(4);
+      expect(list.calls.patch).toEqual([]);
     } finally {
       list.unsubscribe();
       list.client.clear();

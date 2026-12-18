@@ -7,6 +7,7 @@ function useCapabilitiesQuery(agent: string, thread?: ChatThread | null) {
     queryKey: ["agent-capabilities", agent, thread?.id],
     queryFn: () => api.chat.capabilities(agent, thread?.id),
     staleTime: 30000,
+    refetchOnMount: true,
   });
 }
 

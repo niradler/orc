@@ -9,6 +9,7 @@ import {
   parseChatThread,
 } from "@orcai/core/chat";
 import { ConflictError } from "@orcai/core/errors";
+import { chatSummary } from "./chat-summary.js";
 
 type ChatSummary = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   assistantId: string | null;
@@ -24,11 +25,26 @@ type ChatSummary = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   resumed: number;
 };
 
+type SessionSummary = Omit<ChatSummary, "assistantId" | "resumed"> & {
+  cwd: string | null;
+  hidden: number;
+  queued: number;
+};
+
 export function installChat(sqlite: Database): void {
   sqlite.exec(
     "CREATE TABLE IF NOT EXISTS chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL)",
   );
   sqlite.exec("CREATE INDEX IF NOT EXISTS chat_threads_updated_idx ON chat_threads(updated_at)");
+  // Watcher events resolve both identities frequently. Keep malformed legacy rows out of JSON indexes.
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_source_idx
+    ON chat_threads(json_extract(data, '$.sourceId')) WHERE json_valid(data)`);
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_runtime_idx
+    ON chat_threads(json_extract(data, '$.runtimeId')) WHERE json_valid(data)`);
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_parent_idx
+    ON chat_threads(json_extract(data, '$.spawnedBy.sessionId')) WHERE json_valid(data)`);
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_summary_idx
+    ON chat_threads(updated_at, id, ${chatSummary.expressions.join(", ")})`);
   sqlite.exec(`CREATE TABLE IF NOT EXISTS assistant_bindings (
     instance_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL UNIQUE,
@@ -51,55 +67,24 @@ export class ChatStore {
   list(): ChatSummary[] {
     return this.db
       .query<ChatSummary, []>(
-        `SELECT id, title, updated_at AS updatedAt,
-          CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') END AS assistantId,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.config.agent') = 'text'
-              THEN json_extract(data, '$.config.agent') END
-          END AS agent,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.backend') = 'text'
-              THEN json_extract(data, '$.backend') END
-          END AS backend,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.runtimeId') = 'text'
-              THEN json_extract(data, '$.runtimeId') END
-          END AS runtimeId,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.runtimeModel') = 'text'
-              THEN json_extract(data, '$.runtimeModel') END
-          END AS runtimeModel,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.config.model') = 'text'
-              THEN json_extract(data, '$.config.model') END
-          END AS model,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.sourceId') = 'text'
-              THEN json_extract(data, '$.sourceId') END
-          END AS sourceId,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.host') = 'text'
-              THEN json_extract(data, '$.host') END
-          END AS host,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.projectId') = 'text'
-              THEN json_extract(data, '$.projectId') END
-          END AS projectId,
-          CASE WHEN json_valid(data) THEN
-            CASE WHEN json_type(data, '$.spawnedBy.sessionId') = 'text'
-              THEN json_extract(data, '$.spawnedBy.sessionId') END
-          END AS spawnedFrom,
-          CASE WHEN json_valid(data) THEN json_type(data, '$.importedMessages') IS NOT NULL ELSE 0 END
-            AS resumed
-        FROM chat_threads ORDER BY updated_at DESC`,
+        `SELECT id, title, updated_at AS updatedAt, ${chatSummary.chats}
+        FROM chat_threads INDEXED BY chat_threads_summary_idx ORDER BY updated_at DESC, rowid DESC`,
+      )
+      .all();
+  }
+  listSessions(): SessionSummary[] {
+    return this.db
+      .query<SessionSummary, []>(
+        `SELECT id, title, updated_at AS updatedAt, ${chatSummary.sessions}
+        FROM chat_threads INDEXED BY chat_threads_summary_idx ORDER BY updated_at DESC, rowid DESC`,
       )
       .all();
   }
   hiddenIds(): Set<string> {
     const rows = this.db
       .query<{ id: string }, []>(
-        `SELECT id FROM chat_threads
-         WHERE json_valid(data) AND json_extract(data, '$.hidden') = 1`,
+        `SELECT id FROM chat_threads INDEXED BY chat_threads_summary_idx
+         WHERE ${chatSummary.hidden} = 1`,
       )
       .all();
     return new Set(rows.map((row) => row.id));
@@ -117,8 +102,8 @@ export class ChatStore {
   latestAssistant(instanceId = "assistant"): ChatThread | null {
     const row = this.db
       .query<{ id: string }, [string]>(
-        `SELECT id FROM chat_threads WHERE CASE WHEN json_valid(data) THEN
-          json_extract(data, '$.assistant.id') = ? END
+        `SELECT id FROM chat_threads INDEXED BY chat_threads_summary_idx
+        WHERE ${chatSummary.assistantId} = ?
         ORDER BY json_extract(data, '$.assistant.startedOrder') DESC, updated_at DESC, id DESC LIMIT 1`,
       )
       .get(instanceId);
@@ -144,7 +129,8 @@ export class ChatStore {
          FROM json_each(data, '$.messages') m
          WHERE json_extract(m.value, '$.role') = 'user'
            AND json_extract(m.value, '$.automation') IS NULL LIMIT 1) AS title
-       FROM chat_threads WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id') = ? END
+       FROM chat_threads INDEXED BY chat_threads_summary_idx
+       WHERE ${chatSummary.assistantId} = ?
        ORDER BY updated_at DESC, json_extract(data, '$.assistant.startedOrder') DESC`,
       )
       .all(instanceId);
@@ -173,7 +159,8 @@ export class ChatStore {
           selected?.assistant?.id !== instanceId ||
           this.db
             .query(
-              "SELECT 1 FROM chat_threads WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.assistant.id')=? AND json_extract(data, '$.assistant.previous')=? END LIMIT 1",
+              `SELECT 1 FROM chat_threads INDEXED BY chat_threads_summary_idx
+              WHERE ${chatSummary.assistantId} = ? AND json_extract(data, '$.assistant.previous') = ? LIMIT 1`,
             )
             .get(instanceId, id)
         )
@@ -193,8 +180,8 @@ export class ChatStore {
         `SELECT t.id, json_extract(t.data, '$.runtimeId') AS runtime,
           (SELECT group_concat(json_extract(r.value, '$.runtimeId'), char(31))
              FROM json_each(t.data, '$.providerRefs') r) AS refs
-        FROM chat_threads t WHERE CASE WHEN json_valid(t.data) THEN
-          json_extract(t.data, '$.assistant.id') = ? END`,
+        FROM chat_threads t INDEXED BY chat_threads_summary_idx
+        WHERE ${chatSummary.assistantId} = ?`,
       )
       .all(instanceId);
     const ids = new Set<string>();
@@ -257,8 +244,8 @@ export class ChatStore {
   pendingSpawns(): ChatThread[] {
     return this.db
       .query<{ id: string }, []>(
-        `SELECT id FROM chat_threads WHERE json_valid(data)
-          AND json_extract(data, '$.spawnedBy.prompt') IS NOT NULL ORDER BY updated_at ASC LIMIT 50`,
+        `SELECT id FROM chat_threads INDEXED BY chat_threads_summary_idx
+          WHERE ${chatSummary.queued} = 1 ORDER BY updated_at ASC, rowid ASC LIMIT 50`,
       )
       .all()
       .flatMap((row) => this.get(row.id) ?? []);
@@ -266,18 +253,24 @@ export class ChatStore {
   pendingIssueStarts(): ChatThread[] {
     return this.db
       .query<{ id: string }, []>(
-        `SELECT id FROM chat_threads WHERE json_valid(data)
-          AND json_type(data, '$.issueStart.sendAt') = 'integer'
-          ORDER BY json_extract(data, '$.issueStart.sendAt') ASC LIMIT 4`,
+        `SELECT id FROM chat_threads INDEXED BY chat_threads_summary_idx
+          WHERE ${chatSummary.sendAt} IS NOT NULL
+          ORDER BY ${chatSummary.sendAt} ASC, rowid ASC LIMIT 4`,
       )
       .all()
       .flatMap((row) => this.get(row.id) ?? []);
   }
   byMessage(messageId: string): ChatThread | null {
+    // A UUID must occur literally or contain a JSON Unicode escape. A byte search
+    // can rule out most transcripts before json_each parses every message.
+    const prefilter =
+      messageId.length === 36 && !/[^0-9a-f-]/i.test(messageId)
+        ? `(instr(CAST(data AS BLOB), CAST(?1 AS BLOB)) OR instr(CAST(data AS BLOB), CAST('\\u' AS BLOB))) AND`
+        : "";
     const row = this.db
       .query<{ id: string }, [string]>(
-        `SELECT id FROM chat_threads WHERE json_valid(data) AND EXISTS (SELECT 1 FROM
-          json_each(data,'$.messages') WHERE json_extract(value,'$.id')=? AND
+        `SELECT id FROM chat_threads WHERE ${prefilter} json_valid(data) AND EXISTS (SELECT 1 FROM
+          json_each(data,'$.messages') WHERE json_extract(value,'$.id')=?1 AND
           json_extract(value,'$.role')='user') ORDER BY updated_at DESC LIMIT 1`,
       )
       .get(messageId);
@@ -539,8 +532,14 @@ export class ChatStore {
         ),
       );
     const rows = [...touched, ...parents];
+    if (!rows.length) return [];
     const sources = rows.map((row) => row.id);
     const runtimes = rows.flatMap((row) => row.runtime_session_id ?? []);
+    // SQLite can scan a whole partial index for an OR across the two JSON expressions.
+    const matches = (key: "sourceId" | "runtimeId", values: string[]) =>
+      `SELECT id FROM chat_threads WHERE json_valid(data) AND json_extract(data, '$.${key}') IN (${marks(values)})`;
+    const candidates = [matches("sourceId", sources)];
+    if (runtimes.length) candidates.push(matches("runtimeId", runtimes));
     const threads = this.db
       .query<
         {
@@ -554,8 +553,7 @@ export class ChatStore {
       >(
         `SELECT id, json_extract(data, '$.sourceId') AS sourceId, json_extract(data, '$.runtimeId') AS runtimeId,
            json_extract(data, '$.backend') AS backend, json_extract(data, '$.host') AS host
-         FROM chat_threads WHERE json_valid(data)
-           AND (json_extract(data, '$.sourceId') IN (${marks(sources)}) OR json_extract(data, '$.runtimeId') IN (${marks(runtimes)}))`,
+         FROM chat_threads WHERE id IN (${candidates.join(" UNION ALL ")})`,
       )
       .all(...sources, ...runtimes)
       .filter(

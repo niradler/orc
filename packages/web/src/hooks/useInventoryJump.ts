@@ -5,6 +5,7 @@ import type { useChat } from "./useChat";
 
 export function useInventoryJump(
   viewport: HTMLElement | null,
+  revealMessage: (element: HTMLElement) => void,
   chat: Pick<
     ReturnType<typeof useChat>,
     "thread" | "messages" | "loadingHistory" | "loadOlder" | "historyBefore" | "error"
@@ -19,7 +20,7 @@ export function useInventoryJump(
     if (!id || !active || loadingHistory) return;
     const displayId = groupChatMessages(messages).displayId.get(id);
     if (!displayId && historyBefore !== null && !error) {
-      void loadOlder();
+      void loadOlder(id);
       return;
     }
     if (!viewport) return;
@@ -48,7 +49,7 @@ export function useInventoryJump(
       if (!el) return;
       observer.disconnect();
       window.clearTimeout(timer);
-      el.scrollIntoView({ block: "center" });
+      revealMessage(el);
       el.animate(
         [{ backgroundColor: "var(--color-surface-highest)" }, { backgroundColor: "transparent" }],
         { duration: 2000 },
@@ -67,5 +68,16 @@ export function useInventoryJump(
       window.clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
-  }, [active, viewport, id, messages, loadingHistory, historyBefore, error, loadOlder, setParams]);
+  }, [
+    active,
+    viewport,
+    id,
+    messages,
+    loadingHistory,
+    historyBefore,
+    error,
+    loadOlder,
+    setParams,
+    revealMessage,
+  ]);
 }

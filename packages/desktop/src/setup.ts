@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -96,7 +96,7 @@ export function ensureOnPath(opts: {
   return changed;
 }
 
-export function ensureOnWindowsUserPath(binDir: string): boolean {
+export function ensureOnWindowsUserPath(binDir: string): Promise<boolean> {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     `$dir = '${binDir.replaceAll("'", "''")}'`,
@@ -122,12 +122,15 @@ public static class OrcEnvironmentNotification {
     "$result = [UIntPtr]::Zero",
     "[void][OrcEnvironmentNotification]::SendMessageTimeoutW([IntPtr]0xffff, 0x001a, [UIntPtr]::Zero, 'Environment', 0x22, 100, [ref]$result)",
   ].join("\n");
-  const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    stdio: "ignore",
-    windowsHide: true,
-    timeout: 15000,
+  // Windows can take seconds to start PowerShell. Keep the first window responsive.
+  return new Promise((resolve) => {
+    execFile(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 15000 },
+      (error) => resolve(!error),
+    );
   });
-  return result.status === 0;
 }
 
 export function setLinuxAutostart(opts: { enabled: boolean; exec: string; home?: string }): void {

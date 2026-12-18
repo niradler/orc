@@ -1,10 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { writeRegistration } from "@orcai/core/live-session";
 import { expect, test } from "@playwright/test";
 import { showSessionSection } from "./_chat-ui";
-import { apiGet, apiPost, gotoView } from "./_helpers";
+import { API_SECRET, apiGet, apiPost, gotoView } from "./_helpers";
 
 const tempDirs: string[] = [];
 
@@ -14,6 +15,93 @@ test.afterEach(() => {
 });
 
 for (const width of [1440, 390]) {
+  test(`saved chat renders the latest page and reveals older messages at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const id = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    const messages = Array.from({ length: 140 }, (_, i) => ({
+      id: crypto.randomUUID(),
+      role: i % 2 ? "assistant" : "user",
+      timestamp: Date.now() - 140 + i,
+      content: `Saved turn ${i}.`,
+    }));
+    await page.addInitScript(
+      ({ id, other, secret }) => {
+        localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+        localStorage.setItem("orc_chat_tabs", JSON.stringify({ threads: [id, other], active: id }));
+      },
+      { id, other, secret: API_SECRET },
+    );
+    for (const target of [id, other]) {
+      await page.route(`**/api/chat/threads/${target}`, (route) =>
+        route.fulfill({
+          json: {
+            id: target,
+            title: target === id ? "Saved history" : "Other history",
+            config: ChatSettingsSchema.parse({ agent: "codex" }),
+            cwd: "/demo",
+            backend: "codex-cli",
+            host: null,
+            runtimeId: null,
+            sourceId: null,
+            updatedAt: Date.now(),
+            messages:
+              target === id ? messages : [{ ...messages[0], id: other, content: "Other chat." }],
+          },
+        }),
+      );
+      await page.route(`**/api/chat/threads/${target}/live`, (route) =>
+        route.fulfill({ status: 204 }),
+      );
+    }
+    let catalogReads = 0;
+    await page.route("**/api/chat/models?**", (route) => {
+      if (new URL(route.request().url()).searchParams.get("threadId") === id) catalogReads++;
+      return route.fulfill({ json: { models: [{ id: "demo", label: "Demo" }], warning: null } });
+    });
+    const url = `/chat?chatThread=${id}`;
+    await page.goto(url);
+    const rows = page.getByTestId("chat-message");
+    await expect(rows).toHaveCount(60);
+    await expect(rows.last()).toContainText("Saved turn 139.");
+    const viewport = page.getByTestId("chat-messages").filter({ visible: true });
+    await viewport.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    const anchor = page.getByText("Saved turn 80.", { exact: true });
+    await expect(anchor).toBeInViewport();
+    await page.getByTestId("chat-load-older").click();
+    await expect(rows).toHaveCount(120);
+    await expect(anchor).toBeInViewport();
+    await page.goto(`${url}&messageThread=${id}&message=${messages[2]?.id}`);
+    await expect(page.getByText("Saved turn 2.", { exact: true })).toBeInViewport();
+    await expect(rows).toHaveCount(140);
+    await expect(page.getByTestId("chat-load-older")).toHaveCount(0);
+    await expect(viewport).toHaveAttribute("data-pinned", "false");
+    await page.setViewportSize({ width, height: 780 });
+    await expect(page.getByText("Saved turn 2.", { exact: true })).toBeInViewport();
+    const input = page.getByTestId("chat-input").filter({ visible: true });
+    await input.fill("Keep this draft");
+    const select = async (title: string) => {
+      if (width === 390)
+        await page.getByTestId("chat-sessions-button").filter({ visible: true }).click();
+      await showSessionSection(page, "recents");
+      await page.getByTestId("chat-session-select").filter({ hasText: title }).click();
+    };
+    await select("Other history");
+    await expect(rows).toHaveCount(1);
+    await expect(input).toHaveValue("");
+    expect(catalogReads).toBeGreaterThan(0);
+    const readsBeforeReturn = catalogReads;
+    await select("Saved history");
+    await expect(rows).toHaveCount(60);
+    await expect(input).toHaveValue("Keep this draft");
+    await expect(rows.last()).toContainText("Saved turn 139.");
+    expect(catalogReads).toBe(readsBeforeReturn);
+  });
+
   test(`500-turn native history pages, continues and reopens at ${width}px`, async ({
     page,
     request,
