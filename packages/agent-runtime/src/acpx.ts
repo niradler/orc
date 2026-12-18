@@ -128,6 +128,14 @@ export function formatAcpxToolOutput(update: AcpxUpdate): { content: string; isE
   }
   if (typeof record.content === "string") return { content: record.content, isError: failed };
   if (typeof record.error === "string") return { content: record.error, isError: true };
+  // OpenCode sends display text as ACP content and only bookkeeping in rawOutput.
+  if (
+    "metadata" in record &&
+    Object.keys(record).every((key) => key === "metadata" || key === "success")
+  ) {
+    const content = contentText(update.content);
+    if (content) return { content, isError: failed || record.success === false };
+  }
   if (Object.keys(record).every((key) => key === "success"))
     return { content: contentText(update.content), isError: failed || record.success === false };
   return { content: pretty(record), isError: failed };

@@ -297,7 +297,34 @@ export type ChatPlanPayload = z.infer<typeof ChatPlanPayloadSchema>;
 export const ChatPlanSchema = ChatPlanPayloadSchema.extend({ type: z.literal("plan") });
 export type ChatPlan = z.infer<typeof ChatPlanSchema>;
 
+const CodexActionSchema = z.object({
+  type: z.string(),
+  path: z.string().trim().min(1).max(4096).nullish(),
+  query: z.string().trim().min(1).max(4096).nullish(),
+  cmd: z.string().optional(),
+});
+
+// A compound command may also write files. Never infer a read from shell syntax.
+export function codexExploration(actions: unknown, command?: unknown) {
+  if (!Array.isArray(actions) || actions.length !== 1) return;
+  const action = CodexActionSchema.safeParse(actions[0]).data;
+  if (!action) return;
+  const { type, path, query } = action;
+  const input = JSON.stringify({ path, query, command: action.cmd ?? command });
+  if (type === "read" && path) return { name: "read_file", input };
+  if ((type === "listFiles" || type === "list_files") && path)
+    return { name: "list_directory", input };
+  if (type === "search" && query) return { name: "search", input };
+  return;
+}
+
+const activityPosition = {
+  startedAt: z.number().finite().nonnegative().optional(),
+  // UTF-16 offset in this assistant message when the activity began.
+  contentOffset: z.number().int().nonnegative().optional(),
+};
 const ChatThinkingSchema = z.object({
+  ...activityPosition,
   type: z.literal("thinking"),
   id: z.string(),
   text: z.string(),
@@ -309,12 +336,16 @@ const ChatToolSchema = z.object({
   input: z.string(),
   result: z.string().optional(),
   isError: z.boolean().optional(),
-  /** When the call was announced, so a long-running call can show its elapsed time. */
-  startedAt: z.number().finite().nonnegative().optional(),
+  ...activityPosition,
   /** Work the call left running; it can outlive the turn that started it. */
   background: z.enum(CHAT_BACKGROUND_KINDS).optional(),
 });
-const ChatStatusSchema = z.object({ type: z.literal("status"), id: z.string(), text: z.string() });
+const ChatStatusSchema = z.object({
+  ...activityPosition,
+  type: z.literal("status"),
+  id: z.string(),
+  text: z.string(),
+});
 
 /**
  * A subagent's own transcript, streamed live while the parent turn runs and kept
@@ -1091,14 +1122,20 @@ export function ownsChatActivity(activity: ChatActivity[] | undefined, event: Ch
   return false;
 }
 
-export function appendChatActivity(activity: ChatActivity[], event: ChatEvent): ChatActivity[] {
+export function appendChatActivity(
+  activity: ChatActivity[],
+  event: ChatEvent,
+  contentOffset?: number,
+  startedAt = Date.now(),
+): ChatActivity[] {
   if (event.type === "thinking") {
     const last = activity[activity.length - 1];
     if (last?.type === "thinking")
       return [...activity.slice(0, -1), { ...last, text: (last.text + event.text).slice(-100000) }];
-    return [...activity, { type: "thinking", id: crypto.randomUUID(), text: event.text }].slice(
-      -200,
-    ) as ChatActivity[];
+    return [
+      ...activity,
+      { type: "thinking", id: crypto.randomUUID(), text: event.text, startedAt, contentOffset },
+    ].slice(-200) as ChatActivity[];
   }
   if (event.type === "tool_use") {
     if (activity.some((item) => item.type === "tool" && item.id === event.data.id))
@@ -1111,7 +1148,8 @@ export function appendChatActivity(activity: ChatActivity[], event: ChatEvent): 
       {
         type: "tool",
         ...event.data,
-        startedAt: Date.now(),
+        startedAt,
+        contentOffset,
         ...(background ? { background } : {}),
       },
     ].slice(-200) as ChatActivity[];
@@ -1129,7 +1167,8 @@ export function appendChatActivity(activity: ChatActivity[], event: ChatEvent): 
             id: event.data.toolUseId,
             name: "Tool",
             input: "",
-            startedAt: Date.now(),
+            startedAt,
+            contentOffset,
           },
         ];
     return items
@@ -1141,9 +1180,10 @@ export function appendChatActivity(activity: ChatActivity[], event: ChatEvent): 
       .slice(-200);
   }
   if (event.type === "system_status" || event.type === "narration")
-    return [...activity, { type: "status", id: crypto.randomUUID(), text: event.text }].slice(
-      -200,
-    ) as ChatActivity[];
+    return [
+      ...activity,
+      { type: "status", id: crypto.randomUUID(), text: event.text, startedAt, contentOffset },
+    ].slice(-200) as ChatActivity[];
   if (event.type === "plan") return mergeChatPlan(activity, event.data);
   if (event.type === "subagent") {
     const incoming: ChatSubagent = {

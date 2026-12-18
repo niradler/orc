@@ -4476,7 +4476,11 @@ async function beginTurn(
           return;
         }
       }
-      assistant.activity = appendChatActivity(assistant.activity ?? [], event);
+      assistant.activity = appendChatActivity(
+        assistant.activity ?? [],
+        event,
+        assistant.content.length,
+      );
       publish(run, event);
     };
     const recordObservedModel = async (observed: string | undefined) => {
