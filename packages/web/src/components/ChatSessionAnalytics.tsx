@@ -12,7 +12,7 @@ import type { SessionCacheUsage } from "@orcai/core/usage";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Copy, Download } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
-import { api } from "@/api/client";
+import { ApiError, api, PROXY_SIGN_IN } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/chat-activity";
@@ -113,7 +113,7 @@ export function ChatSessionAnalytics({
   const id = threadId ?? sessionId ?? null;
   const modelSplitRef = useRef<HTMLElement>(null);
   const [raw, setRaw] = useState(false);
-  const { data, isError, isFetching, refetch } = useQuery({
+  const { data, error, isError, isFetching, refetch } = useQuery({
     queryKey: ["chat-analytics", threadId ? "thread" : "session", id],
     queryFn: () => (threadId ? api.chat.analytics(threadId) : api.sessions.analytics(id as string)),
     enabled: !!id,
@@ -138,16 +138,19 @@ export function ChatSessionAnalytics({
     );
   if (isError) {
     if (hideOnError) return null;
+    const signInExpired = error instanceof ApiError && error.code === PROXY_SIGN_IN;
     return (
       <div className="space-y-2 text-sm">
-        <p className="text-muted-foreground">Session analytics could not be loaded.</p>
+        <p className="text-muted-foreground" data-testid="chat-analytics-error">
+          {signInExpired ? error.message : "Session analytics could not be loaded."}
+        </p>
         <button
           type="button"
           data-testid="chat-analytics-retry"
           className="min-h-11 text-xs text-muted-foreground underline"
-          onClick={() => void refetch()}
+          onClick={() => (signInExpired ? window.location.reload() : void refetch())}
         >
-          Retry analytics
+          {signInExpired ? "Reload page" : "Retry analytics"}
         </button>
       </div>
     );
