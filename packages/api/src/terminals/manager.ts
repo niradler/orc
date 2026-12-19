@@ -425,8 +425,11 @@ export class TerminalManager {
       } catch {}
       entry.staging = null;
     }
+    if (entry.info.preview_url) {
+      entry.info.preview_url = null;
+      this.options.onTerminalClosed?.({ ...entry.info });
+    }
     this.changed();
-    if (entry.info.preview_url) this.options.onTerminalClosed?.({ ...entry.info });
     for (const sink of entry.sinks) sink.exit(code);
   }
 

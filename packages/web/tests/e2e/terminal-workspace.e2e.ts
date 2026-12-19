@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { openChatSurface } from "./_chat-ui";
@@ -16,12 +15,12 @@ import {
   terminalPaneAction,
   tid,
 } from "./_helpers";
-import { test } from "./_terminal-fixture";
+import { removeTerminalDir, terminalDir, test } from "./_terminal-fixture";
 
 const tempDirs: string[] = [];
 
 test.afterAll(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) removeTerminalDir(dir);
 });
 
 test("renderer startup preserves actions opened immediately after terminal focus", async ({
@@ -120,7 +119,7 @@ for (const stage of ["open menu", "focused trigger"] as const) {
 }
 
 test("should show current PR CI states and hide unavailable CI", async ({ page, request }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-ci-states-"));
+  const repo = terminalDir("orc-ci-states-");
   tempDirs.push(repo);
   execFileSync("git", ["-C", repo, "init", "-b", "main"], { timeout: 15000, windowsHide: true });
   const terminal = await apiPost<{ id: string }>(request, "/terminals", {
@@ -192,7 +191,7 @@ test("should keep the terminal picker compact and reveal checkout links only wit
   page,
   request,
 }) => {
-  const repo = realpathSync(mkdtempSync(join(tmpdir(), "orc-pane-context-")));
+  const repo = realpathSync(terminalDir("orc-pane-context-"));
   tempDirs.push(repo);
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { timeout: 15000, windowsHide: true });
@@ -289,7 +288,7 @@ test("should retain file tabs through view and split changes, focus panes and fi
   page,
   request,
 }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-ui-review-"));
+  const repo = terminalDir("orc-ui-review-");
   tempDirs.push(repo);
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { timeout: 15000, windowsHide: true });
@@ -412,7 +411,7 @@ test("multiplexer splits terminal, Git and file panes, resizes and restores them
   page,
   request,
 }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-panes-"));
+  const repo = terminalDir("orc-panes-");
   tempDirs.push(repo);
   for (const args of [
     ["init", "-b", "main"],
@@ -570,7 +569,7 @@ test("should edit, save and reopen text files while preserving drafts and reject
   page,
   request,
 }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-editor-"));
+  const repo = terminalDir("orc-editor-");
   tempDirs.push(repo);
   execFileSync("git", ["-C", repo, "init", "-b", "main"], {
     timeout: 15_000,
@@ -657,45 +656,45 @@ test("should edit, save and reopen text files while preserving drafts and reject
   await page.getByTestId("markdown-expand").click();
 });
 
-test.fail(
-  "Start dev server publishes the project's printed URL as Preview until the server exits",
-  async ({ page, request }) => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "orc-dev-preview-")));
-    tempDirs.push(dir);
-    const name = tid("pw-dev-preview");
-    const project = await apiPost<{ id: string }>(request, "/projects", { name });
-    try {
-      await gotoView(page, "projects");
-      await page.locator(`[data-testid="project-row"][data-project-name="${name}"]`).click();
-      await revealFormField(page, "project-dev-script");
-      await page
-        .getByTestId("project-dev-script")
-        .fill("echo 'ready on http://localhost:4573'; read -r line");
-      await openFinalFormStep(page);
-      await page.getByTestId("edit-project-submit").click();
-      await expect(page.getByTestId("edit-project-dialog")).not.toBeVisible();
-      const terminal = await apiPost<{ id: string }>(request, "/terminals", {
-        kind: "shell",
-        cwd: dir,
-        project_id: project.id,
-      });
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto(`/terminals/${terminal.id}?project=all`);
-      await openTerminalOptions(page);
-      await page.getByTestId("terminal-start-dev").click();
-      await expect(page).not.toHaveURL(new RegExp(`/terminals/${terminal.id}\\b`));
-      const preview = page.getByTestId("pane-linked-preview");
-      await expect(preview).toHaveAttribute("href", "http://localhost:4573");
-      await expect(preview).toBeVisible();
-      const dev = new URL(page.url()).pathname.split("/").pop();
-      await page.locator("textarea[aria-label='Terminal input']").first().focus();
-      await page.keyboard.press("Enter");
-      await expect
-        .poll(async () => (await apiGet<{ status: string }>(request, `/terminals/${dev}`)).status)
-        .toBe("exited");
-      await expect(preview).toHaveCount(0);
-    } finally {
-      await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
-    }
-  },
-);
+test("Start dev server publishes the project's printed URL as Preview until the server exits", async ({
+  page,
+  request,
+}) => {
+  const dir = realpathSync(terminalDir("orc-dev-preview-"));
+  tempDirs.push(dir);
+  const name = tid("pw-dev-preview");
+  const project = await apiPost<{ id: string }>(request, "/projects", { name });
+  try {
+    await gotoView(page, "projects");
+    await page.locator(`[data-testid="project-row"][data-project-name="${name}"]`).click();
+    await revealFormField(page, "project-dev-script");
+    await page
+      .getByTestId("project-dev-script")
+      .fill("echo 'ready on http://localhost:4573'; read -r line");
+    await openFinalFormStep(page);
+    await page.getByTestId("edit-project-submit").click();
+    await expect(page.getByTestId("edit-project-dialog")).not.toBeVisible();
+    const terminal = await apiPost<{ id: string }>(request, "/terminals", {
+      kind: "shell",
+      cwd: dir,
+      project_id: project.id,
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/terminals/${terminal.id}?project=all`);
+    await openTerminalOptions(page);
+    await page.getByTestId("terminal-start-dev").click();
+    await expect(page).not.toHaveURL(new RegExp(`/terminals/${terminal.id}\\b`));
+    const preview = page.getByTestId("pane-linked-preview");
+    await expect(preview).toHaveAttribute("href", "http://localhost:4573");
+    await expect(preview).toBeVisible();
+    const dev = new URL(page.url()).pathname.split("/").pop();
+    await page.locator("textarea[aria-label='Terminal input']").first().focus();
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(async () => (await apiGet<{ status: string }>(request, `/terminals/${dev}`)).status)
+      .toBe("exited");
+    await expect(preview).toHaveCount(0);
+  } finally {
+    await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
+  }
+});

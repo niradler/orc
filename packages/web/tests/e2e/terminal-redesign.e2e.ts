@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect } from "@playwright/test";
@@ -13,12 +13,12 @@ import {
   splitTerminalPane,
   toggleThemeInPlace,
 } from "./_helpers";
-import { test } from "./_terminal-fixture";
+import { removeTerminalDir, terminalDir, test } from "./_terminal-fixture";
 
 const tempDirs: string[] = [];
 
 test.afterAll(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) removeTerminalDir(dir);
 });
 
 for (const width of [1440, 320]) {
@@ -173,7 +173,7 @@ for (const width of [1440, 320]) {
             )
             .toBe(false);
       }
-      rmSync(repo, { recursive: true, force: true });
+      removeTerminalDir(repo);
       // run-e2e.ts retires the owned home after API checkout watchers and children exit.
     }
   });
@@ -212,7 +212,7 @@ for (const theme of ["dark", "light"] as const) {
       request,
       browser,
     }, testInfo) => {
-      const repo = mkdtempSync(join(tmpdir(), "orc-redesign-terminal-"));
+      const repo = terminalDir("orc-redesign-terminal-");
       tempDirs.push(repo);
       execFileSync("git", ["-C", repo, "init", "-b", "main"], {
         timeout: 15000,
@@ -437,7 +437,7 @@ test("first pane transition restores its default on Back and terminal actions re
   page,
   request,
 }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-terminal-history-"));
+  const repo = terminalDir("orc-terminal-history-");
   tempDirs.push(repo);
   execFileSync("git", ["-C", repo, "init", "-b", "main"], { timeout: 15000, windowsHide: true });
   const project = await apiPost<{ id: string }>(request, "/projects", {
