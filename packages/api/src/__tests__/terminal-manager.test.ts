@@ -424,6 +424,9 @@ describe("TerminalManager", () => {
     ptys[0]?.exit(0);
     await tick();
     expect(closed).toEqual([id]);
+    expect(manager.get(id).preview_url).toBeNull();
+    manager.remove(id);
+    expect(closed).toEqual([id]);
   });
 
   test("shutdown kills everything", () => {

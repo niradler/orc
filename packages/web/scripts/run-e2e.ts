@@ -51,7 +51,8 @@ function shardCount(playwrightArguments: string[]): number {
   ) {
     return 1;
   }
-  return 4;
+  // Leave headroom for loopback connections during concurrent Chromium launches on Windows.
+  return process.platform === "win32" ? 3 : 4;
 }
 
 // Isolate ORC state without hiding the browser installed before this process starts.
