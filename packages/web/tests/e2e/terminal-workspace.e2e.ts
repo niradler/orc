@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { openChatSurface } from "./_chat-ui";
@@ -16,12 +15,12 @@ import {
   terminalPaneAction,
   tid,
 } from "./_helpers";
-import { test } from "./_terminal-fixture";
+import { removeTerminalDir, terminalDir, test } from "./_terminal-fixture";
 
 const tempDirs: string[] = [];
 
 test.afterAll(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) removeTerminalDir(dir);
 });
 
 test("renderer startup preserves actions opened immediately after terminal focus", async ({
@@ -120,7 +119,7 @@ for (const stage of ["open menu", "focused trigger"] as const) {
 }
 
 test("should show current PR CI states and hide unavailable CI", async ({ page, request }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-ci-states-"));
+  const repo = terminalDir("orc-ci-states-");
   tempDirs.push(repo);
   execFileSync("git", ["-C", repo, "init", "-b", "main"], { timeout: 15000, windowsHide: true });
   const terminal = await apiPost<{ id: string }>(request, "/terminals", {
@@ -192,7 +191,7 @@ test("should keep the terminal picker compact and reveal checkout links only wit
   page,
   request,
 }) => {
-  const repo = realpathSync(mkdtempSync(join(tmpdir(), "orc-pane-context-")));
+  const repo = realpathSync(terminalDir("orc-pane-context-"));
   tempDirs.push(repo);
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { timeout: 15000, windowsHide: true });
@@ -289,7 +288,7 @@ test("should retain file tabs through view and split changes, focus panes and fi
   page,
   request,
 }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-ui-review-"));
+  const repo = terminalDir("orc-ui-review-");
   tempDirs.push(repo);
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { timeout: 15000, windowsHide: true });
@@ -412,7 +411,7 @@ test("multiplexer splits terminal, Git and file panes, resizes and restores them
   page,
   request,
 }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-panes-"));
+  const repo = terminalDir("orc-panes-");
   tempDirs.push(repo);
   for (const args of [
     ["init", "-b", "main"],
@@ -570,7 +569,7 @@ test("should edit, save and reopen text files while preserving drafts and reject
   page,
   request,
 }) => {
-  const repo = mkdtempSync(join(tmpdir(), "orc-editor-"));
+  const repo = terminalDir("orc-editor-");
   tempDirs.push(repo);
   execFileSync("git", ["-C", repo, "init", "-b", "main"], {
     timeout: 15_000,
@@ -661,7 +660,7 @@ test("Start dev server publishes the project's printed URL as Preview until the 
   page,
   request,
 }) => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "orc-dev-preview-")));
+  const dir = realpathSync(terminalDir("orc-dev-preview-"));
   tempDirs.push(dir);
   const name = tid("pw-dev-preview");
   const project = await apiPost<{ id: string }>(request, "/projects", { name });

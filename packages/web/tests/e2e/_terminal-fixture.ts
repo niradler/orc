@@ -1,5 +1,18 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { type APIRequestContext, test as base, expect } from "@playwright/test";
 import { API_BASE, AUTH_HEADERS } from "./_helpers";
+
+// API watchers can outlive the shell. The shard cleans its home after stopping the API.
+export function terminalDir(prefix: string): string {
+  return mkdtempSync(join(process.env.PW_TERMINAL_ROOT ?? tmpdir(), prefix));
+}
+
+export function removeTerminalDir(dir: string): void {
+  if (dirname(dir) === process.env.PW_TERMINAL_ROOT) return;
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
 
 function createsTerminal(url: string): boolean {
   return /\/api\/terminals\/?$/.test(new URL(url, API_BASE).pathname);

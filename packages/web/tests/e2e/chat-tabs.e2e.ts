@@ -149,23 +149,23 @@ test("a reopened tab shows a reply that finished between loading it and attachin
   const panel = page.getByTestId("chat-panel");
   await panel.getByTestId("chat-input").fill(`Reply with exactly: ${reply}.`);
   await panel.getByTestId("chat-send-button").click();
-  await expect(panel.getByTestId("chat-message-content").last()).toContainText(reply);
+  const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+  await expect(assistant).toContainText(reply);
   await expect(page).toHaveURL(/[?&]chatThread=[0-9a-f-]{36}/);
 
   // The first load sees the question still unanswered; by the time the tab attaches, the turn
   // has finished.
-  let first = true;
-  await page.route(/\/api\/chat\/threads\/[0-9a-f-]{36}$/, async (route) => {
-    const response = await route.fetch();
-    const thread = await response.json();
-    if (first) {
-      first = false;
+  await page.route(
+    /\/api\/chat\/threads\/[0-9a-f-]{36}$/,
+    async (route) => {
+      const response = await route.fetch();
+      const thread = await response.json();
+      expect(thread.messages.at(-1).role).toBe("assistant");
       thread.messages = thread.messages.slice(0, -1);
-    }
-    await route.fulfill({ response, json: thread });
-  });
+      await route.fulfill({ response, json: thread });
+    },
+    { times: 1 },
+  );
   await page.reload();
-  await expect(
-    page.getByTestId("chat-panel").getByTestId("chat-message-content").last(),
-  ).toContainText(reply);
+  await expect(assistant).toContainText(reply);
 });

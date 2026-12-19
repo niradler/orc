@@ -137,6 +137,7 @@ async function createShard(index: number): Promise<Shard> {
       ORC_API_HOST: "127.0.0.1",
       PW_API_PORT: port,
       PW_DB_PATH: dbPath,
+      PW_TERMINAL_ROOT: home,
       ORC_API_PORT: port,
       ORC_DB_PATH: dbPath,
       ORC_KNOWLEDGE_ROOT: join(home, "knowledge"),
@@ -218,7 +219,12 @@ async function cleanup(): Promise<void> {
         rmSync(path, { recursive: true, force: true });
         return;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt >= 50) throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (
+          (code !== "EBUSY" && !(process.platform === "win32" && code === "EPERM")) ||
+          attempt >= 50
+        )
+          throw error;
         await Bun.sleep(200);
       }
     }
