@@ -1535,6 +1535,7 @@ export function ChatPanel({
                 className={cn(
                   "chat-messages relative min-h-0 overflow-y-auto px-4 py-5 sm:px-6",
                   hero ? "flex-none py-0" : "flex-1",
+                  scroll.pinned && "[overflow-anchor:none]",
                 )}
               >
                 <div ref={scroll.contentRef} className={cn("flex flex-col", !hero && "min-h-full")}>
@@ -1623,10 +1624,14 @@ export function ChatPanel({
                             </div>
                           )}
                           <MessagePrimitive.Root
-                            style={{
-                              contentVisibility: "auto",
-                              containIntrinsicSize: isDelivery ? "auto 44px" : "auto 120px",
-                            }}
+                            style={
+                              live || message.id === lastAssistant?.id
+                                ? undefined
+                                : {
+                                    contentVisibility: "auto",
+                                    containIntrinsicSize: isDelivery ? "auto 44px" : "auto 120px",
+                                  }
+                            }
                             data-testid="chat-message"
                             data-role={message.role}
                             data-delivery={isDelivery ? "true" : undefined}
