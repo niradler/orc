@@ -375,6 +375,10 @@ describe("desktop preview API", () => {
     await writeFile(join(shots, "notes.md"), "# Notes\n");
     await writeFile(join(shots, "open.png.bak"), "secret");
     await writeFile(join(shots, "unnamed.md"), "secret");
+    await writeFile(join(shots, "own-line.txt"), "own line\n");
+    await mkdir(join(shots, ".git"), { recursive: true });
+    await writeFile(join(shots, ".git", "config"), "token");
+    await symlink(join(shots, "unnamed.md"), join(shots, "alias.md"));
     const id = crypto.randomUUID();
     store.save({
       ...original,
@@ -384,7 +388,7 @@ describe("desktop preview API", () => {
           id: "named",
           role: "assistant",
           timestamp: Date.now(),
-          content: `Model list open: ${join(shots, "open.png")}.`,
+          content: `Model list open: ${join(shots, "open.png")}.\nSaved to:\n${join(shots, "own-line.txt")}\n${join(shots, ".git", "config")} ${join(shots, "alias.md")}`,
           activity: [
             {
               type: "tool",
@@ -417,7 +421,17 @@ describe("desktop preview API", () => {
       content: "# Notes\n",
       editable: false,
     });
-    for (const target of [join(shots, "unnamed.md"), join(shots, "open"), "shots/open.png"])
+    const ownLine = await open(join(shots, "own-line.txt"));
+    expect(ownLine.status).toBe(200);
+    const reopened = await open((await ownLine.json<{ path: string }>()).path);
+    expect(await reopened.json()).toMatchObject({ content: "own line\n" });
+    for (const target of [
+      join(shots, "unnamed.md"),
+      join(shots, "open"),
+      "shots/open.png",
+      join(shots, ".git", "config"),
+      join(shots, "alias.md"),
+    ])
       expect((await open(target)).status).toBe(400);
     expect(
       (

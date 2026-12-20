@@ -31,6 +31,7 @@ test("the event that crosses the budget is trimmed, prose never is", () => {
   );
   if (input.type !== "tool_use") throw new Error("Expected a tool call");
   expect(input.data.input.length).toBeLessThan(5000);
+  expect(boundAgentEvent(result, 50_000, 9_999)).toEqual(result);
   const text: AgentEvent = { type: "text", data: "z".repeat(10_000) };
   expect(boundAgentEvent(text, 9_000, 9_999)).toBe(text);
 });

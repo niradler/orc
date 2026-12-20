@@ -4933,7 +4933,7 @@ async function beginTurn(
             }
             if (event.type === "tool_use") toolsPending++;
             else if (event.type === "tool_result") toolsPending = Math.max(0, toolsPending - 1);
-            outputBytes += agentEventSize(event);
+            if (event.type !== "subagent") outputBytes += agentEventSize(event);
             if (event.type === "text" && spoken.size) {
               held += event.data;
               continue;

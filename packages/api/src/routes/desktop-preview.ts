@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, posix } from "node:path";
+import { basename, dirname, isAbsolute, posix, relative } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import { configuredApiSecret, loadConfig } from "@orcai/core/config";
 import {
@@ -370,33 +370,39 @@ app.openapi(
     try {
       return c.json(await readPreviewFile(session.host, session.cwd, input.target));
     } catch (error) {
-      const paths = session.host.kind === "ssh" ? posix : { basename, dirname, isAbsolute };
+      const paths =
+        session.host.kind === "ssh" ? posix : { basename, dirname, isAbsolute, relative };
       const thread = resolveSessionRef(session.id)?.thread;
       if (
         !(error instanceof ValidationError) ||
         !paths.isAbsolute(input.target) ||
+        input.target.split(/[\\/]/).some((part) => part.toLowerCase() === ".git") ||
         !thread ||
-        !namesPath(JSON.stringify(thread.messages), input.target)
+        !namesPath(thread.messages, input.target)
       )
         throw error;
-      const file = await readPreviewFile(
-        session.host,
-        paths.dirname(input.target),
-        paths.basename(input.target),
-      );
-      return c.json({ ...file, editable: false });
+      const root = paths.dirname(input.target);
+      const name = paths.basename(input.target);
+      const file = await readPreviewFile(session.host, root, name);
+      if (paths.relative(file.root, file.path) !== name) throw error;
+      return c.json({ ...file, root, path: input.target, editable: false });
     }
   },
 );
 
-function namesPath(transcript: string, path: string): boolean {
-  const needle = JSON.stringify(path).slice(1, -1);
-  const pathChar = /[\w.~/-]/;
-  for (let at = transcript.indexOf(needle); at !== -1; at = transcript.indexOf(needle, at + 1)) {
-    const end = at + needle.length;
-    const after = transcript[end] === "." ? (transcript[end + 1] ?? "") : (transcript[end] ?? "");
-    if (!pathChar.test(transcript[at - 1] ?? "") && !pathChar.test(after)) return true;
+function namesPath(value: unknown, path: string): boolean {
+  if (typeof value === "string") {
+    const pathChar = /[\w.~/-]/;
+    for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
+      const end = at + path.length;
+      const after = value[end] === "." ? (value[end + 1] ?? "") : (value[end] ?? "");
+      if (!pathChar.test(value[at - 1] ?? "") && !pathChar.test(after)) return true;
+    }
+    return false;
   }
+  if (Array.isArray(value)) return value.some((item) => namesPath(item, path));
+  if (value && typeof value === "object")
+    return Object.values(value).some((item) => namesPath(item, path));
   return false;
 }
 

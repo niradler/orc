@@ -3,10 +3,16 @@ import type { AgentEvent } from "./types.js";
 
 const TRIMMED_PAYLOAD_CHARS = 4096;
 
+const TRIM_NOTE = "turn passed agent_output.max_turn_bytes]";
+
 function trimPayload(text: string): string {
-  if (text.length <= TRIMMED_PAYLOAD_CHARS) return text;
+  if (
+    text.length <= TRIMMED_PAYLOAD_CHARS ||
+    (text.length < TRIMMED_PAYLOAD_CHARS + 100 && text.endsWith(TRIM_NOTE))
+  )
+    return text;
   const head: string = JSON.parse(JSON.stringify(text.slice(0, TRIMMED_PAYLOAD_CHARS)));
-  return `${head}\n[trimmed ${text.length - TRIMMED_PAYLOAD_CHARS} characters: turn passed agent_output.max_turn_bytes]`;
+  return `${head}\n[trimmed ${text.length - TRIMMED_PAYLOAD_CHARS} characters: ${TRIM_NOTE}`;
 }
 
 export function agentEventSize(event: AgentEvent): number {
