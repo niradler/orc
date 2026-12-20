@@ -1141,7 +1141,7 @@ export function appendChatActivity(
 ): ChatActivity[] {
   if (event.type === "thinking") {
     const last = activity[activity.length - 1];
-    if (last?.type === "thinking")
+    if (last?.type === "thinking" && last.contentOffset === contentOffset)
       return [...activity.slice(0, -1), { ...last, text: (last.text + event.text).slice(-100000) }];
     return [
       ...activity,

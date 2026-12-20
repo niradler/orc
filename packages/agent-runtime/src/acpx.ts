@@ -184,19 +184,16 @@ export function createAcpxParser(): (line: string) => AgentEvent[] {
       const blocks = Array.isArray(content)
         ? content.map((block) => block?.content ?? block)
         : [content];
-      const type =
-        sessionUpdate === "agent_thought_chunk" || blocks[0]?.type === "thinking"
-          ? "thinking"
-          : "text";
-      const text = blocks
-        .filter(
-          (block) =>
-            (block?.type === "text" || block?.type === "thinking") &&
-            typeof block.text === "string",
-        )
-        .map((block) => block?.text ?? "")
-        .join("");
-      return text ? [{ type, data: text }] : [];
+      const events: AgentEvent[] = [];
+      for (const block of blocks) {
+        if (block?.type !== "text" && block?.type !== "thinking") continue;
+        if (typeof block.text !== "string" || !block.text) continue;
+        const type = sessionUpdate === "agent_thought_chunk" ? "thinking" : block.type;
+        const last = events.at(-1);
+        if (last?.type === type) last.data += block.text;
+        else events.push({ type, data: block.text });
+      }
+      return events;
     }
 
     if (sessionUpdate === "tool_call") {
