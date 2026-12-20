@@ -335,7 +335,8 @@ for (const width of [1440, 390]) {
     await expect(list.getByTestId("chat-tab-close")).toHaveCount(0);
     await page.getByTestId("chat-session-hidden").click();
     const reload = page.waitForResponse(
-      (response) => /\/api\/chat\/threads\/[^/?]+$/.test(response.url()) && response.ok(),
+      (response) =>
+        /\/api\/chat\/threads\/[^/]+$/.test(new URL(response.url()).pathname) && response.ok(),
       { timeout: 5000 },
     );
     await Promise.all([reload, list.getByTestId("chat-resume-thread").click()]);

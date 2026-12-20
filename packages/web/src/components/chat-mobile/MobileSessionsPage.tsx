@@ -1,13 +1,10 @@
 import {
   ChevronLeft,
-  Eye,
-  EyeOff,
   Folder,
   FolderOpen,
   Inbox,
   Plus,
   RefreshCw,
-  Sparkles,
   SquarePen,
   SquareTerminal,
   X,
@@ -23,7 +20,7 @@ import {
   SessionHistoryDetails,
   tapsDetailsHint,
 } from "@/components/SessionHistoryDetails";
-import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
+import { SessionListControls, StableOrderPill } from "@/components/SessionListControls";
 import {
   AutomaticSessionIcon,
   SessionModeIcon,
@@ -32,13 +29,7 @@ import {
 } from "@/components/SessionRowContent";
 import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  SESSION_SORT_LABELS,
-  SESSION_SORTS,
-  type SessionSort,
-  useSessionHistory,
-} from "@/hooks/useSessionHistory";
+import { useSessionHistory } from "@/hooks/useSessionHistory";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { AGENT_STATES, type AgentState } from "@/lib/agent-state";
 import type { ChatHistoryEntry } from "@/lib/chat-history-list";
@@ -73,7 +64,6 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
     attention,
     setOpen,
     search,
-    setSearch,
     visibleCount,
     loadMore,
     hasMore,
@@ -87,8 +77,6 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
     refreshingSessions,
     refreshSessions,
     filter,
-    setFilter,
-    counts,
     stateOf,
     isSelected,
     stable,
@@ -106,18 +94,7 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
     newProjectSession,
     newSession,
     selectedArchive,
-    deep,
-    setDeep,
-    deepSearching,
-    searchMeta,
-    archive,
-    agentFilter,
-    setAgentFilter,
-    agentOptions,
     sort,
-    setSort,
-    includeHidden,
-    setIncludeHidden,
     agentGroups,
   } = history;
   const renderRow = (entry: ChatHistoryEntry, project: string | null): ReactNode => (
@@ -229,84 +206,7 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
       ) : (
         <>
           <div className="shrink-0 space-y-2 px-3 pt-2 pb-2">
-            <div className="flex items-center gap-1">
-              <Input
-                data-testid="chat-session-search"
-                aria-label="Search sessions"
-                placeholder="Search sessions…"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="h-11 min-w-0 flex-1 text-base"
-              />
-              <button
-                type="button"
-                data-testid="chat-session-deep-search"
-                aria-label="Search inside conversations"
-                aria-pressed={deep}
-                onClick={() => setDeep(!deep)}
-                className={cn(
-                  "inline-flex size-11 shrink-0 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface",
-                  deep && "bg-surface-highest text-on-surface",
-                )}
-              >
-                <Sparkles size={17} />
-              </button>
-            </div>
-            <div className="flex items-center gap-1">
-              <select
-                data-testid="chat-session-agent"
-                aria-label="Filter sessions by agent"
-                value={agentFilter}
-                onChange={(event) => setAgentFilter(event.target.value)}
-                className="h-11 min-w-0 flex-1 rounded-md border border-control-border bg-background px-2 text-sm text-on-surface"
-              >
-                <option value="">All agents</option>
-                {agentOptions.map((agent) => (
-                  <option key={agent} value={agent}>
-                    {agentDisplayName(agent)}
-                  </option>
-                ))}
-              </select>
-              <select
-                data-testid="chat-session-sort"
-                aria-label="Sort sessions"
-                value={sort}
-                onChange={(event) => setSort(event.target.value as SessionSort)}
-                className="h-11 min-w-0 flex-1 rounded-md border border-control-border bg-background px-2 text-sm text-on-surface"
-              >
-                {SESSION_SORTS.map((value) => (
-                  <option key={value} value={value}>
-                    {SESSION_SORT_LABELS[value]}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                data-testid="chat-session-hidden"
-                aria-label="Show hidden sessions"
-                aria-pressed={includeHidden}
-                onClick={() => setIncludeHidden(!includeHidden)}
-                className={cn(
-                  "inline-flex size-11 shrink-0 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface",
-                  includeHidden && "bg-surface-highest text-on-surface",
-                )}
-              >
-                {includeHidden ? <Eye size={17} /> : <EyeOff size={17} />}
-              </button>
-            </div>
-            {deepSearching && searchMeta && (
-              <p data-testid="chat-session-search-meta" className="text-xs text-muted-foreground">
-                {searchMeta.rg
-                  ? `Searched conversation content in ${(searchMeta.ms / 1000).toFixed(1)}s`
-                  : "Titles and summaries only. Install ripgrep to search conversation content."}
-              </p>
-            )}
-            {archive.data?.degraded && (
-              <p data-testid="chat-session-degraded" className="text-xs text-outline">
-                {archive.data.degraded}
-              </p>
-            )}
-            <SessionStateFilters value={filter} counts={counts} onChange={setFilter} />
+            <SessionListControls history={history} />
             <div role="tablist" aria-label="Session navigation" className="flex gap-1">
               {(["projects", "recents"] as const).map((value) => (
                 <button

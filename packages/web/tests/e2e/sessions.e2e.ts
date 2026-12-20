@@ -44,9 +44,13 @@ test.describe("Sessions", () => {
     const rows = page.getByTestId("chat-session-list").getByTestId("chat-history-row");
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText("2026-03-01");
+    const filters = page.getByTestId("chat-session-filters");
+    await filters.click();
     await page.getByTestId("chat-session-sort").selectOption("active-asc");
+    await page.keyboard.press("Escape");
     await expect(rows.first()).toContainText("2026-01-01");
     await page.reload();
+    await filters.click();
     await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
     await expect(rows.first()).toContainText("2026-01-01");
   });

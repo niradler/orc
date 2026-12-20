@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { apiDelete, apiPost, gotoView, repoRoot, tid } from "./_helpers";
+import { apiDelete, apiPost, gotoView, repoRoot, tid, toggleThemeInPlace } from "./_helpers";
 
 test("view help works with keyboard, hover and touch without permanent introductions", async ({
   page,
@@ -47,7 +47,30 @@ test("view help works with keyboard, hover and touch without permanent introduct
   }
 });
 
-test("phone session filters survive resize and reload", async ({ page }) => {
+test.describe("touch session controls", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("phone session filters support tap and outside dismissal", async ({ page }) => {
+    await gotoView(page, "sessions");
+    await page.getByTestId("chat-session-filters").tap();
+    await expect(page.getByTestId("chat-session-agent")).toBeVisible();
+    for (const id of ["filters", "agent", "sort", "hidden", "deep-search", "search"]) {
+      const box = await page.getByTestId(`chat-session-${id}`).boundingBox();
+      expect(box?.height, id).toBeGreaterThanOrEqual(44);
+      expect(box?.width, id).toBeGreaterThanOrEqual(44);
+    }
+    await page.getByTestId("chat-session-search").tap();
+    await expect(page.getByTestId("chat-session-agent")).toBeHidden();
+  });
+});
+
+test("phone session filters survive resize and reload", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const shot = (name: string) =>
+    (name.startsWith("desktop") ? page.getByTestId("chat-session-sidebar") : page).screenshot({
+      animations: "disabled",
+      path: info.outputPath(`filters-${name}.png`),
+    });
   await page.setViewportSize({ width: 390, height: 844 });
   // The agent filter lists agents that actually have sessions.
   const now = new Date().toISOString();
@@ -58,7 +81,7 @@ test("phone session filters survive resize and reload", async ({ page }) => {
           id: `filters-${agent}`,
           session_id: `native-filters-${agent}`,
           agent,
-          name: `${agent} filters`,
+          name: agent === "codex" ? "Check release build" : "Review cart totals",
           status: "idle",
           cwd: "/fixture",
           project_id: null,
@@ -73,17 +96,42 @@ test("phone session filters survive resize and reload", async ({ page }) => {
     route.fulfill({ json: { sessions: [], has_more: false } }),
   );
   await gotoView(page, "sessions");
+  const filters = page.getByTestId("chat-session-filters");
+  await expect(page.getByTestId("chat-session-agent")).toBeHidden();
+  await expect(
+    page.getByTestId("chat-history-row").filter({ hasText: "Check release build" }),
+  ).toBeVisible();
+  await shot("phone");
+  await filters.click();
   await page.getByTestId("chat-session-agent").selectOption("codex");
   await page.getByTestId("chat-session-sort").selectOption("active-asc");
+  await shot("phone-open");
+  await page.keyboard.press("Escape");
+  await expect(filters).toBeFocused();
+  await expect(filters).toHaveAccessibleName(/2 active/);
   const hidden = page.getByTestId("chat-session-hidden");
   await hidden.click();
   await expect(hidden).toHaveAttribute("aria-pressed", "true");
   await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(filters).toHaveAccessibleName(/2 active/);
+  const states = page.getByTestId("session-filters");
+  await expect(states).toBeVisible();
+  expect(
+    await states.evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientHeight <= 44),
+  ).toBe(true);
+  await shot("desktop");
+  await toggleThemeInPlace(page);
+  await shot("desktop-alt");
+  await toggleThemeInPlace(page);
+  await filters.focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByTestId("chat-session-agent")).toBeVisible();
+  await shot("desktop-open");
   await expect(page.getByTestId("chat-session-agent")).toHaveValue("codex");
   await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await filters.click();
   await expect(page.getByTestId("chat-session-agent")).toHaveValue("codex");
   await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
   await expect(page.getByTestId("chat-session-hidden")).toHaveAttribute("aria-pressed", "true");

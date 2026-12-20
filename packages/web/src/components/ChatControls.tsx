@@ -1,7 +1,5 @@
 import {
   ChevronRight,
-  Eye,
-  EyeOff,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -11,7 +9,6 @@ import {
   PanelLeftOpen,
   Plus,
   RefreshCw,
-  Sparkles,
   SquarePen,
   SquareTerminal,
   X,
@@ -27,7 +24,7 @@ import {
   SessionHistoryDetails,
   tapsDetailsHint,
 } from "@/components/SessionHistoryDetails";
-import { SessionStateFilters, StableOrderPill } from "@/components/SessionListControls";
+import { SessionListControls, StableOrderPill } from "@/components/SessionListControls";
 import {
   AutomaticSessionIcon,
   SessionRowContent,
@@ -41,13 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
-import {
-  SESSION_SORT_LABELS,
-  SESSION_SORTS,
-  type SessionHistory,
-  type SessionSort,
-  useSessionHistory,
-} from "@/hooks/useSessionHistory";
+import { type SessionHistory, useSessionHistory } from "@/hooks/useSessionHistory";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { AGENT_STATES, type AgentState } from "@/lib/agent-state";
 import {
@@ -80,7 +71,6 @@ export function ChatSessionPicker({
     open,
     setOpen,
     search,
-    setSearch,
     visibleCount,
     loadMore,
     hasMore,
@@ -93,8 +83,6 @@ export function ChatSessionPicker({
     refreshingSessions,
     refreshSessions,
     filter,
-    setFilter,
-    counts,
     stateOf,
     isSelected,
     stable,
@@ -111,18 +99,7 @@ export function ChatSessionPicker({
     removeEntry,
     newProjectSession,
     selectedArchive,
-    deep,
-    setDeep,
-    deepSearching,
-    searchMeta,
-    archive,
-    agentFilter,
-    setAgentFilter,
-    agentOptions,
     sort,
-    setSort,
-    includeHidden,
-    setIncludeHidden,
     agentGroups,
   } = history;
   const renderRow = (entry: ChatHistoryEntry): ReactNode => (
@@ -218,7 +195,7 @@ export function ChatSessionPicker({
       {selectedArchive ? (
         <ArchiveResumeForm history={history} />
       ) : (
-        <div className="min-w-0 space-y-4" {...stable.listProps}>
+        <div className="min-w-0 space-y-2" {...stable.listProps}>
           <div className="flex items-center gap-1">
             <div
               role="tablist"
@@ -259,93 +236,8 @@ export function ChatSessionPicker({
               </Button>
             </ActionHelp>
           </div>
-          <div className="flex items-center gap-1">
-            <Input
-              data-testid="chat-session-search"
-              aria-label="Search sessions"
-              placeholder="Search sessions…"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="min-w-0 flex-1"
-            />
-            <ActionHelp
-              label="Search inside conversations"
-              description="Also match words inside transcripts (ripgrep) and archived sessions. Requires ripgrep for live content; archived search uses embeddings when configured."
-            >
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Search inside conversations"
-                aria-pressed={deep}
-                data-testid="chat-session-deep-search"
-                onClick={() => setDeep(!deep)}
-                className={cn(deep && "bg-surface-highest text-on-surface")}
-              >
-                <Sparkles />
-              </Button>
-            </ActionHelp>
-          </div>
-          <div className="flex items-center gap-1">
-            <select
-              data-testid="chat-session-agent"
-              aria-label="Filter sessions by agent"
-              value={agentFilter}
-              onChange={(event) => setAgentFilter(event.target.value)}
-              className="h-8 min-w-0 flex-1 rounded-md border border-control-border bg-background px-2 text-xs text-on-surface"
-            >
-              <option value="">All agents</option>
-              {agentOptions.map((agent) => (
-                <option key={agent} value={agent}>
-                  {agentDisplayName(agent)}
-                </option>
-              ))}
-            </select>
-            <select
-              data-testid="chat-session-sort"
-              aria-label="Sort sessions"
-              value={sort}
-              onChange={(event) => setSort(event.target.value as SessionSort)}
-              className="h-8 min-w-0 flex-1 rounded-md border border-control-border bg-background px-2 text-xs text-on-surface"
-            >
-              {SESSION_SORTS.map((value) => (
-                <option key={value} value={value}>
-                  {SESSION_SORT_LABELS[value]}
-                </option>
-              ))}
-            </select>
-            <ActionHelp
-              label="Show hidden sessions"
-              description="Include hidden sessions in the list. A robot marks sessions ORC started automatically."
-            >
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Show hidden sessions"
-                aria-pressed={includeHidden}
-                data-testid="chat-session-hidden"
-                onClick={() => setIncludeHidden(!includeHidden)}
-                className={cn(includeHidden && "bg-surface-highest text-on-surface")}
-              >
-                {includeHidden ? <Eye /> : <EyeOff />}
-              </Button>
-            </ActionHelp>
-          </div>
-          {deepSearching && searchMeta && (
-            <p data-testid="chat-session-search-meta" className="text-xs text-muted-foreground">
-              {searchMeta.rg
-                ? `Searched conversation content in ${(searchMeta.ms / 1000).toFixed(1)}s`
-                : "Titles and summaries only. Install ripgrep to search conversation content."}
-            </p>
-          )}
-          {archive.data?.degraded && (
-            <p data-testid="chat-session-degraded" className="text-xs text-outline">
-              {archive.data.degraded}
-            </p>
-          )}
+          <SessionListControls history={history} />
           <div className="min-w-0 space-y-2">
-            <SessionStateFilters value={filter} counts={counts} onChange={setFilter} />
             {section === "projects" && (
               <section
                 role="tabpanel"

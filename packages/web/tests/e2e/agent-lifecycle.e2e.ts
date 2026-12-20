@@ -1,8 +1,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { LIVE_REGISTRY_DIR, writeRegistration } from "../../../core/src/live-session";
 import { apiGet, apiPost, gotoView } from "./_helpers";
+
+async function selectAgent(page: Page, agent: string) {
+  await page.getByTestId("chat-session-filters").click();
+  await page.getByTestId("chat-session-agent").selectOption(agent);
+  await page.keyboard.press("Escape");
+}
 
 const agents = ["claude", "codex", "cursor", "cursor-agent", "gemini"];
 const prefix = `parity-${process.pid}`;
@@ -58,7 +64,7 @@ test("registered agents share idle visibility, transcripts, task links and sessi
   });
   await gotoView(page, "sessions");
   for (const backend of agents) {
-    await page.getByTestId("chat-session-agent").selectOption(filterFor(backend));
+    await selectAgent(page, filterFor(backend));
     const row = page.locator(
       `[data-testid="chat-history-row"][data-history-id="native:${liveId(backend)}"]`,
     );
@@ -78,7 +84,7 @@ test("registered agents share idle visibility, transcripts, task links and sessi
   // The bug was a 30-second cutoff: an owned idle session must survive it.
   await page.waitForTimeout(31_000);
   for (const backend of agents) {
-    await page.getByTestId("chat-session-agent").selectOption(filterFor(backend));
+    await selectAgent(page, filterFor(backend));
     await expect(
       page.locator(`[data-testid="chat-history-row"][data-history-id="native:${liveId(backend)}"]`),
     ).toBeVisible();
@@ -98,7 +104,7 @@ test("registered agents share idle visibility, transcripts, task links and sessi
   await apiPost(request, "/sessions/live/sync", {});
   await page.getByTestId("session-list-refresh").click();
   for (const backend of agents) {
-    await page.getByTestId("chat-session-agent").selectOption(filterFor(backend));
+    await selectAgent(page, filterFor(backend));
     const row = page.locator(
       `[data-testid="chat-history-row"][data-history-id="native:${liveId(backend)}"]`,
     );
@@ -137,7 +143,7 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
   );
   const liveId = listed.sessions.find((session) => session.session_id === id)?.id;
   await gotoView(page, "sessions");
-  await page.getByTestId("chat-session-agent").selectOption("claude");
+  await selectAgent(page, "claude");
   const row = page.locator(`[data-testid="chat-history-row"][data-history-id="native:${liveId}"]`);
   await expect(row).toBeVisible();
   await expect(row).toContainText("native housekeeping title");
@@ -151,7 +157,7 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
 
   // A re-sync rewrites the agent title, so the rename must live on its own column.
   await gotoView(page, "sessions");
-  await page.getByTestId("chat-session-agent").selectOption("claude");
+  await selectAgent(page, "claude");
   await expect(row).toContainText("Readable session name");
   await page.getByTestId("session-list-refresh").click();
   await expect(row).toContainText("Readable session name");
@@ -165,13 +171,13 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
   const showHidden = page.getByTestId("chat-session-hidden");
   await showHidden.click();
   await expect(showHidden).toHaveAttribute("aria-pressed", "true");
-  await page.getByTestId("chat-session-agent").selectOption("claude");
+  await selectAgent(page, "claude");
   await expect(row).toBeVisible();
   await expect(row).not.toContainText("Hidden");
 
   // Both survive a reload, which re-reads the database instead of the list state.
   await page.reload();
-  await page.getByTestId("chat-session-agent").selectOption("claude");
+  await selectAgent(page, "claude");
   const reloaded = page.locator(
     `[data-testid="chat-history-row"][data-history-id="native:${liveId}"]`,
   );

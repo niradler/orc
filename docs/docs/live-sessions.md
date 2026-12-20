@@ -4,7 +4,7 @@ ORC can display sessions started outside ORC by supported coding agents, alongsi
 
 ## Find a session
 
-Open **Chat** and search by title or summary. Filter by agent or status. Select a session to read the transcript and check its folder. If it’s read-only, continue in the native app.
+Open **Chat** and search by title or summary. Choose a status below the search box, or open **Filter and sort sessions** to pick an agent or change the order. A dot marks an active agent filter or a custom order. Select a session to read the transcript and check its folder. If it’s read-only, continue in the native app.
 
 ## Continue or message
 
