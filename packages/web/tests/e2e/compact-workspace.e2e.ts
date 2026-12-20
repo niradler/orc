@@ -135,6 +135,14 @@ test("phone session filters survive resize and reload", async ({ page }, info) =
   await expect(page.getByTestId("chat-session-agent")).toHaveValue("codex");
   await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
   await expect(page.getByTestId("chat-session-hidden")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("chat-session-search").fill("cart totals");
+  await expect(page.getByTestId("chat-history-row")).toHaveCount(0);
+  await filters.click();
+  const agent = page.getByTestId("chat-session-agent");
+  await expect(agent).toHaveValue("codex");
+  await agent.selectOption("");
+  await expect(page.getByTestId("chat-history-row")).toContainText("Review cart totals");
 });
 
 test("scratchpad search applies without a button and retains kind and project filters", async ({

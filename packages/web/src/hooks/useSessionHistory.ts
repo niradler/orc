@@ -332,8 +332,8 @@ export function useSessionHistory({
     const raw = entryAgent(entry);
     return resolveAgentId(raw) ?? raw;
   };
-  const agentOptions = [...new Set(entries.map(agentOf).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b),
+  const agentOptions = [...new Set(entries.map(agentOf).concat(agentFilter).filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b),
   );
   const scopedEntries = agentFilter
     ? entries.filter((entry) => agentOf(entry) === agentFilter)
