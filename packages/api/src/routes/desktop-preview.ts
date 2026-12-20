@@ -392,6 +392,11 @@ app.openapi(
 
 function namesPath(value: unknown, path: string): boolean {
   if (typeof value === "string") {
+    if (value.startsWith("{") || value.startsWith("[")) {
+      try {
+        if (namesPath(JSON.parse(value), path)) return true;
+      } catch {}
+    }
     const pathChar = /[\w.~/-]/;
     for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
       const end = at + path.length;
