@@ -43,7 +43,7 @@ import { createAcpxParser } from "./acpx.js";
 import { ACP_CAPABILITIES, CURSOR_CAPABILITIES, OPENCODE_CAPABILITIES } from "./capabilities.js";
 import { acpElicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
-import { endStdin, stderrTail, trimAgentEvent, writeToStdin } from "./io.js";
+import { agentEventSize, boundAgentEvent, endStdin, stderrTail, writeToStdin } from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { planEvent, planFromToolInput } from "./plan.js";
 import { registerBackend } from "./registry.js";
@@ -375,9 +375,8 @@ export class AcpSession implements AgentSession {
 
   private push(raw: AgentEvent): void {
     if (this.closed) return;
-    const event =
-      this.outputBytes > loadConfig().agent_output.max_turn_bytes ? trimAgentEvent(raw) : raw;
-    if (event.type !== "subagent") this.outputBytes += JSON.stringify(event).length;
+    const event = boundAgentEvent(raw, this.outputBytes, loadConfig().agent_output.max_turn_bytes);
+    if (event.type !== "subagent") this.outputBytes += agentEventSize(event);
     this.queue.push(event);
     this.wake?.();
     this.wake = undefined;

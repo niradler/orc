@@ -5,10 +5,19 @@ const TRIMMED_PAYLOAD_CHARS = 4096;
 
 function trimPayload(text: string): string {
   if (text.length <= TRIMMED_PAYLOAD_CHARS) return text;
-  return `${text.slice(0, TRIMMED_PAYLOAD_CHARS)}\n[trimmed ${text.length - TRIMMED_PAYLOAD_CHARS} characters: turn passed agent_output.max_turn_bytes]`;
+  const head: string = JSON.parse(JSON.stringify(text.slice(0, TRIMMED_PAYLOAD_CHARS)));
+  return `${head}\n[trimmed ${text.length - TRIMMED_PAYLOAD_CHARS} characters: turn passed agent_output.max_turn_bytes]`;
 }
 
-export function trimAgentEvent(event: AgentEvent): AgentEvent {
+export function agentEventSize(event: AgentEvent): number {
+  if (event.type === "text" || event.type === "thinking") return event.data.length;
+  if (event.type === "tool_use") return event.data.input.length + event.data.name.length;
+  if (event.type === "tool_result") return event.data.content.length;
+  return JSON.stringify(event).length;
+}
+
+export function boundAgentEvent(event: AgentEvent, used: number, limit: number): AgentEvent {
+  if (used + agentEventSize(event) <= limit) return event;
   if (event.type === "tool_use")
     return { ...event, data: { ...event.data, input: trimPayload(event.data.input) } };
   if (event.type === "tool_result")

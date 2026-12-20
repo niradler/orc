@@ -5,8 +5,10 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   type AgentSession,
   type AgentUnexpectedExit,
+  agentEventSize,
   backendSupportsToolAllowlist,
   beginManagerTurn,
+  boundAgentEvent,
   chatBackendFor,
   createBackend,
   discoverAgentCommands,
@@ -18,7 +20,6 @@ import {
   type SessionOpts,
   SteerNotConsumedError,
   sessionRules,
-  trimAgentEvent,
   UNKNOWN_CAPABILITIES,
 } from "@orcai/agent-runtime";
 import { optionsExceedRank, permissionModeRank } from "@orcai/core/agent-run";
@@ -4849,7 +4850,7 @@ async function beginTurn(
           let outputBytes = 0;
           const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
           for await (const raw of run.session?.events() ?? []) {
-            const event = outputBytes > maxTurnBytes ? trimAgentEvent(raw) : raw;
+            const event = boundAgentEvent(raw, outputBytes, maxTurnBytes);
             if (event.type === "error" && event.nativeSessionUnavailable && canHandOff()) {
               nativeSessionUnavailable = event.data;
               break;
@@ -4932,7 +4933,7 @@ async function beginTurn(
             }
             if (event.type === "tool_use") toolsPending++;
             else if (event.type === "tool_result") toolsPending = Math.max(0, toolsPending - 1);
-            outputBytes += event.type === "text" ? event.data.length : JSON.stringify(event).length;
+            outputBytes += agentEventSize(event);
             if (event.type === "text" && spoken.size) {
               held += event.data;
               continue;

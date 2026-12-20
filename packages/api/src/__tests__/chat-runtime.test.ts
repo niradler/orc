@@ -999,8 +999,10 @@ describe("native chat runtime", () => {
       );
       expect(results).toHaveLength(3);
       expect(results[0]).toHaveLength(600_000);
-      expect(results[2]).toContain("agent_output.max_turn_bytes");
-      expect(results[2]?.length).toBeLessThan(5000);
+      for (const trimmed of results.slice(1)) {
+        expect(trimmed).toContain("agent_output.max_turn_bytes");
+        expect(trimmed.length).toBeLessThan(5000);
+      }
     } finally {
       bigToolResults = 0;
       delete process.env.ORC_AGENT_MAX_TURN_BYTES;

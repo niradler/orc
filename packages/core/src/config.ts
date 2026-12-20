@@ -302,14 +302,14 @@ export const OrcConfigSchema = z.object({
         .number()
         .int()
         .min(1024 * 1024)
-        .default(32 * 1024 * 1024),
+        .default(64 * 1024 * 1024),
       max_turn_bytes: z
         .number()
         .int()
         .min(1024 * 1024)
-        .default(64 * 1024 * 1024),
+        .default(8 * 1024 * 1024),
     })
-    .default({ max_message_bytes: 32 * 1024 * 1024, max_turn_bytes: 64 * 1024 * 1024 }),
+    .default({ max_message_bytes: 64 * 1024 * 1024, max_turn_bytes: 8 * 1024 * 1024 }),
 
   agent_loop: z
     .object({

@@ -271,9 +271,10 @@ test("a Codex queue past max_turn_bytes trims tool output and still completes", 
     const results = events.flatMap((e) => (e.type === "tool_result" ? [e.data.content] : []));
     expect(results).toHaveLength(3);
     expect(results[0]).toHaveLength(600002);
-    expect(results[2]).toContain("trimmed");
-    expect(results[2]).toContain("agent_output.max_turn_bytes");
-    expect(results[2]?.length).toBeLessThan(5000);
+    for (const trimmed of results.slice(1)) {
+      expect(trimmed).toContain("agent_output.max_turn_bytes");
+      expect(trimmed.length).toBeLessThan(5000);
+    }
     expect(events.some((e) => e.type === "error")).toBe(false);
     expect(events.find((e) => e.type === "result")?.data).toMatchObject({ outcome: "completed" });
   });

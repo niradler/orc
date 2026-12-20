@@ -191,12 +191,12 @@ Automatic pickup is off by default. Choose the [task flow](./task-flows.md) and 
 
 ### `agent_output`
 
-Size limits for agent output (Claude, Codex, OpenCode and other ACP agents, Pi). A single protocol message over `max_message_bytes` fails the turn. Once a turn passes `max_turn_bytes`, each later tool input and result is trimmed to 4 KB and the turn keeps running.
+Size limits for agent output (Claude, Codex, OpenCode and other ACP agents, Pi). A single protocol message over `max_message_bytes` fails the turn. Once a turn's tool output passes `max_turn_bytes`, each further tool input and result is stored and streamed as its first 4 KB with a `[trimmed N characters]` note, and the turn keeps running. The agent itself still sees the full output.
 
 | Key | Default | Env | Purpose |
 | --- | --- | --- | --- |
-| `agent_output.max_message_bytes` | `33554432` (32 MB) | `ORC_AGENT_MAX_MESSAGE_BYTES` | Largest single protocol message from an agent, same default as the ACP SDK |
-| `agent_output.max_turn_bytes` | `67108864` (64 MB) | `ORC_AGENT_MAX_TURN_BYTES` | Most output one chat turn can carry, matching the session archive and handoff caps |
+| `agent_output.max_message_bytes` | `67108864` (64 MiB) | `ORC_AGENT_MAX_MESSAGE_BYTES` | Largest single protocol message from an agent |
+| `agent_output.max_turn_bytes` | `8388608` (8 MiB) | `ORC_AGENT_MAX_TURN_BYTES` | Tool output one turn keeps in full. Every turn is stored in the conversation, so this bounds how much opening a conversation loads |
 
 ### `knowledge`
 

@@ -13,7 +13,14 @@ import { ulid } from "@orcai/core/ids";
 import { CODEX_CAPABILITIES } from "./capabilities.js";
 import { buildCodexEnv, codexCommand, hasConfiguredOrcMcp } from "./codex.js";
 import { elicitationForm } from "./elicitation.js";
-import { endStdin, readLines, stderrTail, trimAgentEvent, writeToStdin } from "./io.js";
+import {
+  agentEventSize,
+  boundAgentEvent,
+  endStdin,
+  readLines,
+  stderrTail,
+  writeToStdin,
+} from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { planEvent } from "./plan.js";
 import { codexLimitEvent } from "./provider-limits.js";
@@ -137,11 +144,12 @@ export class CodexAppSession implements AgentSession {
 
   private push(raw: AgentEvent): void {
     if (this.closed || (this.transportFailed && raw.type !== "error")) return;
-    const event =
-      this.bufferedBytes + JSON.stringify(raw).length > loadConfig().agent_output.max_turn_bytes
-        ? trimAgentEvent(raw)
-        : raw;
-    this.bufferedBytes += JSON.stringify(event).length;
+    const event = boundAgentEvent(
+      raw,
+      this.bufferedBytes,
+      loadConfig().agent_output.max_turn_bytes,
+    );
+    this.bufferedBytes += agentEventSize(event);
     this.queue.push(event);
     this.wake?.();
     this.wake = undefined;
@@ -1062,7 +1070,7 @@ export class CodexAppSession implements AgentSession {
     while (!this.done || this.queue.length) {
       const event = this.queue.shift();
       if (event) {
-        this.bufferedBytes -= JSON.stringify(event).length;
+        this.bufferedBytes -= agentEventSize(event);
         yield event;
       } else
         await new Promise<void>((resolve) => {
