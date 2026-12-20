@@ -670,3 +670,26 @@ test("model-change divider with CLI alias highlights the resolved API model row"
   await expect(highlighted).toContainText("claude-opus-4-1");
   await expect(highlighted).toHaveClass(/bg-surface-highest/);
 });
+
+test("analytics behind an expired sign-in proxy says so and offers a reload", async ({ page }) => {
+  const now = Date.now();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockSessionHome(page, now);
+  await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+    route.fulfill({ json: buildThread(now) }),
+  );
+  await page.route(`**/api/chat/threads/${HOME.chatA}/analytics`, (route) =>
+    route.fulfill({
+      status: 302,
+      headers: { Location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/orc" },
+      body: "",
+    }),
+  );
+  await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+  await page.getByTestId("chat-analytics-button").first().click();
+  const dialog = page.getByTestId("chat-analytics-dialog");
+  await expect(dialog.getByTestId("chat-analytics-error")).toHaveText(
+    "The sign-in to the proxy in front of ORC expired. Reload the page to sign in again.",
+  );
+  await expect(dialog.getByTestId("chat-analytics-retry")).toHaveText("Reload page");
+});

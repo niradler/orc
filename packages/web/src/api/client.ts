@@ -526,6 +526,8 @@ export type CreateWebhookInput = {
   enabled?: boolean;
 };
 
+export const PROXY_SIGN_IN = "PROXY_SIGN_IN";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -708,9 +710,16 @@ export async function req<T>(
     method,
     headers,
     credentials: "include",
+    redirect: "manual",
     signal: opts?.signal,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))
+    throw new ApiError(
+      "The sign-in to the proxy in front of ORC expired. Reload the page to sign in again.",
+      res.status,
+      PROXY_SIGN_IN,
+    );
   if (res.status === 401) window.dispatchEvent(new Event(API_ACCESS_CHANGED));
   if (res.status === 204) return null as T;
   // "Not there yet" is a normal state for some resources (a task that has never
