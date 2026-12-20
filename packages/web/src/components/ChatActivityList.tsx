@@ -1,11 +1,11 @@
 import {
   buildChatItems,
   ChatProviderActivitySchema,
-  ChatTurnSchema,
+  type ChatTurn,
   readChatActivity,
 } from "@orcai/core/chat";
 import { ChevronRight, CircleAlert, EyeOff } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { SubagentList } from "@/components/ChatControls";
 import { ImagePreviews } from "@/components/chat-ui/ImagePreviews";
 import { ActivityRow } from "@/components/chat-ui/tool-renderers";
@@ -195,7 +195,6 @@ function SubagentNodeRow({
 function SubagentTree({ roots }: { roots: SubagentNode[] }) {
   const openSession = useOpenLiveSession();
   const [error, setError] = useState<string | null>(null);
-  if (!roots.length) return null;
   async function open(id: string): Promise<void> {
     setError(null);
     try {
@@ -220,7 +219,7 @@ function SubagentTree({ roots }: { roots: SubagentNode[] }) {
   );
 }
 
-export function ChatActivityList({
+export const ChatActivityList = memo(function ChatActivityList({
   value,
   providerActivity,
   turn,
@@ -229,7 +228,7 @@ export function ChatActivityList({
 }: {
   value: unknown;
   providerActivity?: unknown;
-  turn?: unknown;
+  turn?: ChatTurn | undefined;
   live?: boolean;
   subagents?: ReadonlyMap<string, SubagentNode>;
 }) {
@@ -249,11 +248,7 @@ export function ChatActivityList({
     });
   }, [stored, providerActivity]);
   const [prefs, setPrefs] = useState<ActivityPrefs>(readPrefs);
-  const timing = ChatTurnSchema.safeParse(turn);
-  const start = timing.success ? timing.data.startedAt : undefined;
-  const end = timing.success ? timing.data.finishedAt : undefined;
-  const durationMs = timing.success ? timing.data.durationMs : undefined;
-  const outcome = timing.success ? timing.data.outcome : undefined;
+  const { startedAt: start, finishedAt: end, durationMs, outcome } = turn ?? {};
   const fold = useMemo(
     () =>
       foldTurn(items, {
@@ -354,7 +349,7 @@ export function ChatActivityList({
           <ImagePreviews images={images} />
         </div>
       )}
-      <SubagentTree roots={tree} />
+      {tree.length > 0 && <SubagentTree roots={tree} />}
     </>
   );
-}
+});

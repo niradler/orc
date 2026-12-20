@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { openChatActions, settingsSection } from "./_chat-ui";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -686,6 +686,7 @@ test("analytics behind an expired sign-in proxy says so and offers a reload", as
     }),
   );
   await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+  await openChatActions(page, "chat-analytics-button");
   await page.getByTestId("chat-analytics-button").first().click();
   const dialog = page.getByTestId("chat-analytics-dialog");
   await expect(dialog.getByTestId("chat-analytics-error")).toHaveText(

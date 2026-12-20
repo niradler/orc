@@ -37,6 +37,16 @@ for (const width of [1440, 390]) {
       runtimeId: "claude-runtime",
       sourceId: "native-claude",
       backend: "claude-cli",
+      projectId: "demo",
+      messages: [
+        { id: "u1", role: "user", content: "Check the release build.", timestamp: now - 60000 },
+        {
+          id: "a1",
+          role: "assistant",
+          content: "Build passed on the remote host. All 28 tests passed.",
+          timestamp: now - 10000,
+        },
+      ],
       updatedAt: now - 1000,
     };
     let resumeCalls = 0;
@@ -45,6 +55,14 @@ for (const width of [1440, 390]) {
       (secret) =>
         localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
       API_SECRET,
+    );
+    await page.route("**/api/projects?**", (route) =>
+      route.fulfill({
+        json: {
+          projects: [{ id: "demo", name: "Release", status: "active", path: resumed.cwd }],
+          total: 1,
+        },
+      }),
     );
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
@@ -177,15 +195,10 @@ for (const width of [1440, 390]) {
     );
 
     await page.keyboard.press("Escape");
-    if (width === 1440) {
-      await expect(page.getByTestId("chat-header-actions")).toBeVisible();
-      await expect(page.getByTestId("chat-options-button")).toHaveCount(0);
-      await expect(page.getByTestId("chat-refresh-button")).toBeVisible();
-    } else {
-      if (await page.getByRole("dialog", { name: "Session actions", exact: true }).isVisible())
-        await page.keyboard.press("Escape");
-      await expect(page.getByTestId("chat-options-button")).toBeVisible();
-    }
+    await expect(page.getByTestId("chat-options-button")).toBeVisible();
+    await expect(page.getByTestId("chat-header-actions")).toBeVisible({ visible: width === 1440 });
+    await expect(page.getByTestId("chat-refresh-button")).toBeVisible({ visible: width === 1440 });
+    await expect(page.getByTestId("chat-analytics-button")).toHaveCount(0);
     await openChatHistory(page);
     await list
       .locator('[data-history-id="native:native-claude"]')
@@ -203,15 +216,33 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Escape");
     if (await page.getByRole("dialog", { name: "Session actions", exact: true }).isVisible())
       await page.keyboard.press("Escape");
-    if (width === 390) {
-      await openChatActions(page);
-      await expect(page.getByTestId("chat-continue-terminal")).toBeVisible();
+    await expect(page.getByTestId("chat-messages")).toContainText("Build passed");
+    await captureState(page, {
+      path: testInfo.outputPath(`session-header-${width}.png`),
+      animations: "disabled",
+    });
+    if (width === 1440) {
+      await toggleThemeInPlace(page);
       await captureState(page, {
-        path: testInfo.outputPath("session-actions-more-390.png"),
+        path: testInfo.outputPath("session-header-light-1440.png"),
         animations: "disabled",
       });
-      await page.keyboard.press("Escape");
+      await toggleThemeInPlace(page);
     }
+    await openChatActions(page, "chat-config-button");
+    const menu = page.getByTestId("chat-actions-menu");
+    await expect(menu.getByTestId("chat-analytics-button")).toBeVisible();
+    await expect(menu.getByTestId("chat-compact-button")).toBeVisible();
+    for (const action of ["chat-continue-terminal", "chat-refresh-button"]) {
+      await expect(page.getByTestId(action)).toHaveCount(1);
+      await expect(menu.getByTestId(action)).toBeVisible({ visible: width === 390 });
+    }
+    await captureState(page, {
+      path: testInfo.outputPath(`session-actions-more-${width}.png`),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-options-button")).toBeFocused();
     await openChatHistory(page);
     const draft = list.locator('[data-history-id^="draft:"]');
     await draft.getByTestId("chat-session-select").click();

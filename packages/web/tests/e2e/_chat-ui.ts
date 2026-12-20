@@ -96,8 +96,8 @@ export async function setWorkspaceWorktree(page: Page, worktree: boolean): Promi
   await expect(branch).toHaveAttribute("data-worktree", String(worktree));
 }
 
-export async function openChatActions(page: Page): Promise<void> {
-  if (!(await page.getByTestId("chat-config-button").isVisible()))
+export async function openChatActions(page: Page, target = "chat-refresh-button"): Promise<void> {
+  if (!(await page.getByTestId(target).filter({ visible: true }).first().isVisible()))
     await page.getByTestId("chat-options-button").filter({ visible: true }).click();
 }
 
@@ -105,7 +105,7 @@ export async function openChatSettings(
   page: Page,
   tab: "overview" | "customize" = "overview",
 ): Promise<void> {
-  await openChatActions(page);
+  await openChatActions(page, "chat-config-button");
   await page.getByTestId("chat-config-button").click();
   await expect(page.getByTestId("chat-config-dialog")).toBeVisible();
   if (tab !== "overview") await page.getByTestId(`chat-settings-tab-${tab}`).click();

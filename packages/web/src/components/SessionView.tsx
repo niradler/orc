@@ -184,7 +184,7 @@ function Block({
       </summary>
       {block.type === "thinking" ? (
         <div className="mt-1">
-          <Markdown>{block.text}</Markdown>
+          <Markdown>{block.text.trim()}</Markdown>
         </div>
       ) : (
         <pre className="mt-1 max-h-96 overflow-auto rounded-lg bg-background p-2 font-mono text-xs text-on-surface-variant whitespace-pre-wrap wrap-break-word">

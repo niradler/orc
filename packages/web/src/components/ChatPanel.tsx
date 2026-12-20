@@ -243,100 +243,10 @@ function attachmentKey(file: File): string {
   return key;
 }
 
-/** Refresh and Compact render inline in wide headers and as labeled rows in the
- *  actions menu; one component keeps every presentation identical. */
-function ChatRefreshAction({
-  row = false,
-  large = false,
-  stale,
-  busy,
-  disabled,
-  onRefresh,
-}: {
-  row?: boolean;
-  large?: boolean;
-  stale: boolean;
-  busy: boolean;
-  disabled: boolean;
-  onRefresh: () => void;
-}) {
-  const button = (
-    <button
-      type="button"
-      data-testid="chat-refresh-button"
-      onClick={onRefresh}
-      disabled={disabled}
-      className={cn(
-        row ? actionButton : iconButton,
-        large && "min-h-11 min-w-11",
-        stale && "text-warning",
-      )}
-      data-stale={stale || undefined}
-      aria-label={stale ? "Refresh session: it changed outside this chat" : "Refresh session"}
-    >
-      <RefreshCw size={17} className={busy ? "animate-spin" : undefined} />
-      {row && "Refresh session"}
-    </button>
-  );
-  return row ? button : <ActionHelp label="Refresh session">{button}</ActionHelp>;
+function hasItems(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.length > 0;
 }
 
-function ChatAnalyticsAction({
-  row = false,
-  large = false,
-  disabled,
-  onOpen,
-}: {
-  row?: boolean;
-  large?: boolean;
-  disabled: boolean;
-  onOpen: () => void;
-}) {
-  const button = (
-    <button
-      type="button"
-      data-testid="chat-analytics-button"
-      onClick={onOpen}
-      disabled={disabled}
-      className={cn(row ? actionButton : iconButton, large && "min-h-11 min-w-11")}
-      aria-label="Session analytics"
-    >
-      <ChartColumn size={17} />
-      {row && "Session analytics"}
-    </button>
-  );
-  return row ? button : <ActionHelp label="Session analytics">{button}</ActionHelp>;
-}
-
-function ChatCompactAction({
-  agent,
-  row = false,
-  large = false,
-  disabled,
-  onCompact,
-}: {
-  agent: string;
-  row?: boolean;
-  large?: boolean;
-  disabled: boolean;
-  onCompact: () => void;
-}) {
-  if (!supportsManualCompaction(agent)) return null;
-  const button = (
-    <button
-      type="button"
-      data-testid="chat-compact-button"
-      aria-label="Compact context"
-      className={cn(row ? actionButton : iconButton, large && "min-h-11 min-w-11")}
-      disabled={disabled}
-      onClick={onCompact}
-    >
-      <ChevronsDownUp size={17} />
-      {row && "Compact context"}
-    </button>
-  );
-  return row ? button : <ActionHelp label="Compact context">{button}</ActionHelp>;
-}
 export function ChatPanel({
   open,
   onToggle,
@@ -945,71 +855,123 @@ export function ChatPanel({
     setAnalyticsFocusModel(model);
     setAnalyticsOpen(true);
   };
-  const actionMenuRows = (includeSessionActions: boolean) => (
-    <>
-      {assistant ? (
-        <Link to={assistantSettingsUrl} className={actionButton}>
-          <Settings2 size={17} />
-          {assistantSettingsLabel}
-        </Link>
-      ) : (
+  const inlineActions = !phone && headerWide;
+  const refreshAction = (
+    <button
+      type="button"
+      data-testid="chat-refresh-button"
+      onClick={() => {
+        setActionsOpen(false);
+        void reload();
+      }}
+      disabled={!thread || refreshing}
+      className={cn(inlineActions ? iconButton : actionButton, sessionChanged && "text-warning")}
+      data-stale={sessionChanged || undefined}
+      aria-label={
+        sessionChanged ? "Refresh session: it changed outside this chat" : "Refresh session"
+      }
+    >
+      <RefreshCw
+        size={17}
+        className={
+          refreshing || reconnecting || (inlineActions && headerState === "working")
+            ? "animate-spin"
+            : undefined
+        }
+      />
+      {!inlineActions && "Refresh session"}
+    </button>
+  );
+  const terminalAction = !assistant && !terminalCenter && (
+    <ChatContinueInTerminal
+      control={terminalControl}
+      onOpen={() => setActionsOpen(false)}
+      labelled={!inlineActions}
+    />
+  );
+  const sessionActions = !viewId && (phone || !terminalCenter) && (
+    <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
+      <PopoverTrigger asChild>
         <button
           type="button"
-          data-testid="chat-config-button"
-          aria-label="Session settings"
-          className={actionButton}
-          onClick={() => {
-            setActionsOpen(false);
-            setSettingsOpen(true);
-          }}
+          aria-label="Session actions"
+          data-testid="chat-options-button"
+          className={cn(
+            iconButton,
+            "shrink-0",
+            phone && "min-h-11 min-w-11",
+            !inlineActions && sessionChanged && "text-warning",
+          )}
         >
-          <Settings2 size={17} />
-          Session settings
+          <MoreHorizontal size={17} />
         </button>
-      )}
-      {!assistant && !terminalCenter && (
-        <ChatContinueInTerminal
-          control={terminalControl}
-          onOpen={() => setActionsOpen(false)}
-          labelled
-        />
-      )}
-      {includeSessionActions && (
-        <>
-          <ChatRefreshAction
-            row
-            stale={sessionChanged}
-            busy={refreshing || reconnecting}
-            disabled={!thread || refreshing}
-            onRefresh={() => {
+      </PopoverTrigger>
+      <PopoverContent
+        data-testid="chat-actions-menu"
+        aria-label="Session actions"
+        align="end"
+        className="flex w-56 flex-col gap-1 p-1"
+      >
+        {assistant ? (
+          <Link to={assistantSettingsUrl} className={actionButton}>
+            <Settings2 size={17} />
+            {assistantSettingsLabel}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            data-testid="chat-config-button"
+            aria-label="Session settings"
+            className={actionButton}
+            onClick={() => {
               setActionsOpen(false);
-              void reload();
+              setSettingsOpen(true);
             }}
-          />
-          <ChatAnalyticsAction
-            row
-            disabled={!thread}
-            onOpen={() => {
-              setActionsOpen(false);
-              setAnalyticsOpen(true);
-            }}
-          />
-          <ChatCompactAction
-            row
-            agent={config.agent}
-            disabled={compactDisabled}
-            onCompact={() => {
-              setActionsOpen(false);
-              void send("/compact");
-            }}
-          />
-        </>
-      )}
-    </>
+          >
+            <Settings2 size={17} />
+            Session settings
+          </button>
+        )}
+        {!inlineActions && terminalAction}
+        {!terminalCenter && (
+          <>
+            {!inlineActions && refreshAction}
+            <button
+              type="button"
+              data-testid="chat-analytics-button"
+              disabled={!thread}
+              className={actionButton}
+              onClick={() => {
+                setActionsOpen(false);
+                setAnalyticsOpen(true);
+              }}
+            >
+              <ChartColumn size={17} />
+              Session analytics
+            </button>
+            {supportsManualCompaction(config.agent) && (
+              <button
+                type="button"
+                data-testid="chat-compact-button"
+                className={actionButton}
+                disabled={compactDisabled}
+                onClick={() => {
+                  setActionsOpen(false);
+                  void send("/compact");
+                }}
+              >
+                <ChevronsDownUp size={17} />
+                Compact context
+              </button>
+            )}
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
   );
   useEffect(() => {
-    if (!open || headerWide) setActionsOpen(false);
-  }, [open, headerWide]);
+    if (!open) setActionsOpen(false);
+  }, [open]);
   useLayoutEffect(() => {
     if (!open || !header.current) return;
     const observer = new ResizeObserver(([entry]) => setHeaderWidth(entry?.contentRect.width ?? 0));
@@ -1314,32 +1276,6 @@ export function ChatPanel({
                   />
                 )}
                 <SessionHomeToggles home={home} gestures />
-                {!viewId && (
-                  <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
-                    <PopoverTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label="Session actions"
-                        data-testid="chat-options-button"
-                        className={cn(
-                          iconButton,
-                          "min-h-11 min-w-11 shrink-0",
-                          sessionChanged && "text-warning",
-                        )}
-                      >
-                        <MoreHorizontal size={17} />
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent
-                      data-testid="chat-actions-menu"
-                      aria-label="Session actions"
-                      align="end"
-                      className="flex w-56 flex-col gap-1 p-1"
-                    >
-                      {actionMenuRows(!terminalCenter)}
-                    </PopoverContent>
-                  </Popover>
-                )}
               </>
             ) : persistentSide ? (
               <PersistentSessionPicker instance={persistentSide.id} />
@@ -1379,68 +1315,13 @@ export function ChatPanel({
               )}
             {/* Session facts sit beside the title; actions stay at the right edge. */}
             {!phone && <div className="min-w-0 flex-1" aria-hidden="true" />}
-            {!phone &&
-              (terminalCenter || viewId ? null : headerWide ? (
-                <div data-testid="chat-header-actions" className="flex shrink-0 items-center gap-1">
-                  <ChatRefreshAction
-                    stale={sessionChanged}
-                    busy={refreshing || reconnecting || headerState === "working"}
-                    disabled={!thread || refreshing}
-                    onRefresh={() => void reload()}
-                  />
-                  <ChatAnalyticsAction disabled={!thread} onOpen={() => setAnalyticsOpen(true)} />
-                  {!assistant && <ChatContinueInTerminal control={terminalControl} />}
-                  <ChatCompactAction
-                    agent={config.agent}
-                    disabled={compactDisabled}
-                    onCompact={() => void send("/compact")}
-                  />
-                  {assistant ? (
-                    <ActionHelp label={assistantSettingsLabel}>
-                      <Link
-                        to={assistantSettingsUrl}
-                        className={iconButton}
-                        aria-label={assistantSettingsLabel}
-                      >
-                        <Settings2 size={17} />
-                      </Link>
-                    </ActionHelp>
-                  ) : (
-                    <ActionHelp label="Session settings">
-                      <button
-                        type="button"
-                        data-testid="chat-config-button"
-                        aria-label="Session settings"
-                        className={iconButton}
-                        onClick={() => setSettingsOpen(true)}
-                      >
-                        <Settings2 size={17} />
-                      </button>
-                    </ActionHelp>
-                  )}
-                </div>
-              ) : (
-                <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label="Session actions"
-                      data-testid="chat-options-button"
-                      className={cn(iconButton, sessionChanged && "text-warning")}
-                    >
-                      <MoreHorizontal size={17} />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    data-testid="chat-actions-menu"
-                    aria-label="Session actions"
-                    align="end"
-                    className="flex w-52 flex-col gap-1 p-1"
-                  >
-                    {actionMenuRows(true)}
-                  </PopoverContent>
-                </Popover>
-              ))}
+            {inlineActions && !terminalCenter && !viewId && (
+              <div data-testid="chat-header-actions" className="flex shrink-0 items-center gap-1">
+                <ActionHelp label="Refresh session">{refreshAction}</ActionHelp>
+                {terminalAction}
+              </div>
+            )}
+            {sessionActions}
             {fullscreen && !phone && <SessionHomeToggles home={home} />}
             {onToggleFullscreen && (
               <ActionHelp label="Full screen chat">
@@ -1604,12 +1485,33 @@ export function ChatPanel({
                       const usage = message.id === lastAssistant?.id ? turnUsage : null;
                       const deliveries =
                         message.role === "user"
-                          ? Array.isArray(custom.deliveries) && custom.deliveries.length > 0
+                          ? hasItems(custom.deliveries)
                             ? (custom.deliveries as SessionDelivery[])
                             : parseSessionDeliveryEnvelope(content)
                           : null;
                       const isDelivery = !!deliveries?.length;
                       const sections = dividers.inline.get(message.id);
+                      const attachments = hasItems(custom.attachments) && (
+                        <ChatAttachments value={custom.attachments} />
+                      );
+                      // A grouped assistant bubble can inherit the first message's turn.
+                      const activityTurn =
+                        !live && !turn && custom.turn
+                          ? ChatTurnSchema.safeParse(custom.turn).data
+                          : turn;
+                      const renderActivity = (value: unknown, last = true) =>
+                        (hasItems(value) ||
+                          (last &&
+                            (hasItems(custom.providerActivity) ||
+                              activityTurn?.outcome === "stopped"))) && (
+                          <ChatActivityList
+                            value={value}
+                            providerActivity={last ? custom.providerActivity : undefined}
+                            turn={last ? activityTurn : undefined}
+                            live={last && live}
+                            subagents={subagentLinks}
+                          />
+                        );
                       return (
                         <>
                           {dividers.byMessage.get(message.id)?.map((divider, index) => (
@@ -1669,7 +1571,7 @@ export function ChatPanel({
                               >
                                 {sections ? (
                                   <>
-                                    <ChatAttachments value={custom.attachments} />
+                                    {attachments}
                                     {sections.map((section, index) => {
                                       const last = index === sections.length - 1;
                                       return (
@@ -1678,15 +1580,7 @@ export function ChatPanel({
                                           {section.divider && (
                                             <ChatTurnDivider divider={section.divider} />
                                           )}
-                                          <ChatActivityList
-                                            value={section.activity}
-                                            providerActivity={
-                                              last ? custom.providerActivity : undefined
-                                            }
-                                            turn={last ? custom.turn : undefined}
-                                            live={last && live}
-                                            subagents={subagentLinks}
-                                          />
+                                          {renderActivity(section.activity, last)}
                                           {section.content && (
                                             <AgentTextStreamProvider streaming={last && live}>
                                               <AgentMessageText>{section.content}</AgentMessageText>
@@ -1698,13 +1592,7 @@ export function ChatPanel({
                                   </>
                                 ) : (
                                   <>
-                                    <ChatActivityList
-                                      value={custom.activity}
-                                      providerActivity={custom.providerActivity}
-                                      turn={custom.turn}
-                                      live={live}
-                                      subagents={subagentLinks}
-                                    />
+                                    {renderActivity(custom.activity)}
                                     {isDelivery ? (
                                       <ChatDeliveryList
                                         deliveries={deliveries}
@@ -1716,7 +1604,7 @@ export function ChatPanel({
                                       />
                                     ) : (
                                       <>
-                                        <ChatAttachments value={custom.attachments} />
+                                        {attachments}
                                         <AgentTextStreamProvider streaming={live}>
                                           <MessagePrimitive.Parts
                                             components={

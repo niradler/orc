@@ -35,8 +35,21 @@ for (const width of [1440, 390]) {
       tokens_used: null,
     };
     const transcript = {
-      turns: [{ index: 0, role: "user", time: null, blocks: [{ type: "text", text: source }] }],
-      total: 1,
+      turns: [
+        { index: 0, role: "user", time: null, blocks: [{ type: "text", text: source }] },
+        {
+          index: 1,
+          role: "assistant",
+          time: null,
+          blocks: [
+            {
+              type: "thinking",
+              text: "    Check the cached count.\n\n```ts\nconst count = 2;\n```",
+            },
+          ],
+        },
+      ],
+      total: 2,
       matches: [],
     };
     const thread = {
@@ -84,6 +97,12 @@ for (const width of [1440, 390]) {
     await expect(context).toContainText("<nested>Nested guidance</nested>");
     await expect(context.locator("img")).toHaveCount(0);
     await context.locator("summary").click();
+    const thinking = detail.getByTestId("transcript-turn").last();
+    await thinking.locator("summary").click();
+    await expect(thinking.locator("p")).toHaveText("Check the cached count.");
+    await expect(thinking.locator("pre")).toHaveText("const count = 2;");
+    await thinking.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`session-thinking-${width}.png`) });
     const searches: string[] = [];
     page.on("request", (request) => {
       if (request.url().includes("/context-fixture/transcript?")) searches.push(request.url());

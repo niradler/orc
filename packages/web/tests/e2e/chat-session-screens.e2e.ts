@@ -1,6 +1,6 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { openChatSettings } from "./_chat-ui";
+import { openChatActions, openChatSettings } from "./_chat-ui";
 import { repoRoot } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -578,10 +578,8 @@ for (const width of [1440, 390]) {
     await page.route(`**/api/chat/threads/${HOME.chatA}/analytics`, (route) =>
       route.fulfill({ json: analyticsFixture(Date.now()) }),
     );
-    const analyticsButton = page.getByTestId("chat-analytics-button").filter({ visible: true });
-    if (!(await analyticsButton.count()))
-      await page.getByTestId("chat-options-button").filter({ visible: true }).click();
-    await analyticsButton.first().click();
+    await openChatActions(page, "chat-analytics-button");
+    await page.getByTestId("chat-analytics-button").filter({ visible: true }).first().click();
     const analytics = page.getByTestId("chat-analytics-dialog");
     await expect(analytics).toBeVisible();
     await expect(analytics.getByTestId("chat-analytics-turns")).toContainText("2");
