@@ -191,7 +191,7 @@ Automatic pickup is off by default. Choose the [task flow](./task-flows.md) and 
 
 ### `agent_output`
 
-Size limits for agent output (Claude, Codex, OpenCode and other ACP agents, Pi). Exceeding one fails the turn with an error that names the key.
+Size limits for agent output (Claude, Codex, OpenCode and other ACP agents, Pi). A single protocol message over `max_message_bytes` fails the turn. Once a turn passes `max_turn_bytes`, each later tool input and result is trimmed to 4 KB and the turn keeps running.
 
 | Key | Default | Env | Purpose |
 | --- | --- | --- | --- |

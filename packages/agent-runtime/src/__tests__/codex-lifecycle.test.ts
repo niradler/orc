@@ -254,19 +254,28 @@ test("native image inputs, plans and token usage survive protocol normalization"
   });
 });
 
-test("many small frames cannot overflow the pending response buffer", async () => {
+test("a Codex queue past max_turn_bytes trims tool output and still completes", async () => {
   await withLimit("ORC_AGENT_MAX_TURN_BYTES", async () => {
     const { session } = fixture(`if(m.method==='turn/start') {
     emit({id:m.id,result:{turn:{id:'current'}}});
-    for(let i=0;i<230;i++)notify('item/agentMessage/delta',{turnId:'current',itemId:'a',delta:'x'.repeat(10000)});
+    for(let i=0;i<3;i++){
+      const item={type:'commandExecution',id:'cmd'+i,command:'cat big',status:'completed',exitCode:0,aggregatedOutput:'x'.repeat(600000)};
+      notify('item/started',{turnId:'current',item:{...item,aggregatedOutput:''}});
+      notify('item/completed',{turnId:'current',item});
+    }
+    notify('turn/completed',{turn:{id:'current',status:'completed'}});
   }`);
     await session.send("large output");
-    await Bun.sleep(100);
+    await Bun.sleep(150);
     const events = await collect(session);
-    expect(
-      events.some((e) => e.type === "error" && e.data.includes("agent_output.max_turn_bytes")),
-    ).toBe(true);
-    expect(events.some((e) => e.type === "result")).toBe(false);
+    const results = events.flatMap((e) => (e.type === "tool_result" ? [e.data.content] : []));
+    expect(results).toHaveLength(3);
+    expect(results[0]).toHaveLength(600002);
+    expect(results[2]).toContain("trimmed");
+    expect(results[2]).toContain("agent_output.max_turn_bytes");
+    expect(results[2]?.length).toBeLessThan(5000);
+    expect(events.some((e) => e.type === "error")).toBe(false);
+    expect(events.find((e) => e.type === "result")?.data).toMatchObject({ outcome: "completed" });
   });
 }, 5000);
 

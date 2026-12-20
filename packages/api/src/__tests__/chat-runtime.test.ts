@@ -78,6 +78,7 @@ let identityWithoutResult = false;
 let identitylessResult = false;
 let systemSlotInstructions = false;
 let failedTurn = false;
+let bigToolResults = 0;
 let resultIdentity: string | undefined;
 let resultDurationMs: number | undefined;
 let narrateBeforeTool = false;
@@ -211,6 +212,18 @@ function session(call: (typeof calls)[number]): AgentSession {
           return;
         }
         await permission;
+        return;
+      }
+      if (bigToolResults) {
+        for (let i = 0; i < bigToolResults; i++) {
+          yield { type: "tool_use", data: { id: `big-${i}`, name: "shell", input: "{}" } };
+          yield {
+            type: "tool_result",
+            data: { toolUseId: `big-${i}`, content: "x".repeat(600_000), isError: false },
+          };
+        }
+        yield { type: "text", data: "Read everything." };
+        yield { type: "result", data: { runtimeSessionId: call.id ?? "native-fixture" } };
         return;
       }
       if (failedTurn) {
@@ -966,6 +979,36 @@ describe("native chat runtime", () => {
       calls.length = 0;
     }
   });
+  test("a turn past max_turn_bytes trims tool output and still finishes", async () => {
+    process.env.ORC_AGENT_MAX_TURN_BYTES = String(1024 * 1024);
+    resetConfig();
+    bigToolResults = 3;
+    try {
+      const result = await turn({ messages: [{ role: "user", content: "read big files" }] });
+      expect(result.events.some((event) => event.type === "error")).toBe(false);
+      expect(result.events.at(-1)?.type).toBe("done");
+      const opened = result.events[0];
+      if (opened?.type !== "thread") throw new Error("No conversation identity");
+      const stored = (await (
+        await request(`/chat/threads/${opened.thread.id}`)
+      ).json()) as ChatThread;
+      const last = stored.messages.at(-1);
+      expect(last?.content).toContain("Read everything.");
+      const results = (last?.activity ?? []).flatMap((item) =>
+        item.type === "tool" && typeof item.result === "string" ? [item.result] : [],
+      );
+      expect(results).toHaveLength(3);
+      expect(results[0]).toHaveLength(600_000);
+      expect(results[2]).toContain("agent_output.max_turn_bytes");
+      expect(results[2]?.length).toBeLessThan(5000);
+    } finally {
+      bigToolResults = 0;
+      delete process.env.ORC_AGENT_MAX_TURN_BYTES;
+      resetConfig();
+      calls.length = 0;
+    }
+  });
+
   test("a failed first turn continues on a fresh agent with the transcript, not silently", async () => {
     failBeforeResult = true;
     const failed = await turn({

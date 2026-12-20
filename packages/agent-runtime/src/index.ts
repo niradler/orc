@@ -8,6 +8,7 @@ export {
 } from "./acpx.js";
 export { chatBackendFor, UNKNOWN_CAPABILITIES } from "./capabilities.js";
 export { hostClaudeLoggedIn } from "./claude-sdk.js";
+export { trimAgentEvent } from "./io.js";
 export {
   type AgentModel,
   discoverAgentCommands,

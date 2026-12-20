@@ -18,6 +18,7 @@ import {
   type SessionOpts,
   SteerNotConsumedError,
   sessionRules,
+  trimAgentEvent,
   UNKNOWN_CAPABILITIES,
 } from "@orcai/agent-runtime";
 import { optionsExceedRank, permissionModeRank } from "@orcai/core/agent-run";
@@ -4847,7 +4848,8 @@ async function beginTurn(
           delete setup.onSent;
           let outputBytes = 0;
           const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
-          for await (const event of run.session?.events() ?? []) {
+          for await (const raw of run.session?.events() ?? []) {
+            const event = outputBytes > maxTurnBytes ? trimAgentEvent(raw) : raw;
             if (event.type === "error" && event.nativeSessionUnavailable && canHandOff()) {
               nativeSessionUnavailable = event.data;
               break;
@@ -4931,10 +4933,6 @@ async function beginTurn(
             if (event.type === "tool_use") toolsPending++;
             else if (event.type === "tool_result") toolsPending = Math.max(0, toolsPending - 1);
             outputBytes += event.type === "text" ? event.data.length : JSON.stringify(event).length;
-            if (outputBytes > maxTurnBytes)
-              throw new Error(
-                `Response exceeded the ${maxTurnBytes} byte limit (agent_output.max_turn_bytes).`,
-              );
             if (event.type === "text" && spoken.size) {
               held += event.data;
               continue;

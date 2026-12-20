@@ -43,7 +43,7 @@ import { createAcpxParser } from "./acpx.js";
 import { ACP_CAPABILITIES, CURSOR_CAPABILITIES, OPENCODE_CAPABILITIES } from "./capabilities.js";
 import { acpElicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
-import { endStdin, stderrTail, writeToStdin } from "./io.js";
+import { endStdin, stderrTail, trimAgentEvent, writeToStdin } from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { planEvent, planFromToolInput } from "./plan.js";
 import { registerBackend } from "./registry.js";
@@ -373,16 +373,11 @@ export class AcpSession implements AgentSession {
     this.effectiveCwd = opts.cwd;
   }
 
-  private push(event: AgentEvent): void {
+  private push(raw: AgentEvent): void {
     if (this.closed) return;
+    const event =
+      this.outputBytes > loadConfig().agent_output.max_turn_bytes ? trimAgentEvent(raw) : raw;
     if (event.type !== "subagent") this.outputBytes += JSON.stringify(event).length;
-    const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
-    if (this.outputBytes > maxTurnBytes) {
-      this.fail(
-        `ACP response exceeded the ${maxTurnBytes} byte limit (agent_output.max_turn_bytes).`,
-      );
-      return;
-    }
     this.queue.push(event);
     this.wake?.();
     this.wake = undefined;

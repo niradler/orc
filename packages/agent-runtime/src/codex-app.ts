@@ -13,7 +13,7 @@ import { ulid } from "@orcai/core/ids";
 import { CODEX_CAPABILITIES } from "./capabilities.js";
 import { buildCodexEnv, codexCommand, hasConfiguredOrcMcp } from "./codex.js";
 import { elicitationForm } from "./elicitation.js";
-import { endStdin, readLines, stderrTail, writeToStdin } from "./io.js";
+import { endStdin, readLines, stderrTail, trimAgentEvent, writeToStdin } from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { planEvent } from "./plan.js";
 import { codexLimitEvent } from "./provider-limits.js";
@@ -135,26 +135,13 @@ export class CodexAppSession implements AgentSession {
     }
   }
 
-  private push(event: AgentEvent): void {
-    if (this.closed || (this.transportFailed && event.type !== "error")) return;
-    const bytes = JSON.stringify(event).length;
-    const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
-    if (this.bufferedBytes + bytes > maxTurnBytes) {
-      if (this.transportFailed) return;
-      this.transportFailed = true;
-      const error = new Error(
-        `Codex response exceeded the ${maxTurnBytes} byte limit (agent_output.max_turn_bytes).`,
-      );
-      for (const call of this.calls.values()) call.reject(error);
-      this.queue.length = 0;
-      this.bufferedBytes = 0;
-      this.pending.clear();
-      this.done = true;
-      this.child?.kill();
-      this.push({ type: "error", data: error.message });
-      return;
-    }
-    this.bufferedBytes += bytes;
+  private push(raw: AgentEvent): void {
+    if (this.closed || (this.transportFailed && raw.type !== "error")) return;
+    const event =
+      this.bufferedBytes + JSON.stringify(raw).length > loadConfig().agent_output.max_turn_bytes
+        ? trimAgentEvent(raw)
+        : raw;
+    this.bufferedBytes += JSON.stringify(event).length;
     this.queue.push(event);
     this.wake?.();
     this.wake = undefined;

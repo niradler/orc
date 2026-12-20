@@ -1,4 +1,20 @@
 import { stripVTControlCharacters } from "node:util";
+import type { AgentEvent } from "./types.js";
+
+const TRIMMED_PAYLOAD_CHARS = 4096;
+
+function trimPayload(text: string): string {
+  if (text.length <= TRIMMED_PAYLOAD_CHARS) return text;
+  return `${text.slice(0, TRIMMED_PAYLOAD_CHARS)}\n[trimmed ${text.length - TRIMMED_PAYLOAD_CHARS} characters: turn passed agent_output.max_turn_bytes]`;
+}
+
+export function trimAgentEvent(event: AgentEvent): AgentEvent {
+  if (event.type === "tool_use")
+    return { ...event, data: { ...event.data, input: trimPayload(event.data.input) } };
+  if (event.type === "tool_result")
+    return { ...event, data: { ...event.data, content: trimPayload(event.data.content) } };
+  return event;
+}
 
 export async function readLines(
   stream: ReadableStream<Uint8Array> | number,
