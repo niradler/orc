@@ -361,6 +361,85 @@ describe("desktop preview API", () => {
         .status,
     ).toBe(400);
   });
+  test("previews an absolute path outside the workspace only when its conversation named it", async () => {
+    const store = new ChatStore(getSqlite());
+    const original = store.get(session);
+    if (!original) throw new Error("Expected a preview session");
+    const shots = join(await realpath(directory), "shots");
+    await mkdir(shots, { recursive: true });
+    const image = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await writeFile(join(shots, "open.png"), image);
+    await writeFile(join(shots, "notes.md"), "# Notes\n");
+    await writeFile(join(shots, "open.png.bak"), "secret");
+    await writeFile(join(shots, "unnamed.md"), "secret");
+    const id = crypto.randomUUID();
+    store.save({
+      ...original,
+      id,
+      messages: [
+        {
+          id: "named",
+          role: "assistant",
+          timestamp: Date.now(),
+          content: `Model list open: ${join(shots, "open.png")}.`,
+          activity: [
+            {
+              type: "tool",
+              id: "write",
+              name: "Write",
+              input: JSON.stringify({ file_path: join(shots, "notes.md") }),
+              result: "ok",
+            },
+          ],
+        },
+      ],
+    });
+    const open = (target: string) =>
+      req(
+        app,
+        "GET",
+        `/desktop-preview/file?session_id=${id}&target=${encodeURIComponent(target)}`,
+      );
+    const shown = await open(join(shots, "open.png"));
+    expect(shown.status).toBe(200);
+    expect(await shown.json()).toMatchObject({
+      kind: "image",
+      editable: false,
+      content: `data:image/png;base64,${image.toString("base64")}`,
+    });
+    const notes = await open(join(shots, "notes.md"));
+    expect(notes.status).toBe(200);
+    expect(await notes.json()).toMatchObject({
+      kind: "text",
+      content: "# Notes\n",
+      editable: false,
+    });
+    for (const target of [join(shots, "unnamed.md"), join(shots, "open"), "shots/open.png"])
+      expect((await open(target)).status).toBe(400);
+    expect(
+      (
+        await req(
+          app,
+          "GET",
+          `/desktop-preview/file?session_id=${session}&target=${encodeURIComponent(join(shots, "open.png"))}`,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await req(app, "PUT", "/desktop-preview/file", {
+          session_id: id,
+          target: join(shots, "notes.md"),
+          content: "# Changed\n",
+          original: "# Notes\n",
+        })
+      ).status,
+    ).toBe(400);
+    expect(await readFile(join(shots, "notes.md"), "utf8")).toBe("# Notes\n");
+  });
   test("should save with original-content conflict protection and preserve external edits", async () => {
     const original = "# Hello\n";
     expect(

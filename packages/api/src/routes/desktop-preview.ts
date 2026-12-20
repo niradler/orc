@@ -359,16 +359,47 @@ app.openapi(
     method: "get",
     path: "/desktop-preview/file",
     tags: ["Desktop preview"],
-    summary: "Preview a bounded file inside a trusted session workspace",
+    summary:
+      "Preview a bounded file inside a trusted session workspace, or an absolute path the conversation named",
     request: { query: fileQuery },
     responses: { 200: json(fileResult) },
   }),
   async (c) => {
     const input = c.req.valid("query");
     const session = await previewSession(input.session_id);
-    return c.json(await readPreviewFile(session.host, session.cwd, input.target));
+    try {
+      return c.json(await readPreviewFile(session.host, session.cwd, input.target));
+    } catch (error) {
+      const paths = session.host.kind === "ssh" ? posix : { basename, dirname, isAbsolute };
+      const thread = resolveSessionRef(session.id)?.thread;
+      if (
+        !(error instanceof ValidationError) ||
+        !paths.isAbsolute(input.target) ||
+        !thread ||
+        !namesPath(JSON.stringify(thread.messages), input.target)
+      )
+        throw error;
+      const file = await readPreviewFile(
+        session.host,
+        paths.dirname(input.target),
+        paths.basename(input.target),
+      );
+      return c.json({ ...file, editable: false });
+    }
   },
 );
+
+function namesPath(transcript: string, path: string): boolean {
+  const needle = JSON.stringify(path).slice(1, -1);
+  const pathChar = /[\w.~/-]/;
+  for (let at = transcript.indexOf(needle); at !== -1; at = transcript.indexOf(needle, at + 1)) {
+    const end = at + needle.length;
+    const after = transcript[end] === "." ? (transcript[end + 1] ?? "") : (transcript[end] ?? "");
+    if (!pathChar.test(transcript[at - 1] ?? "") && !pathChar.test(after)) return true;
+  }
+  return false;
+}
+
 app.openapi(
   createRoute({
     method: "get",

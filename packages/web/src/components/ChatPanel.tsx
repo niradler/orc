@@ -44,7 +44,7 @@ import {
   useState,
 } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { AgentMessageText, AgentTextStreamProvider } from "@/components/AgentMessageText";
 import {
@@ -161,7 +161,7 @@ import {
   composerHandoff,
   composerHandoffTransform,
 } from "@/lib/composer-handoff";
-import { ChatFilePreviewContext } from "@/lib/desktop-preview-context";
+import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
 import { THIS_SERVER } from "@/lib/host-labels";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { inspectorFileParams } from "@/lib/session-home";
@@ -728,16 +728,25 @@ export function ChatPanel({
   // preview provider stable so typing does not reparse every Markdown message.
   const checkoutId =
     fullscreen && thread && context.gitCheckout?.cwd ? context.gitCheckout.id : undefined;
+  const desktopPreview = useDesktopPreview();
+  const preview = useRef(desktopPreview);
+  preview.current = desktopPreview;
   const openChatFile = useCallback(
     async (target: string, line?: number) => {
       if (!checkoutId) return;
       const location = window.location.href;
-      const resolved = await queryClient.fetchQuery({
-        queryKey: ["checkout-resolve", checkoutId, target],
-        queryFn: () => api.git.resolveFile(checkoutId, target),
-        staleTime: 10_000,
-        retry: false,
-      });
+      const resolved = await queryClient
+        .fetchQuery({
+          queryKey: ["checkout-resolve", checkoutId, target],
+          queryFn: () => api.git.resolveFile(checkoutId, target),
+          staleTime: 10_000,
+          retry: false,
+        })
+        .catch((error: unknown) => {
+          if (preview.current && error instanceof ApiError && error.status === 400) return null;
+          throw error;
+        });
+      if (!resolved) return preview.current?.openFile(target, line);
       if (resolved.directory) throw new Error(`${target} is a folder.`);
       if (window.location.href === location)
         setSearchParams((current) =>
