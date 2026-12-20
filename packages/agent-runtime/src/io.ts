@@ -12,24 +12,25 @@ export async function readLines(
   signal?.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
   let buf = "";
+  const tooLong = () =>
+    new Error(
+      `Agent protocol message exceeded the ${maxLineLength} byte limit (agent_output.max_message_bytes).`,
+    );
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done || signal?.aborted) break;
+      const scanFrom = buf.length;
       buf += decoder.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() ?? "";
-      for (const line of lines) {
-        if (line.length > maxLineLength)
-          throw new Error(
-            `Agent protocol message exceeded the ${maxLineLength} byte limit (agent_output.max_message_bytes).`,
-          );
+      let start = 0;
+      for (let end = buf.indexOf("\n", scanFrom); end !== -1; end = buf.indexOf("\n", start)) {
+        if (end - start > maxLineLength) throw tooLong();
+        const line = buf.slice(start, end);
+        start = end + 1;
         if (line.trim()) onLine(line);
       }
-      if (buf.length > maxLineLength)
-        throw new Error(
-          `Agent protocol message exceeded the ${maxLineLength} byte limit (agent_output.max_message_bytes).`,
-        );
+      if (start) buf = buf.slice(start);
+      if (buf.length > maxLineLength) throw tooLong();
     }
     if (buf.trim() && !signal?.aborted) onLine(buf);
   } finally {
