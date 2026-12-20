@@ -275,7 +275,7 @@ test("completed replies keep local actions and inventory when the saved thread c
 }) => {
   await page.goto("/tasks?chat=full");
   let failed = 0;
-  await page.route(/\/api\/chat\/threads\/[^/?]+$/, (route) => {
+  await page.route(/\/api\/chat\/threads\/[^/?]+(?:\?.*)?$/, (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     failed++;
     return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });

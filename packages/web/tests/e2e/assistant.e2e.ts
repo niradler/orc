@@ -232,6 +232,10 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   await viewport.evaluate((element) => {
     element.scrollTop = 0;
   });
+  await expect(side.getByText(/^FILLER-0 /)).toBeAttached();
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
   await expect(dividers).toHaveCount(2);
   await expect(side.getByText("OLDEST-ANSWER")).toBeAttached();
   await expect(side.getByTestId("assistant-load-previous")).toHaveCount(0);
