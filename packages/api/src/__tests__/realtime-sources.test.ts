@@ -295,8 +295,15 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     expect(files).toBe(before);
     writeFileSync(join(plain, "top.txt"), "x");
     await waitForChange(() => files, before);
+    const nested = join(repo, ".orc", "worktrees", "feature");
+    mkdirSync(nested, { recursive: true });
+    const beforeScan = files;
     await observeCheckout(LOCAL_HOST, repo);
+    await waitForChange(() => files, beforeScan);
     const shallow = files;
+    writeFileSync(join(nested, "ignored.txt"), "x");
+    await Bun.sleep(400);
+    expect(files).toBe(shallow);
     writeFileSync(join(repo, "deep", "nested", "seen.txt"), "x");
     await waitForChange(() => files, shallow);
   } finally {

@@ -10,6 +10,7 @@ import { createLogger } from "@orcai/core/logger";
 import { getPackagesDir } from "@orcai/core/package-service";
 import { getBuiltinSkillsDir, getUserSkillsDir, reloadCache } from "@orcai/core/skill-service";
 import { getDb } from "@orcai/db/client";
+import { watchCheckoutTree } from "@orcai/runner/checkout-watcher";
 import { watchRemotePaths } from "./host-watch.js";
 
 const logger = createLogger("api:realtime");
@@ -22,6 +23,7 @@ interface WatchedCheckout {
   host: ExecHost;
   cwd: string;
   recursive: boolean;
+  gitDirectory?: boolean;
   discovery?: Promise<void>;
 }
 const checkouts = new Map<string, WatchedCheckout>();
@@ -131,20 +133,39 @@ export function scheduleGithubRechecks(
 function startCheckout(key: string, checkout: WatchedCheckout): void {
   if (active.has(key)) return;
   const notify = (): void => changes.publish("git", "files");
-  active.set(
-    key,
-    checkout.host.kind === "ssh"
-      ? watchRemotePaths(checkout.host, [checkout.cwd], notify)
-      : watchResourcePath(
-          checkout.cwd,
-          (paths) => {
-            notify();
-            if (paths.some((path) => /(^|\/)refs\/remotes\//.test(path)))
-              scheduleGithubRechecks(key);
-          },
-          checkout.recursive,
-        ),
-  );
+  if (checkout.host.kind === "ssh") {
+    active.set(key, watchRemotePaths(checkout.host, [checkout.cwd], notify));
+    return;
+  }
+  if (!checkout.recursive) {
+    active.set(key, watchResourcePath(checkout.cwd, notify, false));
+    return;
+  }
+  const watcher = watchCheckoutTree(checkout.cwd, !!checkout.gitDirectory);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const refresh = (): void => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      notify();
+    }, 100);
+    timer.unref();
+  };
+  // Reconcile edits made during the asynchronous initial scan.
+  watcher.once("ready", refresh);
+  watcher.on("all", (_event, path) => {
+    refresh();
+    if (
+      checkout.gitDirectory &&
+      /(^|\/)refs\/remotes\//.test(relative(checkout.cwd, path).replaceAll("\\", "/"))
+    )
+      scheduleGithubRechecks(key);
+  });
+  watcher.on("error", (error) => logger.error("Checkout watcher failed", error));
+  active.set(key, () => {
+    clearTimeout(timer);
+    watcher.close().catch((error) => logger.error("Cannot close checkout watcher", error));
+  });
 }
 
 export function observeCheckout(host: ExecHost, cwd: string): Promise<void> {
@@ -172,11 +193,11 @@ export function observeCheckout(host: ExecHost, cwd: string): Promise<void> {
       .then((result) => {
         if (generation !== currentGeneration) return;
         if (result.code !== 0) return;
-        for (const path of result.stdout.trim().split(/\r?\n/)) {
+        for (const [index, path] of result.stdout.trim().split(/\r?\n/).entries()) {
           if (!path) continue;
           const relatedKey = `checkout:${host.kind === "ssh" ? host.alias : "local"}:${path}`;
           if (checkouts.get(relatedKey)?.recursive) continue;
-          const checkout = { host, cwd: path, recursive: true };
+          const checkout = { host, cwd: path, recursive: true, gitDirectory: index > 0 };
           checkouts.set(relatedKey, checkout);
           active.get(relatedKey)?.();
           active.delete(relatedKey);
