@@ -32,12 +32,14 @@ export async function mockChatThread(page: Page, id = NOTIFY_CHAT_THREAD) {
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: { threads: [{ id, title: thread.title, updatedAt: now, running: false }] },
     }),
   );
-  await page.route(`**/api/chat/threads/${id}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${id}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${id}/live`, (route) => route.fulfill({ status: 204 }));
 }
 
@@ -58,12 +60,14 @@ export async function mockResumedChat(page: Page, liveId: string, id = NOTIFY_CH
     backend: "codex-cli",
     messages: [{ id: "resumed", role: "assistant", content: "Resumed.", timestamp: now }],
   };
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.request().method() === "POST"
       ? route.fulfill({ json: thread })
       : route.fulfill({ json: { threads: [] } }),
   );
-  await page.route(`**/api/chat/threads/${id}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${id}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${id}/live`, (route) => route.fulfill({ status: 204 }));
   return thread;
 }

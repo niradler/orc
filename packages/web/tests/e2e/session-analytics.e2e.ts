@@ -359,7 +359,7 @@ for (const viewport of [
       localStorage.setItem("orc_theme", "dark");
     });
     await mockSessionHome(page, now);
-    await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
       route.fulfill({ json: buildThread(now) }),
     );
     await page.route(`**/api/chat/threads/${HOME.chatA}/analytics`, (route) =>
@@ -652,7 +652,7 @@ test("model-change divider with CLI alias highlights the resolved API model row"
   aliasThread.messages = aliasThread.messages.map((message, index) =>
     index === 3 ? { ...message, model: "opus[1m]" } : message,
   );
-  await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+  await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
     route.fulfill({ json: aliasThread }),
   );
   await page.route(`**/api/chat/threads/${HOME.chatA}/analytics`, (route) =>
@@ -675,7 +675,7 @@ test("analytics behind an expired sign-in proxy says so and offers a reload", as
   const now = Date.now();
   await page.setViewportSize({ width: 1280, height: 800 });
   await mockSessionHome(page, now);
-  await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+  await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
     route.fulfill({ json: buildThread(now) }),
   );
   await page.route(`**/api/chat/threads/${HOME.chatA}/analytics`, (route) =>

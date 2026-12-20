@@ -70,7 +70,7 @@ for (const width of [1440, 390]) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
     await mockSessionHome(page, now);
-    await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
       route.fulfill({ json: thread }),
     );
 

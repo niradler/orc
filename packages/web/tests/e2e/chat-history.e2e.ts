@@ -15,7 +15,7 @@ test.afterEach(() => {
 });
 
 for (const width of [1440, 390]) {
-  test(`saved chat renders the latest page and reveals older messages at ${width}px`, async ({
+  test(`saved chat renders the latest page and loads older messages on scroll at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -35,7 +35,7 @@ for (const width of [1440, 390]) {
       { id, other, secret: API_SECRET },
     );
     for (const target of [id, other]) {
-      await page.route(`**/api/chat/threads/${target}`, (route) =>
+      await page.route(`**/api/chat/threads/${target}{,?window=tail}`, (route) =>
         route.fulfill({
           json: {
             id: target,
@@ -71,10 +71,13 @@ for (const width of [1440, 390]) {
       element.scrollTop = 0;
     });
     const anchor = page.getByText("Saved turn 80.", { exact: true });
-    await expect(anchor).toBeInViewport();
-    await page.getByTestId("chat-load-older").click();
     await expect(rows).toHaveCount(120);
     await expect(anchor).toBeInViewport();
+    await viewport.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await expect(rows).toHaveCount(140);
+    await expect(page.getByTestId("chat-load-older")).toHaveCount(0);
     await page.goto(`${url}&messageThread=${id}&message=${messages[2]?.id}`);
     await expect(page.getByText("Saved turn 2.", { exact: true })).toBeInViewport();
     await expect(rows).toHaveCount(140);
@@ -151,7 +154,8 @@ for (const width of [1440, 390]) {
     await page.goto(`/chat?project=all&sessionView=${source?.id}`);
     const prepared = page.waitForResponse(
       (response) =>
-        response.url().endsWith("/api/chat/threads") && response.request().method() === "POST",
+        new URL(response.url()).pathname.endsWith("/api/chat/threads") &&
+        response.request().method() === "POST",
       { timeout: 30_000 },
     );
     await page
@@ -160,24 +164,22 @@ for (const width of [1440, 390]) {
       .click({ timeout: 30_000 });
     const thread = await (await prepared).json();
     expect(thread.historyBefore).toBe(605);
-    await expect(page.getByTestId("chat-message")).toHaveCount(500);
+    expect(thread.messages).toHaveLength(15);
+    expect(thread.messages[0].content).toBe("History turn 1090.");
+    await expect(page.getByTestId("chat-message")).toHaveCount(15);
     await expect(page.getByTestId("chat-panel")).not.toContainText("Resumed native session.");
     const viewport = page.getByTestId("chat-messages").filter({ visible: true });
-    await viewport.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    const anchor = page
-      .getByTestId("chat-message-content")
-      .filter({ hasText: /^History turn 605\.$/ });
-    await expect(anchor).toBeInViewport();
-    await page.getByTestId("chat-load-older").filter({ visible: true }).click();
-    await expect(page.getByTestId("chat-message")).toHaveCount(1000);
-    await expect(anchor).toBeInViewport();
-    await viewport.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    await page.getByTestId("chat-load-older").filter({ visible: true }).click();
-    await expect(page.getByTestId("chat-message")).toHaveCount(1105);
+    await expect
+      .poll(
+        async () => {
+          await viewport.evaluate((element) => {
+            element.scrollTop = 0;
+          });
+          return page.getByTestId("chat-message").count();
+        },
+        { timeout: 90_000, intervals: [250] },
+      )
+      .toBe(1105);
     await expect(page.getByTestId("chat-load-older")).toHaveCount(0);
     await page
       .getByTestId("chat-input")
@@ -195,7 +197,14 @@ for (const width of [1440, 390]) {
       .getByTestId("chat-session-select")
       .filter({ hasText: `Large history ${externalId}` })
       .click();
-    await expect(page.getByTestId("chat-message")).toHaveCount(502);
+    const reopened = await apiGet<{ messages: unknown[] }>(
+      request,
+      `/chat/threads/${thread.id}?window=tail`,
+    );
+    await expect
+      .poll(() => page.getByTestId("chat-message").count())
+      .toBeGreaterThanOrEqual(reopened.messages.length);
+    expect(await page.getByTestId("chat-message").count()).toBeLessThan(200);
     await viewport.evaluate((element) => {
       element.scrollTop = 0;
     });

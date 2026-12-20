@@ -310,7 +310,7 @@ test("saved conversations retain their drafts across a daemon outage at startup"
 }) => {
   const id = "10000000-0000-4000-8000-000000000011";
   const deleted = crypto.randomUUID();
-  await page.route(`**/api/chat/threads/${deleted}`, (route) =>
+  await page.route(`**/api/chat/threads/${deleted}{,?window=tail}`, (route) =>
     route.fulfill({ status: 404, json: { error: "Deleted" } }),
   );
   await page.addInitScript(

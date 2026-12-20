@@ -201,7 +201,9 @@ for (const { width, mainChat } of [
         },
       }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await gotoView(page, "activity");
     await page.goto(mainChat ? "/chat" : "/?chat=open");
@@ -476,7 +478,9 @@ for (const width of [390, 1440]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "activity");
     await page.goto("/?chat=open");
@@ -631,7 +635,9 @@ for (const width of [390, 1440]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "activity");
     await page.goto("/?chat=open");

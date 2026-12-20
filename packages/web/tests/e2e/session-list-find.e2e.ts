@@ -181,7 +181,7 @@ for (const width of [1440, 390])
         const opened = new Promise<void>((resolve) => {
           release = resolve;
         });
-        await page.route("**/api/chat/threads", async (route) => {
+        await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
           if (route.request().method() === "POST") await opened;
           await route.fallback();
         });
@@ -214,7 +214,7 @@ for (const width of [1440, 390])
 
     test("keeps a Done row in place when it fails to open", async ({ page, request }) => {
       await setup(page, request);
-      await page.route("**/api/chat/threads", (route) =>
+      await page.route("**/api/chat/threads{,?window=tail}", (route) =>
         route.request().method() === "POST"
           ? route.fulfill({ status: 400, json: { error: "Session folder is unavailable." } })
           : route.fallback(),

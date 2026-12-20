@@ -33,6 +33,7 @@ import { useChat } from "@/hooks/useChat";
 import { useInventoryPins } from "@/hooks/useInventoryPins";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { useSessionArtifacts, useSessionAssociation } from "@/hooks/useSessions";
+import { pageCursor, threadCursor } from "@/lib/chat-cursor";
 import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
@@ -438,7 +439,7 @@ function InspectorArtifacts({
   const chat = useChat();
   const current = !!thread && chat.thread?.id === thread.id;
   const loaded = current ? chat.messages : thread?.messages;
-  const before = current ? chat.historyBefore : thread?.historyBefore;
+  const before = current ? chat.historyBefore : thread && threadCursor(thread);
   const { pins } = useInventoryPins(thread?.id);
   const missingPins = pins.some((id) => !loaded?.some((message) => message.id === id));
   const history = useInfiniteQuery({
@@ -447,7 +448,7 @@ function InspectorArtifacts({
     initialPageParam: before ?? 0,
     queryFn: ({ pageParam }) =>
       api.chat.history(thread?.id ?? "", pageParam, missingPins ? undefined : "inventory"),
-    getNextPageParam: (page) => page.before ?? undefined,
+    getNextPageParam: (page) => pageCursor(page) ?? undefined,
     retry: false,
     gcTime: 60000,
   });

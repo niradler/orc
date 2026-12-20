@@ -443,7 +443,8 @@ for (const agent of ["claude", "codex"] as const) {
       );
       const prepared = page.waitForResponse(
         (response) =>
-          response.url().endsWith("/api/chat/threads") && response.request().method() === "POST",
+          new URL(response.url()).pathname.endsWith("/api/chat/threads") &&
+          response.request().method() === "POST",
       );
       await page.getByTestId("chat-archive-prepare").click();
       const handoff = await (await handoffResponse).json();

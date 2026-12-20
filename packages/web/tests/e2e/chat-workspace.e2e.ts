@@ -609,7 +609,7 @@ test("coding-session selection opens native history before sending a continuatio
       },
     }),
   );
-  await page.route("**/api/chat/threads", async (route) => {
+  await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
     if (route.request().method() === "POST") {
       expect(route.request().postDataJSON()).toEqual({ sourceSessionId: "discovered-fixture" });
       await route.fulfill({ json: thread });
@@ -671,7 +671,7 @@ test("synced sessions can supply missing checkout details before chat resume", a
     });
     return route.fulfill({ json: { status: "ready", live_session_id: "prepared-live" } });
   });
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.request().method() === "POST" ? route.fulfill({ json: thread }) : route.continue(),
   );
   await openChat(page);

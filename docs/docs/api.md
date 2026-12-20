@@ -242,7 +242,10 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 | `GET` | `/sessions/archive` | Search archived session passages |
 | `POST` | `/session-handoffs` | Start a session handoff |
 | `GET` `POST` | `/chat/threads` | Chat threads; each carries `workingChildren` / `waitingChildren` (child work rollup) and `stopping` (a Stop was requested and the turn has not ended yet) |
-| `GET` | `/chat/threads/{id}/history?before=…` | Read an older page of messages. |
+| `GET` | `/chat/threads/{id}?window=tail` | Read the thread with its latest turns only (8 turns or 512 KiB). Tool output over 16 KiB is clipped and carries `resultChars`; `olderId` is the cursor for older messages. |
+| `GET` | `/chat/threads/{id}/history?beforeId=…` | Read the stored page before a message id (20 turns or 1 MiB). `beforeId` in the reply is the next cursor; `before` takes over once stored messages run out. |
+| `GET` | `/chat/threads/{id}/history?before=…` | Read an older page of the native transcript. |
+| `GET` | `/chat/threads/{id}/tools/{toolId}` | Read one tool call with its full output. |
 | `GET` | `/chat/threads/{id}/session` | Read native session state for the thread. |
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |

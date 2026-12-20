@@ -43,7 +43,7 @@ async function openPushedChat(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: {
         threads: [
@@ -58,12 +58,14 @@ async function openPushedChat(
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${thread.id}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${thread.id}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${thread.id}/session`, (route) =>
     route.fulfill({ json: state }),
   );
   let rebuilt = 0;
-  await page.route(`**/api/chat/threads/${thread.id}/refresh`, (route) => {
+  await page.route(`**/api/chat/threads/${thread.id}/refresh{,?window=tail}`, (route) => {
     rebuilt++;
     thread = next(thread);
     state.changed = false;

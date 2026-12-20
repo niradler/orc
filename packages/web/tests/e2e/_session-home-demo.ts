@@ -124,7 +124,7 @@ export async function mockSessionHome(page: Page, now = Date.now(), busyBillingF
   await page.route("**/api/chat/models?**", (r) =>
     r.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (r) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (r) =>
     r.request().method() === "GET"
       ? r.fulfill({
           json: {
@@ -148,7 +148,9 @@ export async function mockSessionHome(page: Page, now = Date.now(), busyBillingF
   const resumed = "50000000-0000-4000-8000-000000000003";
   await page.route(`**/api/chat/threads/${resumed}/live`, (r) => r.fulfill({ status: 204 }));
   for (const chat of chats) {
-    await page.route(`**/api/chat/threads/${chat.id}`, (r) => r.fulfill({ json: chat }));
+    await page.route(`**/api/chat/threads/${chat.id}{,?window=tail}`, (r) =>
+      r.fulfill({ json: chat }),
+    );
     await page.route(`**/api/chat/threads/${chat.id}/live`, (r) => r.fulfill({ status: 204 }));
   }
   await page.route("**/api/sessions/live?**", (r) =>

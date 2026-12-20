@@ -138,7 +138,7 @@ for (const width of [1440, 390]) {
       route.fulfill({ json: { sessions: [], has_more: false } }),
     );
     let reject = true;
-    await page.route("**/api/chat/threads", (route) => {
+    await page.route("**/api/chat/threads{,?window=tail}", (route) => {
       if (route.request().method() !== "POST") return route.continue();
       expect(route.request().postDataJSON()).toEqual({ sourceSessionId: session.id });
       if (reject) {

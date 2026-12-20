@@ -106,6 +106,8 @@ import type {
   LinkedPullStatus,
   SessionArtifacts,
 } from "@orcai/sdk/types";
+import type { ChatCursor } from "@/lib/chat-cursor";
+import type { ChatTool } from "@/lib/chat-tools";
 import { API_ACCESS_CHANGED, type WorkspacePreferences } from "../lib/api-credentials";
 import { activeApiHeaders, readApiUrl } from "../lib/api-hosts";
 
@@ -1077,14 +1079,27 @@ export const api = {
           sourceId?: string | null;
           host?: string | null;
           projectId?: string | null;
+          spawnedFrom?: string | null;
         }[];
       }>("GET", "/chat/threads", undefined, includeHidden ? { include_hidden: true } : undefined),
     cancel: (runId: string) =>
       req<{ ok: boolean }>("POST", `/chat/runs/${encodeURIComponent(runId)}/cancel`),
     get: (id: string, signal?: AbortSignal) =>
-      req<ChatThread>("GET", `/chat/threads/${encodeURIComponent(id)}`, undefined, undefined, {
-        signal,
-      }),
+      req<ChatThread>(
+        "GET",
+        `/chat/threads/${encodeURIComponent(id)}`,
+        undefined,
+        { window: "tail" },
+        { signal },
+      ),
+    tool: (id: string, toolId: string, signal?: AbortSignal) =>
+      req<ChatTool>(
+        "GET",
+        `/chat/threads/${encodeURIComponent(id)}/tools/${encodeURIComponent(toolId)}`,
+        undefined,
+        undefined,
+        { signal },
+      ),
     issueSessions: (url: string, projectId?: string) =>
       req<{ sessions: IssueSession[] }>("GET", "/chat/github-issue/sessions", undefined, {
         url,
@@ -1139,7 +1154,9 @@ export const api = {
         queued: { id: string; title: string }[];
       }>("GET", `/chat/threads/${encodeURIComponent(id)}/session`),
     refresh: (id: string) =>
-      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/refresh`),
+      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/refresh`, undefined, {
+        window: "tail",
+      }),
     configure: (
       id: string,
       patch: {
@@ -1148,13 +1165,13 @@ export const api = {
         sendWhileRunning?: ChatThread["config"]["sendWhileRunning"];
       },
     ) => req<ChatThread>("PATCH", `/chat/threads/${encodeURIComponent(id)}/config`, patch),
-    history: (id: string, before: number, view?: "inventory") =>
+    history: (id: string, before: ChatCursor, view?: "inventory") =>
       req<ChatHistoryPage>("GET", `/chat/threads/${encodeURIComponent(id)}/history`, undefined, {
-        before,
+        ...(typeof before === "string" ? { beforeId: before } : { before }),
         view,
       }),
     resume: (sourceSessionId: string) =>
-      req<ChatThread>("POST", "/chat/threads", { sourceSessionId }),
+      req<ChatThread>("POST", "/chat/threads", { sourceSessionId }, { window: "tail" }),
     fromSetup: (setup: AgentSetup) => req<ChatThread>("POST", "/chat/threads", { setup }),
     permission: (
       runId: string,

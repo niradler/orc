@@ -11,8 +11,9 @@ import {
 import { ChatDeliveryList, placeNotices } from "@/components/ChatDeliveryCard";
 import { Markdown } from "@/components/Markdown";
 import { useSessionMessages } from "@/hooks/useSessions";
+import { type ChatCursor, pageCursor, threadCursor } from "@/lib/chat-cursor";
 
-type Session = { thread: ChatThread; messages: ChatMessage[]; before: number | null };
+type Session = { thread: ChatThread; messages: ChatMessage[]; before: ChatCursor | null };
 
 function SessionMessages({ id, messages }: { id: string; messages: ChatMessage[] }) {
   const replies = handoffReplyIds(messages);
@@ -101,7 +102,7 @@ export function AssistantHistory({ previous }: { previous: string | undefined })
         if (viewport) anchor.current = { height: viewport.scrollHeight, top: viewport.scrollTop };
         setSessions((current) => [
           ...current,
-          { thread, messages: thread.messages, before: thread.historyBefore ?? null },
+          { thread, messages: thread.messages, before: threadCursor(thread) },
         ]);
       } else if (next.before !== null) {
         const page = await api.chat.history(next.thread.id, next.before);
@@ -112,7 +113,7 @@ export function AssistantHistory({ previous }: { previous: string | undefined })
               ? {
                   ...session,
                   messages: [...page.messages, ...session.messages],
-                  before: page.before,
+                  before: pageCursor(page),
                 }
               : session,
           ),

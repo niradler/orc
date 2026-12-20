@@ -572,12 +572,14 @@ async function mockApi(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: { threads: [{ id: THREAD, title: thread.title, updatedAt: now, running: false }] },
     }),
   );
-  await page.route(`**/api/chat/threads/${THREAD}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${THREAD}/live`, (route) => route.fulfill({ status: 204 }));
 }
 
@@ -1907,7 +1909,7 @@ test("inventory pins survive reload and older references load on demand", async 
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${THREAD}`, (route) =>
+  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail}`, (route) =>
     route.fulfill({
       json: {
         id: THREAD,
@@ -1952,7 +1954,7 @@ test("inventory pins survive reload and older references load on demand", async 
   await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
   const inspector = page.getByTestId("session-inspector");
   await expect(inspector.getByText("Release plan")).toBeVisible();
-  expect(views).toEqual(["inventory"]);
+  expect(views.filter((view) => view === "inventory")).toEqual(["inventory"]);
   await page.getByTestId("chat-message-selection-menu").last().click();
   await page.getByTestId("chat-message-pin").click();
   await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();

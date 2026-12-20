@@ -139,7 +139,7 @@ export async function mockDemo(
     r.fulfill({ json: { models: [], warning: null } }),
   );
   const resumed: string[] = [];
-  await page.route("**/api/chat/threads", (r) => {
+  await page.route("**/api/chat/threads{,?window=tail}", (r) => {
     if (r.request().method() !== "POST") return r.fulfill({ json: { threads: [] } });
     const { sourceSessionId } = r.request().postDataJSON() as { sourceSessionId: string };
     resumed.push(sourceSessionId);
