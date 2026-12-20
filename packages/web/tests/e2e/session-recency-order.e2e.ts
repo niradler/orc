@@ -39,7 +39,9 @@ async function stubSessionRoutes(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads: [] } }));
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    route.fulfill({ json: { threads: [] } }),
+  );
   await page.route("**/api/sessions/live?**", (route) =>
     route.fulfill({ json: { sessions, has_more: false } }),
   );
@@ -142,7 +144,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
       route.request().method() === "GET"
         ? route.fulfill({ json: { threads: [] } })
         : route.fulfill({ json: resumed }),
@@ -171,7 +173,7 @@ for (const width of [1440, 390]) {
           ]
         : resumed.messages,
     });
-    await page.route(`**/api/chat/threads/${resumedId}`, (route) =>
+    await page.route(`**/api/chat/threads/${resumedId}{,?window=tail}`, (route) =>
       route.fulfill({ json: persisted() }),
     );
     await page.route(`**/api/chat/threads/${resumedId}/live`, (route) =>
@@ -252,7 +254,9 @@ test("Projects groups sessions by project and Recents stays a single descending 
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads: [] } }));
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    route.fulfill({ json: { threads: [] } }),
+  );
   await page.route("**/api/sessions/live?**", (route) =>
     route.fulfill({ json: { sessions, has_more: false } }),
   );
@@ -369,7 +373,9 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads: [] } }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: { threads: [] } }),
+    );
     await page.route("**/api/sessions/live?**", (route) =>
       route.fulfill({ json: { sessions: demo, has_more: false } }),
     );

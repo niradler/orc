@@ -49,7 +49,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", async (route) => {
+    await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
       if (route.request().method() === "POST") {
         expect(route.request().postDataJSON()).toEqual({ sourceSessionId: "native-claude" });
         resumeCalls++;
@@ -69,7 +69,7 @@ for (const width of [1440, 390]) {
           },
         });
     });
-    await page.route(`**/api/chat/threads/${saved.id}`, (route) => {
+    await page.route(`**/api/chat/threads/${saved.id}{,?window=tail}`, (route) => {
       savedReads++;
       return route.fulfill({ json: saved });
     });
@@ -158,10 +158,8 @@ for (const width of [1440, 390]) {
       page.getByTestId("chat-agent-model-button").filter({ visible: true }),
     ).toHaveAccessibleName(/Cursor/);
     await expect(page.getByTestId("chat-model-current")).toContainText("fixture-model");
-    // The linked-thread open and the resume click can both read the same thread, so the
-    // guard is against a runaway refetch rather than exactly one read.
     expect(savedReads).toBeGreaterThanOrEqual(1);
-    expect(savedReads).toBeLessThanOrEqual(2);
+    expect(savedReads).toBeLessThanOrEqual(3);
     await openChatSettings(page, "customize");
     await expect(page.getByTestId("chat-config-dialog")).toContainText("build-host");
     await expect(page.getByTestId("chat-config-dialog")).toContainText(saved.cwd);

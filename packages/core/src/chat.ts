@@ -329,12 +329,13 @@ const ChatThinkingSchema = z.object({
   id: z.string(),
   text: z.string(),
 });
-const ChatToolSchema = z.object({
+export const ChatToolSchema = z.object({
   type: z.literal("tool"),
   id: z.string(),
   name: z.string(),
   input: z.string(),
   result: z.string().optional(),
+  resultChars: z.number().int().positive().optional(),
   isError: z.boolean().optional(),
   ...activityPosition,
   /** Work the call left running; it can outlive the turn that started it. */
@@ -443,7 +444,14 @@ export type ChatItem = {
 } & (
   | { kind: "thinking"; text: string }
   | { kind: "status"; text: string }
-  | { kind: "tool"; name: string; input: string; result?: string; isError?: boolean }
+  | {
+      kind: "tool";
+      name: string;
+      input: string;
+      result?: string;
+      resultChars?: number;
+      isError?: boolean;
+    }
   | { kind: "plan"; title?: string; entries: ChatPlanEntry[] }
   | {
       kind: "subagent";
@@ -534,6 +542,7 @@ export function buildChatItems(message: {
       name: item.name,
       input: item.input,
       ...(item.result === undefined ? {} : { result: item.result }),
+      ...(item.resultChars === undefined ? {} : { resultChars: item.resultChars }),
       ...(item.isError === undefined ? {} : { isError: item.isError }),
       ...(item.isError ? { status: "failed" as const } : {}),
     });
@@ -617,6 +626,7 @@ export const CHAT_HISTORY_PAGE_SIZE = 500;
 export const ChatHistoryPageSchema = z.object({
   messages: z.array(ChatMessageSchema),
   before: z.number().int().nonnegative().nullable(),
+  beforeId: z.string().nullable().optional(),
 });
 export type ChatHistoryPage = z.infer<typeof ChatHistoryPageSchema>;
 export const ChatWorkspaceSchema = z
@@ -926,6 +936,7 @@ export const ChatThreadSchema = z.object({
   toolAllowlist: z.array(z.string()).optional(),
   messages: z.array(ChatMessageSchema),
   historyBefore: z.number().int().nonnegative().nullable().optional(),
+  olderId: z.string().nullable().optional(),
   importedMessages: z.number().int().nonnegative().optional(),
   projectId: z.string().optional(),
   secretRefs: SecretRefsMapSchema.optional(),

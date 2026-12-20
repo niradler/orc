@@ -69,7 +69,9 @@ for (const width of [1440, 390]) {
         },
       }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.goto("/chat?project=all&sessionView=context-fixture");
     const detail = page.getByTestId("session-view");
     const context = detail.locator('[data-testid="agent-context"][data-tag="recommended_plugins"]');

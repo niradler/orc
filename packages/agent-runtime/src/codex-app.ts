@@ -7,12 +7,20 @@ import {
   codexExploration,
 } from "@orcai/core/chat";
 import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
+import { loadConfig } from "@orcai/core/config";
 import { type ExecHost, ensureSshMaster, hostSpawn } from "@orcai/core/exec-host";
 import { ulid } from "@orcai/core/ids";
 import { CODEX_CAPABILITIES } from "./capabilities.js";
 import { buildCodexEnv, codexCommand, hasConfiguredOrcMcp } from "./codex.js";
 import { elicitationForm } from "./elicitation.js";
-import { endStdin, readLines, stderrTail, writeToStdin } from "./io.js";
+import {
+  agentEventSize,
+  boundAgentEvent,
+  endStdin,
+  readLines,
+  stderrTail,
+  writeToStdin,
+} from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { planEvent } from "./plan.js";
 import { codexLimitEvent } from "./provider-limits.js";
@@ -134,23 +142,14 @@ export class CodexAppSession implements AgentSession {
     }
   }
 
-  private push(event: AgentEvent): void {
-    if (this.closed || (this.transportFailed && event.type !== "error")) return;
-    const bytes = JSON.stringify(event).length;
-    if (this.bufferedBytes + bytes > 2_000_000) {
-      if (this.transportFailed) return;
-      this.transportFailed = true;
-      const error = new Error("Codex response exceeded the output limit.");
-      for (const call of this.calls.values()) call.reject(error);
-      this.queue.length = 0;
-      this.bufferedBytes = 0;
-      this.pending.clear();
-      this.done = true;
-      this.child?.kill();
-      this.push({ type: "error", data: error.message });
-      return;
-    }
-    this.bufferedBytes += bytes;
+  private push(raw: AgentEvent): void {
+    if (this.closed || (this.transportFailed && raw.type !== "error")) return;
+    const event = boundAgentEvent(
+      raw,
+      this.bufferedBytes,
+      loadConfig().agent_output.max_turn_bytes,
+    );
+    this.bufferedBytes += agentEventSize(event);
     this.queue.push(event);
     this.wake?.();
     this.wake = undefined;
@@ -488,7 +487,9 @@ export class CodexAppSession implements AgentSession {
         return;
       }
       if (
-        !["commandExecution", "fileChange", "mcpToolCall", "webSearch"].includes(String(item.type))
+        !["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageGeneration"].includes(
+          String(item.type),
+        )
       )
         return;
       const id = String(item.id ?? "");
@@ -498,7 +499,9 @@ export class CodexAppSession implements AgentSession {
           data: {
             id,
             name: String(item.tool ?? item.type),
-            input: JSON.stringify(item.arguments ?? item.command ?? item.changes ?? ""),
+            input: JSON.stringify(
+              item.arguments ?? item.command ?? item.changes ?? item.revisedPrompt ?? "",
+            ),
             ...(item.type === "commandExecution"
               ? codexExploration(item.commandActions, item.command)
               : undefined),
@@ -510,7 +513,9 @@ export class CodexAppSession implements AgentSession {
           data: {
             toolUseId: id,
             content: JSON.stringify(
-              item.result ?? item.aggregatedOutput ?? item.changes ?? item.error ?? "",
+              item.type === "imageGeneration"
+                ? (item.savedPath ?? item.failure ?? "")
+                : (item.result ?? item.aggregatedOutput ?? item.changes ?? item.error ?? ""),
             ),
             isError:
               item.status === "failed" ||
@@ -720,7 +725,7 @@ export class CodexAppSession implements AgentSession {
               }
             },
             this.readerAbort.signal,
-            2_000_000,
+            loadConfig().agent_output.max_message_bytes,
           )
             .then(async () => {
               await stderr.settled();
@@ -1065,7 +1070,7 @@ export class CodexAppSession implements AgentSession {
     while (!this.done || this.queue.length) {
       const event = this.queue.shift();
       if (event) {
-        this.bufferedBytes -= JSON.stringify(event).length;
+        this.bufferedBytes -= agentEventSize(event);
         yield event;
       } else
         await new Promise<void>((resolve) => {

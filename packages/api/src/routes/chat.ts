@@ -5,8 +5,10 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   type AgentSession,
   type AgentUnexpectedExit,
+  agentEventSize,
   backendSupportsToolAllowlist,
   beginManagerTurn,
+  boundAgentEvent,
   chatBackendFor,
   createBackend,
   discoverAgentCommands,
@@ -56,6 +58,7 @@ import {
   type ChatSpawn,
   type ChatThread,
   ChatThreadSchema,
+  ChatToolSchema,
   type ChatTurn,
   ChatWorkspaceSchema,
   chatAnswerText,
@@ -199,6 +202,7 @@ import { listSessionAssociations, updateSessionAssociation } from "../sessions/a
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
+import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
 import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
@@ -1179,6 +1183,9 @@ function writeThroughRuntimeId(
   persistProviderRef(thread, runId);
 }
 const params = z.object({ id });
+const windowQuery = z.object({ window: z.literal("tail").optional() });
+const windowed = (thread: ChatThread, window: "tail" | undefined) =>
+  window ? tailThread(thread) : thread;
 const modelCatalogs = new ModelCatalogCache();
 
 export function requireThread(id: string): ChatThread {
@@ -2477,10 +2484,39 @@ app.openapi(
     method: "get",
     path: "/chat/threads/{id}",
     tags: ["Chat"],
-    request: { params },
+    description:
+      "Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history.",
+    request: { params, query: windowQuery },
     responses: response,
   }),
-  async (c) => c.json(await linkNativeSource(requireThread(c.req.valid("param").id))),
+  async (c) =>
+    c.json(
+      windowed(
+        await linkNativeSource(requireThread(c.req.valid("param").id)),
+        c.req.valid("query").window,
+      ),
+    ),
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/chat/threads/{id}/tools/{toolId}",
+    tags: ["Chat"],
+    description: "Read one stored tool call in full, after a windowed read clipped its output.",
+    request: { params: params.extend({ toolId: z.string().min(1).max(512) }) },
+    responses: {
+      200: {
+        description: "Stored tool call",
+        content: { "application/json": { schema: ChatToolSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const { id, toolId } = c.req.valid("param");
+    const tool = findTool(requireThread(id).messages, toolId);
+    if (!tool) throw new NotFoundError("Tool call", toolId);
+    return c.json(ChatToolSchema.parse(tool));
+  },
 );
 app.openapi(
   createRoute({
@@ -2878,7 +2914,7 @@ app.openapi(
     path: "/chat/threads/{id}/refresh",
     tags: ["Chat"],
     description: "Rebuild the conversation from its native session transcript.",
-    request: { params },
+    request: { params, query: windowQuery },
     responses: response,
   }),
   async (c) => {
@@ -2892,7 +2928,7 @@ app.openapi(
     if (!source || !(await importTranscript(thread, source)))
       throw new NotFoundError("Native transcript", thread.id);
     store().save(thread);
-    return c.json(thread);
+    return c.json(windowed(thread, c.req.valid("query").window));
   },
 );
 app.openapi(
@@ -2974,20 +3010,44 @@ app.openapi(
     request: {
       params,
       query: z.object({
-        before: z.coerce.number().int().positive().max(2147483647),
+        before: z.coerce.number().int().positive().max(2147483647).optional(),
+        beforeId: z.string().min(1).max(256).optional(),
         view: z.literal("inventory").optional(),
       }),
     },
     responses: {
       200: {
-        description: "Older native transcript messages",
+        description:
+          "Older messages: stored ones before beforeId, then the native transcript before before",
         content: { "application/json": { schema: ChatHistoryPageSchema } },
       },
     },
   }),
   async (c) => {
     const thread = requireThread(c.req.valid("param").id);
-    const { before, view } = c.req.valid("query");
+    const { before, beforeId, view } = c.req.valid("query");
+    const inventory = (messages: ChatMessage[]) =>
+      view === "inventory"
+        ? messages.filter(
+            (message) =>
+              /https?:\/\/|orc-ui|mermaid/i.test(message.content) ||
+              message.activity?.some(
+                (item) => item.type === "tool" && /image|base64/i.test(item.result ?? ""),
+              ),
+          )
+        : messages;
+    if (beforeId !== undefined) {
+      const end = thread.messages.findIndex((message) => message.id === beforeId);
+      if (end === -1)
+        throw new ConflictError("The conversation changed. Reopen it to load its history.");
+      const page = chatWindow(thread.messages, end, CHAT_WINDOW.page);
+      return c.json({
+        messages: inventory(page.messages),
+        before: page.olderId ? null : (thread.historyBefore ?? null),
+        beforeId: page.olderId,
+      });
+    }
+    if (before === undefined) throw new ValidationError("Pass before or beforeId.");
     if (before > (thread.historyBefore ?? 0))
       throw new ValidationError("No older history is available at this position.");
     const source = await nativeSource(thread);
@@ -3030,19 +3090,7 @@ app.openapi(
       { threadId: thread.id, offset },
       thread.config.system,
     );
-    return c.json({
-      messages:
-        view === "inventory"
-          ? messages.filter(
-              (message) =>
-                /https?:\/\/|orc-ui|mermaid/i.test(message.content) ||
-                message.activity?.some(
-                  (item) => item.type === "tool" && /image|base64/i.test(item.result ?? ""),
-                ),
-            )
-          : messages,
-      before: offset > 0 ? offset : null,
-    });
+    return c.json({ messages: inventory(messages), before: offset > 0 ? offset : null });
   },
 );
 app.openapi(
@@ -3051,6 +3099,7 @@ app.openapi(
     path: "/chat/threads",
     tags: ["Chat"],
     request: {
+      query: windowQuery,
       body: {
         content: {
           "application/json": {
@@ -3144,7 +3193,7 @@ app.openapi(
       if (body.sourceSessionId) await getHandoffService().markResumed(body.sourceSessionId);
     }
     store().save(thread);
-    return c.json(thread);
+    return c.json(windowed(thread, c.req.valid("query").window));
   },
 );
 const FORK_HISTORY_MAX_MESSAGES = 5_000;
@@ -4846,7 +4895,9 @@ async function beginTurn(
           setup.onSent?.(true);
           delete setup.onSent;
           let outputBytes = 0;
-          for await (const event of run.session?.events() ?? []) {
+          const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
+          for await (const raw of run.session?.events() ?? []) {
+            const event = boundAgentEvent(raw, outputBytes, maxTurnBytes);
             if (event.type === "error" && event.nativeSessionUnavailable && canHandOff()) {
               nativeSessionUnavailable = event.data;
               break;
@@ -4929,8 +4980,7 @@ async function beginTurn(
             }
             if (event.type === "tool_use") toolsPending++;
             else if (event.type === "tool_result") toolsPending = Math.max(0, toolsPending - 1);
-            outputBytes += event.type === "text" ? event.data.length : JSON.stringify(event).length;
-            if (outputBytes > 2000000) throw new Error("Response exceeded the chat output limit.");
+            if (event.type !== "subagent") outputBytes += agentEventSize(event);
             if (event.type === "text" && spoken.size) {
               held += event.data;
               continue;

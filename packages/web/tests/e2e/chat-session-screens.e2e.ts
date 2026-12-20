@@ -379,7 +379,7 @@ for (const width of [1440, 390]) {
           },
         }),
       );
-    await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
       route.fulfill({ json: thread }),
     );
     await page.route("**/api/git/worktrees?**", (route) =>

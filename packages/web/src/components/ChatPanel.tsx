@@ -44,7 +44,7 @@ import {
   useState,
 } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { AgentMessageText, AgentTextStreamProvider } from "@/components/AgentMessageText";
 import {
@@ -155,13 +155,14 @@ import {
   selectionTitle,
   taskBody,
 } from "@/lib/chat-selection";
+import { ChatToolSourceContext } from "@/lib/chat-tool-source";
 import { pastedTextName, shouldAttachPaste } from "@/lib/composer-chips";
 import {
   type ComposerBox,
   composerHandoff,
   composerHandoffTransform,
 } from "@/lib/composer-handoff";
-import { ChatFilePreviewContext } from "@/lib/desktop-preview-context";
+import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
 import { THIS_SERVER } from "@/lib/host-labels";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { inspectorFileParams } from "@/lib/session-home";
@@ -728,16 +729,25 @@ export function ChatPanel({
   // preview provider stable so typing does not reparse every Markdown message.
   const checkoutId =
     fullscreen && thread && context.gitCheckout?.cwd ? context.gitCheckout.id : undefined;
+  const desktopPreview = useDesktopPreview();
+  const preview = useRef(desktopPreview);
+  preview.current = desktopPreview;
   const openChatFile = useCallback(
     async (target: string, line?: number) => {
       if (!checkoutId) return;
       const location = window.location.href;
-      const resolved = await queryClient.fetchQuery({
-        queryKey: ["checkout-resolve", checkoutId, target],
-        queryFn: () => api.git.resolveFile(checkoutId, target),
-        staleTime: 10_000,
-        retry: false,
-      });
+      const resolved = await queryClient
+        .fetchQuery({
+          queryKey: ["checkout-resolve", checkoutId, target],
+          queryFn: () => api.git.resolveFile(checkoutId, target),
+          staleTime: 10_000,
+          retry: false,
+        })
+        .catch((error: unknown) => {
+          if (preview.current && error instanceof ApiError && error.status === 400) return null;
+          throw error;
+        });
+      if (!resolved) return preview.current?.openFile(target, line);
       if (resolved.directory) throw new Error(`${target} is a folder.`);
       if (window.location.href === location)
         setSearchParams((current) =>
@@ -1541,18 +1551,17 @@ export function ChatPanel({
                 <div ref={scroll.contentRef} className={cn("flex flex-col", !hero && "min-h-full")}>
                   {historyBefore === null && historyStart}
                   {historyBefore !== null && (
-                    <button
-                      type="button"
-                      data-testid="chat-load-older"
+                    <LoadOlder
+                      root={scroll.element}
+                      count={messages.length}
+                      loading={loadingHistory}
                       disabled={loadingHistory || streaming}
-                      className="mx-auto mb-4 block min-h-8 rounded-md border border-border px-3 text-sm text-primary hover:bg-surface disabled:opacity-50"
-                      onClick={() => {
+                      paused={!!error}
+                      onLoad={() => {
                         scroll.keepPosition();
                         void loadOlder();
                       }}
-                    >
-                      {loadingHistory ? "Loading older messages…" : "Load older messages"}
-                    </button>
+                    />
                   )}
                   {messages.length === 0 && !streaming && (
                     <div
@@ -2474,8 +2483,55 @@ export function ChatPanel({
   );
   return (
     <ChatFilePreviewContext.Provider value={checkoutId ? openChatFile : null}>
-      {panelContent}
+      <ChatToolSourceContext.Provider value={thread?.id ?? null}>
+        {panelContent}
+      </ChatToolSourceContext.Provider>
     </ChatFilePreviewContext.Provider>
+  );
+}
+
+function LoadOlder({
+  root,
+  count,
+  loading,
+  disabled,
+  paused,
+  onLoad,
+}: {
+  root: HTMLElement | null;
+  count: number;
+  loading: boolean;
+  disabled: boolean;
+  paused: boolean;
+  onLoad: () => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: count re-arms the observer after each page
+  useEffect(() => {
+    const target = button.current;
+    if (!root || !target || disabled || paused) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) load.current();
+      },
+      { root, rootMargin: "800px 0px 0px 0px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [root, disabled, paused, count]);
+  return (
+    <button
+      ref={button}
+      type="button"
+      data-testid="chat-load-older"
+      disabled={disabled}
+      className="mx-auto mb-4 block min-h-8 rounded-md border border-border px-3 text-sm text-primary hover:bg-surface disabled:opacity-50"
+      onClick={onLoad}
+    >
+      {loading ? "Loading older messages…" : "Load older messages"}
+    </button>
   );
 }
 

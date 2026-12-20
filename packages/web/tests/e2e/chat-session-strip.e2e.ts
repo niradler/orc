@@ -42,7 +42,7 @@ for (const width of [1440, 390]) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
     await mockSessionHome(page, now);
-    await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
       route.fulfill({ json: thread }),
     );
 
@@ -107,7 +107,9 @@ test("chat header state stays inside a 320px phone", async ({ page }, testInfo) 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
   await mockSessionHome(page, now);
-  await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route("**/api/sessions/live/live-demo-claude/cache", (route) =>
     route.fulfill({
       json: {
@@ -210,7 +212,7 @@ for (const width of [1440, 390])
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
       await mockSessionHome(page, now);
-      await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+      await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
         route.fulfill({ json: thread }),
       );
       await page.route("**/api/sessions/live/live-demo-claude/cache", (route) =>
@@ -317,7 +319,9 @@ test("chat context meter keeps the last reported window after a turn without usa
   };
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mockSessionHome(page, now);
-  await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route("**/api/sessions/live/live-demo-claude/cache", (route) =>
     route.fulfill({
       json: {

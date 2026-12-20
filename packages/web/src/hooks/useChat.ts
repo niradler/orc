@@ -34,11 +34,13 @@ import {
 } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { ApiError, api, getApiUrl } from "@/api/client";
+import { chatTailKey, useChatTailPrefetch } from "@/hooks/useChatTailPrefetch";
 import { type FolderPickerSession, useFolderPickerSession } from "@/hooks/useFolderPickerSession";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useProjects } from "@/hooks/useProjects";
 import { API_ACCESS_CHANGED } from "@/lib/api-credentials";
 import { activeApiHeaders } from "@/lib/api-hosts";
+import { type ChatCursor, pageCursor, threadCursor } from "@/lib/chat-cursor";
 import {
   activityUpdateTarget,
   type InterjectionChange,
@@ -127,7 +129,7 @@ export interface ChatTab {
   queuedDraft: string;
   queuePaused: boolean;
   queueHeld: boolean;
-  historyBefore: number | null;
+  historyBefore: ChatCursor | null;
   loadingHistory: boolean;
   streaming: boolean;
   reconnecting: boolean;
@@ -155,10 +157,19 @@ export interface ChatTab {
  * A fresh read returns only the recent window. Keep older pages the user already
  * loaded, matching them through the oldest message the window and tab share.
  */
-function mergeLoadedHistory(loaded: ChatMessage[], fresh: ChatMessage[]): ChatMessage[] {
-  if (!fresh.length) return loaded;
-  const first = loaded.findIndex((message) => message.id === fresh[0].id);
-  return first > 0 ? [...loaded.slice(0, first), ...fresh] : fresh;
+function mergeWindow(
+  tab: Pick<ChatTab, "messages" | "historyBefore">,
+  fresh: ChatThread,
+): Pick<ChatTab, "messages" | "historyBefore"> {
+  const oldest = fresh.messages[0];
+  if (!oldest) return { messages: tab.messages, historyBefore: tab.historyBefore };
+  const first = tab.messages.findIndex((message) => message.id === oldest.id);
+  return first > 0
+    ? {
+        messages: [...tab.messages.slice(0, first), ...fresh.messages],
+        historyBefore: tab.historyBefore,
+      }
+    : { messages: fresh.messages, historyBefore: threadCursor(fresh) };
 }
 
 function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
@@ -693,17 +704,17 @@ function useChatStore(desktopViewport: boolean) {
       if (!threadId) return;
       const fresh = await api.chat.get(threadId).catch(() => null);
       if (!fresh) return;
+      queryClient.setQueryData(chatTailKey(threadId), fresh);
       update(key, (tab) =>
         tab.streaming && tab.thread?.id === threadId
           ? {}
           : {
               thread: fresh,
-              messages: mergeLoadedHistory(tab.messages, fresh.messages),
-              historyBefore: fresh.historyBefore ?? null,
+              ...mergeWindow(tab, fresh),
             },
       );
     },
-    [find, update],
+    [find, update, queryClient],
   );
   /**
    * Reads one turn's events into a tab. Closing the stream detaches; the server keeps the turn.
@@ -741,8 +752,7 @@ function useChatStore(desktopViewport: boolean) {
               signal.throwIfAborted();
               update(key, (tab) => ({
                 thread: snapshot,
-                messages: mergeLoadedHistory(tab.messages, snapshot.messages),
-                historyBefore: snapshot.historyBefore ?? null,
+                ...mergeWindow(tab, snapshot),
                 interjectionSegments: [],
                 streamText: "",
                 activity: [],
@@ -760,13 +770,11 @@ function useChatStore(desktopViewport: boolean) {
                 threadId &&
                 (retried || tab?.messages[tab.messages.length - 1]?.role === "user")
               ) {
-                const loaded = find(key)?.messages ?? [];
                 const fresh = await api.chat.get(threadId, signal);
                 if (current())
-                  update(key, () => ({
+                  update(key, (loaded) => ({
                     thread: fresh,
-                    messages: mergeLoadedHistory(loaded, fresh.messages),
-                    historyBefore: fresh.historyBefore ?? null,
+                    ...mergeWindow(loaded, fresh),
                     streamText: "",
                     activity: [],
                     error: null,
@@ -863,7 +871,7 @@ function useChatStore(desktopViewport: boolean) {
                 thread: adopted,
                 messages: adopted.messages,
                 config: adopted.config,
-                historyBefore: adopted.historyBefore ?? null,
+                historyBefore: threadCursor(adopted),
                 interjectionSegments: [],
                 error: null,
               }));
@@ -970,7 +978,7 @@ function useChatStore(desktopViewport: boolean) {
           thread: fresh,
           config: fresh.config,
           messages: fresh.messages,
-          historyBefore: fresh.historyBefore ?? null,
+          historyBefore: threadCursor(fresh),
           streaming: false,
           streamText: "",
           activity: [],
@@ -1011,7 +1019,7 @@ function useChatStore(desktopViewport: boolean) {
         ...(remembered && remembered.updatedAt === next.updatedAt
           ? { config: remembered.config, providerDrafts: remembered.providerDrafts }
           : {}),
-        historyBefore: next.historyBefore ?? null,
+        historyBefore: threadCursor(next),
         loadingHistory: false,
         error: null,
       };
@@ -1051,11 +1059,18 @@ function useChatStore(desktopViewport: boolean) {
         if (!isCurrent || isCurrent()) activate(surface, open.key);
         return;
       }
-      const thread = await (isCurrent ? restoreThread : api.chat.get)(id);
+      const cached = queryClient.getQueryData<ChatThread>(chatTailKey(id));
+      const thread = cached ?? (await (isCurrent ? restoreThread : api.chat.get)(id));
       if (isCurrent && !isCurrent()) return;
-      openThread(surface, thread);
+      if (!cached) {
+        openThread(surface, thread);
+        return;
+      }
+      const key = openThread(surface, thread, { follow: false });
+      await syncThread(key);
+      if (find(key)?.thread?.id === id) void attach(key, id);
     },
-    [activate, openThread, restoreThread],
+    [activate, attach, find, openThread, restoreThread, queryClient, syncThread],
   );
   const newTab = useCallback(
     (
@@ -1306,10 +1321,11 @@ function useChatStore(desktopViewport: boolean) {
       update(key, () => ({ loadingHistory: true, error: null }));
       try {
         const page = await api.chat.history(current.thread.id, current.historyBefore);
-        update(key, (tab) => ({
-          historyBefore: page.before,
-          messages: [...page.messages, ...tab.messages],
-        }));
+        update(key, (tab) =>
+          tab.thread?.id === current.thread?.id && tab.historyBefore === current.historyBefore
+            ? { historyBefore: pageCursor(page), messages: [...page.messages, ...tab.messages] }
+            : {},
+        );
       } catch (cause) {
         update(key, () => ({ error: message(cause, "Older messages could not be loaded.") }));
       } finally {
@@ -2475,6 +2491,7 @@ export function ChatProvider({
   const desktopViewport = desktopOverride ?? detectedDesktop;
   const store = useChatStore(desktopViewport);
   useChatLinks(store, desktopViewport);
+  useChatTailPrefetch();
   const workspacePickerSession = useFolderPickerSession();
   const [workspacePickerOwner, setWorkspacePickerOwner] = useState<{
     key: string;

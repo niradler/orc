@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, posix } from "node:path";
+import { basename, dirname, isAbsolute, posix, relative } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import { configuredApiSecret, loadConfig } from "@orcai/core/config";
 import {
@@ -359,16 +359,53 @@ app.openapi(
     method: "get",
     path: "/desktop-preview/file",
     tags: ["Desktop preview"],
-    summary: "Preview a bounded file inside a trusted session workspace",
+    summary:
+      "Preview a bounded file inside a trusted session workspace, or an absolute path the conversation named",
     request: { query: fileQuery },
     responses: { 200: json(fileResult) },
   }),
   async (c) => {
     const input = c.req.valid("query");
     const session = await previewSession(input.session_id);
-    return c.json(await readPreviewFile(session.host, session.cwd, input.target));
+    try {
+      return c.json(await readPreviewFile(session.host, session.cwd, input.target));
+    } catch (error) {
+      const paths =
+        session.host.kind === "ssh" ? posix : { basename, dirname, isAbsolute, relative };
+      const thread = resolveSessionRef(session.id)?.thread;
+      if (
+        !(error instanceof ValidationError) ||
+        !paths.isAbsolute(input.target) ||
+        input.target.split(/[\\/]/).some((part) => part.toLowerCase() === ".git") ||
+        !thread ||
+        !namesPath(thread.messages, input.target)
+      )
+        throw error;
+      const root = paths.dirname(input.target);
+      const name = paths.basename(input.target);
+      const file = await readPreviewFile(session.host, root, name);
+      if (paths.relative(file.root, file.path) !== name) throw error;
+      return c.json({ ...file, root, path: input.target, editable: false });
+    }
   },
 );
+
+function namesPath(value: unknown, path: string): boolean {
+  if (typeof value === "string") {
+    const pathChar = /[\w.~/-]/;
+    for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
+      const end = at + path.length;
+      const after = value[end] === "." ? (value[end + 1] ?? "") : (value[end] ?? "");
+      if (!pathChar.test(value[at - 1] ?? "") && !pathChar.test(after)) return true;
+    }
+    return false;
+  }
+  if (Array.isArray(value)) return value.some((item) => namesPath(item, path));
+  if (value && typeof value === "object")
+    return Object.values(value).some((item) => namesPath(item, path));
+  return false;
+}
+
 app.openapi(
   createRoute({
     method: "get",

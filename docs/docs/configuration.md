@@ -189,6 +189,15 @@ Automatic pickup is off by default. Choose the [task flow](./task-flows.md) and 
 | `context.layer1_memory_limit` | `30` | `ORC_LAYER1_MEMORIES` | Memories in the `context` result |
 | `memory.max_content_chars` | `800` | none | Longest memory content |
 
+### `agent_output`
+
+Size limits for agent output (Claude, Codex, OpenCode and other ACP agents, Pi). A single protocol message over `max_message_bytes` fails the turn. Once a turn's tool output passes `max_turn_bytes`, each further tool input and result is stored and streamed as its first 4 KB with a `[trimmed N characters]` note, and the turn keeps running. The agent itself still sees the full output.
+
+| Key | Default | Env | Purpose |
+| --- | --- | --- | --- |
+| `agent_output.max_message_bytes` | `67108864` (64 MiB) | `ORC_AGENT_MAX_MESSAGE_BYTES` | Largest single protocol message from an agent |
+| `agent_output.max_turn_bytes` | `8388608` (8 MiB) | `ORC_AGENT_MAX_TURN_BYTES` | Tool output one turn keeps in full. Every turn is stored in the conversation, so this bounds how much opening a conversation loads |
+
 ### `knowledge`
 
 | Key | Default | Env |

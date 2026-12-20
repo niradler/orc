@@ -146,7 +146,7 @@ for (const width of [1440, 390]) {
           }),
         );
       }
-      await page.route("**/api/chat/threads", (route) =>
+      await page.route("**/api/chat/threads{,?window=tail}", (route) =>
         route.fulfill({
           json: { threads: [{ id, title: thread.title, updatedAt: now, running: false }] },
         }),
@@ -155,7 +155,7 @@ for (const width of [1440, 390]) {
       await page.route("**/api/events", (route) => {
         resourceStreams.push(route);
       });
-      await page.route(`**/api/chat/threads/${id}`, (route) =>
+      await page.route(`**/api/chat/threads/${id}{,?window=tail}`, (route) =>
         route.fulfill({
           json: finished
             ? thread

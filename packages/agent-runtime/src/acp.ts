@@ -43,7 +43,7 @@ import { createAcpxParser } from "./acpx.js";
 import { ACP_CAPABILITIES, CURSOR_CAPABILITIES, OPENCODE_CAPABILITIES } from "./capabilities.js";
 import { acpElicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
-import { endStdin, stderrTail, writeToStdin } from "./io.js";
+import { agentEventSize, boundAgentEvent, endStdin, stderrTail, writeToStdin } from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { planEvent, planFromToolInput } from "./plan.js";
 import { registerBackend } from "./registry.js";
@@ -295,22 +295,6 @@ type ChildState = {
   text: string;
 };
 
-/** Bound frames before JSON decoding, including a peer that never sends a newline. */
-function boundedOutput(input: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-  let bytes = 0;
-  return input.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        for (const byte of chunk) {
-          bytes = byte === 10 ? 0 : bytes + 1;
-          if (bytes > 2_000_000) throw new Error("ACP protocol message exceeded the output limit.");
-        }
-        controller.enqueue(chunk);
-      },
-    }),
-  );
-}
-
 export class AcpSession implements AgentSession {
   readonly id = ulid();
   capabilities: AgentCapabilities = { ...ACP_CAPABILITIES };
@@ -389,13 +373,10 @@ export class AcpSession implements AgentSession {
     this.effectiveCwd = opts.cwd;
   }
 
-  private push(event: AgentEvent): void {
+  private push(raw: AgentEvent): void {
     if (this.closed) return;
-    if (event.type !== "subagent") this.outputBytes += JSON.stringify(event).length;
-    if (this.outputBytes > 2_000_000) {
-      this.fail("ACP response exceeded the output limit.");
-      return;
-    }
+    const event = boundAgentEvent(raw, this.outputBytes, loadConfig().agent_output.max_turn_bytes);
+    if (event.type !== "subagent") this.outputBytes += agentEventSize(event);
     this.queue.push(event);
     this.wake?.();
     this.wake = undefined;
@@ -1063,7 +1044,11 @@ export class AcpSession implements AgentSession {
             return {};
           },
         )
-        .connect(ndJsonStream(output, boundedOutput(child.proc.stdout)));
+        .connect(
+          ndJsonStream(output, child.proc.stdout, {
+            maxMessageBytes: loadConfig().agent_output.max_message_bytes,
+          }),
+        );
       void this.connection.closed.then(async () => {
         await this.stderr.settled();
         if (!this.closed)
@@ -1739,7 +1724,9 @@ async function withAcpProbe<T>(
       close: () => endStdin(proc.proc.stdin),
     });
     connection = client({ name: "orc-probe" }).connect(
-      ndJsonStream(output, boundedOutput(child.proc.stdout)),
+      ndJsonStream(output, child.proc.stdout, {
+        maxMessageBytes: loadConfig().agent_output.max_message_bytes,
+      }),
     );
     const initialized = await connection.agent.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,

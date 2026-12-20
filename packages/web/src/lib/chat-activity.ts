@@ -85,15 +85,22 @@ export function chatItemActivity(item: ChatItem): ChatActivity | null {
   return { type: "status", id: item.id, text: item.text };
 }
 
+const toolActivities = new WeakMap<ToolItem, ChatTool>();
+
 function toolItemActivity(item: ToolItem): ChatTool {
-  return {
+  const cached = toolActivities.get(item);
+  if (cached) return cached;
+  const tool: ChatTool = {
     type: "tool",
     id: item.id,
     name: item.name,
     input: item.input,
     ...(item.result === undefined ? {} : { result: item.result }),
+    ...(item.resultChars === undefined ? {} : { resultChars: item.resultChars }),
     ...(item.isError === undefined ? {} : { isError: item.isError }),
   };
+  toolActivities.set(item, tool);
+  return tool;
 }
 
 function isTool(item: ChatItem): item is ToolItem {

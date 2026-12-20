@@ -1,4 +1,5 @@
 import type { ChatActivity, ChatItem } from "@orcai/core/chat";
+import { useQuery } from "@tanstack/react-query";
 import {
   Bot,
   Brain,
@@ -26,8 +27,10 @@ import {
   Wrench,
 } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
+import { api } from "@/api/client";
 import { DiffLines } from "@/components/terminals/FileDiffCard";
 import { chatItemActivity } from "@/lib/chat-activity";
+import { ChatToolSourceContext } from "@/lib/chat-tool-source";
 import {
   activityImages,
   type ChatTool,
@@ -408,12 +411,27 @@ function QuestionBody({ tool, questions }: { tool: ChatTool; questions: ToolQues
   );
 }
 
-export function ToolRow({ tool, live = false }: { tool: ChatTool; live?: boolean }) {
+export function ToolRow({ tool: stored, live = false }: { tool: ChatTool; live?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const threadId = useContext(ChatToolSourceContext);
+  const full = useQuery({
+    queryKey: ["chat-tool", threadId, stored.id, stored.resultChars],
+    queryFn: ({ signal }) => api.chat.tool(threadId ?? "", stored.id, signal),
+    enabled: open && !!threadId && stored.resultChars !== undefined,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  const tool = full.data ?? stored;
   const view = useMemo(() => toolView(tool), [tool]);
   const Icon = toolIcon(view);
   const detail = toolDetail(view);
   return (
-    <details data-testid="chat-tool" data-kind={view.kind} className="group/tool">
+    <details
+      data-testid="chat-tool"
+      data-kind={view.kind}
+      className="group/tool"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className={rowSummary}>
         <Icon aria-hidden="true" size={14} className="shrink-0" />
         <span className="shrink-0 text-on-surface">{tool.name}</span>
@@ -434,6 +452,13 @@ export function ToolRow({ tool, live = false }: { tool: ChatTool; live?: boolean
         />
       </summary>
       <div className={bodyClass}>
+        {tool.resultChars !== undefined && (
+          <p data-testid="chat-tool-clipped" className="text-on-surface-variant">
+            {full.isError
+              ? "Full output could not be loaded."
+              : `Loading ${tool.resultChars.toLocaleString()} characters…`}
+          </p>
+        )}
         {view.kind === "edit" || view.kind === "write" ? (
           <>
             <FileChangeBody files={view.files} />

@@ -180,7 +180,9 @@ test("quiet no-session state when no chat session is selected", async ({ page })
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockSessionHome(page);
   await mockPreviewBridge(page);
-  await page.route("**/api/chat/threads", (r) => r.fulfill({ json: { threads: [] } }));
+  await page.route("**/api/chat/threads{,?window=tail}", (r) =>
+    r.fulfill({ json: { threads: [] } }),
+  );
   await page.goto("/chat?project=all");
   await openInspector(page);
   const empty = page.getByTestId("session-inspector-git-empty");

@@ -6,7 +6,7 @@ test("history sidebar resizes by dragging and keyboard, persists and resets", as
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: {
         threads: Array.from({ length: 6 }, (_, index) => ({
