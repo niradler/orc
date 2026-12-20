@@ -7,6 +7,7 @@ import {
   codexExploration,
 } from "@orcai/core/chat";
 import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
+import { loadConfig } from "@orcai/core/config";
 import { type ExecHost, ensureSshMaster, hostSpawn } from "@orcai/core/exec-host";
 import { ulid } from "@orcai/core/ids";
 import { CODEX_CAPABILITIES } from "./capabilities.js";
@@ -137,10 +138,13 @@ export class CodexAppSession implements AgentSession {
   private push(event: AgentEvent): void {
     if (this.closed || (this.transportFailed && event.type !== "error")) return;
     const bytes = JSON.stringify(event).length;
-    if (this.bufferedBytes + bytes > 2_000_000) {
+    const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
+    if (this.bufferedBytes + bytes > maxTurnBytes) {
       if (this.transportFailed) return;
       this.transportFailed = true;
-      const error = new Error("Codex response exceeded the output limit.");
+      const error = new Error(
+        `Codex response exceeded the ${maxTurnBytes} byte limit (agent_output.max_turn_bytes).`,
+      );
       for (const call of this.calls.values()) call.reject(error);
       this.queue.length = 0;
       this.bufferedBytes = 0;
@@ -488,7 +492,9 @@ export class CodexAppSession implements AgentSession {
         return;
       }
       if (
-        !["commandExecution", "fileChange", "mcpToolCall", "webSearch"].includes(String(item.type))
+        !["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageGeneration"].includes(
+          String(item.type),
+        )
       )
         return;
       const id = String(item.id ?? "");
@@ -498,7 +504,9 @@ export class CodexAppSession implements AgentSession {
           data: {
             id,
             name: String(item.tool ?? item.type),
-            input: JSON.stringify(item.arguments ?? item.command ?? item.changes ?? ""),
+            input: JSON.stringify(
+              item.arguments ?? item.command ?? item.changes ?? item.revisedPrompt ?? "",
+            ),
             ...(item.type === "commandExecution"
               ? codexExploration(item.commandActions, item.command)
               : undefined),
@@ -510,7 +518,9 @@ export class CodexAppSession implements AgentSession {
           data: {
             toolUseId: id,
             content: JSON.stringify(
-              item.result ?? item.aggregatedOutput ?? item.changes ?? item.error ?? "",
+              item.type === "imageGeneration"
+                ? (item.savedPath ?? item.failure ?? "")
+                : (item.result ?? item.aggregatedOutput ?? item.changes ?? item.error ?? ""),
             ),
             isError:
               item.status === "failed" ||
@@ -720,7 +730,7 @@ export class CodexAppSession implements AgentSession {
               }
             },
             this.readerAbort.signal,
-            2_000_000,
+            loadConfig().agent_output.max_message_bytes,
           )
             .then(async () => {
               await stderr.settled();

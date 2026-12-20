@@ -4846,6 +4846,7 @@ async function beginTurn(
           setup.onSent?.(true);
           delete setup.onSent;
           let outputBytes = 0;
+          const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
           for await (const event of run.session?.events() ?? []) {
             if (event.type === "error" && event.nativeSessionUnavailable && canHandOff()) {
               nativeSessionUnavailable = event.data;
@@ -4930,7 +4931,10 @@ async function beginTurn(
             if (event.type === "tool_use") toolsPending++;
             else if (event.type === "tool_result") toolsPending = Math.max(0, toolsPending - 1);
             outputBytes += event.type === "text" ? event.data.length : JSON.stringify(event).length;
-            if (outputBytes > 2000000) throw new Error("Response exceeded the chat output limit.");
+            if (outputBytes > maxTurnBytes)
+              throw new Error(
+                `Response exceeded the ${maxTurnBytes} byte limit (agent_output.max_turn_bytes).`,
+              );
             if (event.type === "text" && spoken.size) {
               held += event.data;
               continue;

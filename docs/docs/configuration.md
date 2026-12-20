@@ -189,6 +189,15 @@ Automatic pickup is off by default. Choose the [task flow](./task-flows.md) and 
 | `context.layer1_memory_limit` | `30` | `ORC_LAYER1_MEMORIES` | Memories in the `context` result |
 | `memory.max_content_chars` | `800` | none | Longest memory content |
 
+### `agent_output`
+
+Size limits for agent output (Claude, Codex, OpenCode and other ACP agents, Pi). Exceeding one fails the turn with an error that names the key.
+
+| Key | Default | Env | Purpose |
+| --- | --- | --- | --- |
+| `agent_output.max_message_bytes` | `33554432` (32 MB) | `ORC_AGENT_MAX_MESSAGE_BYTES` | Largest single protocol message from an agent, same default as the ACP SDK |
+| `agent_output.max_turn_bytes` | `134217728` (128 MB) | `ORC_AGENT_MAX_TURN_BYTES` | Most output one chat turn can carry |
+
 ### `knowledge`
 
 | Key | Default | Env |

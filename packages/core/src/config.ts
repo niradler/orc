@@ -296,6 +296,21 @@ export const OrcConfigSchema = z.object({
     })
     .default({ enabled: true, retention_days: 30, max_decision_rows: 200_000 }),
 
+  agent_output: z
+    .object({
+      max_message_bytes: z
+        .number()
+        .int()
+        .min(1024 * 1024)
+        .default(32 * 1024 * 1024),
+      max_turn_bytes: z
+        .number()
+        .int()
+        .min(1024 * 1024)
+        .default(128 * 1024 * 1024),
+    })
+    .default({ max_message_bytes: 32 * 1024 * 1024, max_turn_bytes: 128 * 1024 * 1024 }),
+
   agent_loop: z
     .object({
       enabled: z.boolean().default(false),
@@ -493,6 +508,13 @@ function fromEnv(): Record<string, unknown> {
   if (process.env.ORC_LAYER1_MEMORIES)
     context.layer1_memory_limit = Number(process.env.ORC_LAYER1_MEMORIES);
   if (Object.keys(context).length) env.context = context;
+
+  const agentOutput: Record<string, unknown> = {};
+  if (process.env.ORC_AGENT_MAX_MESSAGE_BYTES)
+    agentOutput.max_message_bytes = Number(process.env.ORC_AGENT_MAX_MESSAGE_BYTES);
+  if (process.env.ORC_AGENT_MAX_TURN_BYTES)
+    agentOutput.max_turn_bytes = Number(process.env.ORC_AGENT_MAX_TURN_BYTES);
+  if (Object.keys(agentOutput).length) env.agent_output = agentOutput;
 
   const knowledge: Record<string, unknown> = {};
   if (process.env.ORC_KNOWLEDGE_ROOT) knowledge.root = process.env.ORC_KNOWLEDGE_ROOT;

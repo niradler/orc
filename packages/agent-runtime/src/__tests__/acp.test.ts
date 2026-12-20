@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resetConfig } from "@orcai/core/config";
 import type { AgentCapabilities } from "@orcai/core/types";
 import { AcpSession, SteerNotConsumedError } from "../acp.js";
 import { OPENCODE_CAPABILITIES } from "../capabilities.js";
@@ -748,15 +749,22 @@ test("ACP closing after an explicit Stop does not send a second session/cancel",
 });
 
 test("ACP agent exits and oversized frames fail the active consumer promptly", async () => {
-  for (const [mode, reason] of [
-    ["exit", /^ACP (agent exited|connection closed)\. Resume/],
-    ["oversize", /^ACP (response|protocol message) exceeded the output limit\./],
-  ] as const) {
-    const { session } = fixture({}, mode);
-    await session.initialize();
-    await session.send("Go");
-    const events = await run(session);
-    expect(String(events.find((e) => e.type === "error")?.data)).toMatch(reason);
+  process.env.ORC_AGENT_MAX_MESSAGE_BYTES = String(1024 * 1024);
+  resetConfig();
+  try {
+    for (const [mode, reason] of [
+      ["exit", /^ACP (agent exited|connection closed)\. Resume/],
+      ["oversize", /1048576 byte limit/],
+    ] as const) {
+      const { session } = fixture({}, mode);
+      await session.initialize();
+      await session.send("Go");
+      const events = await run(session);
+      expect(String(events.find((e) => e.type === "error")?.data)).toMatch(reason);
+    }
+  } finally {
+    delete process.env.ORC_AGENT_MAX_MESSAGE_BYTES;
+    resetConfig();
   }
 }, 5000);
 

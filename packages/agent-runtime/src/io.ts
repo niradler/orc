@@ -21,11 +21,15 @@ export async function readLines(
       buf = lines.pop() ?? "";
       for (const line of lines) {
         if (line.length > maxLineLength)
-          throw new Error("Agent protocol message exceeded the output limit.");
+          throw new Error(
+            `Agent protocol message exceeded the ${maxLineLength} byte limit (agent_output.max_message_bytes).`,
+          );
         if (line.trim()) onLine(line);
       }
       if (buf.length > maxLineLength)
-        throw new Error("Agent protocol message exceeded the output limit.");
+        throw new Error(
+          `Agent protocol message exceeded the ${maxLineLength} byte limit (agent_output.max_message_bytes).`,
+        );
     }
     if (buf.trim() && !signal?.aborted) onLine(buf);
   } finally {
