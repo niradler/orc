@@ -5767,6 +5767,7 @@ export interface paths {
                                 args: string[];
                             };
                         };
+                        providerId?: string;
                         model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
@@ -20728,7 +20729,7 @@ export interface paths {
                                 /** @default [] */
                                 rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                                 /** @default [] */
-                                routines: ("morning-brief" | "memory-digest")[];
+                                routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
                             }[];
                             invalid: string[];
                             channelSessions: {
@@ -20877,7 +20878,7 @@ export interface paths {
                             /** @default [] */
                             rules?: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines?: ("morning-brief" | "memory-digest")[];
+                            routines?: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                         previous?: {
                             /**
@@ -20984,7 +20985,7 @@ export interface paths {
                             /** @default [] */
                             rules?: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines?: ("morning-brief" | "memory-digest")[];
+                            routines?: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                     };
                 };
@@ -21101,7 +21102,7 @@ export interface paths {
                             /** @default [] */
                             rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines: ("morning-brief" | "memory-digest")[];
+                            routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                     };
                 };
@@ -21243,7 +21244,7 @@ export interface paths {
                             /** @default [] */
                             rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines: ("morning-brief" | "memory-digest")[];
+                            routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                     };
                 };
@@ -37351,6 +37352,19 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
             } | {
@@ -37532,6 +37546,19 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
             } | {
@@ -37717,6 +37744,19 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
             } | {

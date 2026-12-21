@@ -16,6 +16,10 @@ Follow a task link to check the evidence. If the list looks wrong, ask Assistant
 
 Check the selected agent and project before approving any request. Opening the session lets you follow the investigation directly. For repeated work, [save a flow](./task-flows.md).
 
+## Switch providers
+
+In the built-in Assistant composer, open the model picker and choose **Provider**. Select an enabled provider when the reply has finished. The choice also updates **Settings → Assistant**. Your next message sends prior conversation context to the selected provider. The transcript stays in place. The model and effort return to provider defaults and permission mode resets to the default.
+
 ## Resume a conversation
 
 Use **Session history** to reopen an earlier conversation with the selected persistent agent. **New session** keeps that agent’s persistent memory and starts with an empty transcript. Wait for the current reply to finish before switching.
@@ -26,13 +30,17 @@ On a phone, Assistant opens full screen. Choose **Back to chat** to return to re
 
 Ask for “a developer” to start a temporary worker from a profile. Name an existing persistent agent to continue its conversation. Check which project it will use.
 
+## Follow up on work
+
+Ask Assistant to [track a standing goal](./task-flows.md#standing-goals) in a named project. After opening Assistant, go to **Settings → Assistant**. Choose a **Heartbeat interval**, check **Enabled** and save. Changing the interval alone leaves a disabled heartbeat off. **Open job** shows the same schedule and run history in Jobs, where you can set custom timing. A card does not start a new conversation or grant permission to act.
+
 ## Where Assistant runs
 
 Assistant sessions, the workers they spawn and their scheduled routines run on the configured [execution host](./configuration.md), like Chat. When ORC runs in a container and `ssh.host` points at another machine, Assistant works on that machine instead of inside the container. Its profile and memory stay with ORC; only the working folder moves to the host. If a routine fails to start, confirm the selected agent is installed on the execution host.
 
 ## Channel replies
 
-In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize the chat and sender, then choose **Set up agent replies**. Select Assistant or another persistent agent. Each channel thread keeps its own transcript.
+In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize the chat and sender, then choose **Set up agent replies**. Select Assistant or another persistent agent. Each channel thread keeps its own transcript. For an ambient message without a direct mention, the agent can return exactly `ORC_QUIET` to keep the turn in history without posting a reply, progress message or reaction. Direct messages and mentions keep their usual feedback.
 
 ## Team access
 

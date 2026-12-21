@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { ChatSettingsSchema } from "@orcai/core/chat";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-import { showSessionSection } from "./_chat-ui";
+import { openChatAgentModel, showPickerTab, showSessionSection } from "./_chat-ui";
 import { API_SECRET, repoRoot, toggleThemeInPlace } from "./_helpers";
 
 test.describe.configure({ mode: "serial" });
@@ -94,6 +94,120 @@ test("@sanity Assistant opens from the header, replies and persists across reloa
   await expect(page.getByRole("textbox", { name: "Message Assistant" })).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await page.screenshot({ path: test.info().outputPath("assistant-page-phone.png") });
+});
+
+test("@sanity Assistant switches providers in place and uses the saved choice after reload", async ({
+  page,
+  request,
+}) => {
+  const initial = await (await request.get("/api/settings/assistant", { headers })).json();
+  const thread = await (await request.post("/api/chat/assistant/thread", { headers })).json();
+  await page.goto("/chat?assistant=1&project=all");
+  const input = page.getByRole("textbox", { name: "Message Assistant" });
+  await expect(input).toBeVisible();
+  await input.fill("Keep this draft");
+  try {
+    await openChatAgentModel(page);
+    await showPickerTab(page, "agent");
+    await expect(page.getByTestId("chat-agent-option-copilot")).toHaveCount(0);
+    const changed = page.waitForResponse(
+      (res) =>
+        res.request().method() === "PATCH" &&
+        res.url().endsWith(`/chat/threads/${thread.id}/config`),
+    );
+    await page.getByTestId("chat-agent-option-codex").click();
+    expect((await changed).ok()).toBeTruthy();
+    await page.keyboard.press("Escape");
+    await expect(input).toHaveValue("Keep this draft");
+    await input.fill("Reply with exactly: NEW-PROVIDER.");
+    await page.getByTestId("chat-send-button").click();
+    await expect(
+      page.locator("[data-testid='chat-message'][data-role='assistant']").last(),
+    ).toContainText("NEW-PROVIDER");
+    await expect(page.getByTestId("chat-panel").filter({ visible: true }).first()).toHaveAttribute(
+      "data-streaming",
+      "false",
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(input).toBeVisible();
+    await openChatAgentModel(page);
+    await showPickerTab(page, "agent");
+    await expect(page.getByTestId("chat-agent-option-codex")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    const saved = await (await request.post("/api/chat/assistant/thread", { headers })).json();
+    expect(saved).toMatchObject({ id: thread.id, config: { agent: "codex", providerId: "codex" } });
+    expect(
+      saved.messages.slice(0, thread.messages.length).map((m: { id: string }) => m.id),
+    ).toEqual(thread.messages.map((m: { id: string }) => m.id));
+    await expectNoHorizontalOverflow(page);
+    await page.getByTestId("chat-agent-option-claude").click();
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get("/api/settings/assistant", { headers })).json()).settings
+            .providerId,
+      )
+      .toBe("claude");
+  } finally {
+    await request.put("/api/settings/assistant", { headers, data: initial.settings });
+  }
+});
+
+test("Assistant edits heartbeat timing without replacing custom policy or enabling it implicitly", async ({
+  page,
+  request,
+}) => {
+  await request.post("/api/chat/assistant/thread", { headers });
+  const jobs = await (await request.get("/api/jobs", { headers })).json();
+  const job = jobs.jobs.find(
+    (j: { action: { heartbeat?: { owner: string } } }) => j.action.heartbeat?.owner === "assistant",
+  );
+  expect(job).toBeTruthy();
+  const path = `/api/jobs/${job.id}`;
+  const custom = "0 9 * * 1-5";
+  const read = async () => (await request.get(path, { headers })).json();
+  try {
+    expect(
+      (await request.patch(path, { headers, data: { cron_expr: custom, enabled: false } })).ok(),
+    ).toBeTruthy();
+    await page.goto("/settings?settingsSection=assistant");
+    const interval = page.getByTestId("assistant-heartbeat");
+    const enabled = page.getByTestId("assistant-heartbeat-enabled");
+    const save = page.getByTestId("assistant-settings-save");
+    await expect(interval).toHaveValue(custom);
+    await page.getByTestId("assistant-heartbeat-help").focus();
+    await expect(page.getByRole("tooltip")).toContainText("Quiet hours");
+    await interval.selectOption("*/10 * * * *");
+    await save.click();
+    await expect(page.getByTestId("assistant-settings").getByRole("status")).toHaveText("Saved");
+    expect(await read()).toMatchObject({
+      enabled: false,
+      cron_expr: "*/10 * * * *",
+      action: job.action,
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(interval).toHaveValue("*/10 * * * *");
+    await page.getByTestId("assistant-heartbeat-help").click();
+    await expect(page.getByRole("tooltip")).toContainText("Quiet hours");
+    await enabled.check();
+    await save.click();
+    await expect
+      .poll(read)
+      .toMatchObject({ enabled: true, cron_expr: "*/10 * * * *", action: job.action });
+    await expectNoHorizontalOverflow(page);
+    await page.getByTestId("assistant-heartbeat-job").click();
+    await expect(page).toHaveURL((url) => url.pathname === path.slice(4));
+    await expect(page.getByTestId("job-detail-sheet")).toContainText(job.name);
+  } finally {
+    await request.patch(path, {
+      headers,
+      data: { enabled: job.enabled, cron_expr: job.cron_expr },
+    });
+  }
 });
 
 test("Assistant shows a pending rule approval in the panel and answers it", async ({

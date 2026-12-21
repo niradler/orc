@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AgentRunSchema, optionsExceedPermissions } from "./agent-run.js";
 import { agentEffortValues } from "./chat-options.js";
+import { HeartbeatSchema } from "./standing-goal.js";
 
 export const PICKUP_COMMAND = "__internal:flow-pickup__";
 
@@ -80,10 +81,13 @@ export const JobActionSchema = z.discriminatedUnion("type", [
       type: z.literal("agent"),
       prompt: z.string().trim().min(1).max(100000),
       ...AgentRunSchema.shape,
+      heartbeat: HeartbeatSchema.optional(),
       mcp: z.enum(["none", "meta", "full", "restricted"]).optional(),
     })
     .strict()
     .superRefine((action, context) => {
+      if (action.heartbeat && (action.permissions !== "read_only" || action.mcp !== "none"))
+        context.addIssue({ code: "custom", message: "Heartbeat requires read_only and mcp none" });
       const efforts = action.effort
         ? agentEffortValues(action.agent === "codex-cli" ? "codex" : action.agent)
         : null;

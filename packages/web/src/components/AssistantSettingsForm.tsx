@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAgentCapabilities, useToolAllowlistSupport } from "@/hooks/useAgentCapabilities";
 import { useProviders } from "@/hooks/useAgents";
+import { useJobs, useUpdateJob } from "@/hooks/useJobs";
 import {
   agentEffortChoices,
   liveEffortChoices,
@@ -33,11 +34,13 @@ function Field({
   id,
   label,
   help,
+  action,
   children,
 }: {
   id: string;
   label: string;
   help: string;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -47,23 +50,53 @@ function Field({
         <HelpPopover label={label} testId={`${id}-help`}>
           {help}
         </HelpPopover>
+        {action}
       </div>
       {children}
     </div>
   );
 }
 
+const heartbeatIntervals = new Map([
+  ["*/5 * * * *", "Every 5 minutes"],
+  ["*/10 * * * *", "Every 10 minutes"],
+  ["*/15 * * * *", "Every 15 minutes"],
+  ["*/30 * * * *", "Every 30 minutes"],
+  ["0 * * * *", "Hourly"],
+  ["0 */2 * * *", "Every 2 hours"],
+  ["0 */4 * * *", "Every 4 hours"],
+  ["0 */6 * * *", "Every 6 hours"],
+  ["0 */12 * * *", "Every 12 hours"],
+  ["0 0 * * *", "Daily at midnight"],
+]);
+
 export function AssistantSettingsForm() {
   const queryClient = useQueryClient();
   const saved = useQuery({ queryKey: assistantSettingsKey, queryFn: api.settings.assistant.get });
   const [draft, setDraft] = useState<AssistantSettings | null>(null);
   const settings = draft ?? saved.data?.settings;
+  const jobs = useJobs();
+  const heartbeat = jobs.data?.find(
+    (job) => job.action?.type === "agent" && job.action.heartbeat?.owner === "assistant",
+  );
+  const updateJob = useUpdateJob();
+  const [schedule, setSchedule] = useState<{ enabled?: boolean; cron_expr?: string }>({});
+  const cron = schedule.cron_expr ?? heartbeat?.cron_expr ?? "";
+  const changedSchedule = Object.keys(schedule).length > 0;
+  const dirty = !!draft || changedSchedule;
   const save = useMutation({
-    mutationFn: api.settings.assistant.save,
-    onSuccess: (value) => {
-      queryClient.setQueryData(assistantSettingsKey, value);
-      void queryClient.invalidateQueries({ queryKey: ["agent-instances"] });
-      setDraft(null);
+    mutationFn: async () => {
+      if (draft) {
+        const value = await api.settings.assistant.save(draft);
+        queryClient.setQueryData(assistantSettingsKey, value);
+        void queryClient.invalidateQueries({ queryKey: ["agent-instances"] });
+        setDraft(null);
+      }
+      if (changedSchedule && heartbeat) {
+        await updateJob.mutateAsync({ id: heartbeat.id, ...schedule });
+        await jobs.refetch();
+        setSchedule({});
+      }
     },
   });
   if (saved.isError)
@@ -79,19 +112,80 @@ export function AssistantSettingsForm() {
       className="max-w-xl space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        save.mutate(settings);
+        save.mutate();
       }}
     >
-      <AgentSettingsFields showNativeTools settings={settings} setDraft={setDraft} />
+      <fieldset className="min-w-0 space-y-4" disabled={save.isPending}>
+        <AgentSettingsFields showNativeTools settings={settings} setDraft={setDraft} />
+        {heartbeat ? (
+          <Field
+            id="assistant-heartbeat"
+            label="Heartbeat interval"
+            action={
+              <Link
+                className="ml-auto inline-flex min-h-11 items-center text-sm underline underline-offset-4 md:min-h-8"
+                to={`/jobs/${heartbeat.id}?project=all`}
+                data-testid="assistant-heartbeat-job"
+              >
+                Open job
+              </Link>
+            }
+            help="How often ORC reviews standing goals. Checks run without a model. Quiet hours, cooldowns and outreach limits still apply. Set custom schedules in Jobs."
+          >
+            <div className="flex items-center gap-4">
+              <select
+                className={`${selectControl} min-w-0`}
+                data-testid="assistant-heartbeat"
+                id="assistant-heartbeat"
+                value={cron}
+                onChange={(event) => setSchedule({ ...schedule, cron_expr: event.target.value })}
+              >
+                {heartbeat.cron_expr && !heartbeatIntervals.has(heartbeat.cron_expr) && (
+                  <option value={heartbeat.cron_expr}>Custom · {heartbeat.cron_expr}</option>
+                )}
+                {Array.from(heartbeatIntervals, ([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <Label className="flex min-h-11 cursor-pointer items-center gap-2 md:min-h-9">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  data-testid="assistant-heartbeat-enabled"
+                  checked={schedule.enabled ?? heartbeat.enabled}
+                  onChange={(event) => setSchedule({ ...schedule, enabled: event.target.checked })}
+                />
+                Enabled
+              </Label>
+            </div>
+          </Field>
+        ) : jobs.isError ? (
+          <p role="alert" className="text-sm text-error">
+            {jobs.error.message}
+          </p>
+        ) : (
+          jobs.isSuccess && (
+            <p className="text-sm text-muted-foreground">
+              No heartbeat job found.{" "}
+              <Link className="underline" to="/chat?assistant=1">
+                Open Assistant
+              </Link>{" "}
+              to initialize its jobs.
+            </p>
+          )
+        )}
+      </fieldset>
       <div className="flex items-center gap-3">
         <Button
           type="submit"
           data-testid="assistant-settings-save"
-          disabled={!draft || save.isPending}
+          disabled={!dirty || save.isPending || (changedSchedule && !heartbeat)}
         >
           Save changes
         </Button>
-        {save.isSuccess && !draft && (
+        {save.isSuccess && !dirty && (
           <span role="status" className="text-sm">
             Saved
           </span>

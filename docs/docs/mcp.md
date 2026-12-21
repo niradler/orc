@@ -322,14 +322,26 @@ See [Task flows → Goals](./task-flows.md#goals).
 
 | Tool | Description |
 | --- | --- |
-| `goal_create` | Start a goal: ORC loops a worker and an external check until it passes, within a budget |
+| `goal_create` | Start a bounded check loop or create a standing tracking task |
 | `goal_status` | Live status by goal id or task id: iteration, stage, stall, tokens, last check and check history |
-| `goal_stop` | Stop a goal's flow and mark it stopped |
+| `goal_stop` | Stop a bounded flow or record a standing goal decision |
 
-`goal_create` takes `objective`, `check` (shell command, exit 0 = met), optional
+For a bounded loop, `goal_create` takes `objective`, `check` (shell command, exit 0 = met), optional
 `metric_pattern`, `agents` (ladder order), `iterations`/`tokens`/`hours` budget,
 `stall_limit`, `skill`, `project`, and `task` to attach to an existing task.
 A default project applies when `project` is omitted; pass any project to work elsewhere.
+
+For a standing goal in private Assistant chat, call `goal_create` with an explicit project and only these fields.
+
+```json
+{"project":"warehouse","objective":"Confirm delivery","standing":{"kind":"follow_up","criteria":"I confirm arrival","next_step":"Ask me to check the receipt","autonomy":"suggest"}}
+```
+
+The tracking task ID is the standing goal ID. Use `goal_status` with `id` or `task` to see the saved criteria, evidence, next review and offer count. Use `goal_stop` with `id` and `decision` set to `pause`, `resume`, `decline`, `reopen`, `complete` or `abandon`. Only the owning agent’s private conversation can manage it.
+
+- `standing.kind` accepts `achieve`, `maintain` and `follow_up`. Supply `criteria` and `next_step`. The objective allows 500 characters.
+- Optional fields include `watch_task` (same project), `autonomy` (`observe`, `suggest` or `execute`), `review_at` (ISO timestamp with offset, default now), `review_hours` (1–8760, default 24) and `max_offers` (1–100, default 5). Execute requires `watch_task`.
+- Use `job_update` on the existing heartbeat job. To change limits, preserve the full agent action and edit `action.heartbeat`. Keep `owner` unchanged. Set `time_zone` to an IANA zone, `start_hour` (0–23), exclusive `end_hour` (1–24), `daily_limit` (0–50) and `cooldown_hours` (1–720). Overnight windows are supported. Keep `permissions` as `read_only`, `mcp` as `none` and `notify_on` as `never`. The heartbeat evaluates saved task evidence directly. It does not run the action prompt.
 
 ### Knowledge bases
 

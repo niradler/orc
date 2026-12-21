@@ -14,6 +14,7 @@ import { eq } from "drizzle-orm";
 import { acquireAgentSlot } from "./agent-slots.js";
 import { drainPendingNodes, startFlowForTask } from "./flow-runner.js";
 import { type JobWorkspace, prepareJobWorkspace } from "./job-workspace.js";
+import { runHeartbeat } from "./standing-goals.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 type ActionJob = {
@@ -66,6 +67,11 @@ export async function runJobAction(
       await drainPendingNodes();
     }
     return `Created task ${taskId}: ${action.title}`;
+  }
+  if (action.heartbeat) {
+    onStart();
+    signal?.throwIfAborted();
+    return runHeartbeat(job.id, action.heartbeat);
   }
   const sqlite = getSqlite();
   const project = job.project_id

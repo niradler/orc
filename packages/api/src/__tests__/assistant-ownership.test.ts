@@ -65,12 +65,12 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   expect(assistantInstructions(own.scope)).toContain("Your own project is `orc-assistant`");
 
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual(["memory-digest", "morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", "memory-digest", "morning-brief"]);
   expect(jobs("usr001")).toEqual([]);
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ? AND name = 'morning-brief'").run(own.id);
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual(["memory-digest"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", "memory-digest"]);
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ?").run(own.id);
   const { updateGlobalConfig } = await import("@orcai/core/config");
@@ -78,8 +78,9 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
     config.assistant_state = { project_id: own.id, seeded_jobs: ["memory-digest"] };
   });
   await Promise.all([seedAssistant(own), seedAssistant(own)]);
-  expect(jobs(own.id)).toEqual(["morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", "morning-brief"]);
   expect(loadConfig().assistant_state?.seeded_jobs?.sort()).toEqual([
+    "heartbeat",
     "memory-digest",
     "morning-brief",
   ]);
@@ -94,14 +95,15 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
     )
     .run();
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual([`memory-digest-${own.id}`, "morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", `memory-digest-${own.id}`, "morning-brief"]);
   expect(jobs("usr001")).toEqual(["memory-digest"]);
   updateGlobalConfig((config) => {
     config.assistant_state = { project_id: own.id, seeded_jobs: [] };
   });
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual([`memory-digest-${own.id}`, "morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", `memory-digest-${own.id}`, "morning-brief"]);
   expect(loadConfig().assistant_state?.seeded_jobs?.sort()).toEqual([
+    "heartbeat",
     "memory-digest",
     "morning-brief",
   ]);
