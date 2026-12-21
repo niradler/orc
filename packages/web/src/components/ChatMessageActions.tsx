@@ -32,7 +32,16 @@ const menuClass =
   "flex min-h-11 w-full items-center gap-2 rounded px-2 text-left font-label text-[13px] text-on-surface hover:bg-surface-highest focus-visible:outline-2 focus-visible:outline-focus md:min-h-8 pointer-coarse:min-h-11 disabled:opacity-40";
 const button =
   "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 max-md:size-11 pointer-coarse:size-11";
-const messageTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const messageTime = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const messageTimeWithYear = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 /** Arrow keys, Home and End move between the items of an open menu. */
 function moveMenuFocus(event: React.KeyboardEvent<HTMLElement>) {
@@ -321,7 +330,10 @@ export const ChatMessageActions = memo(function ChatMessageActions({
             title={sent.toLocaleString()}
             className="tabular-nums"
           >
-            {messageTime.format(sent)}
+            {(sent.getFullYear() === new Date().getFullYear()
+              ? messageTime
+              : messageTimeWithYear
+            ).format(sent)}
           </time>
         )}
         {role === "assistant" && onRetry && (
