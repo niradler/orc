@@ -11,6 +11,7 @@
     "./factory-effects": "./src/factory-effects.ts",
     "./scheduler": "./src/scheduler.ts",
     "./watcher": "./src/watcher.ts",
+    "./checkout-watcher": "./src/checkout-watcher.ts",
     "./task-loop": "./src/flow-pickup.ts",
     "./flow-pickup": "./src/flow-pickup.ts",
     "./flow-supervisor": "./src/flow-supervisor.ts",
