@@ -15,6 +15,7 @@ test.beforeEach(async ({ page }) => {
 for (const width of [1440, 390]) {
   test(`forks a completed response with a visible context notice at ${width}px`, async ({
     page,
+    request,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/tasks");
@@ -30,12 +31,34 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-message-duration").last()).toBeVisible();
 
     const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
-    if (width > 767) await assistant.hover();
-    else {
-      await expect(assistant.getByTestId("chat-message-copy")).toHaveCount(0);
-      await assistant.getByTestId("chat-message-selection-menu").click();
+    const id = new URL(page.url()).searchParams.get("chatThread");
+    const response = await request.get(`/api/chat/threads/${id}`, {
+      headers: { Authorization: `Bearer ${API_SECRET}` },
+    });
+    expect(response.ok()).toBe(true);
+    const { messages } = await response.json();
+    expect(messages).toHaveLength(2);
+    for (const message of messages) {
+      const row = page.locator(`[data-testid="chat-message"][data-message-id="${message.id}"]`);
+      const time = row.getByTestId("chat-message-time");
+      await expect(time).toHaveAttribute("datetime", new Date(message.timestamp).toISOString());
+      const local = await page.evaluate(
+        (timestamp) =>
+          new Date(timestamp).toLocaleString(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        message.timestamp as number,
+      );
+      await expect(time).toHaveText(local);
+      await expect(row.getByTestId("chat-message-selection-menu")).toHaveAccessibleName(
+        "Message actions",
+      );
     }
-    const actions = width > 767 ? assistant : page.getByTestId("chat-message-selection-actions");
+    await expect(assistant.getByTestId("chat-message-copy")).toHaveCount(0);
+    await assistant.getByTestId("chat-message-selection-menu").click();
+    const actions = page.getByTestId("chat-message-selection-actions");
+    await expect(actions.getByTestId("chat-message-selection-save")).toBeVisible();
     await expect(actions.getByTestId("chat-message-copy")).toBeVisible();
     await actions.getByTestId("chat-message-fork").click();
 
