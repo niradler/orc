@@ -203,11 +203,34 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   await expect(reply).toContainText("Keep the Assistant chain readable.");
 
   const input = side.getByRole("textbox", { name: "Message Assistant" });
-  await input.fill("Reply with exactly: NEW-SESSION-ANSWER.");
-  await side.getByTestId("chat-send-button").click();
+  // Queue another message before the first response announces the replacement thread.
+  const gate = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/chat/stream",
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await input.fill("Reply with exactly: NEW-SESSION-ANSWER.");
+    await side.getByTestId("chat-send-button").click();
+    await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "true");
+    await input.fill("Reply with exactly: QUEUED-AFTER-HANDOFF.");
+    await side.getByTestId("chat-send-button").click();
+    await expect(side.getByTestId("chat-pending-count")).toHaveText("1 pending");
+  } finally {
+    gate.resolve();
+  }
+  await expect(
+    side
+      .locator("[data-testid='chat-message'][data-role='assistant']")
+      .filter({ hasText: "NEW-SESSION-ANSWER" }),
+  ).toHaveCount(1);
   await expect(
     side.locator("[data-testid='chat-message'][data-role='assistant']").last(),
-  ).toContainText("NEW-SESSION-ANSWER");
+  ).toContainText("QUEUED-AFTER-HANDOFF");
   await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
   await expect(page).toHaveURL((url) => {
     const id = url.searchParams.get("chatThread");
@@ -215,13 +238,22 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   });
   const current = new URL(page.url()).searchParams.get("chatThread") ?? "";
   const saved = await request.get(`/api/chat/threads/${current}`, { headers });
-  expect((await saved.json()).assistant.previous).toBe(previous);
   await expect(side.getByText("PREVIOUS-ANSWER")).toHaveCount(0);
+  const thread = await saved.json();
+  expect(thread.assistant.previous).toBe(previous);
+  expect(
+    thread.messages.filter(
+      (entry: { role: string; content: string }) =>
+        entry.role === "user" && entry.content.includes("QUEUED-AFTER-HANDOFF"),
+    ),
+  ).toHaveLength(1);
 
   await page.reload();
   await expect(
     side.locator("[data-testid='chat-message'][data-role='assistant']").last(),
-  ).toContainText("NEW-SESSION-ANSWER");
+  ).toContainText("QUEUED-AFTER-HANDOFF");
+  await expect(side.getByText("NEW-SESSION-ANSWER", { exact: true })).toHaveCount(1);
+  await expect(side.getByTestId("chat-queued-message")).toHaveCount(0);
   await side.getByTestId("assistant-load-previous").click();
   const dividers = side.getByTestId("assistant-session-divider");
   await expect(dividers).toHaveCount(1);
@@ -230,6 +262,12 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   await expect(side.getByText("PREVIOUS-ANSWER")).toBeVisible();
 
   const viewport = side.getByTestId("chat-messages");
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  // The first upward scroll finishes the previous session's paginated history.
+  await expect(side.getByText(/^FILLER-0 /)).toBeAttached();
+  await expect(dividers).toHaveCount(1);
   await viewport.evaluate((element) => {
     element.scrollTop = 0;
   });

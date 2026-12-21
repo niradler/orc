@@ -50,6 +50,7 @@ export async function saveQueue(
   threadId: string,
   previous: PendingQueue,
   tab: PendingQueue,
+  handoffFrom?: string,
 ) {
   // Never compare against a revision that failed to commit.
   const prior = await previous.queueWrite;
@@ -62,10 +63,16 @@ export async function saveQueue(
   return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction("pending", "readwrite");
     const store = tx.objectStore("pending");
-    const read = store.get(key);
+    // An Assistant can roll to a new thread between POST and its first response.
+    // Move only our revision, without overwriting an existing destination queue.
+    const source = handoffFrom ? [scope, handoffFrom] : key;
+    const destination = handoffFrom ? store.getKey(key) : undefined;
+    const read = store.get(source);
     let owned = false;
     read.onsuccess = () => {
-      if (read.result?.revision !== previous.queueRevision) return;
+      if (destination?.result !== undefined || read.result?.revision !== previous.queueRevision)
+        return;
+      if (handoffFrom) store.delete(source);
       owned = true;
       if (messages.length)
         store.put(

@@ -455,10 +455,18 @@ function useChatStore(desktopViewport: boolean) {
         current.map((tab) => {
           if (tab.key !== key) return tab;
           const next = { ...tab, ...change(tab) };
+          const handoffFrom =
+            tab.thread?.assistant &&
+            next.thread?.assistant &&
+            tab.thread.id !== next.thread.id &&
+            next.queued.length
+              ? tab.thread.id
+              : undefined;
           if (
             next.thread &&
             next.queueRevision === tab.queueRevision &&
-            (tab.queued !== next.queued ||
+            (handoffFrom ||
+              tab.queued !== next.queued ||
               tab.sendingQueued !== next.sendingQueued ||
               (!tab.thread && next.queued.length))
           ) {
@@ -469,7 +477,7 @@ function useChatStore(desktopViewport: boolean) {
                 queueWarning: "Browser storage unavailable. Queue changes may not survive reload.",
               }));
             next.queueSaving = true;
-            next.queueWrite = saveQueue(scope, next.thread.id, tab, next)
+            next.queueWrite = saveQueue(scope, next.thread.id, tab, next, handoffFrom)
               .then(
                 (owned) => {
                   if (owned === "memory") {
