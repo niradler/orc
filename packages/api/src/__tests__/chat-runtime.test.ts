@@ -311,7 +311,7 @@ function session(call: (typeof calls)[number]): AgentSession {
         type: "tool_result",
         data: { toolUseId: "tool-1", content: "Workspace context", isError: false },
       };
-      yield { type: "text", data: nativeBreak + "Hello from the native session" };
+      yield { type: "text", data: `${nativeBreak}Hello from the native session` };
       if (failBeforeResult) {
         yield { type: "error", data: "Native turn failed" };
         return;
