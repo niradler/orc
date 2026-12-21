@@ -246,17 +246,19 @@ export async function openCodeMajorVersion(
   host: ExecHost,
   command: readonly string[],
   env?: Record<string, string>,
-): Promise<number> {
+): Promise<number | null> {
   const probe = command.filter((arg, index) => index === 0 || arg !== "acp");
   try {
     const result = await hostExec(host, [...probe, "--version"], {
       timeoutMs: 10_000,
       ...(env ? { env, passEnv: Object.keys(env) } : {}),
     });
-    const major = /^v?(\d+)\.\d+/m.exec(result.stdout.trim())?.[1];
-    if (result.code === 0 && major) return Number(major);
-  } catch {}
-  return 1;
+    if (result.code !== 0) return null;
+    const major = Number(/^[ \t]*(?:opencode[ \t]+)?v?(\d+)\.\d+\b/im.exec(result.stdout)?.[1]);
+    return Number.isSafeInteger(major) && major > 0 ? major : null;
+  } catch {
+    return null;
+  }
 }
 
 function quote(value: string): string {
@@ -293,7 +295,7 @@ export type OpenCodeSessionEnvInput = {
   command?: string | undefined;
   existingEnv?: Record<string, string> | undefined;
   permissions?: readonly OpenCodePermissionRule[] | undefined;
-  openCodeMajor?: number | undefined;
+  openCodeMajor: number | null;
 };
 
 /**
@@ -310,7 +312,11 @@ export function openCodeSessionEnv(input: OpenCodeSessionEnvInput): Record<strin
       throw new Error(
         "ORC rules are active in this workspace, but the OpenCode enforcement plugin bundle was not found. Reinstall ORC, or set ORC_OPENCODE_PLUGIN to a directory containing the @orcai/opencode plugin.",
       );
-    if ((input.openCodeMajor ?? 2) < 2)
+    if (input.openCodeMajor === null)
+      throw new Error(
+        "ORC could not verify the OpenCode version required for workspace rules. Check that the configured OpenCode command runs with --version on the execution host and reports OpenCode 2.x.",
+      );
+    if (input.openCodeMajor < 2)
       throw new Error(
         "ORC rules are active in this workspace, but the installed OpenCode is 1.x and the ORC enforcement plugin needs OpenCode 2.x. Install OpenCode 2.x, or deactivate the workspace rules to run OpenCode 1.x without enforcement.",
       );
@@ -324,7 +330,7 @@ export function openCodeSessionEnv(input: OpenCodeSessionEnvInput): Record<strin
     env.OPENCODE_CONFIG_CONTENT,
     input.pluginDir,
     input.permissions ?? OPENCODE_BASELINE_PERMISSIONS,
-    input.openCodeMajor,
+    input.openCodeMajor ?? 1,
   );
   env.ORC_DB_PATH = input.dbPath;
   env.ORC_COMMAND = input.command ?? orcCommandLine();
