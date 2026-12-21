@@ -1222,14 +1222,34 @@ function useChatStore(desktopViewport: boolean) {
     [activate, mutate],
   );
   const selectProvider = useCallback(
-    (surface: ChatSurface, profile: ProviderProfile) => {
+    async (surface: ChatSurface, profile: ProviderProfile) => {
       const current = find(activeKeysRef.current[surface]);
       if (!current) return;
+      if (current.thread?.assistant) {
+        const { key, thread } = current;
+        try {
+          const saved = await api.chat.configure(thread.id, { providerId: profile.id });
+          update(key, (tab) =>
+            tab.thread?.id === thread.id
+              ? { config: saved.config, thread: { ...tab.thread, config: saved.config } }
+              : {},
+          );
+          void queryClient.invalidateQueries({ queryKey: ["assistant-settings"] });
+          void queryClient.invalidateQueries({ queryKey: ["agent-instances"] });
+        } catch (cause) {
+          update(key, (tab) =>
+            tab.thread?.id === thread.id
+              ? { error: message(cause, "The provider could not be saved.") }
+              : {},
+          );
+        }
+        return;
+      }
       const next = providerSelection(current.config, current.providerDrafts, profile);
       update(current.key, () => next);
       savePreferences(next.config);
     },
-    [find, update],
+    [find, queryClient, update],
   );
   const closeTab = useCallback(
     (key: string) => {

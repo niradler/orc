@@ -103,6 +103,7 @@ import {
   type SkillRefContent,
 } from "@orcai/core/skill-service";
 import { SkillUpdateSchema } from "@orcai/core/skill-update";
+import { StandingDecisionSchema, StandingGoalSchema } from "@orcai/core/standing-goal";
 import { type TeamRequest, TeamRequestSchema } from "@orcai/core/team";
 import { DEFAULT_TTL_DAYS, TtlDaysSchema, ttlDaysLeft } from "@orcai/core/ttl";
 import type { TaskStatus } from "@orcai/core/types";
@@ -1608,52 +1609,67 @@ export const toolDefinitions = [
   {
     name: "goal_create",
     description:
-      "Start a goal: ORC loops a worker agent and an external success check until the check passes, " +
+      "For persistent follow-ups in private Assistant chat, pass objective, explicit project and standing (criteria, next_step, kind, optional watch_task). No shell or worker. Enable the owner's heartbeat job separately. Otherwise supply check: ORC loops a worker agent and an external success check until the check passes, " +
       "within a budget. A stalled metric switches to the next allowed agent, then a reviewer, then one " +
       "human request. Returns the goal id; watch it with goal_status.",
-    inputSchema: z.object({
-      objective: z.string().min(1).max(2000).describe("What must become true"),
-      check: z
-        .string()
-        .min(1)
-        .max(4000)
-        .describe("Shell command whose exit 0 means the goal is met; runs in the task's worktree"),
-      metric_pattern: z
-        .string()
-        .max(500)
-        .optional()
-        .describe("Regex with one capture group extracting a progress metric from check stdout"),
-      agents: z
-        .array(z.string())
-        .min(1)
-        .max(4)
-        .optional()
-        .describe("Allowed worker backends in ladder order (default: claude)"),
-      iterations: z
-        .number()
-        .int()
-        .min(1)
-        .max(200)
-        .optional()
-        .describe("Max check iterations (default 30)"),
-      tokens: z.number().int().min(1).optional().describe("Max recorded worker tokens"),
-      hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 1)"),
-      stall_limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(20)
-        .optional()
-        .describe("Unchanged-metric iterations before switching agent (default 3)"),
-      skill: z.string().optional().describe("Worker skill (default orc-coder)"),
-      project: projectParam,
-      task: z.string().optional().describe("Attach to an existing task instead of creating one"),
-    }),
+    inputSchema: z
+      .object({
+        objective: z.string().trim().min(1).max(2000).describe("What must become true"),
+        standing: StandingGoalSchema.optional(),
+        check: z
+          .string()
+          .min(1)
+          .max(4000)
+          .optional()
+          .describe(
+            "For bounded goals only. Shell command whose exit 0 means the goal is met; runs in the task's worktree",
+          ),
+        metric_pattern: z
+          .string()
+          .max(500)
+          .optional()
+          .describe("Regex with one capture group extracting a progress metric from check stdout"),
+        agents: z
+          .array(z.string())
+          .min(1)
+          .max(4)
+          .optional()
+          .describe("Allowed worker backends in ladder order (default: claude)"),
+        iterations: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Max check iterations (default 30)"),
+        tokens: z.number().int().min(1).optional().describe("Max recorded worker tokens"),
+        hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 1)"),
+        stall_limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe("Unchanged-metric iterations before switching agent (default 3)"),
+        skill: z.string().optional().describe("Worker skill (default orc-coder)"),
+        project: projectParam,
+        task: z.string().optional().describe("Attach to an existing task instead of creating one"),
+      })
+      .refine(
+        (a) =>
+          a.standing
+            ? !!a.project &&
+              a.objective.length <= 500 &&
+              Object.keys(a).every((key) => ["standing", "objective", "project"].includes(key))
+            : !!a.check,
+        "Use objective, project and standing alone, or supply a command check",
+      ),
+    projectDefault: (input) => !input.standing,
   },
   {
     name: "goal_status",
     description:
-      "A goal's live status: iteration, agent stage, stall count, tokens used, last check output, " +
+      "For a standing goal, pass the tracking task id to see its reviews, evidence and offers. For bounded goals, live status: iteration, agent stage, stall count, tokens used, last check output, " +
       "and the check history. Pass the goal id or the task id.",
     inputSchema: z.object({
       id: z.string().optional().describe("Goal ID"),
@@ -1662,8 +1678,12 @@ export const toolDefinitions = [
   },
   {
     name: "goal_stop",
-    description: "Stop a goal's flow and mark it stopped.",
-    inputSchema: z.object({ id: z.string().describe("Goal ID") }),
+    description:
+      "Stop a bounded goal. For a standing goal use its tracking id and explicit decision. Only reopen a declined topic on user request.",
+    inputSchema: z.object({
+      id: z.string().describe("Goal ID"),
+      decision: StandingDecisionSchema.optional(),
+    }),
   },
   {
     name: "flow_list",
@@ -4675,6 +4695,21 @@ async function runTool(
     }
 
     case "goal_create": {
+      if (inputArgs?.standing) {
+        if (!inputArgs.project)
+          throw new ValidationError("Standing goals require an explicit project");
+        const project = resolveProjectId(inputArgs.project as string);
+        if (!project) throw new ValidationError("Standing goals require an explicit project");
+        projectAccess().require(project.id);
+        const { createStandingGoal, standingStatus } = await import("@orcai/runner/standing-goals");
+        const id = createStandingGoal(
+          bound,
+          project.id,
+          String(inputArgs.objective),
+          inputArgs.standing,
+        );
+        return JSON.stringify(standingStatus(id, bound));
+      }
       const a = args as {
         objective: string;
         check: string;
@@ -4717,6 +4752,11 @@ async function runTool(
 
     case "goal_status": {
       const { id, task } = args as { id?: string; task?: string };
+      if (id || task) {
+        const { standingStatus } = await import("@orcai/runner/standing-goals");
+        const result = standingStatus(id || task || "", bound);
+        if (result) return JSON.stringify(result);
+      }
       const { getGoal, getTaskGoal } = await import("@orcai/runner/goal-service");
       if (id) {
         const found = await getGoal(id);
@@ -4735,6 +4775,10 @@ async function runTool(
     }
 
     case "goal_stop": {
+      if (inputArgs?.decision) {
+        const { decideStandingGoal } = await import("@orcai/runner/standing-goals");
+        return JSON.stringify(decideStandingGoal(String(inputArgs.id), inputArgs.decision, bound));
+      }
       const { id } = args as { id: string };
       const { getGoal, stopGoal } = await import("@orcai/runner/goal-service");
       const found = await getGoal(id);

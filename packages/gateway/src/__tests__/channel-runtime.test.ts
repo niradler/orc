@@ -1547,6 +1547,16 @@ test("Slack thread policy opens one session per thread root and replies inside i
   expect(calls[offset + 2]?.resume).toBe(false);
   await service.receive({ ...base, message_id: "C1:4", root: "4.0", text: "no mention" });
   expect(calls).toHaveLength(offset + 3);
+  const beforeQuiet = sent.length;
+  const previous = fixtureOutput;
+  try {
+    fixtureOutput = "ORC_QUIET";
+    await service.receive({ ...base, message_id: "C1:5", thread: "1.0", root: "5.0" });
+    expect(calls.at(-1)?.sent).toContain("ORC_QUIET");
+    expect(sent).toHaveLength(beforeQuiet);
+  } finally {
+    fixtureOutput = previous;
+  }
 });
 
 test("queued thread replies keep the prefix route only for matching senders", async () => {

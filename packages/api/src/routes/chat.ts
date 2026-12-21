@@ -153,7 +153,7 @@ import { SkillHistory } from "@orcai/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import { heartbeatJob, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
 import { searchCheckoutFiles } from "../git/files.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
@@ -181,6 +181,7 @@ import {
 } from "../sessions/agent-definitions.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 import {
+  assistantConfig,
   assistantDefinition,
   assistantLaunch,
   assistantProject,
@@ -1260,12 +1261,13 @@ function createAssistantThread(
   previousId: string | null,
   fresh: boolean,
 ): ChatThread {
+  const config = assistantConfig(assistantSettings(instanceId).settings);
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
     assistant: { id: instanceId },
-    config: ChatSettingsSchema.parse({ agent: "claude" }),
-    backend: "claude",
+    config,
+    backend: chatBackendFor(config.agent),
     runtimeId: null,
     cwd: project.scope,
     // The Assistant executes on the configured execution host like any chat; its
@@ -1354,9 +1356,11 @@ async function seedAssistantJobs(
     const definition = assistantDefinition(instanceId);
     const seeded = new Set(assistantState(instanceId)?.seeded_jobs ?? []);
     const builtin = instanceId === ASSISTANT_ID;
-    const routines: readonly string[] = definition?.routines ?? ["memory-digest", "morning-brief"];
+    const routines = new Set(definition?.routines ?? ["memory-digest", "morning-brief"]);
+    // Existing installations predate the disabled preset.
+    if (builtin) routines.add("heartbeat");
     const jobName = (key: string) => (builtin ? key : `${instanceId}-${key}`);
-    if (routines.every((key) => seeded.has(jobName(key)))) return;
+    if ([...routines].every((key) => seeded.has(jobName(key)))) return;
     const assistantAgent =
       assistantProvider(assistantSettings(instanceId).settings, chatMockEnabled())?.agent ??
       "claude";
@@ -1378,6 +1382,10 @@ async function seedAssistantJobs(
     const remoteFolder = routineHost.kind === "ssh" ? await hostHome(routineHost) : null;
     for (const template of [
       {
+        ...heartbeatJob(project.id, agent, instanceId),
+        working_dir: remoteFolder ?? project.scope,
+      },
+      {
         ...memoryDigestJob(project.id, project.name, agent),
         working_dir: remoteFolder ?? (builtin ? orcHome() : project.scope),
       },
@@ -1391,7 +1399,7 @@ async function seedAssistantJobs(
         working_dir: remoteFolder ?? project.scope,
       },
     ]) {
-      if (!routines.includes(template.name)) continue;
+      if (!routines.has(template.name)) continue;
       const key = jobName(template.name);
       if (seeded.has(key)) continue;
       // Job names are globally unique. Only a job in the bound project
@@ -2945,13 +2953,18 @@ app.openapi(
             schema: z
               .object({
                 agentOptions: ChatAgentOptionsMapSchema.optional(),
+                providerId: ProviderIdSchema.optional(),
                 model: ChatModelSchema.optional(),
                 sendWhileRunning: z.enum(["steer", "queue"]).optional(),
               })
               .strict()
               .refine(
                 (body) => Object.values(body).some((value) => value !== undefined),
-                "Provide model, agentOptions or sendWhileRunning",
+                "Provide providerId, model, agentOptions or sendWhileRunning",
+              )
+              .refine(
+                (body) => body.providerId === undefined || Object.keys(body).length === 1,
+                "Change the Assistant provider separately from other settings",
               ),
           },
         },
@@ -2962,6 +2975,29 @@ app.openapi(
   (c) => {
     const thread = requireThread(c.req.valid("param").id);
     const body = c.req.valid("json");
+    if (body.providerId !== undefined) {
+      if (
+        thread.assistant?.id !== ASSISTANT_ID ||
+        !thread.projectId ||
+        assistantState(ASSISTANT_ID)?.project_id !== thread.projectId
+      )
+        throw new ForbiddenError("Only the built-in Assistant can switch providers here.");
+      const key = thread.runtimeId
+        ? turnKey(thread.host, thread.backend, thread.runtimeId)
+        : thread.id;
+      if (busyTurnFor(thread, key) || threadRun(thread.id))
+        throw new ConflictError("Wait for the current reply to finish before switching providers.");
+      const { settings } = saveAssistantSettings({
+        ...assistantSettings().settings,
+        providerId: body.providerId,
+        model: "",
+        effort: "",
+        permissionMode: "default",
+      });
+      // The old native identity and launch fingerprint belong together until
+      // beginTurn hands the transcript to the new provider.
+      thread.config = assistantConfig(settings);
+    }
     if (thread.assistant) {
       if (body.agentOptions !== undefined || body.sendWhileRunning !== undefined)
         throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");

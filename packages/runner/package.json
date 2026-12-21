@@ -21,6 +21,7 @@
     "./factory-dispatch": "./src/factory-dispatch.ts",
     "./factory-catalog": "./src/factory-catalog.ts",
     "./factory-ledger": "./src/factory-ledger.ts",
+    "./standing-goals": "./src/standing-goals.ts",
     "./goal-service": "./src/goal-service.ts"
   },
   "scripts": {

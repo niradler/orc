@@ -295,14 +295,10 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
     .join("\n\n");
 }
 
-export function assistantLaunch(
-  mock: boolean,
-  scope: string,
-  instanceId = ASSISTANT_ID,
-  surface: "chat" | "channel" = "chat",
+export function assistantConfig(
+  settings: AssistantSettings,
+  provider = assistantProvider(settings, true),
 ) {
-  const { settings } = assistantSettings(instanceId);
-  const provider = assistantProvider(settings, mock);
   const agent = provider?.agent ?? "claude";
   const base =
     settings.agentOptions[agent] ?? (provider?.agent === agent ? provider.options : undefined);
@@ -325,6 +321,19 @@ export function assistantLaunch(
     spawnNotify: DEFAULT_SESSION_NOTIFY,
     agentOptions: options ? { [agent]: options } : {},
   } as const;
+  return { ...config, models: [] };
+}
+
+export function assistantLaunch(
+  mock: boolean,
+  scope: string,
+  instanceId = ASSISTANT_ID,
+  surface: "chat" | "channel" = "chat",
+) {
+  const { settings } = assistantSettings(instanceId);
+  const provider = assistantProvider(settings, mock);
+  const config = assistantConfig(settings, provider);
+  const agent = config.agent;
   const instructions = assistantInstructions(scope, instanceId);
   const tools =
     instanceId !== ASSISTANT_ID
@@ -342,7 +351,7 @@ export function assistantLaunch(
       ]),
     )
     .digest("hex");
-  return { config: { ...config, models: [] }, launch, instructions, tools };
+  return { config, launch, instructions, tools };
 }
 
 export function assistantSessionIds(threads: ChatThread[]): string[] {
