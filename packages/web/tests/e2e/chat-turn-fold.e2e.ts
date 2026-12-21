@@ -171,11 +171,17 @@ for (const width of [1440, 390]) {
     await expect(edit.getByTestId("chat-diff-stat").first()).toHaveAccessibleName(
       "1 addition, 2 deletions",
     );
+    await expect(fold.getByTestId("chat-tool-diff")).toHaveCount(0);
     await edit.locator("summary").click();
     const diff = edit.getByTestId("chat-tool-diff");
     await expect(diff).toBeVisible();
     await expect(diff.getByTestId("git-diff-add")).toContainText("usePinnedScroll(options)");
     await expect(diff.getByTestId("git-diff-remove").first()).toContainText("useRef(null)");
+
+    await edit.locator("summary").click();
+    await expect(diff).toHaveCount(0);
+    await edit.locator("summary").click();
+    await expect(diff.getByTestId("git-diff-add")).toContainText("usePinnedScroll(options)");
 
     const command = fold.locator('[data-testid="chat-tool"][data-kind="run"]').first();
     await expect(command).toContainText("bun test tests/unit/case-2.test.ts");
