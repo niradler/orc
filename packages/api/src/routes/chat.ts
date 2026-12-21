@@ -4920,7 +4920,7 @@ async function beginTurn(
           if (requestTitle && backend.suggestTitle && thread.title === initialTitle) {
             requestTitle = false;
             void backend
-              .suggestTitle(opening, thread.config.providerId)
+              .suggestTitle(opening, opts.providerId, sessionCwd)
               .then((title) => {
                 if (
                   !title ||

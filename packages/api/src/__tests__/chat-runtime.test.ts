@@ -373,7 +373,7 @@ beforeAll(() => {
   registerBackend("codex-cli", () => ({
     name: "codex-cli",
     capabilities: CODEX_CAPABILITIES,
-    suggestTitle: async (prompt, provider) => suggestTitle?.(prompt, provider) ?? null,
+    suggestTitle: async (prompt, provider, cwd) => suggestTitle?.(prompt, provider, cwd) ?? null,
     preflight: async () => ({ ok: true }),
     stop: async () => {},
     startSession: async (opts) => {

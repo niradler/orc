@@ -1893,7 +1893,8 @@ async function sshPreflight(
 function createClaudeSDKBackend(): AgentBackend {
   return {
     name: "claude",
-    suggestTitle: (opening, providerId) => suggestSessionTitle("claude", opening, providerId),
+    suggestTitle: (opening, providerId, cwd) =>
+      suggestSessionTitle("claude", opening, providerId, cwd),
     isolation: ["team"],
     capabilities: CLAUDE_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: true },

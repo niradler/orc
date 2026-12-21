@@ -392,7 +392,8 @@ export class CodexSession implements AgentSession {
 function createCodexBackend(): AgentBackend {
   return {
     name: "codex-cli",
-    suggestTitle: (opening, providerId) => suggestSessionTitle("codex", opening, providerId),
+    suggestTitle: (opening, providerId, cwd) =>
+      suggestSessionTitle("codex", opening, providerId, cwd),
     capabilities: CODEX_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: false },
 
