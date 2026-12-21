@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
 import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
+import { chatHistory } from "../sessions/chat-history.js";
 import { opencodeAdapter, opencodeTranscriptBytes } from "../sessions/opencode.js";
 import { readTranscriptBytes } from "../sessions/transcript.js";
 import { loadTranscriptBytes } from "../sessions/transcript-source.js";
@@ -82,6 +83,9 @@ v2Message("msg_v2_3", "assistant", 3, 8000, {
   content: [
     { type: "step-start" },
     { type: "reasoning", text: "check the index" },
+    { type: "text", text: "Checking." },
+    { type: "reasoning", text: "read " },
+    { type: "reasoning", text: "logs" },
     {
       type: "tool",
       id: "call_v2",
@@ -505,6 +509,7 @@ test("should read a structured OpenCode tool error message", async () => {
         tool: "bash",
         state: {
           status: "error",
+          content: [],
           input: { command: "rm -rf ." },
           error: { type: "permission", message: "permission denied" },
         },
@@ -513,10 +518,14 @@ test("should read a structured OpenCode tool error message", async () => {
   };
   const bytes = new TextEncoder().encode(JSON.stringify(line));
   const page = await readTranscriptBytes(bytes, "opencode", "opencode-error-test", {});
+  expect(chatHistory(page.turns, "opencode")[0]?.activity).toMatchObject([
+    { type: "tool", id: "call_denied", result: "permission denied", isError: true },
+  ]);
   expect(page.turns[0]?.blocks).toEqual([
     {
       type: "tool_use",
       id: "call_denied",
+      isError: true,
       name: "bash",
       input: '{"command":"rm -rf ."}',
       result: "permission denied",
@@ -556,6 +565,13 @@ test("should render an OpenCode transcript with thinking, paired tool output and
 test("should render a v2 OpenCode transcript with inline parts", async () => {
   const bytes = await loadTranscriptBytes(runtime, "opencode", dbPath, "ses_v2");
   const page = await readTranscriptBytes(bytes, "opencode", "opencode-v2-test", {});
+  const reply = chatHistory(page.turns, "opencode")[1];
+  expect(reply?.content).toBe("Checking.\nThe index is stale.");
+  expect(reply?.activity).toMatchObject([
+    { type: "thinking", text: "check the index", contentOffset: 0 },
+    { type: "thinking", text: "read logs", contentOffset: 9 },
+    { type: "tool", id: "call_v2" },
+  ]);
   expect(page.turns).toEqual([
     {
       index: 0,
@@ -569,6 +585,9 @@ test("should render a v2 OpenCode transcript with inline parts", async () => {
       time: new Date(8000).toISOString(),
       blocks: [
         { type: "thinking", text: "check the index" },
+        { type: "text", text: "Checking." },
+        { type: "thinking", text: "read " },
+        { type: "thinking", text: "logs" },
         {
           type: "tool_use",
           id: "call_v2",
@@ -625,7 +644,17 @@ test("should read an inline OpenCode tool result from state.content", async () =
   const line = {
     time: 9000,
     message: { role: "assistant" },
-    parts: [tool("call_done", [{ type: "text", text: "2 matches" }]), tool("call_empty", [])],
+    parts: [
+      tool("call_done", [{ type: "text", text: "2 matches" }]),
+      tool("call_empty", []),
+      {
+        type: "tool",
+        tool: "report",
+        state: { status: "completed", output: { type: "report", message: "ok", rows: 2 } },
+      },
+      { type: "tool", tool: "read", state: { status: "completed", output: "    code\n" } },
+      { type: "tool", tool: "run", state: { status: "error", output: "partial", error: "denied" } },
+    ],
   };
   const bytes = new TextEncoder().encode(JSON.stringify(line));
   const page = await readTranscriptBytes(bytes, "opencode", "opencode-inline-test", {});
@@ -638,6 +667,14 @@ test("should read an inline OpenCode tool result from state.content", async () =
       result: "2 matches",
     },
     { type: "tool_use", id: "call_empty", name: "grep", input: '{"pattern":"x"}', result: "" },
+    {
+      type: "tool_use",
+      name: "report",
+      input: "",
+      result: '{"type":"report","message":"ok","rows":2}',
+    },
+    { type: "tool_use", name: "read", input: "", result: "    code\n" },
+    { type: "tool_use", name: "run", input: "", result: "denied\npartial", isError: true },
   ]);
 });
 

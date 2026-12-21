@@ -7,12 +7,31 @@ import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter } from "../sessions/claude.js";
 import { findRg } from "../sessions/search.js";
-import { readTranscript } from "../sessions/transcript.js";
+import { parseTranscriptContent, readTranscript } from "../sessions/transcript.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof createApp>;
 const root = mkdtempSync(join(tmpdir(), "orc-transcripts-"));
 const jsonl = (lines: object[]) => lines.map((l) => JSON.stringify(l)).join("\n");
+
+test("Claude transcript keeps the answer when a tool has no input or result content", async () => {
+  const content = jsonl([
+    {
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "incomplete", name: "Read" }] },
+    },
+    {
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "incomplete", is_error: true }] },
+    },
+    { type: "assistant", message: { content: "Recovered" } },
+  ]);
+  const turns = await parseTranscriptContent(content, "claude", crypto.randomUUID(), "1");
+  expect(turns.flatMap((turn) => turn.blocks)).toMatchObject([
+    { type: "tool_use", input: "", result: "" },
+    { type: "text", text: "Recovered" },
+  ]);
+});
 
 const CLAUDE_ID = "22222222-aaaa-bbbb-cccc-000000000001";
 const claudeLines = [
@@ -57,7 +76,9 @@ const claudeLines = [
   {
     type: "user",
     message: {
-      content: [{ type: "tool_result", tool_use_id: "t1", content: "3 pass 1 fail" }],
+      content: [
+        { type: "tool_result", tool_use_id: "t1", is_error: true, content: "3 pass 1 fail" },
+      ],
     },
   },
   {
@@ -150,6 +171,7 @@ describe("transcript readers", () => {
       type: "tool_use",
       name: "Bash",
       result: "3 pass 1 fail",
+      isError: true,
     });
     expect(page.turns[3]?.blocks[0]).toMatchObject({
       type: "tool_result",

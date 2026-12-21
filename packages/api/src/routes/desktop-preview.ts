@@ -390,9 +390,11 @@ app.openapi(
   },
 );
 
-function namesPath(value: unknown, path: string): boolean {
+function namesPath(value: unknown, path: string, quoted = JSON.stringify(path)): boolean {
   if (typeof value === "string") {
-    const pathChar = /[\w.~/-]/;
+    // Tool inputs store Windows paths as JSON strings with escaped separators.
+    if (value.includes(quoted)) return true;
+    const pathChar = /[\w.~\\/-]/;
     for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
       const end = at + path.length;
       const after = value[end] === "." ? (value[end + 1] ?? "") : (value[end] ?? "");
@@ -400,9 +402,8 @@ function namesPath(value: unknown, path: string): boolean {
     }
     return false;
   }
-  if (Array.isArray(value)) return value.some((item) => namesPath(item, path));
   if (value && typeof value === "object")
-    return Object.values(value).some((item) => namesPath(item, path));
+    return Object.values(value).some((item) => namesPath(item, path, quoted));
   return false;
 }
 

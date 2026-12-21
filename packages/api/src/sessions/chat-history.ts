@@ -65,7 +65,7 @@ export function chatHistory(
         if (block.result !== undefined)
           message.activity = appendChatActivity(message.activity, {
             type: "tool_result",
-            data: { toolUseId: id, content: block.result, isError: false },
+            data: { toolUseId: id, content: block.result, isError: block.isError ?? false },
           });
       }
       if (block.type === "tool_result") {
@@ -84,7 +84,7 @@ export function chatHistory(
             data: {
               toolUseId: block.forId ?? crypto.randomUUID(),
               content: block.text,
-              isError: false,
+              isError: block.isError ?? false,
             },
           },
           owner.content.length,

@@ -13,8 +13,9 @@ export type TranscriptBlock =
       input: string;
       id?: string;
       result?: string;
+      isError?: boolean;
     }
-  | { type: "tool_result"; text: string; forId?: string };
+  | { type: "tool_result"; text: string; forId?: string; isError?: boolean };
 
 export type TranscriptTurn = {
   index: number;
@@ -64,7 +65,7 @@ async function* jsonLines(content: string): AsyncGenerator<Record<string, unknow
 function stringify(value: unknown): string {
   if (typeof value === "string") return value;
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(value) ?? "";
   } catch {
     return String(value);
   }
@@ -90,6 +91,7 @@ type RawBlock = {
   content?: unknown;
   id?: string;
   tool_use_id?: string;
+  is_error?: boolean;
 };
 
 function anthropicBlocks(content: unknown): TranscriptBlock[] {
@@ -111,6 +113,7 @@ function anthropicBlocks(content: unknown): TranscriptBlock[] {
       out.push({
         type: "tool_result",
         text: cut(resultText(raw.content), TOOL_RESULT_MAX),
+        ...(raw.is_error === true ? { isError: true } : {}),
         ...(raw.tool_use_id ? { forId: raw.tool_use_id } : {}),
       });
   }
@@ -369,7 +372,7 @@ type OpenCodePart = {
   };
 };
 
-function openCodeCompactionError(error: unknown): string {
+function openCodeError(error: unknown): string {
   if (typeof error === "string") return error.trim();
   if (error && typeof error === "object") {
     const record = error as { message?: unknown; type?: unknown };
@@ -389,7 +392,7 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
       if (part.type === "compaction") {
         const summary = typeof part.summary === "string" ? part.summary.trim() : "";
         if (part.status === "failed") {
-          const error = openCodeCompactionError(part.error);
+          const error = openCodeError(part.error);
           blocks.push({
             type: "text",
             text: error ? `Compaction failed: ${error}` : "Compaction failed.",
@@ -402,26 +405,22 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
       else if (part.type === "reasoning" && part.text)
         blocks.push({ type: "thinking", text: cut(part.text, TEXT_MAX) });
       else if (part.type === "tool") {
-        const output = part.state?.output ?? part.state?.content ?? part.state?.error;
-        const errorMessage =
-          output && typeof output === "object" && !Array.isArray(output)
-            ? (output as { message?: unknown }).message
-            : undefined;
+        const { output, content, error, status } = part.state ?? {};
+        const failed = status === "error" || (status == null && error != null);
+        const result = output ?? content;
+        const outputText = resultText(result ?? "");
+        const reason = failed ? openCodeError(error) : "";
+        const text =
+          reason && !outputText.includes(reason)
+            ? [reason, outputText].filter(Boolean).join("\n")
+            : outputText;
         blocks.push({
           type: "tool_use",
           name: part.tool ?? "tool",
           input: cut(stringify(part.state?.input ?? ""), TOOL_INPUT_MAX),
           ...(part.callID ? { id: part.callID } : {}),
-          ...(output != null
-            ? {
-                result: cut(
-                  typeof errorMessage === "string" && errorMessage.trim()
-                    ? errorMessage
-                    : resultText(output),
-                  TOOL_RESULT_MAX,
-                ),
-              }
-            : {}),
+          ...(failed ? { isError: true } : {}),
+          ...(result != null || failed ? { result: cut(text, TOOL_RESULT_MAX) } : {}),
         });
       }
     }
@@ -462,6 +461,7 @@ async function* piTurns(content: string): AsyncGenerator<Draft> {
       blocks.push({
         type: "tool_result",
         text: cut(piText(message.content), TOOL_RESULT_MAX),
+        ...(message.isError === true ? { isError: true } : {}),
         ...(message.toolCallId ? { forId: message.toolCallId } : {}),
       });
     } else if (typeof message.content === "string") {
@@ -522,6 +522,7 @@ function pairToolCalls(turns: TranscriptTurn[]): TranscriptTurn[] {
       const call = block.type === "tool_result" && block.forId ? calls.get(block.forId) : undefined;
       if (!call || block.type !== "tool_result") return true;
       call.result = block.text;
+      if (block.isError) call.isError = true;
       return false;
     });
   }
