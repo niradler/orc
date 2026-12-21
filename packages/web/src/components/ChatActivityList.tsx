@@ -283,6 +283,7 @@ export const ChatActivityList = memo(function ChatActivityList({
       <details
         data-testid="chat-turn-fold"
         data-live={live || undefined}
+        data-timed-summary={(!live && fold.durationMs !== null) || undefined}
         data-failed={fold.failed > 0 || undefined}
         className="group/fold peer mb-1 text-xs text-on-surface-variant"
       >

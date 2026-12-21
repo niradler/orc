@@ -4,6 +4,11 @@ Every PR that changes user-visible UI must include visual proof of the changed s
 
 ## Before and after review
 
+Show Nir the comparison locally first. Label both images **Before** and
+**After** on the comparison itself, including the revision or mock label.
+Wait for agreement on the final version before uploading screenshots to
+the PR. Keep intermediate iterations local and publish only the agreed set.
+
 Use this format for design proposals and the final PR review. Show the proposal
 before substantial visual changes. A mock must be clearly labeled. For final
 review, replace it with the actual candidate and identify both revisions.
@@ -67,7 +72,7 @@ Fix any visual defect first, re-run tests, and re-capture before posting.
 
 ## 3. Attach to the PR and flag Nir's approval gate
 
-Upload the screenshots in a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
+After local approval, upload the agreed screenshots in a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
 
 ```bash
 bash .agents/skills/orc-ui/scripts/attach-screenshots.sh <pr-number> \
@@ -78,5 +83,5 @@ bash .agents/skills/orc-ui/scripts/attach-screenshots.sh <pr-number> \
 
 - **Never commit approval screenshots to the repository.**
 - Only update `docs/public/screens/` when a `docs/docs/` page actively references that screenshot (and recapture stale docs screenshots from demo data in the same PR).
-- Always end the screenshot PR comment with an explicit note that **Nir's visual review of the attached desktop and phone states is the remaining UI approval gate**.
-- After review rework that alters UI, re-capture and post updated screenshots citing the new commit SHA.
+- State the revision Nir reviewed and any outstanding hands-on testing in the PR comment.
+- After a UI change, repeat the local comparison and approval before updating the PR images.

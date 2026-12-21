@@ -31,7 +31,7 @@ First check whether the request belongs in chat or an existing view. Reuse the w
 - **Compact disclosure**: secondary lists start as a quiet collapsed summary, expand to slim rows, and open editors on demand.
 - **Help lives in `HelpPopover`**: keep long explanations and field guidance behind an info icon (`<= 260` characters, enforced by `packages/web/tests/unit/copy-budget.test.ts`), working on hover, keyboard focus, tap, and Escape/outside dismiss. Keep labels, values, concise status, validation errors, and essential action warnings visible.
 - **Desktop and phone parity**: same actions and logic on both. Phone defaults to compact lists, full-width detail sheets, 44px touch targets, and `/notifications` as a full page (never a modal).
-- **No UI PR is done without Nir's visual signoff**: capture synthetic demo-data screenshots (never real workspace data), inspect them yourself, attach them with `gh pr comment --attach`, and never commit approval screenshots into git.
+- **No UI PR is done without Nir's visual signoff**: capture synthetic demo-data screenshots (never real workspace data), inspect them yourself, show the labeled comparison locally for approval, then attach only the agreed images with `gh pr comment --attach`, and never commit approval screenshots into git.
 
 ## References and scripts
 

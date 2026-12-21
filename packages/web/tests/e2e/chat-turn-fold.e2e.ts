@@ -154,6 +154,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-turn-fold-label")).toHaveText(
       "Worked for 42s · 45 tools · 3 files changed (+6 −3)",
     );
+    await expect(page.getByTestId("chat-message-duration")).toBeHidden();
     await expect(fold).toHaveAttribute("data-failed", "true");
     await expect(page.getByTestId("chat-turn-fold-summary")).toContainText("1 failed");
     await expect(page.getByText("Refactor the chat scroll")).toBeVisible();
@@ -463,10 +464,19 @@ for (const [width, size, pixels] of [
           }),
         ),
       );
+    const block = reply.locator('[data-streamdown="code-block"]');
+    await expect(code).toHaveCSS("white-space", "pre-wrap");
     await expect(reply.locator('[data-streamdown="code-block-body"]')).toHaveCSS(
-      "padding-top",
-      "8px",
+      "border-top-width",
+      "0px",
     );
+    await expect(block.locator('[data-streamdown="code-block-copy-button"]')).toBeVisible();
+    expect(
+      await block.evaluate(
+        (el) =>
+          el.querySelector("code")!.getBoundingClientRect().top - el.getBoundingClientRect().top,
+      ),
+    ).toBeLessThanOrEqual(44);
     const streaming = await typography();
     await push(page, 0, [{ type: "done" }]);
     await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");

@@ -56,21 +56,10 @@ import {
   NativeSessionUnavailableError,
   type PermissionResult,
   type SessionOpts,
+  SteerNotConsumedError,
 } from "./types.js";
 
 export type AcpEffortChoice = { value: string; label: string };
-
-/**
- * The agent explicitly did not consume the steering text (e.g. `_session/steering`
- * answered `promptRequired`). Nothing was delivered, so the caller may safely
- * queue the same message instead of treating it as possibly duplicated.
- */
-export class SteerNotConsumedError extends Error {
-  constructor() {
-    super("The agent did not consume the steering message.");
-    this.name = "SteerNotConsumedError";
-  }
-}
 
 type SteeringResponse = {
   outcome?: "injected" | "promptRequired" | "startedNewTurn";
@@ -1523,7 +1512,8 @@ export class AcpSession implements AgentSession {
         throw error;
       }
       if (result?.outcome === "injected" || result?.outcome === "startedNewTurn") return;
-      throw new SteerNotConsumedError();
+      if (result?.outcome === "promptRequired") throw new SteerNotConsumedError();
+      throw new Error("The agent did not confirm steering delivery.");
     }
     const started = Date.now();
     // OpenCode answers an accepted steer only when the turn ends, so do not wait

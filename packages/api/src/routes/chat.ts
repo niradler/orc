@@ -1793,12 +1793,7 @@ async function steerRun(
   deliveries?: SessionDelivery[],
   origin?: { kind: SessionTurnOrigin; sessionId?: string | null; requestIds?: string[] },
 ): Promise<ChatThread> {
-  if (run.permissions.size || run.questions.size)
-    throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
-  if (!steerable(run))
-    throw new ConflictError("This response cannot be steered. Queue a message instead.");
-  if (input.trim() === "/compact")
-    throw new ConflictError("Wait for this turn to finish before compacting context.");
+  // A repeated request keeps its original outcome even if steering has since closed.
   const previous = run.steering.get(requestId);
   if (previous) {
     if (previous.input !== input)
@@ -1808,6 +1803,12 @@ async function steerRun(
       );
     return previous.result;
   }
+  if (run.permissions.size || run.questions.size)
+    throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
+  if (!steerable(run))
+    throw new ConflictError("This response cannot be steered. Queue a message instead.");
+  if (input.trim() === "/compact")
+    throw new ConflictError("Wait for this turn to finish before compacting context.");
   if (run.steering.size >= STEER_LIMIT)
     throw new ConflictError(
       "This response has reached its steering limit. Queue a message instead.",

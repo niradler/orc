@@ -286,6 +286,7 @@ export function ChatPanel({
     setDraft,
     queued,
     queuePaused,
+    queueWarning,
     editingQueuedId,
     queuedDraft,
     setQueuedDraft,
@@ -452,7 +453,7 @@ export function ChatPanel({
     lastMessage?.role === "assistant" && lastMessage.turn?.outcome === "failed"
       ? lastMessage.turn.error
       : undefined;
-  const bannerError = error && error !== lastTurnError ? error : null;
+  const bannerError = error && error !== lastTurnError ? error : queueWarning;
   const background = chatBackgroundWork(
     streaming ? activity : lastMessage?.role === "assistant" ? (lastMessage.activity ?? []) : [],
     children.data ?? [],

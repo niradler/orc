@@ -295,3 +295,11 @@ export interface AgentBackend {
    */
   describe?(): Promise<BackendDescription> | BackendDescription;
 }
+
+/** Only for a confirmed refusal or a steer that never left the adapter. */
+export class SteerNotConsumedError extends Error {
+  constructor(message = "The agent did not consume the steering message.") {
+    super(message);
+    this.name = "SteerNotConsumedError";
+  }
+}

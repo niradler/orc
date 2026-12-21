@@ -58,7 +58,8 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-turn-tokens")).toHaveCount(0);
     await expect(page.getByTestId("chat-turn-cache")).toHaveCount(0);
     await expect(page.getByTestId("chat-turn-stop")).toContainText("Stopped");
-    await expect(page.getByTestId("chat-message-duration")).toContainText("1m 58s");
+    await expect(page.getByTestId("chat-turn-fold-label")).toContainText("Stopped after 1m 58s");
+    await expect(page.getByTestId("chat-message-duration")).toBeHidden();
     await expect(page.getByTestId("chat-turn-divider-model")).toHaveCount(0);
     await expect(page.getByTestId("chat-turn-divider-compaction")).toHaveCount(0);
     await expect(page.getByTestId("chat-context-meter")).toHaveCount(0);

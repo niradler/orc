@@ -34,6 +34,7 @@ import {
   type PermissionResult,
   permissionModeAllows,
   type SessionOpts,
+  SteerNotConsumedError,
 } from "./types.js";
 
 type Pending = {
@@ -67,7 +68,24 @@ function codexErrorText(message: unknown): string {
 export class CodexAppSession implements AgentSession {
   readonly id = ulid();
   readonly systemPromptSlot = true;
-  readonly capabilities = CODEX_CAPABILITIES;
+  get capabilities() {
+    return this.activeTurnId &&
+      !this.turnQueued &&
+      !this.completedTurn &&
+      !this.done &&
+      !this.closing &&
+      !this.interrupting
+      ? CODEX_CAPABILITIES
+      : { ...CODEX_CAPABILITIES, steering: false };
+  }
+
+  private setNativeTurn(id: string, queued: boolean) {
+    const ready = this.capabilities.steering;
+    this.activeTurnId = id;
+    this.turnQueued = queued;
+    if (!ready && this.capabilities.steering)
+      this.push({ type: "capabilities", data: this.capabilities });
+  }
   private sending = false;
   private bufferedBytes = 0;
   private usage: unknown;
@@ -409,9 +427,8 @@ export class CodexAppSession implements AgentSession {
     const nativeTurnId = typeof params.turnId === "string" ? params.turnId : object(params.turn).id;
     if (this.activeTurnId && nativeTurnId && nativeTurnId !== this.activeTurnId) return;
     if (method === "turn/started" && typeof nativeTurnId === "string") {
-      this.activeTurnId = nativeTurnId;
       this.startedTurns.add(nativeTurnId);
-      this.turnQueued = false;
+      this.setNativeTurn(nativeTurnId, false);
       for (const ready of this.readyWaiters) ready();
     }
     if (method === "model/rerouted") {
@@ -882,8 +899,7 @@ export class CodexAppSession implements AgentSession {
     const turn = object(started.turn);
     const turnId = turn.id;
     if (typeof turnId === "string" && !this.completedTurn) {
-      this.activeTurnId = turnId;
-      this.turnQueued = turn.startedAt === null && !this.startedTurns.has(turnId);
+      this.setNativeTurn(turnId, turn.startedAt === null && !this.startedTurns.has(turnId));
     }
   }
 
@@ -908,23 +924,18 @@ export class CodexAppSession implements AgentSession {
   }
 
   async steer(prompt: string): Promise<void> {
-    await this.waitForNativeStart();
-    if (
-      this.done ||
-      this.completedTurn ||
-      this.closing ||
-      this.interrupting ||
-      !this.activeTurnId ||
-      this.closed
-    )
-      throw new Error("No active Codex turn to steer.");
+    const expectedTurnId = this.activeTurnId;
+    if (!expectedTurnId || !this.capabilities.steering || this.closed)
+      throw new SteerNotConsumedError("No active Codex turn to steer.");
     if (!prompt.trim() || prompt.length > 100000)
       throw new Error("Enter a steering message up to 100000 characters.");
-    await this.call("turn/steer", {
+    const ack = await this.call("turn/steer", {
       threadId: this.runtimeId,
-      expectedTurnId: this.activeTurnId,
+      expectedTurnId,
       input: [{ type: "text", text: prompt }],
     });
+    if (ack.turnId !== expectedTurnId)
+      throw new Error("Codex did not acknowledge the active turn.");
   }
 
   async interrupt(): Promise<void> {

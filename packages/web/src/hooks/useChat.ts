@@ -47,6 +47,7 @@ import {
   withInterjection,
 } from "@/lib/chat-interjection";
 import { groupChatMessages } from "@/lib/chat-message-groups";
+import { type PendingQueue, queueScope, readQueue, saveQueue } from "@/lib/chat-queue";
 import { permissionModes } from "@/lib/composer-chips";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
 import { reconnectDelay, waitToReconnect, watchStream } from "@/lib/reconnect";
@@ -109,7 +110,7 @@ interface PendingPermission {
 }
 
 /** One open conversation. Each tab streams on its own, so turns keep running in the background. */
-export interface ChatTab {
+export interface ChatTab extends PendingQueue {
   workspace?: ChatWorkspace;
   createdAt?: number;
   projectId?: string | null;
@@ -123,8 +124,6 @@ export interface ChatTab {
   messages: ChatMessage[];
   draft: string;
   files: File[];
-  queuedFiles: Record<string, File[]>;
-  queued: ChatMessage[];
   editingQueuedId: string | null;
   queuedDraft: string;
   queuePaused: boolean;
@@ -333,6 +332,7 @@ function useChatStore(desktopViewport: boolean) {
       side: blankTab(config, creationProject.current),
     };
   });
+  const [scope] = useState(queueScope);
   const [tabs, setTabs] = useState<ChatTab[]>(() => [initials.page, initials.side]);
   useEffect(() => {
     if (
@@ -449,9 +449,47 @@ function useChatStore(desktopViewport: boolean) {
   const update = useCallback(
     (key: string, change: (tab: ChatTab) => Partial<ChatTab>) =>
       mutate((current) =>
-        current.map((tab) => (tab.key === key ? { ...tab, ...change(tab) } : tab)),
+        current.map((tab) => {
+          if (tab.key !== key) return tab;
+          const next = { ...tab, ...change(tab) };
+          if (
+            next.thread &&
+            next.queueRevision === tab.queueRevision &&
+            (tab.queued !== next.queued ||
+              tab.sendingQueued !== next.sendingQueued ||
+              (!tab.thread && next.queued.length))
+          ) {
+            next.queueRevision =
+              next.queued.length || next.sendingQueued ? crypto.randomUUID() : undefined;
+            const warn = () =>
+              update(key, () => ({
+                queueWarning: "Browser storage unavailable. Queue changes may not survive reload.",
+              }));
+            next.queueWrite = saveQueue(scope, next.thread.id, tab, next).then(
+              (owned) => {
+                if (owned === "memory") {
+                  if (!tab.queueWarning) warn();
+                  return owned;
+                }
+                if (!owned)
+                  update(key, () => ({
+                    queuePaused: true,
+                    error:
+                      "The queue changed in another tab. Copy any new text and reload before sending.",
+                  }));
+                return owned;
+              },
+              () => {
+                warn();
+                // A failed transaction cannot establish ownership of a saved queue.
+                return tab.queueRevision ? false : "memory";
+              },
+            );
+          }
+          return next;
+        }),
       ),
-    [mutate],
+    [mutate, scope],
   );
   const activate = useCallback(
     (surface: ChatSurface, key: string) => {
@@ -1045,12 +1083,31 @@ function useChatStore(desktopViewport: boolean) {
           mutate((current) => [...current, tab]);
         }
       }
+      if (!existing) {
+        // A reload can race a server acknowledgement or another open browser tab.
+        // Restore only unsent entries, paused until the user resumes this conversation.
+        void readQueue(scope, next.id, next.messages)
+          .then((saved) => {
+            if (!saved) return;
+            update(key, (current) =>
+              current.thread?.id === next.id &&
+              !current.queueWrite &&
+              !current.queued.length &&
+              !current.sendingQueued
+                ? { ...saved, queuePaused: !!saved.queued.length }
+                : {},
+            );
+          })
+          .catch(() => {
+            /* A browser without storage can still chat in memory. */
+          });
+      }
       if (options.activate !== false) activate(surface, key);
       if (existing?.streaming) return key;
       if (options.follow !== false) void attach(key, next.id);
       return key;
     },
-    [activate, attach, isActiveElsewhere, mutate, update, find, projectForCwd],
+    [activate, attach, isActiveElsewhere, mutate, update, find, projectForCwd, scope],
   );
   const showThread = useCallback(
     async (surface: ChatSurface, id: string, isCurrent?: () => boolean) => {
@@ -1392,6 +1449,7 @@ function useChatStore(desktopViewport: boolean) {
       const pendingFiles = current.queuedFiles[userMessage.id] ?? [];
       let accepted = false;
       update(key, (tab) => ({
+        sendingQueued: userMessage,
         queued: tab.queued.filter((entry) => entry.id !== userMessage.id),
         messages: [...tab.messages, { ...userMessage, timestamp: Date.now() }],
         streaming: true,
@@ -1407,6 +1465,8 @@ function useChatStore(desktopViewport: boolean) {
       const followed = await follow(
         key,
         async (signal) => {
+          if ((await find(key)?.queueWrite) === false || scope !== queueScope())
+            throw new ApiError("Queue ownership changed. Reload before sending.", 409, null);
           let workspace = current.workspace;
           if (!thread && !workspace) {
             const ssh = await api.ssh.get();
@@ -1466,11 +1526,13 @@ function useChatStore(desktopViewport: boolean) {
         },
         () => {
           accepted = true;
+          update(key, () => ({ sendingQueued: undefined }));
         },
         thread ? undefined : { messageId: userMessage.id },
       );
       if (followed === "busy") {
         update(key, (tab) => ({
+          sendingQueued: undefined,
           messages: tab.messages.filter((entry) => entry.id !== userMessage.id),
           queued: tab.queued.some((entry) => entry.id === userMessage.id)
             ? tab.queued
@@ -1499,6 +1561,7 @@ function useChatStore(desktopViewport: boolean) {
           : !!after.error);
       if (lost) {
         update(key, (tab) => ({
+          sendingQueued: undefined,
           messages: tab.messages.filter((entry) => entry.id !== userMessage.id),
           queued: tab.queued.some((entry) => entry.id === userMessage.id)
             ? tab.queued
@@ -1516,13 +1579,14 @@ function useChatStore(desktopViewport: boolean) {
         return;
       }
       update(key, (tab) => ({
+        sendingQueued: undefined,
         queuedFiles: Object.fromEntries(
           Object.entries(tab.queuedFiles).filter(([id]) => id !== userMessage.id),
         ),
         ...(!accepted && pendingFiles.length ? { files: [...pendingFiles, ...tab.files] } : {}),
       }));
     },
-    [ready, follow, update, find, releaseQueue, queryClient],
+    [ready, follow, update, find, releaseQueue, queryClient, scope],
   );
   // Reserve a turn synchronously before opening its stream. Background tabs drain their
   // own queues, and an error or explicit Stop leaves remaining messages pending.
@@ -1666,7 +1730,7 @@ function useChatStore(desktopViewport: boolean) {
   );
 
   const forceQueued = useCallback(
-    (surface: ChatSurface, id: string) => {
+    async (surface: ChatSurface, id: string) => {
       const key = activeKeysRef.current[surface];
       const tab = find(key);
       const entry = tab?.queued.find((entry) => entry.id === id);
@@ -1678,9 +1742,12 @@ function useChatStore(desktopViewport: boolean) {
         queueHeld: false,
         error: null,
       }));
-      stop(key);
+      if (!tab.streaming || (await find(key)?.queueWrite) === false) return;
+      const current = find(key);
+      if (current?.queued[0] === entry && current.runId === tab.runId && scope === queueScope())
+        stop(key);
     },
-    [find, stop, update],
+    [find, stop, update, scope],
   );
   const moveQueued = useCallback(
     (surface: ChatSurface, id: string, direction: -1 | 1) => {
@@ -1722,7 +1789,40 @@ function useChatStore(desktopViewport: boolean) {
             : crypto.randomUUID();
         steeringRequest.current = { key, runId: current.runId, input, requestId };
         const runId = current.runId;
-        const thread = await api.chat.steer(runId, input, requestId);
+        const retry = previous?.requestId === requestId;
+        const thread = await api.chat
+          .steer(runId, input, requestId)
+          .catch(async (cause: unknown) => {
+            // Only the provider acknowledgement clears the persisted dispatch status.
+            if (
+              !current.thread ||
+              (!retry &&
+                cause instanceof ApiError &&
+                cause.status < 500 &&
+                cause.code !== STEER_UNCONFIRMED)
+            )
+              throw cause;
+            const saved = await api.chat
+              .get(current.thread.id, AbortSignal.timeout(5000))
+              .catch(() => null);
+            const receipt = saved?.messages.find((m) => m.id === requestId);
+            if (
+              !saved ||
+              !receipt ||
+              receipt.role !== "user" ||
+              receipt.content !== input.trim() ||
+              receipt.activity?.some((a) => a.id === `steering:${requestId}`)
+            ) {
+              if (retry && cause instanceof ApiError && cause.status === 409)
+                throw new ApiError(
+                  "Delivery could not be confirmed. Check this conversation before resending.",
+                  409,
+                  STEER_UNCONFIRMED,
+                );
+              throw cause;
+            }
+            return saved;
+          });
         steeringRequest.current = null;
         const delivered = thread.messages.find((message) => message.id === requestId) ?? {
           id: requestId,
@@ -1760,8 +1860,10 @@ function useChatStore(desktopViewport: boolean) {
         // An unconfirmed steer may already be in the conversation, so resending it
         // would duplicate both the text and the turn. A refused steer's local split
         // (the dispatch event arrived before the refusal) reconciles at turn end.
-        if (cause instanceof ApiError && cause.status === 409 && cause.code !== STEER_UNCONFIRMED)
+        if (cause instanceof ApiError && cause.status === 409 && cause.code !== STEER_UNCONFIRMED) {
+          steeringRequest.current = null;
           return "unavailable";
+        }
         update(key, () => ({
           error: message(cause, "The message could not be sent into the active response."),
         }));
@@ -2258,6 +2360,7 @@ function useChatSurfaceController(
     setDraft,
     queued: tab.queued,
     queuePaused: tab.queuePaused,
+    queueWarning: tab.queueWarning,
     editingQueuedId: tab.editingQueuedId,
     queuedDraft: tab.queuedDraft,
     setQueuedDraft,

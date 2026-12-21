@@ -95,6 +95,90 @@ test("force send stops the live run and prioritizes the selected message once", 
   expect(sent.slice(1)).toEqual(["Reply with exactly: NOW.", "Reply with exactly: LATER."]);
 });
 
+test("a stopped queue survives browser reload and sends the original id only once", async ({
+  page,
+}) => {
+  const sent = posts(page);
+  const panel = page.getByTestId("chat-panel");
+  await send(panel, "Respond after 10000ms. Reply with exactly: HOLD.");
+  await expect(page).toHaveURL(/chatThread=/);
+  await send(panel, "Reply with exactly: SURVIVED.");
+  await panel.getByTestId("chat-cancel-button").click();
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  await expect(panel.getByTestId("chat-pending-count")).toContainText("Paused");
+  await page.reload();
+  await expect(panel.getByTestId("chat-pending-count")).toContainText("1 pending");
+  await expect(panel.getByTestId("chat-pending-count")).toContainText("Paused");
+  await expandQueue(panel);
+  await expect(panel.getByTestId("chat-queued-message")).toContainText("SURVIVED");
+  await panel.getByTestId("chat-queued-force").click();
+  await expect(panel.getByTestId("chat-message-content").last()).toContainText("SURVIVED");
+  await page.reload();
+  await expect(panel.getByTestId("chat-message-content").last()).toContainText("SURVIVED");
+  await expect(panel.getByTestId("chat-queued-message")).toHaveCount(0);
+  expect(sent.filter((text) => text.includes("SURVIVED"))).toHaveLength(1);
+});
+
+test("a second tab cannot send a message removed in the first tab", async ({ page }) => {
+  const panel = page.getByTestId("chat-panel");
+  await send(panel, "Respond after 10000ms. Reply with exactly: HOLD.");
+  await expect(page).toHaveURL(/chatThread=/);
+  await send(panel, "Cancelled elsewhere");
+  const other = await page.context().newPage();
+  const cancellations: string[] = [];
+  other.on("request", (r) => {
+    if (r.url().endsWith("/cancel")) cancellations.push(r.url());
+  });
+  const sent = posts(other);
+  await other.goto(page.url());
+  const stale = other.getByTestId("chat-panel");
+  await expect(stale.getByTestId("chat-pending-count")).toContainText("Paused");
+  await expect(stale).toHaveAttribute("data-streaming", "true");
+  await expandQueue(panel);
+  await panel.getByTestId("chat-queued-remove").click();
+  await expect(panel.getByTestId("chat-queued-message")).toHaveCount(0);
+  await expandQueue(stale);
+  await stale.getByTestId("chat-queued-force").click();
+  await expect(stale.getByTestId("chat-error")).toContainText(/reload/i);
+  expect(cancellations).toEqual([]);
+  await expect(panel).toHaveAttribute("data-streaming", "true");
+  await panel.getByTestId("chat-cancel-button").click();
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  await other.reload();
+  await expect(stale.getByTestId("chat-message-content").first()).toContainText("HOLD");
+  await expect(stale.getByTestId("chat-queued-message")).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+for (const failure of ["blocked", "full"])
+  test(`chat still sends when browser storage is ${failure}`, async ({ page }) => {
+    if (failure === "full")
+      await page.addInitScript(() => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          const result = put.apply(this, args);
+          if (this.name === "pending") this.transaction.abort();
+          return result;
+        };
+      });
+    else
+      await page.addInitScript(() =>
+        Object.defineProperty(window, "indexedDB", {
+          get() {
+            throw new DOMException("blocked", "SecurityError");
+          },
+        }),
+      );
+    await page.reload();
+    const panel = page.getByTestId("chat-panel");
+    for (const text of ["FIRST", "SECOND", "THIRD"]) {
+      await send(panel, "Reply with exactly: " + text);
+      await expect(panel.getByTestId("chat-message-content").last()).toHaveText(text);
+      await expect(panel).toHaveAttribute("data-streaming", "false");
+    }
+    await expect(panel.getByTestId("chat-error")).toContainText("storage unavailable");
+  });
+
 test("Stop holds pending messages until explicitly forced", async ({ page }) => {
   const sent = posts(page);
   const panel = page.getByTestId("chat-panel");

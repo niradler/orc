@@ -23,6 +23,10 @@ Change theme, text size and chat width under **Settings → General → Appearan
 
 Open the model picker beside **+** to choose an agent, provider, model and supported reasoning effort. Select **+** or drop files into the composer. **Voice mode** appears in a conversation when voice mode is available. The microphone inserts dictated text into your draft when speech transcription is configured and enabled.
 
+While an agent responds, check the hint above the composer. **Sends steer this turn** means your next message can change the current response. Use **Queue message** to wait instead. If delivery is unconfirmed, check the reply before sending the same text again.
+
+Expand **pending** above the composer to review queued messages. After a reload, ORC restores unsent messages and attachments for a saved chat in the same browser. The restored queue is paused. **Send now** stops any active response and sends the selected message first. Sending a new message also resumes the queue. Clearing site data clears unsent messages.
+
 Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. If the file is missing, a folder or outside the checkout, an error appears next to the link.
 
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).

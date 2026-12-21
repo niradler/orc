@@ -259,7 +259,7 @@ for await (const line of createInterface({input:process.stdin})) {
   emit({id:'cmd',method:'item/commandExecution/requestApproval',params:{threadId:'deny',turnId:'t1',command:'npm test',kind:'network',networkApprovalContext:{host:'registry.npmjs.org',protocol:'https'}}});
  } else if(m.id==='cmd') decision=m.result;
  else if(m.method==='turn/steer') {
-  emit({id:m.id,result:{}});
+  emit({id:m.id,result:{turnId:'t1'}});
   emit({method:'item/agentMessage/delta',params:{threadId:'deny',turnId:'t1',delta:JSON.stringify({decision,steer:m.params.input})}});
   emit({method:'turn/completed',params:{threadId:'deny',turn:{id:'t1',status:'completed'}}});
  }
