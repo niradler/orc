@@ -11,6 +11,8 @@ Select a project in the header to scope your work. Choose **All projects** for a
 | Find a command                             | **Ctrl+K** or **Cmd+K**   |
 | Jump to the next session needing attention | **Alt+J** or **Option+J** |
 
+Open **Terminals** or **Settings** at the bottom of the sidebar. The dot beside them is green when connected and red when offline. Hover, focus or tap it to check the connection and execution host.
+
 Change theme, text size and chat width under **Settings → General → Appearance**.
 
 ## Chat with an agent

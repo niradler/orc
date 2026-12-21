@@ -1,6 +1,6 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { openChatSettings } from "./_chat-ui";
+import { openChatSettings, showSessionSection } from "./_chat-ui";
 import { repoRoot } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -610,7 +610,7 @@ for (const width of [1440, 390]) {
 
     // The session list now lives on the chat page; Recents shows every session flat.
     await page.goto("/chat?project=all&sessionList=show");
-    await page.getByTestId("session-navigation-recents").click();
+    await showSessionSection(page, "recents");
     await expect(
       page.getByTestId("chat-session-list").locator("[data-history-id]").first(),
     ).toBeVisible();

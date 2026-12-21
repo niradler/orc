@@ -1,7 +1,13 @@
 import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { holdChatStream } from "./_chat-stream";
-import { closeChatHistory, openChatActions, openChatHistory, openChatSurface } from "./_chat-ui";
+import {
+  closeChatHistory,
+  hideSession,
+  openChatActions,
+  openChatHistory,
+  openChatSurface,
+} from "./_chat-ui";
 import { pauseBrowserClock } from "./_clock";
 import { API_SECRET, leavePhoneChatViaNav } from "./_helpers";
 
@@ -260,7 +266,7 @@ test("closing a conversation cannot dispatch its pending message", async ({ page
     await send(panel, "NEVER SENT");
     await expect(panel.getByTestId("chat-queued-message")).toHaveCount(1);
     await openChatHistory(page);
-    await page.getByTestId("chat-session-list").getByTestId("chat-tab-close").click();
+    await hideSession(page, page.getByTestId("chat-session-list").getByTestId("chat-tab"));
     await closeChatHistory(page);
   } finally {
     await release();

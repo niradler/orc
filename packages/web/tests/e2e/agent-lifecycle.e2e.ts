@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { LIVE_REGISTRY_DIR, writeRegistration } from "../../../core/src/live-session";
+import { sessionViewAction } from "./_chat-ui";
 import { apiGet, apiPost, gotoView } from "./_helpers";
 
 async function selectAgent(page: Page, agent: string) {
@@ -102,7 +103,7 @@ test("registered agents share idle visibility, transcripts, task links and sessi
       transcriptPath: join(LIVE_REGISTRY_DIR, `${prefix}-${backend}.jsonl`),
     });
   await apiPost(request, "/sessions/live/sync", {});
-  await page.getByTestId("session-list-refresh").click();
+  await sessionViewAction(page, "session-list-refresh");
   for (const backend of agents) {
     await selectAgent(page, filterFor(backend));
     const row = page.locator(
@@ -159,7 +160,7 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
   await gotoView(page, "sessions");
   await selectAgent(page, "claude");
   await expect(row).toContainText("Readable session name");
-  await page.getByTestId("session-list-refresh").click();
+  await sessionViewAction(page, "session-list-refresh");
   await expect(row).toContainText("Readable session name");
 
   await page.goto(`/chat?project=all&sessionView=${liveId}`);
@@ -169,8 +170,10 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
   await expect(row).toHaveCount(0);
 
   const showHidden = page.getByTestId("chat-session-hidden");
+  await page.getByTestId("chat-session-filters").click();
   await showHidden.click();
-  await expect(showHidden).toHaveAttribute("aria-pressed", "true");
+  await expect(showHidden).toBeChecked();
+  await page.keyboard.press("Escape");
   await selectAgent(page, "claude");
   await expect(row).toBeVisible();
   await expect(row).not.toContainText("Hidden");
@@ -183,7 +186,9 @@ test("renames and hides a session and keeps both across a re-sync and reload", a
   );
   await expect(reloaded).toBeVisible();
   await expect(reloaded).toContainText("Readable session name");
-  await expect(showHidden).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("chat-session-filters").click();
+  await expect(showHidden).toBeChecked();
+  await page.keyboard.press("Escape");
 
   await page.goto(`/chat?project=all&sessionView=${liveId}`);
   await page.getByTestId("unhide-session").click();

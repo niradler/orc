@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { searchSessions } from "./_chat-ui";
 import { apiDelete, apiPost, gotoView, repoRoot, tid, toggleThemeInPlace } from "./_helpers";
 
 test("view help works with keyboard, hover and touch without permanent introductions", async ({
@@ -52,14 +53,15 @@ test.describe("touch session controls", () => {
 
   test("phone session filters support tap and outside dismissal", async ({ page }) => {
     await gotoView(page, "sessions");
+    await page.getByTestId("chat-session-search-toggle").tap();
     await page.getByTestId("chat-session-filters").tap();
     await expect(page.getByTestId("chat-session-agent")).toBeVisible();
-    for (const id of ["filters", "agent", "sort", "hidden", "deep-search", "search"]) {
+    for (const id of ["filters", "agent", "sort", "search-toggle", "deep-search", "search"]) {
       const box = await page.getByTestId(`chat-session-${id}`).boundingBox();
       expect(box?.height, id).toBeGreaterThanOrEqual(44);
       expect(box?.width, id).toBeGreaterThanOrEqual(44);
     }
-    await page.getByTestId("chat-session-search").tap();
+    await page.getByTestId("chat-session-search-toggle").tap();
     await expect(page.getByTestId("chat-session-agent")).toBeHidden();
   });
 });
@@ -67,7 +69,10 @@ test.describe("touch session controls", () => {
 test("phone session filters survive resize and reload", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const shot = (name: string) =>
-    (name.startsWith("desktop") ? page.getByTestId("chat-session-sidebar") : page).screenshot({
+    (name === "desktop" || name === "desktop-alt"
+      ? page.getByTestId("chat-session-sidebar")
+      : page
+    ).screenshot({
       animations: "disabled",
       path: info.outputPath(`filters-${name}.png`),
     });
@@ -110,15 +115,13 @@ test("phone session filters survive resize and reload", async ({ page }, info) =
   await expect(filters).toBeFocused();
   await expect(filters).toHaveAccessibleName(/2 active/);
   const hidden = page.getByTestId("chat-session-hidden");
+  await filters.click();
   await hidden.click();
-  await expect(hidden).toHaveAttribute("aria-pressed", "true");
+  await expect(hidden).toBeChecked();
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(filters).toHaveAccessibleName(/2 active/);
-  const states = page.getByTestId("session-filters");
-  await expect(states).toBeVisible();
-  expect(
-    await states.evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientHeight <= 44),
-  ).toBe(true);
+  await expect(filters).toHaveAccessibleName(/3 active/);
+  await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
   await shot("desktop");
   await toggleThemeInPlace(page);
   await shot("desktop-alt");
@@ -126,6 +129,9 @@ test("phone session filters survive resize and reload", async ({ page }, info) =
   await filters.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("chat-session-agent")).toBeVisible();
+  const states = page.getByTestId("session-filters");
+  await expect(states).toBeVisible();
+  expect(await states.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await shot("desktop-open");
   await expect(page.getByTestId("chat-session-agent")).toHaveValue("codex");
   await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
@@ -134,9 +140,9 @@ test("phone session filters survive resize and reload", async ({ page }, info) =
   await filters.click();
   await expect(page.getByTestId("chat-session-agent")).toHaveValue("codex");
   await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
-  await expect(page.getByTestId("chat-session-hidden")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("chat-session-hidden")).toBeChecked();
   await page.keyboard.press("Escape");
-  await page.getByTestId("chat-session-search").fill("cart totals");
+  await searchSessions(page, "cart totals");
   await expect(page.getByTestId("chat-history-row")).toHaveCount(0);
   await filters.click();
   const agent = page.getByTestId("chat-session-agent");
@@ -361,6 +367,7 @@ test("Hidden reveals automatic sessions with a robot on desktop and phone", asyn
     await page.setViewportSize({ width, height: 844 });
     const robot = page.getByTestId("automatic-session");
     const toggle = page.getByTestId("chat-session-hidden");
+    await page.getByTestId("chat-session-filters").click();
     const rows = page.getByTestId("chat-history-row");
     await expect(rows).toHaveCount(2);
     await expect(rows.filter({ hasText: "Release checks" })).toHaveCount(0);
@@ -372,5 +379,6 @@ test("Hidden reveals automatic sessions with a robot on desktop and phone", asyn
     await expect(robot).toHaveAccessibleName("Automatically started session");
     await toggle.click();
     await expect(robot).toHaveCount(0);
+    await page.keyboard.press("Escape");
   }
 });

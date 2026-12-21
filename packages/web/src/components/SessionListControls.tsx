@@ -1,94 +1,121 @@
-import { ArrowUp, Eye, EyeOff, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ArrowUp, ChevronDown, RefreshCw, Search, Sparkles, SquarePen, X } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 import { ActionHelp } from "@/components/ActionHelp";
 import { agentDisplayName } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   SESSION_SORT_LABELS,
   SESSION_SORTS,
   type SessionHistory,
   type SessionSort,
 } from "@/hooks/useSessionHistory";
-import { AGENT_STATES } from "@/lib/agent-state";
+
 import { SESSION_FILTER_LABELS, SESSION_FILTERS } from "@/lib/session-filter";
 import { cn } from "@/lib/utils";
 
-export function SessionListControls({ history }: { history: SessionHistory }) {
-  const active = Number(!!history.agentFilter) + Number(history.sort !== "active-desc");
+export function SessionListControls({
+  history,
+  children,
+  docked,
+}: {
+  history: SessionHistory;
+  children?: ReactNode;
+  docked?: boolean;
+}) {
+  const [searching, setSearching] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const active =
+    Number(!!history.agentFilter) +
+    Number(history.sort !== "active-desc") +
+    Number(history.includeHidden) +
+    Number(history.filter !== "all");
+  const label = history.section === "recents" ? "Recents" : "Projects";
+
+  const showSearch = searching || !!history.search;
   return (
-    <div className="@container min-w-0 space-y-2">
-      <div className="flex items-center gap-1">
-        <Input
-          data-testid="chat-session-search"
-          aria-label="Search sessions"
-          placeholder="Search…"
-          value={history.search}
-          onChange={(event) => history.setSearch(event.target.value)}
-          className="min-w-0 flex-1"
-        />
-        <ActionHelp
-          label="Search inside conversations"
-          description="Also match words inside transcripts (ripgrep) and archived sessions. Requires ripgrep for live content; archived search uses embeddings when configured."
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Search inside conversations"
-            aria-pressed={history.deep}
-            data-testid="chat-session-deep-search"
-            onClick={() => history.setDeep(!history.deep)}
-            className={cn(history.deep && "bg-surface-highest text-on-surface")}
-          >
-            <Sparkles />
-          </Button>
-        </ActionHelp>
-        <ActionHelp
-          label="Show hidden sessions"
-          description="Include hidden sessions in the list. A robot marks sessions ORC started automatically."
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Show hidden sessions"
-            aria-pressed={history.includeHidden}
-            data-testid="chat-session-hidden"
-            onClick={() => history.setIncludeHidden(!history.includeHidden)}
-            className={cn(history.includeHidden && "bg-surface-highest text-on-surface")}
-          >
-            {history.includeHidden ? <Eye /> : <EyeOff />}
-          </Button>
-        </ActionHelp>
+    <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex items-center gap-0.5">
         <Popover>
           <PopoverTrigger asChild>
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              data-testid="chat-session-filters"
               actionHelp={false}
-              title="Filter and sort sessions"
-              aria-label={
-                active ? `Filter and sort sessions (${active} active)` : "Filter and sort sessions"
-              }
-              className={cn("relative", active > 0 && "bg-surface-highest text-on-surface")}
+              data-testid="chat-session-filters"
+              data-section={history.section}
+              aria-label={`${label}, filter and sort sessions${active ? `, ${active} active` : ""}`}
+              className="min-w-0 justify-start gap-1 px-1 text-sm"
             >
-              <SlidersHorizontal />
+              <span className="truncate">{label}</span>
+              <ChevronDown />
               {active > 0 && (
-                <span
-                  aria-hidden
-                  className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
-                />
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
               )}
             </Button>
           </PopoverTrigger>
           <PopoverContent
-            align="end"
-            aria-label="Filter and sort sessions"
-            className="grid w-56 gap-3 text-sm"
+            align="start"
+            aria-label="Session view"
+            className="grid w-72 gap-3 text-sm"
           >
+            <div className="flex gap-1">
+              {(["recents", "projects"] as const).map((section) => (
+                <PopoverClose asChild key={section}>
+                  <Button
+                    variant="ghost"
+                    data-testid={`session-navigation-${section}`}
+                    aria-pressed={section === history.section}
+                    className={cn("flex-1", section === history.section && "bg-surface-highest")}
+                    onClick={() => history.chooseSection(section)}
+                  >
+                    {section === "recents" ? "Recents" : "Projects"}
+                  </Button>
+                </PopoverClose>
+              ))}
+              <Button
+                variant="ghost"
+                size="icon"
+                data-testid="session-list-refresh"
+                aria-label="Refresh sessions"
+                disabled={history.refreshingSessions}
+                onClick={() => void history.refreshSessions()}
+              >
+                <RefreshCw className={history.refreshingSessions ? "animate-spin" : undefined} />
+              </Button>
+            </div>
+            <fieldset
+              aria-label="Filter sessions by state"
+              data-testid="session-filters"
+              className="grid grid-cols-2 gap-1"
+            >
+              {SESSION_FILTERS.map((state) => (
+                <Button
+                  key={state}
+                  variant="ghost"
+                  data-testid={`session-filter-${state}`}
+                  aria-pressed={history.filter === state}
+                  className={cn(
+                    "justify-between px-2",
+                    history.filter === state && "bg-surface-highest",
+                  )}
+                  onClick={() => history.setFilter(state)}
+                >
+                  {SESSION_FILTER_LABELS[state]}
+                  <span
+                    data-testid="session-filter-count"
+                    className={
+                      state === "needs-you" && history.counts[state]
+                        ? "text-warning"
+                        : "text-outline"
+                    }
+                  >
+                    {history.counts[state]}
+                  </span>
+                </Button>
+              ))}
+            </fieldset>
             <label className="grid gap-1">
               Agent
               <select
@@ -122,9 +149,77 @@ export function SessionListControls({ history }: { history: SessionHistory }) {
                 ))}
               </select>
             </label>
+
+            <label className="flex min-h-8 items-center gap-2 max-md:min-h-11">
+              <input
+                type="checkbox"
+                data-testid="chat-session-hidden"
+                checked={history.includeHidden}
+                onChange={(event) => history.setIncludeHidden(event.target.checked)}
+              />
+              Show hidden sessions
+            </label>
           </PopoverContent>
         </Popover>
+        <span className="flex-1" />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={showSearch ? "Close search" : "Search sessions"}
+          aria-expanded={showSearch}
+          data-testid="chat-session-search-toggle"
+          onClick={() => {
+            if (showSearch) history.setSearch("");
+            setSearching(!showSearch);
+            if (!showSearch) requestAnimationFrame(() => input.current?.focus());
+          }}
+        >
+          {showSearch ? <X /> : <Search />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          data-testid="chat-history-new"
+          aria-label="New session"
+          disabled={history.pending}
+          onClick={history.newSession}
+        >
+          <span data-testid={docked ? "chat-clear-button" : undefined} className="inline-flex">
+            <SquarePen />
+          </span>
+        </Button>
+        {children}
       </div>
+      {showSearch && (
+        <div className="flex items-center gap-1">
+          <Input
+            ref={input}
+            data-testid="chat-session-search"
+            aria-label="Search sessions"
+            placeholder="Search…"
+            value={history.search}
+            onChange={(event) => history.setSearch(event.target.value)}
+            className="min-w-0 flex-1"
+          />
+          <ActionHelp
+            label="Search inside conversations"
+            description="Also match words inside transcripts (ripgrep) and archived sessions. Requires ripgrep for live content; archived search uses embeddings when configured."
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Search inside conversations"
+              aria-pressed={history.deep}
+              data-testid="chat-session-deep-search"
+              onClick={() => history.setDeep(!history.deep)}
+              className={cn(history.deep && "bg-surface-highest text-on-surface")}
+            >
+              <Sparkles />
+            </Button>
+          </ActionHelp>
+        </div>
+      )}
       {history.deepSearching && history.searchMeta && (
         <p data-testid="chat-session-search-meta" className="text-xs text-muted-foreground">
           {history.searchMeta.rg
@@ -137,65 +232,44 @@ export function SessionListControls({ history }: { history: SessionHistory }) {
           {history.archive.data.degraded}
         </p>
       )}
-
-      <fieldset
-        aria-label="Filter sessions by state"
-        data-testid="session-filters"
-        className="flex min-w-0 flex-wrap gap-1"
-      >
-        {SESSION_FILTERS.map((state) => {
-          const Icon = state === "all" ? null : AGENT_STATES[state].Icon;
-          return (
-            <ActionHelp key={state} label={SESSION_FILTER_LABELS[state]}>
-              <button
-                type="button"
-                data-testid={`session-filter-${state}`}
-                aria-pressed={history.filter === state}
-                onClick={() => history.setFilter(state)}
-                className={cn(
-                  "inline-flex min-h-8 grow items-center justify-center gap-1 rounded-md px-1 text-xs whitespace-nowrap max-lg:min-h-11",
-                  history.filter === state
-                    ? "bg-surface-highest text-on-surface"
-                    : "text-muted-foreground hover:bg-surface",
-                )}
-              >
-                {Icon && <Icon size={14} className="@min-[330px]:hidden" aria-hidden />}
-                <span className={Icon ? "@max-[330px]:sr-only" : undefined}>
-                  {SESSION_FILTER_LABELS[state]}
-                </span>
-                <span
-                  data-testid="session-filter-count"
-                  className={cn(
-                    "tabular-nums",
-                    state === "needs-you" && history.counts[state]
-                      ? "text-warning"
-                      : "text-outline",
-                  )}
-                >
-                  {history.counts[state]}
-                </span>
-              </button>
-            </ActionHelp>
-          );
-        })}
-      </fieldset>
     </div>
   );
 }
 
-/** Sits beside the filters, never over a row, so reaching it keeps the list frozen. */
-export function StableOrderPill({ pending, onApply }: { pending: number; onApply: () => void }) {
-  if (pending <= 0) return null;
+export function SessionListStatus({ history }: { history: SessionHistory }) {
+  const attention = history.counts["needs-you"];
+  const { pending, apply } = history.stable;
+  if (!attention && !pending && history.filter === "all") return null;
   return (
-    <button
-      type="button"
-      data-testid="stable-order-pill"
-      onClick={onApply}
-      className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-primary hover:bg-surface max-sm:px-1.5"
-    >
-      <ArrowUp aria-hidden="true" size={12} />
-      {pending}
-      <span className="max-sm:sr-only"> updated</span>
-    </button>
+    <div className="flex items-center gap-1">
+      {(attention > 0 || history.filter !== "all") && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-xs text-warning"
+          onClick={() => history.setFilter(history.filter === "all" ? "needs-you" : "all")}
+        >
+          {history.filter === "all" ? (
+            `${attention} need${attention === 1 ? "s" : ""} you`
+          ) : (
+            <>
+              {SESSION_FILTER_LABELS[history.filter]} <X />
+            </>
+          )}
+        </Button>
+      )}
+      {pending > 0 && (
+        <button
+          type="button"
+          data-testid="stable-order-pill"
+          onClick={apply}
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-primary hover:bg-surface max-sm:px-1.5"
+        >
+          <ArrowUp aria-hidden="true" size={12} />
+          {pending}
+          <span className="max-sm:sr-only"> updated</span>
+        </button>
+      )}
+    </div>
   );
 }

@@ -4,7 +4,9 @@ ORC can display sessions started outside ORC by supported coding agents, alongsi
 
 ## Find a session
 
-Open **Chat** and search by title or summary. Choose a status below the search box, or open **Filter and sort sessions** to pick an agent or change the order. A dot marks an active agent filter or a custom order. Select a session to read the transcript and check its folder. If it’s read-only, continue in the native app.
+Open **Chat** to see recent sessions across projects. Select **Recents** to switch to **Projects**, filter by agent or status, change the order, or show hidden sessions. ORC remembers your view and expanded projects. Select **Search sessions** to search titles and summaries. Turn on **Search inside conversations** for transcript matches.
+
+Hover over a provider icon or focus it with the keyboard to see the model, permissions and folder when available. Click or tap the icon to keep the details open. Select the session title to read its transcript.
 
 ## Continue or message
 
@@ -12,7 +14,7 @@ When you open a long saved chat, ORC shows the latest messages first. Scroll to 
 
 Choose **Continue in chat** when available. To send a note to a running agent, use `/send <session id> <message>`. Check **Messages** in the session viewer for queued notes.
 
-You may rename or hide a session from its actions. The X on an open session row also removes it from the session list and keeps its history and background work. Turn on **Show hidden sessions** in the session list to bring a hidden session back. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
+You may rename or hide a session from its actions. Right-click the title or select the time at the end of the row. Choose **Hide from sessions** on an open chat to keep its history and background work while hiding the row. Turn on **Show hidden sessions** in the session list to bring a hidden session back. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
 
 ## Handle interrupted sessions safely
 

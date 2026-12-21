@@ -3,7 +3,10 @@ import { expect, test } from "@playwright/test";
 import {
   chooseChatAgent,
   chooseChatModel,
+  hideSession,
   openChatHistory,
+  searchSessions,
+  sessionViewAction,
   settingsSection,
   waitHistoryClosed,
 } from "./_chat-ui";
@@ -306,15 +309,15 @@ for (const width of [1440, 390]) {
     await expect(pill).toHaveAccessibleName(/retained-model/);
     await page.getByTestId("chat-clear-button").click();
     await openChatHistory(page);
-    await page.getByTestId("chat-session-search").fill(marker);
+    await searchSessions(page, marker);
     await expect(
       page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
     ).toHaveCount(1);
-    await page.getByTestId("chat-session-list").getByTestId("chat-tab-close").click();
+    await hideSession(page, page.getByTestId("chat-session-list").getByTestId("chat-tab"));
     await expect(
       page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
     ).toHaveCount(0);
-    await page.getByTestId("chat-session-hidden").click();
+    await sessionViewAction(page, "chat-session-hidden");
     await expect(
       page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
     ).toBeVisible();
@@ -328,12 +331,12 @@ for (const width of [1440, 390]) {
     await page.getByTestId("chat-input").fill("");
     await page.getByTestId("chat-clear-button").click();
     await openChatHistory(page);
-    await page.getByTestId("chat-session-hidden").click();
-    await page.getByTestId("chat-session-search").fill(marker);
+    await sessionViewAction(page, "chat-session-hidden");
+    await searchSessions(page, marker);
     const list = page.getByTestId("chat-session-list");
-    await list.getByTestId("chat-tab-close").click();
+    await hideSession(page, list.getByTestId("chat-tab"));
     await expect(list.getByTestId("chat-tab-close")).toHaveCount(0);
-    await page.getByTestId("chat-session-hidden").click();
+    await sessionViewAction(page, "chat-session-hidden");
     const reload = page.waitForResponse(
       (response) =>
         /\/api\/chat\/threads\/[^/]+$/.test(new URL(response.url()).pathname) && response.ok(),

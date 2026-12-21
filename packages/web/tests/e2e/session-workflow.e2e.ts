@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { LIVE_REGISTRY_DIR, writeRegistration } from "../../../core/src/live-session";
+import { searchSessions, sessionViewAction } from "./_chat-ui";
 import { pauseBrowserClock } from "./_clock";
 import { apiDelete, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
@@ -131,7 +132,7 @@ for (const width of [1440, 390]) {
       await pauseBrowserClock(page);
       try {
         if (width === 1440) {
-          await page.getByTestId("chat-session-search").fill(title);
+          await searchSessions(page, title);
           await expect(row).toHaveCount(1);
           await expect(row.locator('select[data-testid="link-task"]')).toHaveCount(0);
         }
@@ -178,7 +179,7 @@ for (const width of [1440, 390]) {
       await page.goto(`/chat?project=${project.id}&sessionList=show`);
       writeRegistration({ ...registration, status: "stopped", updatedAt: Date.now() });
       await apiPost(request, "/sessions/live/sync", {});
-      await page.getByTestId("session-list-refresh").click();
+      await sessionViewAction(page, "session-list-refresh");
       await expect(
         page.locator("[data-history-id]").filter({ hasText: title }).first(),
       ).toBeVisible();

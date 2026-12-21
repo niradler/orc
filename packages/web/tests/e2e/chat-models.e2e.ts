@@ -5,6 +5,7 @@ import {
   chooseChatEffort,
   chooseChatModel,
   openChatModel,
+  sessionViewAction,
   showPickerTab,
   showSessionSection,
 } from "./_chat-ui";
@@ -439,14 +440,15 @@ test("closing an idle chat during a failed model save restores the saved choice"
     await panel
       .getByTestId("chat-tab")
       .filter({ has: page.locator('[data-testid="chat-session-select"][aria-current="true"]') })
-      .getByTestId("chat-tab-close")
+      .getByTestId("chat-session-actions")
       .click();
+    await page.getByTestId("chat-tab-close").click();
     await expect(panel.getByTestId("chat-message-content")).toHaveCount(0);
   } finally {
     hold.resolve();
   }
   await response;
-  await page.getByTestId("chat-session-hidden").click();
+  await sessionViewAction(page, "chat-session-hidden");
   await row.click();
   await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
   await expect(page.getByTestId("chat-model-current")).toHaveText("First model");
