@@ -221,6 +221,16 @@ for (const width of [1440, 390]) {
       path: testInfo.outputPath(`session-header-${width}.png`),
       animations: "disabled",
     });
+    if (width === 390) {
+      const reply = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+      await reply.getByTestId("chat-message-selection-menu").click();
+      await expect(page.getByTestId("chat-message-selection-actions")).toBeVisible();
+      await captureState(page, {
+        path: testInfo.outputPath("message-menu-390.png"),
+        animations: "disabled",
+      });
+      await page.keyboard.press("Escape");
+    }
     if (width === 1440) {
       await toggleThemeInPlace(page);
       await captureState(page, {

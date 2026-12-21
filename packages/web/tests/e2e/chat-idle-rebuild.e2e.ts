@@ -152,10 +152,6 @@ test("rebuilding an idle session's transcript does not pop the working panel", a
   await page.waitForTimeout(1200);
   await expect(page.getByTestId("chat-working-spinner")).toHaveCount(0);
   expect(await page.evaluate(() => window.__sawWorking ?? false)).toBe(false);
-  await expect(page.getByTestId("chat-header-state").first()).toHaveAttribute(
-    "data-state",
-    "idle",
-    { timeout: 15_000 },
-  );
+  await expect(page.getByTestId("chat-header-state")).toHaveCount(0);
   await expect(page.getByTestId("chat-working-spinner")).toHaveCount(0);
 });

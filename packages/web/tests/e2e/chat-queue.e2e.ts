@@ -363,6 +363,8 @@ for (const width of [390, 1440]) {
     const queue = panel.getByTestId("chat-message-queue");
     const toggle = panel.getByTestId("chat-queue-toggle");
     await expect(toggle).toHaveText("2 pending");
+    await expect(panel.getByTestId("chat-working-timer")).toBeVisible();
+    await expect(panel.getByTestId("chat-header-state")).toHaveCount(0);
     await expect(queue).not.toHaveAttribute("open");
     expect((await queue.boundingBox())?.height).toBeLessThanOrEqual(46);
     await page.screenshot({ path: testInfo.outputPath("pending-collapsed.png") });

@@ -441,6 +441,11 @@ Larger screens offer a resizable panel and a full-screen icon. Keep the same
 conversation and stream while switching presentation. Use one compact header and
 composer; activity indicators must not move or obscure Send/Stop.
 
+Keep the title clear of duplicate status icons. Show progress and requests in the
+conversation and status in the session list. On phones, group message actions in
+one touch menu and preserve native text selection. On desktop, expose actions on
+hover and keyboard focus.
+
 Use one bottom composer for an interactive session. Keep the provider mark and model
 together, group attachments and voice under **+**, and show dictation only when
 configured and enabled. Show queue and steering controls only when they apply.

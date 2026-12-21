@@ -27,6 +27,8 @@ Select a file path in a reply or tool call to open it in **Inspector → Files**
 
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
+Hover over a message or focus its controls to copy it or fork a reply into a new session. On a phone, tap **…** below the message. Long-press text to select part of a reply.
+
 Select the chat title for settings, analytics, refresh and supported actions such as **Continue in terminal** and **Compact context**. Select the project beside the title (on a phone, tap the title and choose **Workspace**) to check the host, copy the working folder or see the current branch. Choose the workspace in the composer before sending the first message.
 
 In a session viewer, select the magnifying glass to search the transcript. Open **Session actions** (•••) to copy the resume command, refresh, attach a task, rename, hide or send the session to a host. Linked tasks and scratchpads appear there when available.

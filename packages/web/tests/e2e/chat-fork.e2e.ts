@@ -31,9 +31,13 @@ for (const width of [1440, 390]) {
 
     const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
     if (width > 767) await assistant.hover();
-    // Touch and narrow layouts keep the actions visible without hover.
-    await expect(assistant.getByTestId("chat-message-copy")).toBeVisible();
-    await assistant.getByTestId("chat-message-fork").click();
+    else {
+      await expect(assistant.getByTestId("chat-message-copy")).toHaveCount(0);
+      await assistant.getByTestId("chat-message-selection-menu").click();
+    }
+    const actions = width > 767 ? assistant : page.getByTestId("chat-message-selection-actions");
+    await expect(actions.getByTestId("chat-message-copy")).toBeVisible();
+    await actions.getByTestId("chat-message-fork").click();
 
     const notice = page.getByTestId("chat-fork-notice");
     await expect(notice).toContainText("Forked from");

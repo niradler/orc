@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 // A chat that was never resumed from an agent session has no usage record: the
-// header shows only the state, and the turn footer omits the figures it lacks.
+// header omits redundant state, and the turn footer omits the figures it lacks.
 for (const width of [1440, 390]) {
   test(`chat header omits unknown usage at ${width}px`, async ({ page }, testInfo) => {
     const now = Date.now();
@@ -49,10 +49,7 @@ for (const width of [1440, 390]) {
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
     await expect(page.getByTestId("chat-message-content").last()).toContainText("money boundary");
 
-    await expect(page.getByTestId("chat-header-state").filter({ visible: true })).toHaveAttribute(
-      "data-state",
-      "idle",
-    );
+    await expect(page.getByTestId("chat-header-state")).toHaveCount(0);
     await expect(page.getByTestId("chat-session-strip")).toHaveCount(0);
 
     // No recorded model and no recorded request: absent fields stay absent.
@@ -75,7 +72,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("chat header state stays inside a 320px phone", async ({ page }, testInfo) => {
+test("chat title stays inside a 320px phone", async ({ page }, testInfo) => {
   const now = Date.now();
   const thread: ChatThread = {
     id: HOME.chatA,
@@ -130,16 +127,17 @@ test("chat header state stays inside a 320px phone", async ({ page }, testInfo) 
   );
 
   await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
-  const state = page.getByTestId("chat-header-state").filter({ visible: true });
-  await expect(state).toBeVisible();
+  const title = page.getByTestId("chat-options-button").filter({ visible: true });
+  await expect(title).toContainText("Round cart totals to cents");
+  await expect(page.getByTestId("chat-header-state")).toHaveCount(0);
   await expect(page.getByTestId("chat-turn-cache")).toContainText("cached");
   await expect(page.getByTestId("chat-message-duration")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
-  const box = await state.boundingBox();
+  const box = await title.boundingBox();
   expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
   await page.screenshot({
-    path: testInfo.outputPath("chat-header-state-320.png"),
+    path: testInfo.outputPath("chat-header-title-320.png"),
     animations: "disabled",
   });
 });

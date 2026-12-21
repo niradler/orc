@@ -111,7 +111,6 @@ import { SessionLineage } from "@/components/SessionLineage";
 import { SessionMessageInbox } from "@/components/SessionMessageInbox";
 import { SessionView } from "@/components/SessionView";
 import { SnoozedWaitingBanner } from "@/components/SnoozeMenu";
-import { StateBadge } from "@/components/StateBadge";
 import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -137,16 +136,10 @@ import {
   useSessionSubagents,
 } from "@/hooks/useSessions";
 import { useCompactViewport } from "@/hooks/useVisualViewport";
-import {
-  type AgentState,
-  chatSessionState,
-  liveSessionState,
-  pendingLabel,
-} from "@/lib/agent-state";
+import { pendingLabel } from "@/lib/agent-state";
 import { chatBackgroundWork } from "@/lib/chat-background";
 import { commandSegments } from "@/lib/chat-commands";
 import { chatDividers } from "@/lib/chat-dividers";
-
 import { retryPrompt } from "@/lib/chat-retry";
 import {
   appendDraftQuote,
@@ -403,19 +396,6 @@ export function ChatPanel({
     () => threadPendingRequests.find((request) => isRequestSnoozed(request)) ?? null,
     [threadPendingRequests],
   );
-  const runClaim = !!session.data?.running || session.data?.live?.status === "running";
-  const sessionState: AgentState | null = chatSessionState({
-    needsYou: !!permission || !!question || threadPendingRequests.length > 0,
-    failed: !!error,
-    streaming,
-    reconnecting,
-    refreshing,
-    turnElsewhere,
-    runClaim,
-    hasThread: !!thread,
-    workingChildren: session.data?.workingChildren,
-    waitingChildren: session.data?.waitingChildren,
-  });
   const childWorking = session.data?.workingChildren ?? 0;
   const childWaiting = session.data?.waitingChildren ?? 0;
   useEffect(() => {
@@ -697,7 +677,6 @@ export function ChatPanel({
     : viewId
       ? (viewed?.name ?? "Session")
       : (session.data?.title ?? thread?.title);
-  const headerState = viewId ? (viewed ? liveSessionState(viewed) : null) : sessionState;
   const dividers = useMemo(
     () =>
       chatDividers(
@@ -1243,14 +1222,6 @@ export function ChatPanel({
                 {sessionActions}
               </h2>
             )}
-            {headerState && (
-              <StateBadge
-                state={headerState}
-                compact
-                testId="chat-header-state"
-                className={phone && headerState === "idle" ? "sr-only" : "shrink-0"}
-              />
-            )}
             <div className="min-w-0 flex-1" aria-hidden="true" />
             {phone && (
               <button
@@ -1586,6 +1557,7 @@ export function ChatPanel({
                                 !!stored?.model ||
                                 !!usage?.input_tokens) && (
                                 <ChatMessageActions
+                                  phone={phone}
                                   threadId={message.id === streamingId ? undefined : thread?.id}
                                   messageId={message.id}
                                   role={message.role === "user" ? "user" : "assistant"}

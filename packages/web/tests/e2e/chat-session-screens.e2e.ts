@@ -546,12 +546,9 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Escape");
     if (width === 390) await page.keyboard.press("Escape");
     await expect(page.getByTestId("chat-permission-chip")).toBeVisible();
-    // The header carries only the state; agent, model and cache live on the turn.
+    // Agent, model and cache live on the turn.
     await expect(page.getByTestId("chat-session-strip")).toHaveCount(0);
-    await expect(page.getByTestId("chat-header-state").filter({ visible: true })).toHaveAttribute(
-      "data-state",
-      "idle",
-    );
+    await expect(page.getByTestId("chat-header-state")).toHaveCount(0);
     // The turn records its own model, usage on the newest turn, and both dividers.
     await expect(page.getByTestId("chat-turn-model")).toHaveCount(2);
     await expect(page.getByTestId("chat-turn-divider-model")).toContainText("claude-opus-4-1");
