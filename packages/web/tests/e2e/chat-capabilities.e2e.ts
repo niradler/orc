@@ -136,12 +136,36 @@ for (const width of [390, 1440]) {
       backend: "codex-cli",
       capabilities,
       runtimeId: "native-steer",
-      sourceId: null,
+      sourceId: "steer-demo",
       cwd: "/fixture",
       host: null,
       messages: [],
       updatedAt: Date.now(),
     };
+    await page.route("**/api/git/worktrees?**", (r) =>
+      r.fulfill({
+        json: { root: thread.cwd, worktrees: [{ path: thread.cwd, branch: "main", main: true }] },
+      }),
+    );
+    await page.route("**/api/sessions/live/steer-demo/cache", (r) =>
+      r.fulfill({
+        json: {
+          latest: {
+            input_tokens: 12000,
+            cached_input_tokens: 0,
+            cache_write_tokens: null,
+            recorded_at: new Date().toISOString(),
+            may_be_cold_after: null,
+            context_tokens: 12000,
+            context_window: 64000,
+          },
+          totals: null,
+          output_tokens: null,
+          requests: 1,
+          compactions: [],
+        },
+      }),
+    );
     await installSteeringFixture(page, thread, { failFirst: width === 390 });
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
@@ -171,6 +195,13 @@ for (const width of [390, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    for (const id of ["chat-workspace-branch", "chat-context-meter", "chat-send-button"]) {
+      const control = page.getByTestId(id).filter({ visible: true });
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const box = await control.boundingBox();
+      const target = await queue.boundingBox();
+      expect(Math.abs((box?.y ?? -100) - (target?.y ?? 0))).toBeLessThanOrEqual(2);
+    }
     await page.screenshot({ path: testInfo.outputPath(`steering-${width}.png`) });
     if (process.env.ORC_SCREENSHOT_DIR) {
       await page

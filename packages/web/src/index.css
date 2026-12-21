@@ -292,6 +292,10 @@ html[data-chat-font="serif"] {
   }
 }
 
+.chat-composer-tools .composer-chip {
+  border: 0;
+}
+
 @container chat-composer (width < 640px) {
   .composer-chip {
     width: 32px;
@@ -310,19 +314,21 @@ html[data-chat-font="serif"] {
     gap: 0;
   }
 
-  /* The composite chip's border sits outside the inner button's 32px target. */
-  .composer-chip:has([data-chip-main]) {
-    width: 34px;
-  }
-
-  .chat-composer-tools,
   .chat-workspace-controls {
     flex-wrap: nowrap;
   }
 
+  .chat-context-value {
+    display: none;
+  }
+
+  .chat-composer-row {
+    flex-wrap: wrap;
+  }
+
   .chat-composer-tools {
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex: 1 0 auto;
+    max-width: 100%;
   }
 
   .chat-composer-tools > * {
@@ -330,7 +336,9 @@ html[data-chat-font="serif"] {
   }
 }
 
-@container chat-composer (width < 340px) {
+@container chat-composer (width < 420px) {
+  .chat-composer-row,
+  .chat-send-actions,
   .chat-composer-tools,
   .chat-workspace-controls {
     column-gap: 0;

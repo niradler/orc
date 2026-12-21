@@ -21,8 +21,8 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Paperclip,
   Pencil,
+  Plus,
   RefreshCw,
   Settings2,
   SkipForward,
@@ -73,7 +73,6 @@ import {
 import { ChatForkNotice } from "@/components/ChatForkNotice";
 import { ChatLiveAnnouncer } from "@/components/ChatLiveStatus";
 import { ChatMessageActions } from "@/components/ChatMessageActions";
-import { ChatPermissionChip } from "@/components/ChatPermissionSelect";
 import {
   ChatPromptMenu,
   chatCommandOptionId,
@@ -92,6 +91,7 @@ import {
 } from "@/components/ChatVoiceMode";
 import { ChatWorkStatus } from "@/components/ChatWorkStatus";
 import { ChatWorkspaceControls } from "@/components/ChatWorkspaceControls";
+import { ComposerBoxContext } from "@/components/ComposerChip";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { MobileChatShell } from "@/components/chat-mobile/MobileChatShell";
 import { IssueStartCountdown } from "@/components/IssueStartCountdown";
@@ -2069,7 +2069,7 @@ export function ChatPanel({
             <div
               data-hero={hero ? "true" : "false"}
               className={cn(
-                "chat-composer-footer relative w-full shrink-0 px-4 pt-2 pb-3 sm:px-6",
+                "chat-composer-footer relative w-full shrink-0 px-2 pt-2 pb-3 sm:px-6",
                 // The hero gives the composer the same column and width as the
                 // docked footer; only its place in the column changes.
                 hero && "pt-4",
@@ -2172,7 +2172,7 @@ export function ChatPanel({
                     if (!assistant) addFiles(Array.from(event.dataTransfer.files));
                   }
                 }}
-                className="chat-composer-box mx-auto w-full max-w-(--chat-width) rounded-2xl border border-border bg-surface p-2 focus-within:ring-2 focus-within:ring-focus"
+                className="chat-composer-box mx-auto w-full max-w-(--chat-width) rounded-2xl border border-border bg-surface p-2 max-sm:p-1.5 focus-within:ring-2 focus-within:ring-focus"
               >
                 {files.length > 0 && (
                   <ul data-testid="chat-attachments" className="flex flex-wrap gap-1 px-2 pb-1">
@@ -2286,11 +2286,11 @@ export function ChatPanel({
                         submit();
                       }
                     }}
-                    rows={hero ? 3 : 1}
+                    rows={1}
                     className={`chat-composer-input ${composerText} relative block w-full resize-none overflow-y-auto bg-transparent placeholder:text-on-surface-variant focus-visible:outline-hidden disabled:opacity-60 ${highlighted ? "text-transparent caret-on-surface" : ""}`}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="chat-composer-row flex items-center justify-between gap-2">
                   {voice.active && <ChatVoiceOverlay voice={voice} />}
                   {dictation.phase !== "idle" && <ChatDictationPill dictation={dictation} />}
                   <div
@@ -2307,7 +2307,7 @@ export function ChatPanel({
                         data-testid="chat-attach-button"
                         title="Attach files (up to 20 MB total)"
                       >
-                        <Paperclip size={16} />
+                        <Plus size={17} />
                         <input
                           type="file"
                           multiple
@@ -2324,15 +2324,17 @@ export function ChatPanel({
                     )}
                     <ChatDictationButton dictation={dictation} disabled={!ready} />
                     <ChatVoiceButton voice={voice} disabled={!ready || dictation.busy} />
-                    <ChatAgentModelPicker key={thread?.id ?? "new"} />
-                    {!assistant && (
-                      <>
-                        <ChatWorkspaceControls />
-                        <ChatPermissionChip />
-                      </>
-                    )}
+                    <ComposerBoxContext value={composerBox}>
+                      <ChatAgentModelPicker key={thread?.id ?? "new"} />
+                      {!assistant && <ChatWorkspaceControls />}
+                    </ComposerBoxContext>
                   </div>
-                  <div className={cn("flex items-center gap-1", voice.active && "hidden")}>
+                  <div
+                    className={cn(
+                      "chat-send-actions ml-auto flex items-center gap-1",
+                      voice.active && "hidden",
+                    )}
+                  >
                     <ChatContextMeter
                       usage={latestUsage ?? frozenUsage}
                       window={latestUsage?.context_window ?? contextWindow}

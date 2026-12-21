@@ -61,7 +61,9 @@ export function ChatContextMeter({
             <ContextRing percent={percent} color={`var(--color-${tone})`} />
           </Suspense>
         )}
-        {percent === null ? formatTokenCount(used, false) : `${percent}%`}
+        <span className="chat-context-value">
+          {percent === null ? formatTokenCount(used, false) : `${percent}%`}
+        </span>
       </PopoverTrigger>
       <PopoverContent
         data-testid="chat-context-meter-popover"

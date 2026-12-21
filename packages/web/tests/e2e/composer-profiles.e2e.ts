@@ -76,6 +76,7 @@ for (const width of [1440, 390]) {
     await showPickerTab(page, "effort");
     await page.getByTestId("chat-effort-option-max").click();
     await openChatAgentModel(page);
+    await showPickerTab(page, "profiles");
     await page.getByTestId("chat-profile-new").click();
     await page.getByTestId("chat-profile-name").fill("Deep plan");
     await page.getByTestId("chat-profile-save").click();
@@ -113,6 +114,7 @@ for (const width of [1440, 390]) {
     // Changing the effort breaks the match, so the chip is the model again.
     await expect(page.getByTestId("chat-model-current")).toHaveText("Opus");
     await openChatAgentModel(page);
+    await showPickerTab(page, "profiles");
     await page.getByTestId(`chat-profile-edit-${id}`).click();
     await page.getByTestId("chat-profile-replace").check();
     await page.getByTestId("chat-profile-save").click();
@@ -126,11 +128,16 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Escape");
     await chooseChatAgent(page, "codex");
     await openChatAgentModel(page);
+    await showPickerTab(page, "profiles");
     await page.getByRole("button", { name: "Deep review", exact: true }).click();
     await expect(
       page.getByTestId("chat-agent-model-button").filter({ visible: true }),
-    ).toHaveAccessibleName("Agent and model: Claude Code, Opus, Low effort, profile Deep review");
-    await expect(page.getByTestId("chat-permission-chip")).toHaveAttribute("data-mode", "plan");
+    ).toHaveAccessibleName(
+      "Agent and model: Claude Code, Opus, Low effort, Permissions: Plan, profile Deep review",
+    );
+    await expect(
+      page.getByTestId("chat-agent-model-button").filter({ visible: true }),
+    ).toHaveAttribute("data-mode", "plan");
 
     await openChatAgentModel(page);
     await showPickerTab(page, "agent");
@@ -156,15 +163,18 @@ test("a save from a stale tab is refused and retried, never dropping the other t
   };
   const first = await open();
   const second = await open();
+  await showPickerTab(first, "profiles");
   await first.getByTestId("chat-profile-new").click();
   await first.getByTestId("chat-profile-name").fill("From first tab");
   await first.getByTestId("chat-profile-save").click();
   await expect(first.getByTestId("chat-profiles")).toContainText("From first tab");
   await second.getByTestId("chat-model-favorite-sonnet").click();
-  await expect(second.getByTestId("chat-profiles").getByRole("alert")).toContainText(
+  await expect(second.getByTestId("chat-agent-model-picker").getByRole("alert")).toContainText(
     "changed elsewhere",
   );
+  await showPickerTab(second, "profiles");
   await expect(second.getByTestId("chat-profiles")).toContainText("From first tab");
+  await showPickerTab(second, "model");
   await second.getByTestId("chat-model-favorite-sonnet").click();
   await expect(second.getByTestId("chat-model-favorite-sonnet")).toHaveAttribute(
     "aria-pressed",
