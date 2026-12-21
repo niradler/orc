@@ -137,12 +137,16 @@ describe("opencode session config", () => {
       return path;
     };
     const host = { kind: "local" } as const;
-    expect(await openCodeMajorVersion(host, [process.execPath, fake("oc1", "1.19.5"), "acp"])).toBe(
-      1,
-    );
-    expect(await openCodeMajorVersion(host, [process.execPath, fake("oc2", "2.3.0"), "acp"])).toBe(
-      2,
-    );
+    for (const [version, major] of [
+      ["1.19.5", 1],
+      ["2.3.0", 2],
+    ] as const) {
+      for (const prefix of ["", "v", "opencode ", "opencode v"]) {
+        const output = prefix + version;
+        const command = [process.execPath, fake(output, output), "acp"];
+        expect(await openCodeMajorVersion(host, command), output).toBe(major);
+      }
+    }
     expect(
       await openCodeMajorVersion(host, [
         process.execPath,
@@ -151,7 +155,34 @@ describe("opencode session config", () => {
         "--print-logs",
       ]),
     ).toBe(2);
-    expect(await openCodeMajorVersion(host, [join(root, "missing-opencode"), "acp"])).toBe(1);
+    expect(
+      await openCodeMajorVersion(host, [
+        process.execPath,
+        fake("banner", "warning\r\n OpenCode v2.3.0"),
+        "acp",
+      ]),
+    ).toBe(2);
+    expect(
+      await openCodeMajorVersion(host, [process.execPath, fake("unknown", "node v22.1.0"), "acp"]),
+    ).toBeNull();
+    expect(await openCodeMajorVersion(host, [join(root, "missing-opencode"), "acp"])).toBeNull();
+    const failed = fake("failed", "opencode v2.3.0");
+    writeFileSync(failed, "process.exitCode = 1;\n", { flag: "a" });
+    expect(await openCodeMajorVersion(host, [process.execPath, failed, "acp"])).toBeNull();
+  });
+
+  test("an unknown version blocks enforcement without claiming OpenCode 1.x is installed", () => {
+    const input = {
+      pluginDir: pluginDir("unknown-version"),
+      remote: false,
+      dbPath: join(root, "orc.db"),
+      openCodeMajor: null,
+    };
+    expect(() => openCodeSessionEnv({ ...input, policies: ["rev-1"] })).toThrow(
+      "could not verify the OpenCode version",
+    );
+    const env = openCodeSessionEnv({ ...input, pluginDir: undefined, policies: [] });
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}").permission.bash["sudo *"]).toBe("ask");
   });
 
   test("does not add the same plugin twice", () => {
@@ -208,6 +239,7 @@ describe("opencode session config", () => {
         policies: ["rev-1"],
         pluginDir: "/opt/orc/opencode-plugin",
         remote: true,
+        openCodeMajor: 2,
         dbPath: join(root, "orc.db"),
       }),
     ).toThrow("remote execution host");
@@ -216,6 +248,7 @@ describe("opencode session config", () => {
         policies: ["rev-1"],
         pluginDir: undefined,
         remote: false,
+        openCodeMajor: 2,
         dbPath: join(root, "orc.db"),
       }),
     ).toThrow("plugin bundle was not found");
@@ -224,6 +257,7 @@ describe("opencode session config", () => {
         policies: ["rev-1"],
         pluginDir: "/opt/orc/opencode-plugin",
         remote: false,
+        openCodeMajor: 2,
         dbPath: ":memory:",
       }),
     ).toThrow("in-memory rule database");
@@ -239,6 +273,7 @@ describe("opencode session config", () => {
       policies: ["rev-1"],
       pluginDir: dir,
       remote: false,
+      openCodeMajor: 2,
       dbPath: join(root, "orc.db"),
       apiBase: "http://127.0.0.1:7700",
       apiSecret: "secret",
@@ -261,6 +296,7 @@ describe("opencode session config", () => {
       policies: [],
       pluginDir: undefined,
       remote: false,
+      openCodeMajor: 2,
       dbPath: join(root, "orc.db"),
     });
     const parsed = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}");

@@ -258,7 +258,7 @@ test("opencode sessions get the baseline in the permission shape of the installe
   expect(v1Content.permission.bash["sudo *"]).toBe("ask");
   const v2 = await sessionRules("opencode", {
     cwd: workspace,
-    providerExecutable: fakeOpenCode("2.3.0"),
+    providerExecutable: fakeOpenCode("opencode v2.3.0"),
   });
   const v2Content = JSON.parse(v2.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
   expect(v2Content.permission).toBeUndefined();
@@ -272,7 +272,7 @@ test("opencode sessions get the baseline in the permission shape of the installe
 test("opencode sessions get ORC's session config and fail loudly when enforcement cannot run", async () => {
   const workspace = join(root, "opencode-session");
   mkdirSync(workspace, { recursive: true });
-  const providerExecutable = fakeOpenCode("2.3.0");
+  const providerExecutable = fakeOpenCode("opencode v2.3.0");
   const baseline = await sessionRules("opencode", { cwd: workspace, providerExecutable });
   expect(baseline.ruleGap).toBeUndefined();
   const content = JSON.parse(baseline.env?.OPENCODE_CONFIG_CONTENT ?? "{}") as {
