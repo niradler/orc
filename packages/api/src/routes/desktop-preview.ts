@@ -390,10 +390,8 @@ app.openapi(
   },
 );
 
-function namesPath(value: unknown, path: string, quoted = JSON.stringify(path)): boolean {
+function namesPath(value: unknown, path: string): boolean {
   if (typeof value === "string") {
-    // Tool inputs store Windows paths as JSON strings with escaped separators.
-    if (value.includes(quoted)) return true;
     const pathChar = /[\w.~\\/-]/;
     for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
       const end = at + path.length;
@@ -402,8 +400,26 @@ function namesPath(value: unknown, path: string, quoted = JSON.stringify(path)):
     }
     return false;
   }
-  if (value && typeof value === "object")
-    return Object.values(value).some((item) => namesPath(item, path, quoted));
+  if (Array.isArray(value)) return value.some((item) => namesPath(item, path));
+  if (value && typeof value === "object") {
+    // Tool inputs can contain JSON-escaped Windows separators. Only accept a whole argument.
+    if (
+      path.includes("\\") &&
+      "type" in value &&
+      value.type === "tool" &&
+      "input" in value &&
+      typeof value.input === "string" &&
+      value.input.includes(JSON.stringify(path))
+    ) {
+      try {
+        const args: unknown = JSON.parse(value.input);
+        if (args && typeof args === "object" && Object.values(args).includes(path)) return true;
+      } catch {
+        // Plain-text and incomplete inputs still use the literal path check below.
+      }
+    }
+    return Object.values(value).some((item) => namesPath(item, path));
+  }
   return false;
 }
 

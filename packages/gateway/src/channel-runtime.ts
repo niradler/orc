@@ -55,6 +55,10 @@ import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons }
 
 const logger = createLogger("gateway:channel-runtime");
 
+function isNamedSender(target: ChannelTarget, message: ChannelInbound): boolean {
+  return message.event !== "system" && target.user_ids.includes(message.sender);
+}
+
 function channelChatKey(route: ChannelRoute, message: ChannelInbound, named: boolean) {
   const shared =
     !!message.thread &&
@@ -288,7 +292,7 @@ export async function startChannelRuntime(
     }
     const action = job.action ? upgradeJobAction(JSON.parse(job.action)) : null;
     if (
-      !target.user_ids.includes(message.sender) &&
+      !isNamedSender(target, message) &&
       action?.type === "agent" &&
       (action.permissions === "auto" || action.permissions === "accept_edits")
     ) {
@@ -333,7 +337,7 @@ export async function startChannelRuntime(
     const instanceId = route.action.instance_id;
     if (instanceId && !agentLaunch)
       throw new ValidationError("Persistent agent routes are unavailable");
-    if (instanceId && !target.user_ids.includes(inbound.sender)) {
+    if (instanceId && !isNamedSender(target, inbound)) {
       await reply(inbound, target, `Only named senders can talk to ${instanceId}.`, "plain");
       return;
     }
@@ -345,7 +349,7 @@ export async function startChannelRuntime(
     const provider = connection.provider;
     const thread = inbound.thread ?? (action.session === "thread" ? inbound.root : undefined);
     const message = thread === inbound.thread ? inbound : { ...inbound, thread };
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     const defaults = ChatSettingsSchema.parse(loadConfig().preferences.chat ?? {});
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
@@ -1166,7 +1170,7 @@ export async function startChannelRuntime(
     if (message.event === "reaction") return false;
     const github = service.connection(message.connection).provider === "github";
     if (github && !message.is_mention) return false;
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     let text = message.text;
     if (message.kind === "action" && text.startsWith("orc_action:")) {
       const value = service.store.consumeAction(
@@ -1292,7 +1296,7 @@ export async function startChannelRuntime(
     ) {
       return undefined;
     }
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     const chatKey = channelChatKey(route, message, named);
     const senderKey =
       route.action.session === "continue" && named
