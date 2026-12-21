@@ -4530,7 +4530,11 @@ async function beginTurn(
       // assistant's words render as a regular message instead of being folded into
       // the collapsed activity block as narration.
       if (event.type === "text") {
-        const text = proseInterrupted && assistant.content ? `\n\n${event.text}` : event.text;
+        // Codex already separates distinct native messages, including commentary before tools.
+        const text =
+          proseInterrupted && assistant.content && !event.text.startsWith("\n\n")
+            ? `\n\n${event.text}`
+            : event.text;
         proseInterrupted = false;
         assistant.content += text;
         if (checkpointId !== assistant.id) checkpoint();

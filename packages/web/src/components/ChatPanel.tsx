@@ -1,5 +1,6 @@
 import { MessagePrimitive, ThreadPrimitive } from "@assistant-ui/react";
 import { ChatTurnSchema } from "@orcai/core/chat";
+import { ORC_HANDOFF_PREAMBLE } from "@orcai/core/chat-context";
 import { agentLabel, supportsManualCompaction } from "@orcai/core/coding-agents";
 import {
   parseSessionDeliveryEnvelope,
@@ -32,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  type ComponentProps,
   Fragment,
   type ReactNode,
   useCallback,
@@ -167,6 +169,64 @@ const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
 // Three rows of 16px text at leading-relaxed, plus the composer's own padding.
 const HERO_INPUT_HEIGHT = 96;
 
+// Share one observer per scroller. Keep each anchor for history links and preserve
+// the measured row height while the rich contents are outside the reading area.
+function historyWindow(root: HTMLElement) {
+  const listeners = new Map<Element, (entry: IntersectionObserverEntry) => void>();
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) listeners.get(entry.target)?.(entry);
+    },
+    { root, rootMargin: "900px 0px" },
+  );
+  return (row: HTMLElement, notify: (entry: IntersectionObserverEntry) => void) => {
+    listeners.set(row, notify);
+    observer.observe(row);
+    return () => {
+      observer.unobserve(row);
+      listeners.delete(row);
+    };
+  };
+}
+
+function ChatMessageFrame({
+  observe,
+  children,
+  style,
+  plainText,
+  ...props
+}: ComponentProps<typeof MessagePrimitive.Root> & {
+  observe: ReturnType<typeof historyWindow> | null;
+  plainText: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row || !observe) return;
+    return observe(row, (entry) => {
+      if (entry.isIntersecting) setHeight(null);
+      else if (
+        entry.boundingClientRect.height &&
+        !row.matches(":focus-within") &&
+        !row.querySelector("details[open]") &&
+        !window.getSelection()?.containsNode(row, true)
+      )
+        setHeight(entry.boundingClientRect.height);
+    });
+  }, [observe]);
+  const reserved = observe && height;
+  return (
+    <MessagePrimitive.Root
+      {...props}
+      ref={ref}
+      style={reserved ? { height: reserved, position: "relative" } : style}
+    >
+      {reserved ? <span className="sr-only">{plainText}</span> : children}
+    </MessagePrimitive.Root>
+  );
+}
+
 function PersistentSessionPicker({ instance }: { instance: string }) {
   const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
@@ -287,6 +347,7 @@ export function ChatPanel({
     queued,
     queuePaused,
     queueWarning,
+    queueSaving,
     editingQueuedId,
     queuedDraft,
     setQueuedDraft,
@@ -768,6 +829,14 @@ export function ChatPanel({
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
   });
+  const longHistory = messages.length > 100;
+  const observeHistory = useMemo(
+    () =>
+      scroll.element && longHistory && typeof IntersectionObserver !== "undefined"
+        ? historyWindow(scroll.element)
+        : null,
+    [scroll.element, longHistory],
+  );
   useInventoryJump(scroll.element, scroll.revealMessage, {
     thread,
     messages,
@@ -1459,7 +1528,20 @@ export function ChatPanel({
                               />
                             </div>
                           )}
-                          <MessagePrimitive.Root
+                          <ChatMessageFrame
+                            key={message.id}
+                            observe={
+                              // Never replace hidden context, deliveries or interactive forms with raw source.
+                              !observeHistory ||
+                              live ||
+                              message.id === lastAssistant?.id ||
+                              isDelivery ||
+                              /<|orc-ui/i.test(content) ||
+                              ORC_HANDOFF_PREAMBLE.test(content)
+                                ? null
+                                : observeHistory
+                            }
+                            plainText={content}
                             style={
                               live || message.id === lastAssistant?.id
                                 ? undefined
@@ -1580,7 +1662,7 @@ export function ChatPanel({
                                   onSelectionAction={actOnSelection}
                                 />
                               )}
-                          </MessagePrimitive.Root>
+                          </ChatMessageFrame>
                         </>
                       );
                     }}
@@ -1786,10 +1868,16 @@ export function ChatPanel({
                     size={14}
                     className="shrink-0 transition-transform group-open:rotate-180"
                   />
-                  <span role="status" data-testid="chat-pending-count">
-                    {queued.length + answers.length + queuedSessionMessages.length} pending
-                    {queuePaused ? " · Paused" : ""}
-                  </span>
+                  {queueSaving && queued.length ? (
+                    <span role="status" data-testid="chat-queue-saving">
+                      Saving…
+                    </span>
+                  ) : (
+                    <span role="status" data-testid="chat-pending-count">
+                      {queued.length + answers.length + queuedSessionMessages.length} pending
+                      {queuePaused ? " · Paused" : ""}
+                    </span>
+                  )}
                 </summary>
                 <ol className="max-h-[min(30vh,14rem)] overflow-y-auto pb-1">
                   {answers.map((answer) => (

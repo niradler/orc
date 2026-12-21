@@ -127,6 +127,7 @@ export interface ChatTab extends PendingQueue {
   editingQueuedId: string | null;
   queuedDraft: string;
   queuePaused: boolean;
+  queueSaving?: boolean;
   queueHeld: boolean;
   historyBefore: ChatCursor | null;
   loadingHistory: boolean;
@@ -337,16 +338,19 @@ function useChatStore(desktopViewport: boolean) {
   useEffect(() => {
     if (
       !tabs.some(
-        (tab) => tab.files.length || tab.queued.some((entry) => tab.queuedFiles[entry.id]?.length),
+        (tab) =>
+          tab.files.length ||
+          tab.queueSaving ||
+          ((tab.queued.length || tab.sendingQueued) && (!tab.thread || tab.queueWarning)),
       )
     )
       return;
-    const protectUploads = (event: BeforeUnloadEvent) => {
+    const protectUnsavedChat = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
-    window.addEventListener("beforeunload", protectUploads);
-    return () => window.removeEventListener("beforeunload", protectUploads);
+    window.addEventListener("beforeunload", protectUnsavedChat);
+    return () => window.removeEventListener("beforeunload", protectUnsavedChat);
   }, [tabs]);
   const [activeKeys, setActiveKeys] = useState<Record<ChatSurface, string>>(() => ({
     page: initials.page.key,
@@ -465,26 +469,34 @@ function useChatStore(desktopViewport: boolean) {
               update(key, () => ({
                 queueWarning: "Browser storage unavailable. Queue changes may not survive reload.",
               }));
-            next.queueWrite = saveQueue(scope, next.thread.id, tab, next).then(
-              (owned) => {
-                if (owned === "memory") {
-                  if (!tab.queueWarning) warn();
+            next.queueSaving = true;
+            next.queueWrite = saveQueue(scope, next.thread.id, tab, next)
+              .then(
+                (owned) => {
+                  if (owned === "memory") {
+                    if (!tab.queueWarning) warn();
+                    return owned;
+                  }
+                  if (!owned)
+                    update(key, () => ({
+                      queuePaused: true,
+                      error:
+                        "The queue changed in another tab. Copy any new text and reload before sending.",
+                    }));
                   return owned;
-                }
-                if (!owned)
-                  update(key, () => ({
-                    queuePaused: true,
-                    error:
-                      "The queue changed in another tab. Copy any new text and reload before sending.",
-                  }));
-                return owned;
-              },
-              () => {
-                warn();
-                // A failed transaction cannot establish ownership of a saved queue.
-                return tab.queueRevision ? false : "memory";
-              },
-            );
+                },
+                () => {
+                  warn();
+                  // A failed transaction cannot establish ownership of a saved queue.
+                  return tab.queueRevision ? false : "memory";
+                },
+              )
+              .finally(() => {
+                // Older writes can finish while an edit or removal is still saving.
+                update(key, (current) =>
+                  current.queueWrite === next.queueWrite ? { queueSaving: false } : {},
+                );
+              });
           }
           return next;
         }),
@@ -2361,6 +2373,7 @@ function useChatSurfaceController(
     queued: tab.queued,
     queuePaused: tab.queuePaused,
     queueWarning: tab.queueWarning,
+    queueSaving: tab.queueSaving,
     editingQueuedId: tab.editingQueuedId,
     queuedDraft: tab.queuedDraft,
     setQueuedDraft,

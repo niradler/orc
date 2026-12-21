@@ -160,7 +160,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByText("Refactor the chat scroll")).toBeVisible();
     await expect(page.getByText("Refactor finished: the panel now follows")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`fold-${width}.png`) });
-    await expect(page.getByTestId("chat-tool").first()).toBeHidden();
+    await expect(page.getByTestId("chat-tool")).toHaveCount(0);
 
     await page.getByTestId("chat-turn-fold-summary").click();
     await expect(fold).toHaveAttribute("open", "");
@@ -472,10 +472,11 @@ for (const [width, size, pixels] of [
     );
     await expect(block.locator('[data-streamdown="code-block-copy-button"]')).toBeVisible();
     expect(
-      await block.evaluate(
-        (el) =>
-          el.querySelector("code")!.getBoundingClientRect().top - el.getBoundingClientRect().top,
-      ),
+      await block.evaluate((el) => {
+        const code = el.querySelector("code");
+        if (!code) throw new Error("Missing code element");
+        return code.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      }),
     ).toBeLessThanOrEqual(44);
     const streaming = await typography();
     await push(page, 0, [{ type: "done" }]);

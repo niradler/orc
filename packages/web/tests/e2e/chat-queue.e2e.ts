@@ -95,6 +95,62 @@ test("force send stops the live run and prioritizes the selected message once", 
   expect(sent.slice(1)).toEqual(["Reply with exactly: NOW.", "Reply with exactly: LATER."]);
 });
 
+test("a pending entry is confirmed only after the browser commits the write", async ({ page }) => {
+  const panel = page.getByTestId("chat-panel");
+  await send(panel, "Reply with exactly: READY.");
+  await expect(panel.getByTestId("chat-message-content").last()).toHaveText("READY");
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  await send(panel, "Respond after 10000ms. Reply with exactly: HOLD.");
+  await expect(panel.getByTestId("chat-cancel-button")).toBeVisible();
+  // Hold the write lock without changing the stored messages.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("orc-chat-queue");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains("pending"))
+            return reject(new Error("Missing queue store"));
+          const tx = db.transaction("pending", "readwrite");
+          const store = tx.objectStore("pending");
+          let held = true;
+          window.addEventListener(
+            "finish-queue-write",
+            () => {
+              held = false;
+            },
+            { once: true },
+          );
+          tx.oncomplete = () => db.close();
+          const wait = () => {
+            if (held) store.count().onsuccess = wait;
+          };
+          wait();
+          resolve();
+        };
+      }),
+  );
+  try {
+    await send(panel, "Keep me after reload");
+    await expect(panel.getByTestId("chat-queue-saving")).toBeVisible();
+    await expect(panel.getByTestId("chat-pending-count")).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+      ),
+    ).toBe(true);
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event("finish-queue-write")));
+  }
+  await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending");
+  await page.reload();
+  await expect(panel.getByTestId("chat-pending-count")).toContainText("Paused");
+  await panel.getByTestId("chat-cancel-button").click();
+  await expandQueue(panel);
+  await expect(panel.getByTestId("chat-queued-message")).toHaveText(/Keep me after reload/);
+});
+
 test("a stopped queue survives browser reload and sends the original id only once", async ({
   page,
 }) => {
@@ -172,7 +228,7 @@ for (const failure of ["blocked", "full"])
     await page.reload();
     const panel = page.getByTestId("chat-panel");
     for (const text of ["FIRST", "SECOND", "THIRD"]) {
-      await send(panel, "Reply with exactly: " + text);
+      await send(panel, `Reply with exactly: ${text}`);
       await expect(panel.getByTestId("chat-message-content").last()).toHaveText(text);
       await expect(panel).toHaveAttribute("data-streaming", "false");
     }

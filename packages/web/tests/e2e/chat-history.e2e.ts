@@ -125,7 +125,13 @@ for (const width of [1440, 390]) {
             type: "message",
             role: index % 2 ? "assistant" : "user",
             content: [
-              { type: index % 2 ? "output_text" : "input_text", text: `History turn ${index}.` },
+              {
+                type: index % 2 ? "output_text" : "input_text",
+                text:
+                  index === 500
+                    ? "<orc-context>not for display</orc-context>\nHistory turn 500."
+                    : `History turn ${index}.`,
+              },
             ],
           },
         }),
@@ -180,12 +186,33 @@ for (const width of [1440, 390]) {
       )
       .toBe(1105);
     await expect(page.getByTestId("chat-load-older")).toHaveCount(0);
+    const bodies = page.getByTestId("chat-message-content");
+    await viewport.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(bodies.first()).toHaveText("History turn 0.");
+    await expect.poll(() => bodies.count()).toBeLessThan(100);
+    await viewport.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(bodies.last()).toHaveText("History turn 1104.");
+    await expect.poll(() => bodies.count()).toBeLessThan(100);
+    await viewport.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(bodies.first()).toHaveText("History turn 0.");
+    await expect(viewport).not.toContainText("not for display");
     await page
       .getByTestId("chat-input")
       .filter({ visible: true })
       .fill("Continue after importing 500 turns");
     await page.getByTestId("chat-send-button").filter({ visible: true }).click();
     await expect(page.getByTestId("chat-message")).toHaveCount(1107);
+    // The live assistant row is mounted before the final reply is persisted.
+    await expect(page.getByTestId("chat-panel").filter({ visible: true })).toHaveAttribute(
+      "data-streaming",
+      "false",
+    );
     const saved = await apiGet<{ messages: unknown[] }>(request, `/chat/threads/${thread.id}`);
     expect(saved.messages).toHaveLength(502);
     await page.reload();

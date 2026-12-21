@@ -349,7 +349,10 @@ for (const width of [390, 1440]) {
     await expect(liveAnswer.getByTestId("chat-turn-divider-compaction")).toHaveCount(1);
     const latest = liveAnswer.getByTestId("chat-turn-fold");
     await expect(latest).toHaveAttribute("data-live", "true");
-    await expect(latest).toContainText("src/cart.ts");
+    const summary = latest.getByTestId("chat-turn-fold-summary");
+    await summary.click();
+    await expect(latest.getByTestId("chat-tool")).toContainText("src/cart.ts");
+    await summary.click();
     expect(
       await liveAnswer.evaluate((el) => {
         const divider = el.querySelector('[data-testid="chat-turn-divider-compaction"]');

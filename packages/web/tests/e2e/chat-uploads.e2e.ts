@@ -184,7 +184,7 @@ test("queued attachments remain bound to their message and can warn before losin
     await page.getByTestId("chat-send-button").click();
     await page.getByTestId("chat-cancel-button").click();
     await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
-    page.once("dialog", (dialog) => dialog.accept());
+    await expect(page.getByTestId("chat-pending-count")).toContainText("Paused");
     await page.reload();
     await expect(page.getByTestId("chat-pending-count")).toContainText("Paused");
     await page.getByTestId("chat-queue-toggle").click();

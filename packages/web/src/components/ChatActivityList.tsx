@@ -270,6 +270,8 @@ export const ChatActivityList = memo(function ChatActivityList({
   }, [stored, items, subagents]);
   const visible = useMemo(() => filterActivity(items, prefs), [items, prefs]);
   // The window belongs to this turn only: the fold instance is the message's.
+  // Defer the tool tree until its first expansion. Retain nested disclosure state on close.
+  const [inspected, setInspected] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const windowed = windowChatItems(visible, showAll);
   if (!items.length && outcome !== "stopped") return null;
@@ -282,6 +284,9 @@ export const ChatActivityList = memo(function ChatActivityList({
     <>
       <details
         data-testid="chat-turn-fold"
+        onToggle={(event) => {
+          if (event.currentTarget.open) setInspected(true);
+        }}
         data-live={live || undefined}
         data-timed-summary={(!live && fold.durationMs !== null) || undefined}
         data-failed={fold.failed > 0 || undefined}
@@ -306,41 +311,43 @@ export const ChatActivityList = memo(function ChatActivityList({
             className="shrink-0 group-open/fold:rotate-90 motion-safe:transition-transform"
           />
         </summary>
-        <section
-          aria-label="Tool calls"
-          data-testid="chat-activity"
-          className="mt-1 ml-2 max-h-[min(28rem,60dvh)] overflow-y-auto border-l border-outline-variant pl-1"
-        >
-          {fold.tools > 0 && <ActivityFilters prefs={prefs} counts={counts} onChange={update} />}
-          {windowed.hidden > 0 && (
-            <button
-              type="button"
-              data-testid="chat-items-show-all"
-              onClick={() => setShowAll(true)}
-              className="mb-1 min-h-8 rounded-md px-1.5 text-primary hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
-            >
-              Show all {visible.length} activities
-            </button>
-          )}
-          {windowed.shown.map((item) => (
-            <ActivityRow key={`${item.ordinal}-${item.id}`} item={item} live={live} />
-          ))}
-          {fold.tools > 0 && visible.every((item) => item.kind !== "tool") && (
-            <p
-              data-testid="chat-activity-empty"
-              className="flex flex-wrap items-center gap-2 px-1.5 py-1"
-            >
-              No tool calls match this filter.
+        {inspected && (
+          <section
+            aria-label="Tool calls"
+            data-testid="chat-activity"
+            className="mt-1 ml-2 max-h-[min(28rem,60dvh)] overflow-y-auto border-l border-outline-variant pl-1"
+          >
+            {fold.tools > 0 && <ActivityFilters prefs={prefs} counts={counts} onChange={update} />}
+            {windowed.hidden > 0 && (
               <button
                 type="button"
-                onClick={() => update({ ...prefs, filter: "all", hideSuccessful: false })}
-                className="min-h-8 rounded-md px-1.5 text-primary hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
+                data-testid="chat-items-show-all"
+                onClick={() => setShowAll(true)}
+                className="mb-1 min-h-8 rounded-md px-1.5 text-primary hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
               >
-                Show all
+                Show all {visible.length} activities
               </button>
-            </p>
-          )}
-        </section>
+            )}
+            {windowed.shown.map((item) => (
+              <ActivityRow key={`${item.ordinal}-${item.id}`} item={item} live={live} />
+            ))}
+            {fold.tools > 0 && visible.every((item) => item.kind !== "tool") && (
+              <p
+                data-testid="chat-activity-empty"
+                className="flex flex-wrap items-center gap-2 px-1.5 py-1"
+              >
+                No tool calls match this filter.
+                <button
+                  type="button"
+                  onClick={() => update({ ...prefs, filter: "all", hideSuccessful: false })}
+                  className="min-h-8 rounded-md px-1.5 text-primary hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-lg:min-h-11"
+                >
+                  Show all
+                </button>
+              </p>
+            )}
+          </section>
+        )}
       </details>
       {images.length > 0 && (
         <div
