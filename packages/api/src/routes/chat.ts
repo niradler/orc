@@ -2999,6 +2999,8 @@ app.openapi(
     if (body.agentOptions !== undefined) thread.updatedAt = Date.now();
     store().save(thread);
     if (run && body.model !== undefined) run.thread.config.model = body.model;
+    if (run && body.sendWhileRunning !== undefined)
+      run.thread.config.sendWhileRunning = body.sendWhileRunning;
     return c.json(thread);
   },
 );

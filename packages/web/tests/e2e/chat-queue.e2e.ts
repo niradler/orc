@@ -580,6 +580,9 @@ test("reordering pending messages changes the order they are sent", async ({ pag
     await release();
   }
   await expect(pending).toHaveCount(0);
+  // The last row leaves the queue before Playwright observes its outgoing POST.
+  await expect(panel.getByTestId("chat-message-content").last()).toContainText("AAA");
+  await expect(panel).toHaveAttribute("data-streaming", "false");
   expect(sent).toEqual([
     "Respond after 2500ms. Reply with exactly: FIRST.",
     "Reply with exactly: BBB.",

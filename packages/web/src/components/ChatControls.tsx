@@ -455,11 +455,23 @@ function SessionHistoryFrame({
       data-testid="chat-sessions-button"
       aria-label={pending ? `Sessions, ${pending} need attention` : "Sessions, session history"}
       title="Session history"
-      className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-surface"
+      className={cn(
+        "relative inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-surface",
+        compactTrigger && "pointer-coarse:size-11",
+      )}
     >
       <History size={16} />
       <span className={compactTrigger ? "sr-only" : undefined}>Sessions</span>
-      {pending > 0 && <span className="rounded bg-surface px-1 text-warning">{pending}</span>}
+      {pending > 0 && (
+        <span
+          className={cn(
+            "rounded bg-surface px-1 text-warning",
+            compactTrigger && "absolute -right-1 -top-1",
+          )}
+        >
+          {pending}
+        </span>
+      )}
     </button>
   );
   if (docked)
@@ -507,13 +519,19 @@ function SessionHistoryFrame({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Phones render the Sessions trigger inline in the chat header instead. */}
       {!hideTrigger && (
-        <div className="absolute left-2 top-1 z-10 flex items-center gap-1">
+        <div
+          className={cn(
+            "absolute left-2 z-10 flex items-center gap-1",
+            compactTrigger ? "top-0 h-12 max-lg:h-13 pointer-coarse:h-13" : "top-1",
+          )}
+        >
           <DialogTrigger asChild>{trigger}</DialogTrigger>
           <Button
             variant="ghost"
             size="icon"
             data-testid="chat-clear-button"
             aria-label="New session"
+            className={compactTrigger ? "pointer-coarse:size-11" : undefined}
             disabled={newDisabled}
             onClick={onNew}
           >

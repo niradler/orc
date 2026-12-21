@@ -2081,7 +2081,12 @@ function useChatStore(desktopViewport: boolean) {
       if (!current.thread) return;
       try {
         const updated = await api.chat.configure(current.thread.id, { sendWhileRunning });
-        update(key, (tab) => (tab.thread?.id === updated.id ? { thread: updated } : {}));
+        // The stored snapshot may predate the live turn's steering capability.
+        update(key, (tab) =>
+          tab.thread?.id === updated.id
+            ? { thread: { ...tab.thread, config: { ...tab.thread.config, sendWhileRunning } } }
+            : {},
+        );
       } catch (cause) {
         update(key, (tab) => ({
           config: { ...tab.config, sendWhileRunning: previous },

@@ -486,13 +486,17 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   await page.goto("/activity?project=all");
   await page.getByTestId("assistant-open-button").click();
   const side = page.getByTestId("side-chat");
-  const picker = side.getByTestId("persistent-sessions");
+  const actions = side.getByTestId("chat-options-button");
+  await actions.click();
+  const picker = page.getByTestId("chat-actions-menu").getByTestId("persistent-sessions");
   await expect(picker).toHaveValue("assistant");
   await expect(side.getByTestId("chat-sessions-button")).toBeVisible();
   await expect(side.getByTestId("chat-clear-button")).toBeVisible();
   await expect(picker.locator('option[value="assistant"]')).toHaveCount(1);
   await expect(picker).not.toContainText("REGULAR-SESSION");
   await expect(picker.locator('option[value="reviewer"]')).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
   const send = async (text: string) => {
     await side.getByRole("textbox", { name: "Message Assistant" }).fill(text);
     await side.getByTestId("chat-send-button").click();
@@ -532,8 +536,9 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
     .click();
   await expect(side.getByTestId("chat-message").last()).toContainText("Review the release notes");
   await send("Reply with exactly: Ready to publish");
+  await actions.click();
   await picker.selectOption("reviewer");
-  await expect(picker).toHaveValue("reviewer");
+  await expect(picker).toBeHidden();
   await expect(side.getByRole("textbox", { name: "Message reviewer" })).toBeVisible();
   await side.getByTestId("chat-sessions-button").click();
   if (!(await drawer.getByTestId("chat-session-search").isVisible()))
@@ -542,8 +547,10 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).not.toContainText("release notes");
   await page.keyboard.press("Escape");
+  await actions.click();
+  await expect(picker).toHaveValue("reviewer");
   await picker.selectOption("assistant");
-  await expect(picker).toHaveValue("assistant");
+  await expect(side.getByRole("textbox", { name: "Message Assistant" })).toBeVisible();
 
   await page.goto("/chat?project=all&assistant=1");
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -598,6 +605,7 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   await page.getByTestId("chat-clear-button").click();
   await expect(page.getByTestId("chat-message")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
+  await page.getByTestId("chat-options-button").click();
   await page.getByTestId("assistant-back-to-chat").click();
   await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
   await expect(page.getByRole("textbox", { name: "Message your agent" })).toBeVisible();

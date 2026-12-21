@@ -20,7 +20,9 @@ Check the selected agent and project before approving any request. Opening the s
 
 Use **Session history** to reopen an earlier conversation with the selected persistent agent. **New session** keeps that agent’s persistent memory and starts with an empty transcript. Wait for the current reply to finish before switching.
 
-On a phone, Assistant opens full screen. Choose **Back to chat** to return to regular sessions.
+Select the conversation title for Assistant settings, refresh and session analytics. In the side panel, the same menu lets you switch between persistent agents when you have more than one.
+
+On a phone, Assistant opens full screen. Tap the conversation title and choose **Back to chat** to return to regular sessions.
 
 ## Persistent agents
 

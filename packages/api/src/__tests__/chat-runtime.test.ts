@@ -3149,6 +3149,7 @@ describe("native chat runtime", () => {
   test("permission replies unblock the correct run and concurrent sends are refused", async () => {
     waitPermission = true;
     const response = await request("/chat/stream", {
+      sendWhileRunning: "queue",
       messages: [{ role: "user", content: "wait for approval" }],
     });
     const reader = response.body?.getReader();
@@ -3188,7 +3189,7 @@ describe("native chat runtime", () => {
         await app.request(`/api/chat/threads/${opened.thread.id}/config`, {
           method: "PATCH",
           headers: AUTH,
-          body: JSON.stringify({ sendWhileRunning: "queue" }),
+          body: JSON.stringify({ sendWhileRunning: "steer" }),
         })
       ).status,
     ).toBe(200);
@@ -3213,6 +3214,8 @@ describe("native chat runtime", () => {
     }
     reader.releaseLock();
     expect(decision).toBe("denied");
+    const saved = (await (await request(`/chat/threads/${opened.thread.id}`)).json()) as ChatThread;
+    expect(saved.config.sendWhileRunning).toBe("steer");
     expect(
       (
         await request(`/chat/runs/${opened.runId}/permission`, {
