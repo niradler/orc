@@ -37,6 +37,14 @@ test("should normalise tool names across agents and MCP prefixes", () => {
   expect(toolOrigin("Read")).toEqual({ key: "read", mcp: false });
 });
 
+test("counts increment and decrement expressions inside diff hunks", () => {
+  expect(
+    toolView(tool("Edit", { path: "n.ts", old_string: "--i", new_string: "++i" })),
+  ).toMatchObject({
+    files: [{ added: 1, removed: 1 }],
+  });
+});
+
 test("should turn Claude Edit and MultiEdit inputs into a compact diff", () => {
   const view = toolView(
     tool("Edit", { file_path: "src/a.ts", old_string: "one\ntwo\n", new_string: "one\n2\n3\n" }),

@@ -1547,9 +1547,8 @@ function useChatStore(desktopViewport: boolean) {
   // Keyed so an awaited steer can queue into the conversation that asked for it,
   // even if another tab became active meanwhile.
   const queueFor = useCallback(
-    async (key: string, input: string) => {
-      const current = find(key);
-      if (!ready || !current || (!input.trim() && !current.files.length)) return;
+    async (key: string, input: string, files = find(key)?.files) => {
+      if (!ready || !files || (!input.trim() && !files.length)) return;
       const entry: ChatMessage = {
         id: crypto.randomUUID(),
         role: "user",
@@ -1558,8 +1557,10 @@ function useChatStore(desktopViewport: boolean) {
       };
       update(key, (tab) => ({
         queued: [...tab.queued, entry],
-        files: [],
-        queuedFiles: { ...tab.queuedFiles, [entry.id]: tab.files },
+        // A refused text-only steer must leave the next draft's attachments alone.
+        ...(files.length
+          ? { files: [], queuedFiles: { ...tab.queuedFiles, [entry.id]: files } }
+          : {}),
         // An explicit new send resumes a stopped queue.
         queuePaused: false,
         error: tab.streaming ? tab.error : null,
@@ -1636,8 +1637,8 @@ function useChatStore(desktopViewport: boolean) {
   );
 
   const setDraft = useCallback(
-    (surface: ChatSurface, next: string | ((current: string) => string)) =>
-      update(activeKeysRef.current[surface], (tab) => {
+    (key: string, next: string | ((current: string) => string)) =>
+      update(key, (tab) => {
         const draft = typeof next === "function" ? next(tab.draft) : next;
         return {
           draft,
@@ -1780,7 +1781,7 @@ function useChatStore(desktopViewport: boolean) {
         const outcome = await steerInput(key, input);
         if (outcome !== "unavailable") return outcome;
       }
-      await queueFor(key, input);
+      await queueFor(key, input, current.files);
       return "queued";
     },
     [find, queueFor, ready, steerInput],
@@ -1799,7 +1800,7 @@ function useChatStore(desktopViewport: boolean) {
         return;
       const input = current.draft;
       const outcome = await steerInput(key, input);
-      if (outcome === "unavailable") await queueFor(key, input);
+      if (outcome === "unavailable") await queueFor(key, input, current.files);
       if (outcome !== "failed")
         update(key, (tab) => ({ draft: tab.draft === input ? "" : tab.draft }));
     },
@@ -2126,8 +2127,8 @@ function useChatSurfaceController(
     [store.removeFile, surface],
   );
   const setDraft = useCallback(
-    (next: string | ((current: string) => string)) => store.setDraft(surface, next),
-    [store.setDraft, surface],
+    (next: string | ((current: string) => string)) => store.setDraft(activeKey, next),
+    [store.setDraft, activeKey],
   );
   const setQueuedDraft = useCallback(
     (queuedDraft: string) => store.setQueuedDraft(surface, queuedDraft),

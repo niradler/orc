@@ -1,13 +1,7 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { captureState } from "./_capture-state";
-import {
-  openChatActions,
-  openChatHistory,
-  openChatSettings,
-  openChatSurface,
-  waitHistoryClosed,
-} from "./_chat-ui";
+import { openChatHistory, openChatSettings, openChatSurface, waitHistoryClosed } from "./_chat-ui";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -196,8 +190,8 @@ for (const width of [1440, 390]) {
 
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("chat-options-button")).toBeVisible();
-    await expect(page.getByTestId("chat-header-actions")).toBeVisible({ visible: width === 1440 });
-    await expect(page.getByTestId("chat-refresh-button")).toBeVisible({ visible: width === 1440 });
+    await expect(page.getByTestId("chat-options-button")).toContainText(saved.title);
+    await expect(page.getByTestId("chat-refresh-button")).toHaveCount(0);
     await expect(page.getByTestId("chat-analytics-button")).toHaveCount(0);
     await openChatHistory(page);
     await list
@@ -229,13 +223,24 @@ for (const width of [1440, 390]) {
       });
       await toggleThemeInPlace(page);
     }
-    await openChatActions(page, "chat-config-button");
+    const title = page.getByTestId("chat-options-button");
+    await expect(title).toContainText(resumed.title);
+    const project = page.getByTestId("session-project-breadcrumb");
+    await expect(project).toHaveText("Release");
+    await project.click();
+    if (width === 390) await page.getByTestId("chat-workspace-folder").click();
+    await expect(page.getByTestId("chat-workspace-full-path")).toContainText(resumed.cwd);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-workspace-folder")).toBeFocused();
+    await page.keyboard.press(width === 390 ? "Escape" : "Tab");
+    await expect(title).toBeFocused();
+    await page.keyboard.press("Enter");
     const menu = page.getByTestId("chat-actions-menu");
     await expect(menu.getByTestId("chat-analytics-button")).toBeVisible();
     await expect(menu.getByTestId("chat-compact-button")).toBeVisible();
     for (const action of ["chat-continue-terminal", "chat-refresh-button"]) {
       await expect(page.getByTestId(action)).toHaveCount(1);
-      await expect(menu.getByTestId(action)).toBeVisible({ visible: width === 390 });
+      await expect(menu.getByTestId(action)).toBeVisible();
     }
     await captureState(page, {
       path: testInfo.outputPath(`session-actions-more-${width}.png`),
@@ -262,7 +267,7 @@ for (const width of [1440, 390]) {
       await openChatSurface(page);
       await page.getByTestId("chat-fullscreen-button").filter({ visible: true }).click();
       await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
-      await expect(page.getByTestId("chat-header-actions")).toBeVisible();
+      await expect(page.getByTestId("chat-options-button")).toBeVisible();
       await expect
         .poll(async () => (await page.getByTestId("chat-panel").boundingBox())?.width ?? 0)
         .toBeGreaterThan(1000);

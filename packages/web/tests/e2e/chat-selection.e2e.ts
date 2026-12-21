@@ -261,7 +261,7 @@ test.describe("touch", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openChatWithReply(page);
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
-    for (const id of ["chat-options-button", "chat-send-button", "chat-attach-button"]) {
+    for (const id of ["chat-options-button", "chat-send-button", "chat-add-button"]) {
       const box = await panel.getByTestId(id).boundingBox();
       // Touch emulation scales the layout viewport, so a 44px target measures
       // 43.98; round before comparing against the minimum.
@@ -275,11 +275,14 @@ test("completed replies keep local actions and inventory when the saved thread c
 }) => {
   await page.goto("/tasks?chat=full");
   let failed = 0;
-  await page.route(/\/api\/chat\/threads\/[^/?]+$/, (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    failed++;
-    return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
-  });
+  await page.route(
+    (url) => /^\/api\/chat\/threads\/[^/]+$/.test(url.pathname),
+    (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      failed++;
+      return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
+    },
+  );
   await page
     .getByTestId("chat-input")
     .fill("Respond after 100ms. Review https://example.org/review");

@@ -83,19 +83,22 @@ for (const width of [1440, 390]) {
         "Inspect the terminal workflow",
       );
       await expect(detail.getByTestId("open-chat-resume")).toHaveText("Continue in chat");
-      await detail.getByTestId("copy-resume").click();
-      await expect(detail.getByTestId("resume-feedback")).toBeVisible();
+      const menu = page.getByTestId("session-view-menu");
+      const actions = detail.getByTestId("session-view-actions");
+      await actions.click();
+      await menu.getByTestId("copy-resume").click();
+      await expect(menu.getByTestId("resume-feedback")).toBeVisible();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
         `codex resume ${externalId}`,
       );
-      await detail.getByTestId("link-task").click();
+      await menu.getByTestId("link-task").click();
       const picker = page.getByTestId("session-task-dialog");
       await picker.getByTestId("session-task-search").fill(task.title);
       await picker.getByTestId("session-task-option").click();
       await expect(picker).toBeHidden();
-      await expect(detail.getByTestId("detail-open-task")).toHaveText(task.title);
-      await expect(detail).toContainText("Blocked");
-      await detail.getByTestId("link-task").click();
+      await expect(menu.getByTestId("detail-open-task")).toHaveText(task.title);
+      await expect(menu).toContainText("Blocked");
+      await menu.getByTestId("link-task").click();
       await picker.getByTestId("session-task-search").fill(secondTask.title);
       await picker.getByTestId("session-task-option").click();
       await expect(picker).toBeHidden();
@@ -115,7 +118,8 @@ for (const width of [1440, 390]) {
         path: testInfo.outputPath(`task-attached-session-${width}.png`),
       });
       await page.goto(`/chat?project=${project.id}&sessionView=${session?.id}`);
-      const firstTask = detail.getByTestId("detail-open-task").filter({ hasText: task.title });
+      await actions.click();
+      const firstTask = menu.getByTestId("detail-open-task").filter({ hasText: task.title });
       await expect(firstTask).toBeVisible();
 
       let releaseTasks = () => {};
@@ -131,9 +135,11 @@ for (const width of [1440, 390]) {
       await pauseBrowserClock(page);
       try {
         if (width === 1440) {
+          await actions.click();
           await page.getByTestId("chat-session-search").fill(title);
           await expect(row).toHaveCount(1);
           await expect(row.locator('select[data-testid="link-task"]')).toHaveCount(0);
+          await actions.click();
         }
         await firstTask.click();
         await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}.*project=${project.id}`));
@@ -153,7 +159,8 @@ for (const width of [1440, 390]) {
       await expect(detail.getByTestId("transcript-turn")).toContainText(
         "Inspect the terminal workflow",
       );
-      await detail.getByTestId("link-task").click();
+      await actions.click();
+      await menu.getByTestId("link-task").click();
       await expect(picker.getByTestId("session-task-unlink")).toHaveCount(2);
       await expect(picker.getByTestId("session-task-option")).toHaveCount(0);
       await expect(picker.getByText("No recent tasks available to attach.")).toBeVisible();
@@ -168,9 +175,10 @@ for (const width of [1440, 390]) {
       await expect(firstTask).toHaveCount(0);
       // Keep the viewer open: the URL names it, and Escape would clear that.
       await page.reload();
+      await actions.click();
       await expect(firstTask).toHaveCount(0);
-      await expect(detail.getByTestId("detail-open-task")).toHaveText(secondTask.title);
-      await expect(detail.getByTestId("copy-resume")).toBeVisible();
+      await expect(menu.getByTestId("detail-open-task")).toHaveText(secondTask.title);
+      await expect(menu.getByTestId("copy-resume")).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath(`session-workflow-${width}.png`),
         fullPage: true,

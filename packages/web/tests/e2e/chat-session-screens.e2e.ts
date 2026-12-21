@@ -1,6 +1,6 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { openChatActions, openChatSettings } from "./_chat-ui";
+import { openChatSettings } from "./_chat-ui";
 import { repoRoot } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -540,8 +540,11 @@ for (const width of [1440, 390]) {
 
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
     await expect(page.getByTestId("chat-message-content").last()).toContainText("snapshots");
-    await expect(page.getByTestId("chat-workspace-folder")).toBeVisible();
-    await expect(page.getByTestId("chat-workspace-branch")).toBeVisible();
+    await page.getByTestId("session-project-breadcrumb").click();
+    if (width === 390) await page.getByTestId("chat-workspace-folder").click();
+    await expect(page.getByTestId("chat-workspace-branch-name")).toBeVisible();
+    await page.keyboard.press("Escape");
+    if (width === 390) await page.keyboard.press("Escape");
     await expect(page.getByTestId("chat-permission-chip")).toBeVisible();
     // The header carries only the state; agent, model and cache live on the turn.
     await expect(page.getByTestId("chat-session-strip")).toHaveCount(0);
@@ -578,7 +581,7 @@ for (const width of [1440, 390]) {
     await page.route(`**/api/chat/threads/${HOME.chatA}/analytics`, (route) =>
       route.fulfill({ json: analyticsFixture(Date.now()) }),
     );
-    await openChatActions(page, "chat-analytics-button");
+    await page.getByTestId("chat-options-button").click();
     await page.getByTestId("chat-analytics-button").filter({ visible: true }).first().click();
     const analytics = page.getByTestId("chat-analytics-dialog");
     await expect(analytics).toBeVisible();

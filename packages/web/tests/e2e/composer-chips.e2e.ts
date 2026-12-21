@@ -431,10 +431,11 @@ test("composer chips are fully keyboard operable", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("chat-workspace-folder-picker")).toBeHidden();
   await expect(folder).toHaveAttribute("title", `Local: ${OLDER}`);
+  const branch = page.getByTestId("chat-workspace-branch");
+  await expect(branch).toBeEnabled();
   await expect(folder).toBeFocused();
 
   await page.keyboard.press("Tab");
-  const branch = page.getByTestId("chat-workspace-branch");
   await expect(branch).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("chat-workspace-checkout")).toBeFocused();

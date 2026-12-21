@@ -138,6 +138,12 @@ for (const width of [1440, 390]) {
       route.fulfill({ json: { sessions: [], has_more: false } }),
     );
     let reject = true;
+    await page.route(`**/api/chat/threads/${thread.id}/live`, (route) =>
+      route.fulfill({ status: 204 }),
+    );
+    await page.route(`**/api/chat/threads/${thread.id}{,?window=tail}`, (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.route("**/api/chat/threads{,?window=tail}", (route) => {
       if (route.request().method() !== "POST") return route.continue();
       expect(route.request().postDataJSON()).toEqual({ sourceSessionId: session.id });
@@ -160,6 +166,7 @@ for (const width of [1440, 390]) {
       "Native history restored",
     );
     await expect(page.getByTestId("chat-input").filter({ visible: true })).toBeEnabled();
+    await expect(page.getByTestId("chat-error")).toHaveCount(0);
     await expect(page).toHaveURL(/\/chat/);
     await page.screenshot({ path: testInfo.outputPath(`chat-resume-${width}.png`) });
   });

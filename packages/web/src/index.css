@@ -226,13 +226,6 @@ html[data-chat-font="serif"] {
   }
 }
 
-@utility chat-compact-activity {
-  display: none;
-  html[data-compact-viewport="true"] & {
-    display: block;
-  }
-}
-
 @utility chat-activity-status {
   html[data-compact-viewport="true"] & {
     position: absolute;

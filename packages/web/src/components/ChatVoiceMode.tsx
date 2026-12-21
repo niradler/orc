@@ -238,28 +238,6 @@ export function useVoiceMode(threadId: string | undefined, streaming: boolean) {
   } as const;
 }
 
-export function ChatVoiceButton({ voice, disabled }: { voice: VoiceMode; disabled: boolean }) {
-  if (!voice.available) return null;
-  return (
-    <ActionHelp label={`Voice mode (${VOICE_SHORTCUT})`}>
-      <button
-        type="button"
-        data-testid="chat-voice-button"
-        aria-label="Voice mode"
-        disabled={disabled}
-        onPointerDown={keepFocus}
-        onClick={() => void voice.start()}
-        className={cn(
-          touchTarget,
-          "text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40",
-        )}
-      >
-        <AudioLines size={16} />
-      </button>
-    </ActionHelp>
-  );
-}
-
 const CUES = {
   connecting: { label: "Connecting", icon: LoaderCircle, spin: true },
   listening: { label: "Listening", icon: Mic, spin: false },

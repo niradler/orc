@@ -1,6 +1,6 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, type Route, test } from "@playwright/test";
-import { openChatHistory, waitHistoryClosed } from "./_chat-ui";
+import { openChatActions, openChatHistory, waitHistoryClosed } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 type SessionState = {
@@ -132,6 +132,7 @@ test("a chat whose session changed on disk rebuilds itself without a manual refr
   ).toBeVisible();
   await expect(page.getByTestId("chat-live-announcer")).toContainText("Token expired; renew it.");
   expect(chat.rebuilt()).toBe(1);
+  await openChatActions(page);
   const refresh = page.getByTestId("chat-refresh-button").filter({ visible: true });
   await expect(refresh).not.toHaveAttribute("data-stale", "true");
   await expect(refresh).toHaveAccessibleName("Refresh session");

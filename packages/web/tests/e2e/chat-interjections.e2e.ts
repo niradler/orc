@@ -1,6 +1,6 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import type { AgentCapabilities } from "@orcai/core/types";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 import { showSessionSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
@@ -246,6 +246,9 @@ test("simultaneous replies keep their text across tab switches without rewriting
                 controller.enqueue(
                   encoder.encode(`data: ${JSON.stringify({ type: "text", text: value })}\n\n`),
                 );
+              const thread = threadId === first.id ? first : second;
+              const event = { type: "thread", thread, runId: thread.id };
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
               text("Ready.");
               window.addEventListener("stream-chunk", () => {
                 text(threadId === first.id ? " First" : " Second");
@@ -284,6 +287,38 @@ test("simultaneous replies keep their text across tab switches without rewriting
   expect(await page.evaluate(() => sessionStorage.getItem("tabs-written"))).toBeNull();
   await select(first.title);
   await expect(rows.last()).toContainText("Ready. First chunk.");
+
+  // Delay each response until the composer has moved on.
+  const steer = async (text: string) => {
+    const pending = Promise.withResolvers<Route>();
+    await page.route("**/api/chat/runs/*/steer", (route) => pending.resolve(route), { times: 1 });
+    await input.fill(text);
+    await input.press("Enter");
+    return pending.promise;
+  };
+  const refused = await steer("Send this without files");
+  await page.getByTestId("chat-file-input").setInputFiles({
+    name: "next.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("next draft"),
+  });
+  await refused.fulfill({ status: 409, json: { error: "Queue instead" } });
+  await expect(page.getByTestId("chat-queued-message")).toHaveCount(1);
+  await expect(page.getByTestId("chat-attachments")).toContainText("next.txt");
+  await page.getByTestId("chat-remove-attachment").click();
+
+  const failed = await steer("Retry in the first tab");
+  await select(second.title);
+  await failed.fulfill({ status: 500, json: { error: "Not delivered" } });
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(localStorage.getItem("orc_chat_tabs") ?? "{}").threadDrafts),
+    )
+    .toEqual({ [first.id]: "Retry in the first tab" });
+  await select(first.title);
+  await expect(input).toHaveValue("Retry in the first tab");
+  await select(second.title);
+  await expect(input).toHaveValue("");
 });
 
 for (const width of [390, 1440]) {

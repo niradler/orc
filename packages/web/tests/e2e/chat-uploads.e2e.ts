@@ -60,17 +60,19 @@ for (const width of [1440, 390]) {
         if (req.url().endsWith("/chat/uploads")) uploadRequests++;
       });
       const bytes = Buffer.from([0, 255, 1, 10]);
-      await page.getByTestId("chat-file-input").setInputFiles([
+      await page.getByTestId("chat-add-button").click();
+      const attach = page.getByTestId("chat-attach-button");
+      if (width < 640) expect((await attach.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      const chooser = page.waitForEvent("filechooser");
+      await attach.click();
+      await (await chooser).setFiles([
         { name: "report.bin", mimeType: "application/octet-stream", buffer: bytes },
         { name: "report.bin", mimeType: "application/octet-stream", buffer: Buffer.from("second") },
       ]);
       await expect(page.getByTestId("chat-attachments")).toContainText("report.bin");
       expect(uploadRequests).toBe(0);
       await expect(page.getByTestId("chat-input")).toHaveValue("Read the uploaded report");
-      if (width < 640)
-        expect(
-          (await page.getByTestId("chat-attach-button").boundingBox())?.height,
-        ).toBeGreaterThanOrEqual(44);
+      await expect(attach).toBeHidden();
       await page.screenshot({ path: testInfo.outputPath(`uploads-staged-${width}.png`) });
       await page.getByTestId("chat-send-button").click();
       await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");

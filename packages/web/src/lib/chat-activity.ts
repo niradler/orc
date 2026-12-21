@@ -186,7 +186,7 @@ export function foldTurn(items: ChatItem[], timing: TurnTiming = {}): TurnFold {
   for (const tool of tools) {
     if (tool.isError) continue;
     const view = toolView(toolItemActivity(tool));
-    if (view.kind === "edit" || view.kind === "write")
+    if ((view.kind === "edit" || view.kind === "write") && tool.result !== undefined)
       for (const file of view.files) {
         files.add(file.path);
         added += file.added;

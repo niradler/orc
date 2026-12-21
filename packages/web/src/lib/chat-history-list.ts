@@ -103,6 +103,19 @@ const nativeKey = (agent: string, id: string, host?: string | null) =>
   JSON.stringify([host || null, agent === "cursor" ? "cursor-agent" : agent, id]);
 const runtimeKey = (agent: string, id: string) => JSON.stringify([agent, id]);
 
+export function nativeHistoryEntry(session: LiveSession): ChatHistoryEntry {
+  const id = `native:${session.id}`;
+  return {
+    kind: "native",
+    session,
+    id,
+    seenKeys: [id],
+    title: session.name || session.session_id || "Session",
+    updatedAt: timestamp(session.last_activity_at || session.created_at),
+    automatic: session.automatic || undefined,
+  };
+}
+
 /** A conversation's date, not its selected/open state, determines its position. */
 export function chatHistoryList(
   tabs: readonly ChatTab[],
@@ -228,18 +241,15 @@ export function chatHistoryList(
       ? nativeKey(session.agent, session.session_id, session.host)
       : null;
     const existing = sources.get(session.id) || (key ? identities.get(key) : undefined);
-    const date = timestamp(session.last_activity_at || session.created_at);
-    const entry: ChatHistoryEntry = existing ?? {
-      kind: "native",
-      session,
-      id: `native:${session.id}`,
-      seenKeys: [`native:${session.id}`],
-      title: session.name || session.session_id || "Session",
-      updatedAt: date,
-    };
-    if (!existing) entries.push(entry);
-    else existing.seenKeys.push(`native:${session.id}`);
-    if (session.automatic) entry.automatic = true;
+    const entry = existing ?? nativeHistoryEntry(session);
+    if (existing) {
+      existing.seenKeys.push(`native:${session.id}`);
+      if (session.automatic) existing.automatic = true;
+      existing.updatedAt = Math.max(
+        existing.updatedAt,
+        timestamp(session.last_activity_at || session.created_at),
+      );
+    } else entries.push(entry);
     entry.provider ??= session.agent;
     entry.projectId =
       entry.projectId ??
@@ -251,7 +261,6 @@ export function chatHistoryList(
     if (hit.matched?.length) entry.matched = hit.matched;
     if (hit.matched?.length) contentMatches.add(entry.id);
     observe(entry, liveSessionState(session));
-    entry.updatedAt = Math.max(entry.updatedAt, date);
     keywords.set(
       entry.id,
       `${keywords.get(entry.id) ?? entry.title} ${session.name ?? ""} ${session.agent} ${session.cwd ?? ""}`,

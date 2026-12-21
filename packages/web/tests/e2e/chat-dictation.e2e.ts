@@ -42,16 +42,11 @@ for (const [label, size] of [
   test.describe(`dictation at ${size.width}px`, () => {
     test.use({ viewport: size, hasTouch: label === "phone" });
 
-    test("unconfigured speech explains how to turn dictation on", async ({ page }) => {
+    test("unavailable dictation leaves no control or shortcut", async ({ page }) => {
       await openComposer(page, false);
       await shoot(page, `idle-unconfigured-${label}`);
-      const mic = page.getByTestId("chat-dictation-button");
-      await expect(mic).toHaveAttribute("data-available", "false");
-      await mic.click();
-      await expect(page.getByTestId("chat-dictation-unavailable")).toHaveText(
-        "Dictation off · Set up",
-      );
-      await shoot(page, `unconfigured-${label}`);
+      await expect(page.getByTestId("chat-dictation-button")).toHaveCount(0);
+      await page.getByTestId("chat-input").press("ControlOrMeta+Shift+D");
       await expectNoHorizontalScroll(page);
       await expect(page.getByTestId("chat-dictation-pill")).toHaveCount(0);
     });

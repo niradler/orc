@@ -204,8 +204,10 @@ function text(...values: unknown[]): string | undefined {
 function countChanges(diff: string): Pick<ToolFileChange, "added" | "removed"> {
   let added = 0;
   let removed = 0;
+  let inHunk = false;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (line.startsWith("@@")) inHunk = true;
+    if (!inHunk && /^(?:\+\+\+|---)\s/.test(line)) continue;
     if (line.startsWith("+")) added++;
     else if (line.startsWith("-")) removed++;
   }

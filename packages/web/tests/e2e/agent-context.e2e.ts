@@ -1,6 +1,6 @@
 import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { API_SECRET } from "./_helpers";
+import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 
 const source = [
   "Visible question before context.",
@@ -42,6 +42,7 @@ for (const width of [1440, 390]) {
           role: "assistant",
           time: null,
           blocks: [
+            { type: "tool_use", name: "Edit", input: "n.ts", result: "Denied", isError: true },
             {
               type: "thinking",
               text: "    Check the cached count.\n\n```ts\nconst count = 2;\n```",
@@ -98,21 +99,51 @@ for (const width of [1440, 390]) {
     await expect(context.locator("img")).toHaveCount(0);
     await context.locator("summary").click();
     const thinking = detail.getByTestId("transcript-turn").last();
-    await thinking.locator("summary").click();
+    await expect(thinking.getByTestId("tool-box").locator("summary")).toContainText("failed");
+    await thinking.locator("summary").filter({ hasText: "thinking" }).click();
     await expect(thinking.locator("p")).toHaveText("Check the cached count.");
-    await expect(thinking.locator("pre")).toHaveText("const count = 2;");
+    await expect(thinking.locator("pre:visible")).toHaveText("const count = 2;");
     await thinking.scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath(`session-thinking-${width}.png`) });
+    const actions = detail.getByTestId("session-view-actions");
+    await actions.click();
+    const menu = page.getByTestId("session-view-menu");
+    await expect(menu.getByTestId("copy-resume")).toBeVisible();
+    await expect(menu).not.toContainText("Created");
+    await expect(menu).not.toContainText("tokens");
+    await page.screenshot({
+      path: testInfo.outputPath(`session-actions-${width}.png`),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    await expect(actions).toBeFocused();
+    await actions.press("Enter");
+    await expect(menu.getByTestId("link-task")).toBeFocused();
+    await page.keyboard.press("Escape");
     const searches: string[] = [];
     page.on("request", (request) => {
       if (request.url().includes("/context-fixture/transcript?")) searches.push(request.url());
     });
-    await detail.getByTestId("transcript-search").fill("missing text");
+    if (width === 1440) await toggleThemeInPlace(page);
+    await detail.getByTestId("transcript-search-toggle").click();
+    const search = detail.getByTestId("transcript-search");
+    await expect(search).toBeFocused();
+    await search.fill("missing text");
     await expect(detail.getByTestId("transcript-match-count")).toHaveText("no matches");
-    await detail.getByTestId("transcript-search").fill("Hidden plugin guidance");
+    await search.fill("co");
+    await search.press("Enter");
+    await expect(detail.getByTestId("transcript-match-count")).toHaveText("2 / 2");
+    await page.screenshot({
+      path: testInfo.outputPath(`session-search-${width}.png`),
+      animations: "disabled",
+    });
+    await search.fill("Hidden plugin guidance");
     await expect(detail.getByTestId("transcript-match-count")).toHaveText("1 / 1");
     expect(searches).toEqual([]);
     await expect(context.getByTestId("agent-context-content")).toBeVisible();
+    await search.press("Escape");
+    await expect(detail.getByTestId("transcript-search-toggle")).toBeFocused();
+    if (width === 1440) await toggleThemeInPlace(page);
     await detail.getByTestId("open-chat-resume").click();
     const message = page.getByTestId("chat-message-content").filter({ visible: true });
     await expect(message.getByTestId("agent-context")).toHaveCount(2);
