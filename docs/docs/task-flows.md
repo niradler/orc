@@ -46,7 +46,7 @@ Ask Assistant to repeat a bounded task until an external check passes. Specify t
 
 In a private Assistant chat, ask “In warehouse, follow up on delivery until I confirm the shipment arrived. Ask me to check the receipt tomorrow at 10 AM Jerusalem time. Suggest only.” Open the tracking task in **Tasks** to see the outcome and next step. Ask Assistant for the latest evidence, next review and number of reminders.
 
-In **Settings → Assistant**, choose a **Heartbeat interval**, check **Enabled** and save when you want reviews to start. Use **Open job** for custom timing and run history. It starts disabled and checks every 15 minutes. Each agent can have one heartbeat across its projects. Added agents can opt in with the `heartbeat` routine. Disable the job to stop checks and keep the records. A disabled heartbeat stays quiet even on manual runs.
+In **Settings → Assistant**, choose a **Heartbeat interval**, check **Enabled** and save when you want reviews to start. Use **Open job** for custom timing and run history. New heartbeats start disabled and default to the top of each hour. Existing schedules stay unchanged. Each agent can have one heartbeat across its projects. Added agents can opt in with the `heartbeat` routine. Disable the job to stop checks and keep the records. A disabled heartbeat stays quiet even on manual runs.
 
 - **Follow up** tracks a pending answer. Ask Assistant to complete it when you have confirmation.
 - **Achieve** can follow a task in the same project. For example, “Track task ABC123. When it reaches done, complete the tracking goal automatically.” The source task keeps its own flow.

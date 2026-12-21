@@ -1076,6 +1076,18 @@ test("standing goals follow evidence without waking a worker or exceeding the ag
     .query<{ id: string; action: string }, []>("SELECT id,action FROM jobs WHERE name='heartbeat'")
     .get();
   if (!job) throw new Error("Missing heartbeat preset");
+  const jobPath = `/jobs/${job.id}`;
+  expect(await (await req(app, "GET", jobPath)).json()).toMatchObject({
+    cron_expr: "0 * * * *",
+    enabled: false,
+  });
+  const custom = "*/15 * * * *";
+  expect((await req(app, "PATCH", jobPath, { cron_expr: custom })).status).toBe(200);
+  await current();
+  expect(await (await req(app, "GET", jobPath)).json()).toMatchObject({
+    cron_expr: custom,
+    enabled: false,
+  });
   const action = JSON.parse(job.action);
   const project = await (await req(app, "POST", "/projects", { name: "dispatch" })).json<{
     id: string;

@@ -75,7 +75,7 @@ export function heartbeatJob(projectId: string, agent: string, owner: string): J
     description: "Review standing goals and send due follow-ups to the owning conversation.",
     project_id: projectId,
     trigger_type: "cron",
-    cron_expr: "*/15 * * * *",
+    cron_expr: "0 * * * *",
     enabled: false,
     timeout_secs: 60,
     notify_on: "never",
