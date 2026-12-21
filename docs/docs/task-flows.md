@@ -44,16 +44,16 @@ Ask Assistant to repeat a bounded task until an external check passes. Specify t
 
 ### Standing goals
 
-In a private Assistant chat, ask ìIn warehouse, follow up on delivery until I confirm the shipment arrived. Ask me to check the receipt tomorrow at 10 AM Jerusalem time. Suggest only.î Open the tracking task in **Tasks** to see the outcome and next step. Ask Assistant for the latest evidence, next review and number of reminders.
+In a private Assistant chat, ask ‚ÄúIn warehouse, follow up on delivery until I confirm the shipment arrived. Ask me to check the receipt tomorrow at 10 AM Jerusalem time. Suggest only.‚Äù Open the tracking task in **Tasks** to see the outcome and next step. Ask Assistant for the latest evidence, next review and number of reminders.
 
-In **Jobs**, enable **heartbeat** in Assistantís home when you want reviews to start. It starts disabled and checks every 15 minutes. Each agent can have one heartbeat across its projects. Added agents can opt in with the `heartbeat` routine. Disable the job to stop checks and keep the records. A disabled heartbeat stays quiet even on manual runs.
+In **Settings ‚Üí Assistant**, choose a **Heartbeat interval**, check **Enabled** and save when you want reviews to start. Use **Open job** for custom timing and run history. It starts disabled and checks every 15 minutes. Each agent can have one heartbeat across its projects. Added agents can opt in with the `heartbeat` routine. Disable the job to stop checks and keep the records. A disabled heartbeat stays quiet even on manual runs.
 
 - **Follow up** tracks a pending answer. Ask Assistant to complete it when you have confirmation.
-- **Achieve** can follow a task in the same project. For example, ìTrack task ABC123. When it reaches done, complete the tracking goal automatically.î The source task keeps its own flow.
+- **Achieve** can follow a task in the same project. For example, ‚ÄúTrack task ABC123. When it reaches done, complete the tracking goal automatically.‚Äù The source task keeps its own flow.
 - **Maintain** stays open. With a watched task, it suppresses reminders while that task is done and checks again when its status or progress changes.
 
 **Observe** records evidence silently. **Suggest** sends a card in the owning conversation when a review is due. **Execute** requires a watched task and can only complete the tracking goal when that task reaches done. It cannot contact a vendor, run commands or approve work. The written criteria guide human review. ORC does not infer success from text.
 
 Ask Assistant to pause, resume, complete or abandon a goal. Declining a topic pauses it until you explicitly ask to reopen it. Keep the tracking task separate from queued work. A heartbeat only reviews its idle tracking tasks.
 
-Reviews use task status, progress and time without starting a model. Default hours are 09:00ñ18:00 UTC, with up to three cards per agent per local day, a 24-hour cooldown per goal and five cards over the life of a goal. An eligible reminder outside those limits waits for the next allowed review. The lifetime limit stops further cards. See the [goal and heartbeat fields](./mcp.md#goals).
+Reviews use task status, progress and time without starting a model. Default hours are 09:00‚Äì18:00 UTC, with up to three cards per agent per local day, a 24-hour cooldown per goal and five cards over the life of a goal. An eligible reminder outside those limits waits for the next allowed review. The lifetime limit stops further cards. See the [goal and heartbeat fields](./mcp.md#goals).

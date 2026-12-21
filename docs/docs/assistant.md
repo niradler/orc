@@ -16,6 +16,10 @@ Follow a task link to check the evidence. If the list looks wrong, ask Assistant
 
 Check the selected agent and project before approving any request. Opening the session lets you follow the investigation directly. For repeated work, [save a flow](./task-flows.md).
 
+## Switch providers
+
+In the built-in Assistant composer, open the model picker and choose **Provider**. Select an enabled provider when the reply has finished. The choice also updates **Settings → Assistant**. Your next message sends prior conversation context to the selected provider. The transcript stays in place. The model and effort return to provider defaults and permission mode resets to the default.
+
 ## Resume a conversation
 
 Use **Session history** to reopen an earlier conversation with the selected persistent agent. **New session** keeps that agent’s persistent memory and starts with an empty transcript. Wait for the current reply to finish before switching.
@@ -28,7 +32,7 @@ Ask for “a developer” to start a temporary worker from a profile. Name an ex
 
 ## Follow up on work
 
-Ask Assistant to [track a standing goal](./task-flows.md#standing-goals) in a named project. Enable its heartbeat in **Jobs** to receive review cards here. A card does not start a new conversation or grant permission to act.
+Ask Assistant to [track a standing goal](./task-flows.md#standing-goals) in a named project. After opening Assistant, go to **Settings → Assistant**. Choose a **Heartbeat interval**, check **Enabled** and save. Changing the interval alone leaves a disabled heartbeat off. **Open job** shows the same schedule and run history in Jobs, where you can set custom timing. A card does not start a new conversation or grant permission to act.
 
 ## Where Assistant runs
 

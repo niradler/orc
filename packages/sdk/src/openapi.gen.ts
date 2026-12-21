@@ -5767,6 +5767,7 @@ export interface paths {
                                 args: string[];
                             };
                         };
+                        providerId?: string;
                         model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";

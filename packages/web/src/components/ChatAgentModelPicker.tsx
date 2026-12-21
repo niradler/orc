@@ -1,4 +1,4 @@
-import type { ComposerProfile } from "@orcai/core/chat";
+import { ASSISTANT_ID, type ComposerProfile, NATIVE_CHAT_AGENTS } from "@orcai/core/chat";
 import { agentLabel } from "@orcai/core/coding-agents";
 import { ulid } from "@orcai/core/ids";
 import { useQuery } from "@tanstack/react-query";
@@ -201,20 +201,23 @@ export function ChatAgentModelPicker() {
     setNaming(null);
   }
   const assistant = !!thread?.assistant;
+  const builtin = thread?.assistant?.id === ASSISTANT_ID;
   const fixedModel = capabilities?.modelSelection === false;
   const modelsDisabled = !ready || fixedModel || savingModel || (streaming && !thread);
 
-  const note = assistant
-    ? "Agent and effort are managed in Settings → Assistant. Model changes apply to the next turn."
-    : fixedModel
-      ? `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
-      : streaming
-        ? "Model changes apply to the next response. Switch providers or change effort after this response finishes."
-        : thread
-          ? "Switching to another account of the same agent continues this chat with your prior context. Changing agent starts a new session. Model and effort changes apply to the next turn."
-          : config.agent === "opencode" && !effortChoices.length
-            ? "Effort levels load from the agent when the session starts."
-            : undefined;
+  const note = builtin
+    ? "Switching providers keeps this chat and sends prior context to the new provider on your next message. Model, effort and permissions reset to defaults."
+    : assistant
+      ? "Agent and effort are managed in Settings → Assistant. Model changes apply to the next turn."
+      : fixedModel
+        ? `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
+        : streaming
+          ? "Model changes apply to the next response. Switch providers or change effort after this response finishes."
+          : thread
+            ? "Switching to another account of the same agent continues this chat with your prior context. Changing agent starts a new session. Model and effort changes apply to the next turn."
+            : config.agent === "opencode" && !effortChoices.length
+              ? "Effort levels load from the agent when the session starts."
+              : undefined;
   return (
     <AgentModelPicker
       composer
@@ -226,12 +229,23 @@ export function ChatAgentModelPicker() {
       }
       agent={config.agent}
       agentName={name}
-      providers={assistant ? providers.filter((item) => item === selectedProvider) : providers}
+      providers={
+        builtin
+          ? providers.filter((item) => item.enabled && NATIVE_CHAT_AGENTS.includes(item.agent))
+          : assistant
+            ? providers.filter((item) => item === selectedProvider)
+            : providers
+      }
       providerId={config.providerId}
       onProvider={(id) => {
         const profile = providers.find((item) => item.id === id);
         if (!profile || id === (config.providerId ?? config.agent)) return false;
-        if (streaming) return false;
+        if (streaming || savingModel) return false;
+        if (builtin) {
+          setSavingModel(true);
+          void chat.selectProvider(profile).finally(() => setSavingModel(false));
+          return false;
+        }
         if (thread && profile.agent === config.agent) {
           // Same adapter: keep this conversation and let the server rebuild the
           // native session on the next turn with the new account.
@@ -394,7 +408,7 @@ export function ChatAgentModelPicker() {
           ),
         )
       }
-      ready={ready}
+      ready={ready && !savingModel}
       streaming={streaming}
       modelsDisabled={modelsDisabled}
       defaultModelLabel={defaultModelLabel}

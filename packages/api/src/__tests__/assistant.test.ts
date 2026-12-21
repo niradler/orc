@@ -1008,6 +1008,26 @@ test("Assistant settings derive the runtime from a named provider and carry mode
     providerId: "missing-profile",
   });
   expect(mismatch.status).toBe(400);
+  const thread = await current();
+  const path = `/chat/threads/${thread.id}/config`;
+  expect((await req(app, "PATCH", path, { providerId: "missing-profile" })).status).toBe(400);
+  expect(
+    (await req(app, "PATCH", path, { providerId: "gemini-profile", model: "stale" })).status,
+  ).toBe(400);
+  expect(assistantLaunch(true, scope).config.providerId).toBe("work-profile");
+  const switched = await req(app, "PATCH", path, { providerId: "gemini-profile" });
+  expect(switched.status).toBe(200);
+  expect(await switched.json()).toMatchObject({
+    id: thread.id,
+    config: { agent: "gemini", providerId: "gemini-profile", permissionMode: "default" },
+  });
+  expect((await (await req(app, "GET", "/settings/assistant")).json()).settings).toMatchObject({
+    providerId: "gemini-profile",
+    model: "",
+    effort: "",
+    permissionMode: "default",
+    agentOptions: settings.agentOptions,
+  });
   const gemini = await req(app, "PUT", "/settings/assistant", {
     providerId: "gemini-profile",
     effort: "high",
