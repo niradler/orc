@@ -19,6 +19,7 @@ export type TranscriptBlock =
 
 export type TranscriptTurn = {
   index: number;
+  outcome?: "interrupted" | "failed" | "completed";
   role: "user" | "assistant" | "tool" | "system" | "compaction";
   time: string | null;
   model?: string;
@@ -124,13 +125,9 @@ const isSystemText = (text: string) =>
   /^\s*<(system-reminder|command-|local-command|environment_context|user_instructions)/.test(
     text,
   ) || /^\s*<([a-z][\w-]*)[\s>][\s\S]*<\/\1>\s*$/.test(text);
-type Draft = {
-  role: TranscriptTurn["role"];
-  time: string | null;
-  model?: string;
-  blocks: TranscriptBlock[];
-  key?: string;
-};
+type Draft =
+  | { terminal: NonNullable<TranscriptTurn["outcome"]> }
+  | (Omit<TranscriptTurn, "index" | "outcome"> & { key?: string });
 
 async function* claudeTurns(content: string): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
@@ -216,7 +213,8 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
         }
       }
     }
-    if (line.type !== "response_item") continue;
+    const aborted = line.type === "event_msg" && p.type === "turn_aborted";
+    if (line.type !== "response_item" && !aborted) continue;
     if (pending) {
       const { time, block, completedItems, reads } = pending;
       pending = undefined;
@@ -235,6 +233,10 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
         }
         yield { role: "assistant", time, blocks: [block, ...complete] };
       }
+    }
+    if (aborted) {
+      yield { terminal: "interrupted" };
+      continue;
     }
     const time = (line.timestamp as string | undefined) ?? null;
     const kind = String(p.type ?? "");
@@ -386,7 +388,17 @@ function openCodeError(error: unknown): string {
 
 async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
-    const message = (line.message ?? {}) as { role?: string };
+    const message = (line.message ?? {}) as {
+      role?: string;
+      outcome?: unknown;
+      error?: { name?: unknown };
+    };
+    if (message.role === "idle") {
+      const outcome = message.outcome;
+      if (outcome === "interrupted" || outcome === "failed" || outcome === "succeeded")
+        yield { terminal: outcome === "succeeded" ? "completed" : outcome };
+      continue;
+    }
     const parts = Array.isArray(line.parts) ? (line.parts as OpenCodePart[]) : [];
     const blocks: TranscriptBlock[] = [];
     for (const part of parts) {
@@ -426,21 +438,24 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
         });
       }
     }
-    if (!blocks.length) continue;
-    yield {
-      role:
-        message.role === "user"
-          ? "user"
-          : message.role === "assistant"
-            ? "assistant"
-            : message.role === "compaction"
-              ? "compaction"
-              : message.role === "shell"
-                ? "tool"
-                : "system",
-      time: typeof line.time === "number" ? new Date(line.time).toISOString() : null,
-      blocks,
-    };
+    if (blocks.length) {
+      yield {
+        role:
+          message.role === "user"
+            ? "user"
+            : message.role === "assistant"
+              ? "assistant"
+              : message.role === "compaction"
+                ? "compaction"
+                : message.role === "shell"
+                  ? "tool"
+                  : "system",
+        time: typeof line.time === "number" ? new Date(line.time).toISOString() : null,
+        blocks,
+      };
+    }
+    if (message.role === "assistant" && message.error?.name === "MessageAbortedError")
+      yield { terminal: "interrupted" };
   }
 }
 
@@ -550,7 +565,13 @@ export async function parseTranscriptContent(
 
   const turns: TranscriptTurn[] = [];
   let lastKey: string | undefined;
+  let answer: TranscriptTurn | undefined;
   for await (const draft of reader(content)) {
+    // Terminal events can follow paired tool output and system notices.
+    if ("terminal" in draft) {
+      if (answer) answer.outcome = draft.terminal;
+      continue;
+    }
     const prev = turns[turns.length - 1];
     if (draft.key && prev && lastKey === draft.key && prev.role === "assistant") {
       prev.blocks.push(...draft.blocks);
@@ -563,6 +584,8 @@ export async function parseTranscriptContent(
         ...(draft.model ? { model: draft.model } : {}),
         blocks: [...draft.blocks],
       });
+      if (draft.role === "assistant") answer = turns.at(-1);
+      if (draft.role === "user") answer = undefined;
       lastKey = draft.key;
     }
   }

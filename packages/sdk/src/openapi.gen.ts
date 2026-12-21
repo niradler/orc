@@ -30215,6 +30215,8 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant" | "tool" | "system" | "compaction";
                                 time: string | null;
+                                /** @enum {string} */
+                                outcome?: "interrupted" | "failed" | "completed";
                                 blocks: ({
                                     /** @enum {string} */
                                     type: "text";

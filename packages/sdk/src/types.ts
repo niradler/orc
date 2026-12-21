@@ -342,6 +342,7 @@ export type TranscriptBlock =
   | { type: "tool_result"; text: string; forId?: string; isError?: boolean };
 export type TranscriptTurn = {
   index: number;
+  outcome?: "interrupted" | "failed" | "completed";
   role: "user" | "assistant" | "tool" | "system" | "compaction";
   time: string | null;
   blocks: TranscriptBlock[];

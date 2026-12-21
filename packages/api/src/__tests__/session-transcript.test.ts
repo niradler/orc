@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
+import { chatHistory } from "../sessions/chat-history.js";
 import { claudeAdapter } from "../sessions/claude.js";
 import { findRg } from "../sessions/search.js";
 import { parseTranscriptContent, readTranscript } from "../sessions/transcript.js";
@@ -13,6 +14,32 @@ import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 let app: ReturnType<typeof createApp>;
 const root = mkdtempSync(join(tmpdir(), "orc-transcripts-"));
 const jsonl = (lines: object[]) => lines.map((l) => JSON.stringify(l)).join("\n");
+
+test("Codex abort applies to the answer before a paired tool result, never to the next turn", async () => {
+  const message = (role: string, text: string) => ({
+    type: "response_item",
+    payload: { type: "message", role, content: [{ text }] },
+  });
+  const content = jsonl(
+    [
+      message("user", "first"),
+      message("assistant", "checking"),
+      { type: "response_item", payload: { type: "function_call", name: "read", call_id: "r" } },
+      {
+        type: "response_item",
+        payload: { type: "function_call_output", call_id: "r", output: "ok" },
+      },
+      { type: "event_msg", payload: { type: "turn_aborted", reason: "interrupted" } },
+      message("user", "second"),
+      message("assistant", "done"),
+    ].map((item, i) => ({ ...item, timestamp: new Date(1000 * i).toISOString() })),
+  );
+  const turns = await parseTranscriptContent(content, "codex", crypto.randomUUID(), "1");
+  expect(chatHistory(turns, "codex").flatMap((m) => (m.turn ? [m.turn.outcome] : []))).toEqual([
+    "interrupted",
+    "completed",
+  ]);
+});
 
 test("Claude transcript keeps the answer when a tool has no input or result content", async () => {
   const content = jsonl([

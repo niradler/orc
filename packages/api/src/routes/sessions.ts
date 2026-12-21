@@ -322,6 +322,7 @@ const liveTranscriptRoute = createRoute({
                 index: z.number(),
                 role: z.enum(["user", "assistant", "tool", "system", "compaction"]),
                 time: z.string().nullable(),
+                outcome: z.enum(["interrupted", "failed", "completed"]).optional(),
                 blocks: z.array(TranscriptBlockSchema),
               }),
             ),

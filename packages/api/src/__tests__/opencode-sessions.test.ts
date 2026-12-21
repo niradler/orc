@@ -469,6 +469,7 @@ test("should use OpenCode lifecycle columns, hide archived sessions and render s
       index: 3,
       role: "assistant",
       time: new Date(now - 896_000).toISOString(),
+      outcome: "failed",
       blocks: [{ type: "text", text: "Partial answer" }],
     },
     {
@@ -560,6 +561,67 @@ test("should render an OpenCode transcript with thinking, paired tool output and
       ],
     },
   ]);
+});
+
+test("native OpenCode imports keep terminal outcomes separate from failed attempts", async () => {
+  const path = join(dir, "outcomes.db");
+  const source = new Database(path);
+  source.run(
+    "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+  );
+  const rows = [
+    ["user", { text: "edit" }],
+    ["assistant", { content: [{ type: "text", text: "partial" }] }],
+    ["idle", { outcome: "interrupted" }],
+    ["user", { text: "retry" }],
+    [
+      "assistant",
+      {
+        content: [{ type: "text", text: "attempt" }],
+        error: { type: "aborted", message: "Step interrupted" },
+      },
+    ],
+    ["assistant", { content: [{ type: "text", text: "done" }] }],
+    ["idle", { outcome: "succeeded" }],
+    ["user", { text: "check" }],
+    ["assistant", { content: [{ type: "text", text: "checking" }] }],
+    ["idle", { outcome: "failed" }],
+    ["user", { text: "stop" }],
+    [
+      "assistant",
+      {
+        content: [{ type: "reasoning", text: "read" }],
+        error: { type: "aborted", message: "Step interrupted" },
+      },
+    ],
+  ] as const;
+  try {
+    for (const [i, [type, data]] of rows.entries()) {
+      source.run("INSERT INTO session_message VALUES (?, 'ses_outcomes', ?, ?, ?, ?)", [
+        String(i),
+        type,
+        i,
+        1000 * i,
+        JSON.stringify(data),
+      ]);
+    }
+  } finally {
+    source.close();
+  }
+  const bytes = await opencodeTranscriptBytes(runtime, path, "ses_outcomes");
+  const page = await readTranscriptBytes(bytes, "opencode", "oc-outcomes", {});
+  const history = chatHistory(page.turns, "opencode");
+  expect(history.flatMap((m) => (m.turn ? [m.turn.outcome] : []))).toEqual([
+    "interrupted",
+    "completed",
+    "failed",
+    "interrupted",
+  ]);
+  expect(history[1]?.content).toBe("partial");
+  const partial = chatHistory(page.turns.slice(1, 2), "opencode")[0];
+  expect(partial?.turn).toEqual({ startedAt: 1000, outcome: "interrupted" });
+  const undated = page.turns.map((turn) => ({ ...turn, time: null }));
+  expect(chatHistory(undated, "opencode")[1]?.turn?.outcome).toBe("interrupted");
 });
 
 test("should render a v2 OpenCode transcript with inline parts", async () => {

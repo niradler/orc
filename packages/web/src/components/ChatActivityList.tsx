@@ -258,7 +258,12 @@ export const ChatActivityList = memo(function ChatActivityList({
       }),
     [items, start, end, durationMs],
   );
-  const counts = useMemo(() => activityCounts(items), [items]);
+  // Closed turns don't need filter counts or a list of matching rows.
+  const [inspected, setInspected] = useState(false);
+  const counts = useMemo(
+    () => (inspected && fold.tools ? activityCounts(items) : null),
+    [inspected, items, fold.tools],
+  );
   const images = useMemo(() => activityImages(stored.activity, MAX_TOOL_IMAGES), [stored.activity]);
   const tree = useMemo(() => {
     const live = liveSubagentTree(stored.activity);
@@ -268,10 +273,12 @@ export const ChatActivityList = memo(function ChatActivityList({
       return subagent ? [subagent] : [];
     });
   }, [stored, items, subagents]);
-  const visible = useMemo(() => filterActivity(items, prefs), [items, prefs]);
+  const visible = useMemo(
+    () => (inspected ? filterActivity(items, prefs) : []),
+    [inspected, items, prefs],
+  );
   // The window belongs to this turn only: the fold instance is the message's.
   // Defer the tool tree until its first expansion. Retain nested disclosure state on close.
-  const [inspected, setInspected] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const windowed = windowChatItems(visible, showAll);
   if (!items.length && outcome !== "stopped") return null;
@@ -317,7 +324,7 @@ export const ChatActivityList = memo(function ChatActivityList({
             data-testid="chat-activity"
             className="mt-1 ml-2 max-h-[min(28rem,60dvh)] overflow-y-auto border-l border-outline-variant pl-1"
           >
-            {fold.tools > 0 && <ActivityFilters prefs={prefs} counts={counts} onChange={update} />}
+            {counts && <ActivityFilters prefs={prefs} counts={counts} onChange={update} />}
             {windowed.hidden > 0 && (
               <button
                 type="button"
