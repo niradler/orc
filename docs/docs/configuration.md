@@ -241,6 +241,8 @@ Open **Settings → Connections → Channels** and add a connection. Pair an aut
 | Slack bot | `env:ORC_SLACK_BOT_TOKEN`, `env:ORC_SLACK_APP_TOKEN` |
 | Slack user | `env:ORC_SLACK_USER_TOKEN`, `env:ORC_SLACK_USER_COOKIE` |
 
+On a Slack user connection, a channel join comes from `slack:system:channel_join`. The member named in the notice does not count as the sender or a mention. To handle joins, allow that sender on the recipient and match it in an inbound sender rule. Rules that accept every sender can also match notices. System senders cannot use named-user privileges.
+
 ### `speech`, `tts`
 
 | Env | Purpose |

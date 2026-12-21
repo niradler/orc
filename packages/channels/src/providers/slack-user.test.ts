@@ -374,6 +374,9 @@ test("inbound mapping drops incomplete frames and keeps the trigger text for rul
   const triggers = ["@orc"];
   expect(slackUserInbound({ ...base, channel: "" }, "su", "U_SELF", "nir", triggers)).toBeNull();
   expect(slackUserInbound({ ...base, user: "" }, "su", "U_SELF", "nir", triggers)).toBeNull();
+  expect(
+    slackUserInbound({ ...base, subtype: "bad\nid" }, "su", "U_SELF", "nir", triggers),
+  ).toBeNull();
   expect(slackUserInbound({ ...base, text: "  " }, "su", "U_SELF", "nir", triggers)).toBeNull();
   expect(slackUserInbound(base, "su", "U_SELF", "nir", triggers)).toMatchObject({
     text: "@orc help",
@@ -404,4 +407,52 @@ test("trigger keywords are configurable and match whole words case-insensitively
   expect(() => slackUserTriggers({ triggers: [""] })).toThrow("triggers");
   expect(() => slackUserTriggers({ triggers: [42] })).toThrow("triggers");
   expect(() => slackUserTriggers({ triggers: "x".repeat(101) })).toThrow("triggers");
+});
+
+test("Slack notices retain their subject in the text without impersonating the user", async () => {
+  mockSlack();
+  const received: ChannelInbound[] = [];
+  const transport = await startedTransport(received, []);
+  try {
+    const text = "<@U_SELF> has joined the channel";
+    socket?.onmessage?.({ data: frame({ subtype: "channel_join", user: "U_SELF", text }) });
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      sender: "slack:system:channel_join",
+      event: "system",
+      text,
+      is_mention: false,
+    });
+    expect(received[0]?.sender_name).toBeUndefined();
+  } finally {
+    await transport.stop();
+  }
+});
+
+test("only user-authored Slack messages can trigger mentions and configured keywords", () => {
+  const base = { channel: "C1", user: "U_SELF", ts: "1732000000.000100" };
+  const triggers = ["@orc"];
+  for (const subtype of ["channel_leave", "group_join", "channel_topic", "bot_message"])
+    expect(
+      slackUserInbound(
+        { ...base, subtype, text: "@orc <@U_SELF>" },
+        "su",
+        "U_SELF",
+        "nir",
+        triggers,
+      ),
+    ).toMatchObject({ sender: `slack:system:${subtype}`, is_mention: false });
+  expect(
+    slackUserInbound(
+      { ...base, user: "U1", text: "<@U_SELF> look" },
+      "su",
+      "U_SELF",
+      "nir",
+      triggers,
+    ),
+  ).toMatchObject({ text: "look", is_mention: true });
+  for (const subtype of ["thread_broadcast", "file_share", "me_message"])
+    expect(
+      slackUserInbound({ ...base, subtype, text: "@orc help" }, "su", "U_SELF", "nir", triggers),
+    ).toMatchObject({ sender: "U_SELF", text: "@orc help", is_mention: true });
 });
