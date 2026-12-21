@@ -267,6 +267,7 @@ const PreferencesSchema = z
     database_size_limit_mb: z.number().int().min(0).max(1_000_000).optional(),
     database_size_action: z.enum(["warn", "prune"]).optional(),
     scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
+    ai_session_titles: OrcConfigSchema.shape.preferences.unwrap().shape.ai_session_titles,
     chat: ChatSettingsSchema.optional(),
     idle_compaction: IdleCompactionPolicySchema.strict().optional(),
     favorite_models: FavoriteModelsSchema.optional(),

@@ -24,6 +24,7 @@ import { sessionExecHost } from "./execution-host.js";
 import { endStdin, readProcessOutput, writeToStdin } from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { registerBackend } from "./registry.js";
+import { suggestSessionTitle } from "./session-title.js";
 import type {
   AgentBackend,
   AgentEvent,
@@ -96,6 +97,15 @@ export async function hasConfiguredOrcMcp(
   cwd: string,
   options: Pick<SessionOpts, "env" | "chatAgentOptions"> = {},
 ): Promise<boolean> {
+  return (await configuredMcpNames(host, command, cwd, options)).includes("orc");
+}
+
+export async function configuredMcpNames(
+  host: ExecHost,
+  command: string[],
+  cwd: string,
+  options: Pick<SessionOpts, "env" | "chatAgentOptions"> = {},
+): Promise<string[]> {
   const supplied = options.chatAgentOptions
     ? ChatAgentOptionsSchema.parse(options.chatAgentOptions)
     : undefined;
@@ -121,10 +131,10 @@ export async function hasConfiguredOrcMcp(
   }
   if (!Array.isArray(servers))
     throw new Error("Codex returned an invalid MCP configuration listing.");
-  return servers.some(
-    (server: unknown) =>
-      server !== null && typeof server === "object" && "name" in server && server.name === "orc",
-  );
+  return servers.map((server) => {
+    if (typeof server?.name !== "string") throw new Error("Invalid Codex MCP server name.");
+    return server.name;
+  });
 }
 
 type StreamState = { hasReceivedResult: boolean };
@@ -382,6 +392,8 @@ export class CodexSession implements AgentSession {
 function createCodexBackend(): AgentBackend {
   return {
     name: "codex-cli",
+    suggestTitle: (opening, providerId, cwd) =>
+      suggestSessionTitle("codex", opening, providerId, cwd),
     capabilities: CODEX_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: false },
 

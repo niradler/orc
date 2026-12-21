@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathLabel } from "@orcai/core/display-path";
 import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orcai/core/exec-host";
-import { userHome } from "@orcai/core/home";
+import { sessionTitlePrefix, userHome } from "@orcai/core/home";
 import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import {
@@ -444,6 +444,8 @@ export function claudeAdapter(
           }
           const entry = cached.entry;
           if (!entry) continue;
+          // Claude registers even --no-session-persistence processes while they run.
+          if (runtime.host.kind === "local" && entry.cwd.startsWith(sessionTitlePrefix())) continue;
           if (registrySeen.has(entry.sessionId)) continue;
           registrySeen.add(entry.sessionId);
           const now = Date.now();

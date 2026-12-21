@@ -58,6 +58,18 @@ export function installChat(sqlite: Database): void {
 }
 export class ChatStore {
   constructor(private readonly db: Database) {}
+
+  /** An asynchronous suggestion must not replace a rename, resurrect a chat or reorder history. */
+  suggestTitle(id: string, runId: string, expected: string, title: string): boolean {
+    return (
+      this.db
+        .query(
+          `UPDATE chat_threads SET title = ?1, data = json_set(data, '$.title', ?1)
+       WHERE id = ?2 AND title = ?3 AND json_extract(data, '$.turn.runId') = ?4`,
+        )
+        .run(title, id, expected, runId).changes === 1
+    );
+  }
   get(id: string): ChatThread | null {
     const row = this.db
       .query<{ data: string }, [string]>("SELECT data FROM chat_threads WHERE id = ?")

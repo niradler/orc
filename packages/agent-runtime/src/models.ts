@@ -383,7 +383,7 @@ export async function discoverAgentModels(
   return readAgentModelCatalog(agent, host, [...command, ...protocolArgs], cwd, environment);
 }
 
-async function agentCommand(
+export async function agentCommand(
   agent: string,
   host: ExecHost,
   profile: ReturnType<typeof providerForAgent>,

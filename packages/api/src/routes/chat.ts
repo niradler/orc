@@ -203,6 +203,7 @@ import { listSessionAssociations, updateSessionAssociation } from "../sessions/a
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
+import { initialChatTitle } from "../sessions/chat-title.js";
 import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
 import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
@@ -4368,10 +4369,21 @@ async function beginTurn(
       ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
       timestamp: Date.now(),
     });
-  if (!setup.background && thread.title === "New chat") {
-    const firstDelivery = setup.deliveries?.[0];
-    thread.title = (firstDelivery ? firstDelivery.title : (setup.title ?? input)).slice(0, 100);
+  const newChat = !setup.background && thread.messages.length === 1 && thread.title === "New chat";
+  const opening = setup.title ?? input;
+  const titleRequest =
+    newChat &&
+    setup.context?.source === "webchat" &&
+    !setup.deliveries?.length &&
+    !thread.spawnedBy &&
+    !thread.sourceId &&
+    !thread.assistant;
+  if (newChat) {
+    thread.title = titleRequest
+      ? initialChatTitle(opening)
+      : (setup.deliveries?.[0]?.title ?? opening).slice(0, 100);
   }
+  const initialTitle = thread.title;
   const startedAt = Date.now();
   run.startedAt = startedAt;
   run.lastActivityAt = startedAt;
@@ -4906,6 +4918,12 @@ async function beginTurn(
         await emit({ type: "capabilities", capabilities: thread.capabilities });
         let nativeSessionUnavailable = null as string | null;
         const canHandOff = () => !!runtimeIdAtStart && !handedOff && !setup.idleCompaction;
+        let requestTitle =
+          titleRequest &&
+          !commandTurn &&
+          !thread.host &&
+          !Object.keys(launchEnv).length &&
+          loadConfig().preferences.ai_session_titles !== false;
         const consumeSessionEvents = async (promptToSend: string) => {
           if (setup.idleCompaction) {
             await emit({
@@ -4935,6 +4953,24 @@ async function beginTurn(
           }
           setup.onSent?.(true);
           delete setup.onSent;
+          if (requestTitle && backend.suggestTitle && thread.title === initialTitle) {
+            requestTitle = false;
+            void backend
+              .suggestTitle(opening, opts.providerId, sessionCwd)
+              .then((title) => {
+                if (
+                  !title ||
+                  thread.title !== initialTitle ||
+                  loadConfig().preferences.ai_session_titles === false
+                )
+                  return;
+                if (store().suggestTitle(thread.id, runId, initialTitle, title)) {
+                  thread.title = title;
+                  changes.publish("sessions");
+                }
+              })
+              .catch(() => logger.debug("Keeping local session title", { threadId: thread.id }));
+          }
           let outputBytes = 0;
           const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
           for await (const raw of run.session?.events() ?? []) {

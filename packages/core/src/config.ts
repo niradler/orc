@@ -139,6 +139,7 @@ export const OrcConfigSchema = z.object({
       notify_external_sessions: z.boolean().optional(),
       notification_retention_days: z.number().int().min(1).max(3650).optional(),
       audit_retention_days: z.number().int().min(1).max(3650).optional(),
+      ai_session_titles: z.boolean().optional(),
       chat: ChatSettingsSchema.optional(),
       favorite_models: FavoriteModelsSchema.optional(),
       composer_profiles: ComposerProfilesSchema.optional(),

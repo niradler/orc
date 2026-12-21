@@ -32,6 +32,7 @@ export type WorkspacePreferences = {
   database_size_action?: "warn" | "prune";
   theme?: "dark" | "light";
   terminal_font?: string;
+  ai_session_titles?: boolean;
   chat?: ChatSettings;
   idle_compaction?: IdleCompactionPolicy;
   favorite_models?: FavoriteModel[];

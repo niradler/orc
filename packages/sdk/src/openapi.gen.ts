@@ -14087,6 +14087,7 @@ export interface paths {
                             /** @enum {string} */
                             database_size_action?: "warn" | "prune";
                             scratchpad_expiry_grace_days?: number;
+                            ai_session_titles?: boolean;
                             chat?: {
                                 providerId?: string;
                                 /** @default codex */
@@ -14255,6 +14256,7 @@ export interface paths {
                         /** @enum {string} */
                         database_size_action?: "warn" | "prune";
                         scratchpad_expiry_grace_days?: number;
+                        ai_session_titles?: boolean;
                         chat?: {
                             providerId?: string;
                             /** @default codex */
@@ -14413,6 +14415,7 @@ export interface paths {
                             /** @enum {string} */
                             database_size_action?: "warn" | "prune";
                             scratchpad_expiry_grace_days?: number;
+                            ai_session_titles?: boolean;
                             chat?: {
                                 providerId?: string;
                                 /** @default codex */

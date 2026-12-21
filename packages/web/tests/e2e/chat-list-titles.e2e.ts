@@ -42,8 +42,8 @@ test("a chat created in one tab appears in another tab's session list", async ({
     await expect(rows).toHaveCount(1);
   }).toPass();
   const assistant = sender.locator('[data-testid="chat-message"][data-role="assistant"]').last();
-  await assistant.hover();
-  await assistant.getByTestId("chat-message-fork").click();
+  await assistant.getByTestId("chat-message-selection-menu").click();
+  await sender.getByTestId("chat-message-fork").click();
   await expect(sender.getByTestId("chat-fork-notice")).toBeVisible();
   const forked = rows.filter({ hasText: "(fork)" });
   await expect(forked.or(pill)).toBeVisible();
