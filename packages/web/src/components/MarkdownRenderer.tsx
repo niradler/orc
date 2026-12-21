@@ -238,6 +238,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     <MarkdownLinkContext.Provider value={linkSettings}>
       <Streamdown
         mode="static"
+        lineNumbers={!chat}
         plugins={plugins}
         linkSafety={{
           enabled: true,

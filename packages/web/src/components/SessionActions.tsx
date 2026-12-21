@@ -13,22 +13,29 @@ const ACTION =
 export function SessionActions({
   session,
   showArtifacts = true,
+  actionClass,
 }: {
   session: LiveSession;
   showArtifacts?: boolean;
+  actionClass?: string;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [sending, setSending] = useState(false);
   const update = useUpdateLiveSession();
   return (
     <>
-      <SessionTaskLink session={session} linkTestId="detail-open-task" showTasks={showArtifacts} />
+      <SessionTaskLink
+        session={session}
+        linkTestId="detail-open-task"
+        showTasks={showArtifacts}
+        actionClass={actionClass}
+      />
       <button
         type="button"
         data-testid="rename-session"
         disabled={update.isPending}
         onClick={() => setRenaming(true)}
-        className={ACTION}
+        className={actionClass ?? ACTION}
       >
         <Pencil size={13} aria-hidden />
         Rename
@@ -43,7 +50,7 @@ export function SessionActions({
             : "Keep this session but leave it out of the list"
         }
         onClick={() => update.mutate({ id: session.id, hidden: !session.hidden })}
-        className={ACTION}
+        className={actionClass ?? ACTION}
       >
         {session.hidden ? <Eye size={13} aria-hidden /> : <EyeOff size={13} aria-hidden />}
         {session.hidden ? "Show in list" : "Hide from list"}
@@ -53,7 +60,7 @@ export function SessionActions({
         data-testid="session-send-to-host"
         title="Move this session to another ORC installation and continue it there"
         onClick={() => setSending(true)}
-        className={ACTION}
+        className={actionClass ?? ACTION}
       >
         <Send size={13} aria-hidden />
         Send to host…

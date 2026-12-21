@@ -1,6 +1,12 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { openChatHistory, waitHistoryClosed } from "./_chat-ui";
+import {
+  hideSession,
+  openChatHistory,
+  searchSessions,
+  sessionViewAction,
+  waitHistoryClosed,
+} from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -346,7 +352,9 @@ for (const width of [1440, 390]) {
       "aria-current",
       "true",
     );
-    await expect(rows.last().getByTestId("chat-tab-close")).toBeVisible();
+    await rows.last().getByTestId("chat-session-actions").click();
+    await expect(page.getByTestId("chat-tab-close")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(rows.last()).toHaveAttribute("data-history-open", "true");
     await expect(rows.last().getByTestId("chat-session-status")).toHaveAttribute(
       "data-state",
@@ -359,6 +367,7 @@ for (const width of [1440, 390]) {
     );
 
     await page.screenshot({ path: testInfo.outputPath(`flat-history-${width}.png`) });
+    await searchSessions(page, "");
     const search = page.getByTestId("chat-session-search");
     for (const [query, title] of [
       ["Newest saved", titles[0]],
@@ -517,9 +526,9 @@ for (const width of [1440, 390]) {
       "data-state",
       "needs-you",
     );
-    await pending.getByTestId("chat-tab-close").click();
+    await hideSession(page, pending);
     await expect(pending).toHaveCount(0);
-    await page.getByTestId("chat-session-hidden").click();
+    await sessionViewAction(page, "chat-session-hidden");
     await expect(pending).toBeVisible();
     await expect(pending).toHaveAttribute("data-history-open", "false");
     await expect(pending.getByTestId("chat-session-status")).toHaveAttribute(

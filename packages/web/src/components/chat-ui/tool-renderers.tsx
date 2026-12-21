@@ -461,7 +461,7 @@ export function ToolRow({ tool: stored, live = false }: { tool: ChatTool; live?:
         )}
         {view.kind === "edit" || view.kind === "write" ? (
           <>
-            <FileChangeBody files={view.files} />
+            {open && <FileChangeBody files={view.files} />}
             {tool.isError && tool.result && (
               <pre className={`${preClass} text-error`}>{tool.result}</pre>
             )}

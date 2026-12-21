@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { showSessionSection } from "./_chat-ui";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
 /** Review set for the mobile chat redesign PR. Captured from the isolated demo
@@ -131,7 +132,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByTestId("chat-sessions-button").click();
     await expect(page.getByTestId("chat-sessions-dialog")).toBeVisible();
     // The Recents tab lists every session flat; Projects groups them.
-    await page.getByTestId("session-navigation-recents").click();
+    await showSessionSection(page, "recents");
     await expect(
       page
         .getByTestId("chat-sessions-dialog")
@@ -139,14 +140,14 @@ for (const theme of ["dark", "light"] as const) {
         .locator("[data-history-id]"),
     ).toHaveCount(4);
     await shot("sessions");
-    await page.getByTestId("session-navigation-projects").click();
+    await showSessionSection(page, "projects");
     const group = page
       .getByTestId("session-project-list")
       .getByTestId("session-project-toggle")
       .first();
     if ((await group.count()) > 0) await group.click();
     await shot("sessions-projects");
-    await page.getByTestId("session-navigation-recents").click();
+    await showSessionSection(page, "recents");
     await page.keyboard.press("Escape");
 
     await page.getByTestId("session-inspector-toggle").click();

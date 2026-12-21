@@ -8,6 +8,7 @@ import {
   chooseWorkspaceHost,
   openChatSettings,
   openWorkspaceFolder,
+  searchSessions,
   settingsSection,
   setWorkspaceWorktree,
   showSessionSection,
@@ -225,6 +226,8 @@ test("workspace chips stay inside the composer and preserve draft and host-scope
       if (width < 640) expect(bounds?.height).toBeGreaterThanOrEqual(44);
     }
     await openWorkspaceFolder(page);
+    await expect(page.getByTestId("chat-workspace-host-option").first()).toBeHidden();
+    await page.getByTestId("chat-workspace-host").click();
     await expect(page.getByTestId("chat-workspace-host-option")).toHaveCount(2);
     await page.screenshot({ path: testInfo.outputPath(`workspace-host-${width}.png`) });
     await page.getByTestId("chat-workspace-host-option").filter({ hasText: "lab" }).click();
@@ -256,6 +259,8 @@ test("workspace chips stay inside the composer and preserve draft and host-scope
     await page.screenshot({ path: testInfo.outputPath(`workspace-toolbar-${width}.png`) });
   }
   await openWorkspaceFolder(page);
+  await expect(page.getByTestId("chat-workspace-cwd")).toBeHidden();
+  await page.getByTestId("chat-workspace-full-path").click();
   await page.getByTestId("chat-workspace-cwd").fill("/local/not-applied-yet");
   await page.keyboard.press("Escape");
   await expect(folder).toHaveAttribute(
@@ -395,6 +400,7 @@ test("a remote ORC host browses folders through that server", async ({ page }) =
   await openChat(page);
   await page.getByTestId("chat-input").fill("Preserve the remote draft");
   await openWorkspaceFolder(page);
+  await page.getByTestId("chat-workspace-host").click();
   const hosts = page.getByRole("menu", { name: "Workspace host" });
   await expect(hosts).toContainText("This server");
   await expect(hosts).toContainText("Remote ORC servers");
@@ -458,7 +464,7 @@ for (const width of [320, 820, 1440]) {
     await expect(page.getByTestId("chat-input")).toBeEnabled();
     await page.getByTestId("chat-sessions-button").click();
     await showSessionSection(page, "recents");
-    await page.getByTestId("chat-session-search").fill(marker);
+    await searchSessions(page, marker);
     await page.getByTestId("chat-session-select").filter({ hasText: marker }).click();
     await expect(page.getByTestId("chat-sessions-dialog")).toHaveCount(0);
     await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
@@ -618,7 +624,7 @@ test("coding-session selection opens native history before sending a continuatio
   await openChat(page);
   await page.getByTestId("chat-sessions-button").click();
   await showSessionSection(page, "recents");
-  await page.getByTestId("chat-session-search").fill("Imported coding work");
+  await searchSessions(page, "Imported coding work");
   await page.getByTestId("chat-resume-live").filter({ hasText: "Imported coding work" }).click();
   await expect(page.getByTestId("chat-message-content")).toContainText("Earlier native answer");
   await expect(
@@ -677,7 +683,7 @@ test("synced sessions can supply missing checkout details before chat resume", a
   await openChat(page);
   await page.getByTestId("chat-sessions-button").click();
   await showSessionSection(page, "recents");
-  await page.getByTestId("chat-session-search").fill(source.title);
+  await searchSessions(page, source.title);
   await page.getByTestId("chat-resume-archive").filter({ hasText: source.title }).click();
   await expect(page.getByTestId("chat-archive-prepare")).toBeDisabled();
   await page.getByTestId("chat-archive-repository").fill("https://example.test/fixture.git");

@@ -13,6 +13,7 @@ import { resetConfig } from "@orcai/core/config";
 import { ChannelStore } from "@orcai/db/channels";
 import { type ChannelTransport, ProviderFailure } from "./providers/base.js";
 import { channelProvider } from "./providers/registry.js";
+import { slackUserInbound } from "./providers/slack-user.js";
 import { routeMessage } from "./routing.js";
 import { ChannelService } from "./service.js";
 
@@ -544,6 +545,71 @@ test("pairing is expiring and single-use; leases isolate transport owners", () =
   time += 600000;
   expect(() => store.pairing(p.id)).toThrow();
   db.close();
+});
+
+test("Slack joins respect recipient and sender rules without triggering a reply", async () => {
+  const db = new Database(":memory:");
+  try {
+    const service = new ChannelService(new ChannelStore(db));
+    const current = ChannelConnectionSchema.parse({
+      id: "test",
+      name: "Slack",
+      provider: "slack-user",
+      enabled: true,
+      targets: [{ id: "me", name: "me", chat_id: "C1", user_ids: ["U_SELF"], inbound: true }],
+      routes: [route("all", { always: true })],
+    });
+    service.connections = () => [current];
+    const calls: string[] = [];
+    service.handler = async (selected) => {
+      calls.push(selected.id);
+    };
+    service.unmatched = async () => {
+      calls.push("unmatched");
+    };
+    service.control = async () => {
+      calls.push("control");
+      return false;
+    };
+    const base = {
+      channel: "C1",
+      user: "U_SELF",
+      ts: "1",
+      text: "<@U_SELF> has joined the channel",
+    };
+    const join = slackUserInbound({ ...base, subtype: "channel_join" }, "test", "U_SELF", "nir", [
+      "@orc",
+    ]);
+    if (!join) throw new Error("The join event was discarded");
+    await service.receive(join);
+    expect(calls).toEqual([]);
+
+    const target = current.targets[0];
+    if (!target) throw new Error("Missing recipient");
+    target.user_ids = ["*"];
+    service.followup = () => true;
+    current.routes = [
+      route("mine", { field: "sender", op: "is", value: "U_SELF" }),
+      route("mentions", { field: "is_mention", op: "is", value: true }),
+      route("followup", { field: "is_followup", op: "is", value: true }),
+    ];
+    await service.receive({ ...join, thread: "1", message_id: "C1:2" });
+    expect(calls).toEqual([]);
+
+    current.routes.push(
+      route("welcome", { field: "sender", op: "is", value: "slack:system:channel_join" }),
+    );
+    await service.receive({ ...join, message_id: "C1:3" });
+    expect(calls).toEqual(["welcome"]);
+    const own = slackUserInbound({ ...base, ts: "4", text: "hello" }, "test", "U_SELF", "nir", [
+      "@orc",
+    ]);
+    if (!own) throw new Error("The user message was discarded");
+    await service.receive(own);
+    expect(calls).toEqual(["welcome", "control", "mine"]);
+  } finally {
+    db.close();
+  }
 });
 
 test("unauthorized inbound and nonmatching event kinds never launch agents", async () => {

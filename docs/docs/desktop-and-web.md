@@ -11,6 +11,8 @@ Select a project in the header to scope your work. Choose **All projects** for a
 | Find a command                             | **Ctrl+K** or **Cmd+K**   |
 | Jump to the next session needing attention | **Alt+J** or **Option+J** |
 
+Open **Terminals** or **Settings** at the bottom of the sidebar. The dot beside them is green when connected and red when offline. Hover, focus or tap it to check the connection and execution host.
+
 Change theme, text size and chat width under **Settings → General → Appearance**.
 
 ## Chat with an agent
@@ -19,11 +21,23 @@ Change theme, text size and chat width under **Settings → General → Appearan
 2. Check the agent, model and working folder. Enter your request.
 3. Open **Inspector → Changes** to review the patch or **Files** to browse the checkout.
 
+Open the model picker beside **+** to choose an agent, provider, model and supported reasoning effort. Select **+** or drop files into the composer. **Voice mode** appears in a conversation when voice mode is available. The microphone inserts dictated text into your draft when speech transcription is configured and enabled.
+
+While an agent responds, check the hint above the composer. **Sends steer this turn** means your next message can change the current response. Use **Queue message** to wait instead. If delivery is unconfirmed, check the reply before sending the same text again.
+
+Expand **pending** above the composer to review queued messages. After a reload, ORC restores unsent messages and attachments for a saved chat in the same browser. The restored queue is paused. **Send now** stops any active response and sends the selected message first. Sending a new message also resumes the queue. Clearing site data clears unsent messages.
+
 Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. If the file is missing, a folder or outside the checkout, an error appears next to the link.
 
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
-Select **Session analytics** in a chat, or expand **Analytics** on a live session, to review session usage. The **Context breakdown** map and list show what fills the current context, grouped into system and tools, files, shell, skills, agents, MCP, web, other tools, messages and reasoning. Select a category to see its largest items. The breakdown estimates transcript content and reconciles it to the context size the agent recorded. System prompts, tool definitions and any part of the context not stored in the transcript appear as the remaining baseline. The page also summarizes tokens, turns, models, context and cache, tools, skills and compactions; the skills table includes context tokens per skill. Use the turn timeline to switch between tokens, duration and cache views. Select **Raw** to view or copy the JSON payload, and the download icon to save it as `session-analytics-<id>.json`.
+Hover over a message or focus its controls to copy it or fork a reply into a new session. On a phone, tap **…** below the message. Long-press text to select part of a reply.
+
+Select the chat title for settings, analytics, refresh and supported actions such as **Continue in terminal** and **Compact context**. Select the project beside the title (on a phone, tap the title and choose **Workspace**) to check the host, copy the working folder or see the current branch. Choose the workspace in the composer before sending the first message.
+
+In a session viewer, select the magnifying glass to search the transcript. Open **Session actions** (•••) to copy the resume command, refresh, attach a task, rename, hide or send the session to a host. Linked tasks and scratchpads appear there when available.
+
+Select the chat title and choose **Session analytics** to review usage. In a read-only transcript, open **Session actions** and choose **Analytics**. The **Context breakdown** map and list show what fills the current context, grouped into system and tools, files, shell, skills, agents, MCP, web, other tools, messages and reasoning. Select a category to see its largest items. The breakdown estimates transcript content and reconciles it to the context size the agent recorded. System prompts, tool definitions and any part of the context not stored in the transcript appear as the remaining baseline. The page also summarizes tokens, turns, models, context and cache, tools, skills and compactions; the skills table includes context tokens per skill. Use the turn timeline to switch between tokens, duration and cache views. Select **Raw** to view or copy the JSON payload, and the download icon to save it as `session-analytics-<id>.json`.
 
 For requests requiring a decision, answer them from **Notifications**. See [Agent questions and approvals](./human-requests.md) and [Notifications](./notifications.md).
 

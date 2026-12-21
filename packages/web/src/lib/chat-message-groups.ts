@@ -15,16 +15,25 @@ function merge(run: ChatMessage[]): ChatMessage {
     const items = run.flatMap((message) => pick(message) ?? []);
     return items.length ? items : undefined;
   };
+  let content = "";
+  const activity = run.flatMap((message) => {
+    // An imported tool-only record belongs at the end of the preceding prose.
+    if (message.content && content) content += "\n\n";
+    const start = content.length;
+    content += message.content;
+    return (message.activity ?? []).map((item) =>
+      start && "contentOffset" in item && item.contentOffset !== undefined
+        ? { ...item, contentOffset: start + item.contentOffset }
+        : item,
+    );
+  });
   return {
     ...first,
     id: last.id,
-    content: run
-      .map((message) => message.content)
-      .filter(Boolean)
-      .join("\n\n"),
+    content,
     turn: last.turn ?? first.turn,
     model: last.model ?? first.model,
-    activity: joined((message) => message.activity),
+    activity: activity.length ? activity : undefined,
     providerActivity: joined((message) => message.providerActivity),
     attachments: joined((message) => message.attachments),
   };

@@ -626,17 +626,30 @@ export async function opencodeTranscriptBytes(
         continue;
       }
       if (noticeTypes.has(row.mtype)) {
+        if (row.mtype === "idle") {
+          const outcome = (data as { outcome?: unknown } | null)?.outcome;
+          if (outcome === "interrupted" || outcome === "failed" || outcome === "succeeded")
+            v2Lines.push(
+              JSON.stringify({ time: row.mt, message: { role: "idle", outcome }, parts: [] }),
+            );
+        }
         const notice = v2Notice(row.mtype, data);
         if (notice) v2Lines.push(noticeLine(row.mt, notice));
         continue;
       }
       const stored = partsByMessage.get(row.mid);
       const parts = stored?.length ? stored : v2Parts(data);
-      if (parts.length) {
+      const aborted =
+        row.mtype === "assistant" &&
+        (data as { error?: { type?: unknown } } | null)?.error?.type === "aborted";
+      if (parts.length || aborted) {
         v2Lines.push(
           JSON.stringify({
             time: row.mt,
-            message: { role: row.mtype },
+            message: {
+              role: row.mtype,
+              ...(aborted ? { error: { name: "MessageAbortedError" } } : {}),
+            },
             parts,
           }),
         );

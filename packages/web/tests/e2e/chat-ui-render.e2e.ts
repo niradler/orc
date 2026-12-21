@@ -1486,7 +1486,10 @@ test("inline HTML fits a compact row, repairs pastel contrast and caps growth", 
     "background-color",
     "rgb(255, 255, 255)",
   );
-  expect(await row.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(true);
+  // The child can paint before Chromium propagates the iframe's color scheme.
+  await expect
+    .poll(() => row.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
+    .toBe(true);
   await expect(row).toHaveCSS("background-color", "rgb(217, 242, 227)");
   await expect(row).toHaveCSS("color", "rgb(0, 0, 0)");
   await expect(row.locator("small")).toHaveCSS("color", "rgb(0, 0, 0)");

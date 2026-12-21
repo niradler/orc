@@ -157,6 +157,7 @@ for (const [name, viewport] of [
       await page.goto("/?chat=open");
       await expect(page.getByTestId("chat-input")).toBeEnabled();
       await openWorkspaceFolder(page);
+      await page.getByTestId("chat-workspace-host").click();
       const options = page.getByTestId("chat-workspace-host-option");
       await expect(options.filter({ hasText: "Devbox › remote-lab" })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`picker-${name}.png`) });

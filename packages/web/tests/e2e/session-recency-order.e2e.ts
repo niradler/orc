@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
-import { closeChatHistory, openChatHistory } from "./_chat-ui";
+import { closeChatHistory, openChatHistory, showSessionSection } from "./_chat-ui";
 import { openFinalFormStep } from "./_form-ui";
 import { API_SECRET, repoRoot } from "./_helpers";
 
@@ -285,7 +285,7 @@ test("Projects groups sessions by project and Recents stays a single descending 
     .toEqual(["Shop checkout", "Billing API", "Loose scratch", "Shop cart"]);
 
   // Projects groups by project; expanding reveals only that project's sessions.
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const projectList = page.getByTestId("session-project-list");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("Shop");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("2");
@@ -358,8 +358,10 @@ for (const width of [1440, 390]) {
       agent: index % 2 ? "codex" : "claude",
       status: session.status,
       waiting_for_human: session.waiting,
-      cwd: "/fixture/demo",
-      host: null,
+      cwd: "/workspace/acme-shop",
+      host: "build-west",
+      model: "claude-opus-5-5",
+      permission_mode: "acceptEdits",
       project_id: session.project_id,
       task_id: null,
       task: null,
@@ -404,9 +406,32 @@ for (const width of [1440, 390]) {
     await openChatHistory(page);
     await expect(page.getByTestId("chat-session-list").locator("[data-history-id]")).toHaveCount(6);
     const suffix = width === 1440 ? "desktop" : "phone";
-    const shot = screen;
-    await page.screenshot({ path: shot(`session-recents-${suffix}.png`) });
-    await page.getByTestId("session-navigation-projects").click();
+    const dir = process.env.ORC_SCREENSHOT_DIR;
+    const shot = dir ? (name: string) => join(dir, name) : screen;
+    await expect(page.getByTestId("chat-session-list")).toContainText("Acme Shop");
+    const area = width === 1440 ? page.getByTestId("chat-session-sidebar") : page;
+    await (dir ? area : page).screenshot({
+      path: shot(`session-recents-${suffix}.png`),
+      animations: "disabled",
+    });
+    if (dir) {
+      const row = page.locator('[data-history-id="native:live-0"]');
+      await row.getByTestId("chat-session-details").click();
+      const details = page.getByTestId("session-history-details");
+      await expect(details).toBeVisible();
+      await expect(details).toContainText("Opus 5.5");
+      await expect(details).toContainText("Allow edits");
+      await expect(details).toContainText("build-west");
+      const clip = width === 1440 ? { x: 0, y: 49, width: 408, height: 640 } : undefined;
+      await page.screenshot({ path: shot(`provider-${suffix}.png`), clip, animations: "disabled" });
+      await page.keyboard.press("Escape");
+      await row.getByTestId("chat-session-actions").click();
+      await expect(details).toBeVisible();
+      await expect(page.getByTestId("rename-session")).toBeVisible();
+      await page.screenshot({ path: shot(`menu-${suffix}.png`), clip, animations: "disabled" });
+      await page.keyboard.press("Escape");
+    }
+    await showSessionSection(page, "projects");
     const projectList = page.getByTestId("session-project-list");
     await projectList
       .getByTestId("session-project-proj-shop")
@@ -415,7 +440,10 @@ for (const width of [1440, 390]) {
     await expect(
       projectList.getByTestId("session-project-proj-shop").locator("[data-history-id]"),
     ).toHaveCount(3);
-    await page.screenshot({ path: shot(`session-projects-${suffix}.png`) });
+    await (dir ? area : page).screenshot({
+      path: shot(`session-projects-${suffix}.png`),
+      animations: "disabled",
+    });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
@@ -436,7 +464,7 @@ test("sessions in archived projects stay reachable in the Projects view", async 
   await page.goto("/tasks?chat=full");
   await openChatHistory(page);
   await relaxList(page);
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const projectList = page.getByTestId("session-project-list");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("Shop");
   await expect(projectList.getByTestId("session-project-proj-old")).toContainText("Old Project");
@@ -463,7 +491,7 @@ test("the Projects view follows the selected project scope", async ({ page }) =>
   await page.goto("/tasks?chat=full&project=proj-shop");
   await openChatHistory(page);
   await relaxList(page);
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const projectList = page.getByTestId("session-project-list");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("Shop");
   await expect(projectList.getByTestId("session-project-proj-billing")).toHaveCount(0);
@@ -472,9 +500,7 @@ test("the Projects view follows the selected project scope", async ({ page }) =>
 
 test("the chosen session section persists across reloads", async ({ page }) => {
   const now = Date.now();
-  await page.addInitScript(() => {
-    localStorage.setItem("orc_chat_history_section_v2", "projects");
-  });
+
   await stubSessionRoutes(
     page,
     [liveFixture(now, 0, "Shop work", "proj-shop", 1)],
@@ -482,10 +508,18 @@ test("the chosen session section persists across reloads", async ({ page }) => {
   );
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/tasks?chat=full");
-  await openChatHistory(page, "projects");
-  await expect(page.getByTestId("session-navigation-projects")).toHaveAttribute(
-    "aria-selected",
-    "true",
+  await expect(page.getByTestId("chat-session-filters")).toHaveAttribute("data-section", "recents");
+  await showSessionSection(page, "projects");
+  const toggle = page
+    .getByTestId("session-project-proj-shop")
+    .getByTestId("session-project-toggle");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("chat-session-filters")).toHaveAttribute(
+    "data-section",
+    "projects",
   );
   await expect(page.getByTestId("session-project-list")).toBeVisible();
 });
@@ -501,7 +535,7 @@ test("the per-project new-session button starts a chat in that project", async (
   await page.goto("/tasks?chat=full");
   await openChatHistory(page);
   await relaxList(page);
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const group = page.getByTestId("session-project-list").getByTestId("session-project-proj-shop");
   await group.hover();
   await group.getByTestId("session-project-new").click();
@@ -542,7 +576,7 @@ for (const width of [1440, 390]) {
     await page.goto("/tasks?chat=full");
     await openChatHistory(page);
     await relaxList(page);
-    await page.getByTestId("session-navigation-projects").click();
+    await showSessionSection(page, "projects");
     const list = page.getByTestId("session-project-list");
     const folders = list.getByTestId("session-folder-group");
     await expect(folders).toHaveCount(2);

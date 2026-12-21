@@ -125,7 +125,13 @@ for (const width of [1440, 390]) {
             type: "message",
             role: index % 2 ? "assistant" : "user",
             content: [
-              { type: index % 2 ? "output_text" : "input_text", text: `History turn ${index}.` },
+              {
+                type: index % 2 ? "output_text" : "input_text",
+                text:
+                  index === 500
+                    ? "<orc-context>not for display</orc-context>\nHistory turn 500."
+                    : `History turn ${index}.`,
+              },
             ],
           },
         }),
@@ -151,17 +157,16 @@ for (const width of [1440, 390]) {
     expect(source).toBeDefined();
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "sessions");
-    await page.goto(`/chat?project=all&sessionView=${source?.id}`);
     const prepared = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname.endsWith("/api/chat/threads") &&
         response.request().method() === "POST",
       { timeout: 30_000 },
     );
-    await page
-      .getByTestId("session-view")
-      .getByTestId("open-chat-resume")
-      .click({ timeout: 30_000 });
+    await page.goto(`/chat?project=all&sessionLive=${source?.id}`);
+    await expect(page.getByTestId("open-chat-resume")).toHaveCount(0);
+    await expect(page.getByTestId("chat-input")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId("session-view")).toHaveCount(0);
     const thread = await (await prepared).json();
     expect(thread.historyBefore).toBe(605);
     expect(thread.messages).toHaveLength(15);
@@ -181,12 +186,33 @@ for (const width of [1440, 390]) {
       )
       .toBe(1105);
     await expect(page.getByTestId("chat-load-older")).toHaveCount(0);
+    const bodies = page.getByTestId("chat-message-content");
+    await viewport.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(bodies.first()).toHaveText("History turn 0.");
+    await expect.poll(() => bodies.count()).toBeLessThan(100);
+    await viewport.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(bodies.last()).toHaveText("History turn 1104.");
+    await expect.poll(() => bodies.count()).toBeLessThan(100);
+    await viewport.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(bodies.first()).toHaveText("History turn 0.");
+    await expect(viewport).not.toContainText("not for display");
     await page
       .getByTestId("chat-input")
       .filter({ visible: true })
       .fill("Continue after importing 500 turns");
     await page.getByTestId("chat-send-button").filter({ visible: true }).click();
     await expect(page.getByTestId("chat-message")).toHaveCount(1107);
+    // The live assistant row is mounted before the final reply is persisted.
+    await expect(page.getByTestId("chat-panel").filter({ visible: true })).toHaveAttribute(
+      "data-streaming",
+      "false",
+    );
     const saved = await apiGet<{ messages: unknown[] }>(request, `/chat/threads/${thread.id}`);
     expect(saved.messages).toHaveLength(502);
     await page.reload();

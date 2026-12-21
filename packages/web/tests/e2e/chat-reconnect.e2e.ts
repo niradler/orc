@@ -1,6 +1,12 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { closeChatHistory, openChatActions, openChatHistory } from "./_chat-ui";
+import {
+  closeChatHistory,
+  hideSession,
+  openChatActions,
+  openChatHistory,
+  sessionViewAction,
+} from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 declare global {
@@ -84,7 +90,10 @@ test.beforeEach(async ({ page }) => {
         );
         if (state.denied && url.pathname === "/api/settings")
           return Response.json({ error: "Unauthorized" }, { status: 401 });
-        if (url.pathname.endsWith("/cancel")) state.cancels++;
+        if (url.pathname.endsWith("/cancel")) {
+          state.cancels++;
+          return Response.json({ ok: true });
+        }
         if (url.pathname === `/api/chat/threads/${thread.id}`) {
           state.reads++;
           if (sessionStorage.getItem("daemon-restarting"))
@@ -115,6 +124,7 @@ test.beforeEach(async ({ page }) => {
                   () => next.error(new DOMException("Aborted", "AbortError")),
                   { once: true },
                 );
+                if (sessionStorage.getItem("hold-first-id") && state.attaches === 1) return;
                 emit({ type: "thread", thread, runId: "10000000-0000-4000-8000-000000000012" });
                 emit({ type: "text", text: "First " });
               },
@@ -150,6 +160,26 @@ for (const error of [false, true]) {
     await expect(page.getByTestId("chat-message-content")).toHaveCount(2);
   });
 }
+
+test("Stop survives reconnect before and after a live attachment gets its run ID", async ({
+  page,
+}) => {
+  await page.evaluate(() => sessionStorage.setItem("hold-first-id", "true"));
+  await openChatActions(page);
+  await page.getByTestId("chat-refresh-button").click();
+  const stop = page.getByTestId("chat-cancel-button");
+  await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(1);
+  await stop.click();
+  await expect(stop).toBeDisabled();
+  expect(await page.evaluate(() => window.reconnectTest.state.cancels)).toBe(0);
+  for (const count of [2, 3]) {
+    await page.evaluate(() => window.reconnectTest.drop(true));
+    await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(count);
+    await expect(page.getByTestId("chat-message-content").last()).toContainText("First");
+    await expect(stop).toBeDisabled();
+    expect(await page.evaluate(() => window.reconnectTest.state.cancels)).toBe(1);
+  }
+});
 
 test("refresh follows the same live turn and reloads a completed conversation at mobile width", async ({
   page,
@@ -195,13 +225,13 @@ test("closing a session keeps background reconnect and history without cancellin
   await page.evaluate(() => window.reconnectTest.drop(false));
   await expect(page.getByTestId("chat-reconnecting")).toBeVisible();
   await openChatHistory(page);
-  await page.getByTestId("chat-session-list").getByTestId("chat-tab-close").click();
+  await hideSession(page, page.getByTestId("chat-session-list").getByTestId("chat-tab"));
   await closeChatHistory(page);
   await page.clock.fastForward(10_000);
   expect(await page.evaluate(() => window.reconnectTest.state.attaches)).toBe(1);
   await page.getByTestId("chat-sessions-button").filter({ visible: true }).click();
   await expect(page.getByTestId("chat-sessions-dialog")).toBeVisible();
-  await page.getByTestId("chat-session-hidden").click();
+  await sessionViewAction(page, "chat-session-hidden");
   await page
     .getByTestId("chat-session-list")
     .getByTestId("chat-session-select")

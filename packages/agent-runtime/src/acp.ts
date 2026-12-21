@@ -25,6 +25,7 @@ import {
   type SessionConfigOption,
   type SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk";
+import { signalProcessGroup } from "@orcai/core/background-jobs";
 import {
   AGENT_COMMAND_PATTERN,
   CHAT_QUESTION_DISMISS_ANSWER,
@@ -56,21 +57,10 @@ import {
   NativeSessionUnavailableError,
   type PermissionResult,
   type SessionOpts,
+  SteerNotConsumedError,
 } from "./types.js";
 
 export type AcpEffortChoice = { value: string; label: string };
-
-/**
- * The agent explicitly did not consume the steering text (e.g. `_session/steering`
- * answered `promptRequired`). Nothing was delivered, so the caller may safely
- * queue the same message instead of treating it as possibly duplicated.
- */
-export class SteerNotConsumedError extends Error {
-  constructor() {
-    super("The agent did not consume the steering message.");
-    this.name = "SteerNotConsumedError";
-  }
-}
 
 type SteeringResponse = {
   outcome?: "injected" | "promptRequired" | "startedNewTurn";
@@ -913,14 +903,7 @@ export class AcpSession implements AgentSession {
   async initialize(): Promise<void> {
     if (this.closed) throw new Error("ACP connection is closed.");
     try {
-      this.child = await hostSpawn(sessionExecHost(this.opts), this.command, {
-        cwd: this.opts.cwd,
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, ...this.opts.env },
-        passEnv: Object.keys(this.opts.env ?? {}),
-      });
+      this.child = await spawnAcp(this.opts, this.command, "pipe");
       const child = this.child;
       this.stderr = stderrTail(child.proc.stderr);
       if (!child.proc.stdout || typeof child.proc.stdout === "number")
@@ -1460,6 +1443,9 @@ export class AcpSession implements AgentSession {
           data: {
             runtimeSessionId: this.runtimeId,
             usage: result.usage,
+            ...(stopReason === "cancelled"
+              ? { outcome: this.cancelling ? "stopped" : "interrupted" }
+              : {}),
             ...(this.contextWindow ? { contextWindow: this.contextWindow } : {}),
             ...(this.movedFrom ? { cwd: this.effectiveCwd } : {}),
             ...(this.turnCompacted ? { compacted: true } : {}),
@@ -1523,7 +1509,8 @@ export class AcpSession implements AgentSession {
         throw error;
       }
       if (result?.outcome === "injected" || result?.outcome === "startedNewTurn") return;
-      throw new SteerNotConsumedError();
+      if (result?.outcome === "promptRequired") throw new SteerNotConsumedError();
+      throw new Error("The agent did not confirm steering delivery.");
     }
     const started = Date.now();
     // OpenCode answers an accepted steer only when the turn ends, so do not wait
@@ -1699,6 +1686,38 @@ type AcpProbeOptions = {
   env?: Record<string, string> | undefined;
 };
 
+async function spawnAcp(
+  opts: AcpProbeOptions,
+  command: readonly string[],
+  stderr: "pipe" | "ignore",
+): Promise<HostProcess> {
+  const host = sessionExecHost(opts);
+  const child = await hostSpawn(host, command, {
+    cwd: opts.cwd,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr,
+    env: { ...process.env, ...opts.env },
+    passEnv: Object.keys(opts.env ?? {}),
+  });
+  // Cursor's Windows launcher starts PowerShell and Node. Killing the wrapper alone
+  // leaves the server holding the probe directory and its protocol pipes open.
+  if (
+    process.platform !== "win32" ||
+    host.kind !== "local" ||
+    !/(?:^|[\\/])cursor-agent(?:\.cmd|\.bat)?$/i.test(command[0] ?? "")
+  )
+    return child;
+  const { proc } = child;
+  return {
+    proc,
+    kill: () => {
+      if (proc.exitCode === null && proc.signalCode === null)
+        signalProcessGroup(proc.pid, "SIGKILL");
+    },
+  };
+}
+
 async function withAcpProbe<T>(
   opts: AcpProbeOptions,
   command: readonly string[],
@@ -1708,14 +1727,7 @@ async function withAcpProbe<T>(
   let connection: ClientConnection | undefined;
   const deadline = setTimeout(() => child?.kill(), 15_000);
   try {
-    child = await hostSpawn(sessionExecHost(opts), command, {
-      cwd: opts.cwd,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-      env: { ...process.env, ...opts.env },
-      passEnv: Object.keys(opts.env ?? {}),
-    });
+    child = await spawnAcp(opts, command, "ignore");
     if (!child.proc.stdout || typeof child.proc.stdout === "number")
       throw new Error("ACP agent has no protocol output.");
     const proc = child;

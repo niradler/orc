@@ -4,6 +4,7 @@ import {
   Check,
   ClipboardCopy,
   Copy,
+  Ellipsis,
   GitFork,
   LoaderCircle,
   MessageSquareText,
@@ -28,9 +29,11 @@ import {
 import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
+const menuClass =
+  "flex min-h-11 w-full items-center gap-2 rounded px-2 text-left font-label text-[13px] text-on-surface hover:bg-surface-highest focus-visible:outline-2 focus-visible:outline-focus md:min-h-8 disabled:opacity-40";
 const button =
   "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 max-sm:size-11 pointer-coarse:size-11";
-// Touch and coarse pointers keep both actions discoverable without hover.
+// Touch actions must work without hover.
 const reveal =
   "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100";
 
@@ -67,7 +70,7 @@ function menuItem(
       role="menuitem"
       data-testid={testId}
       onClick={onClick}
-      className="flex min-h-11 w-full items-center gap-2 rounded px-2 text-left font-label text-[13px] text-on-surface hover:bg-surface-highest focus-visible:outline-2 focus-visible:outline-focus sm:min-h-8"
+      className={menuClass}
     >
       {icon}
       <span>{label}</span>
@@ -76,6 +79,7 @@ function menuItem(
 }
 
 export const ChatMessageActions = memo(function ChatMessageActions({
+  phone,
   threadId,
   messageId,
   role,
@@ -93,6 +97,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   retryHint,
   onSelectionAction,
 }: {
+  phone: boolean;
   threadId: string | undefined;
   messageId: string;
   role: "user" | "assistant";
@@ -130,6 +135,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   });
 
   async function copy(): Promise<void> {
+    setMenuOpen(false);
     if (await copyText(content)) {
       setCopied(true);
       setError(null);
@@ -179,6 +185,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
 
   async function fork(): Promise<void> {
     if (!threadId) return;
+    setMenuOpen(false);
     setForking(true);
     setError(null);
     try {
@@ -191,16 +198,62 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   }
 
   const { pins, toggle } = useInventoryPins(threadId);
-  const selectionMenu = content.trim() ? (
+  const hasContent = !!content.trim();
+  const compact = phone && hasContent;
+  const copyLabel = copied ? "Copied" : role === "user" ? "Copy your message" : "Copy response";
+  const forkLabel = "Fork to new session";
+  const menuLabel = compact ? "Message actions" : "Selection actions";
+  const TriggerIcon = compact ? (copied ? Check : Ellipsis) : TextCursor;
+  const messageActions = (
+    <>
+      {hasContent && (
+        <button
+          type="button"
+          data-testid="chat-message-copy"
+          aria-label={copyLabel}
+          title={copied ? "Copied" : "Copy message"}
+          onClick={() => void copy()}
+          role={compact ? "menuitem" : undefined}
+          className={compact ? menuClass : button}
+        >
+          {copied ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
+          {compact && copyLabel}
+        </button>
+      )}
+      {role === "assistant" && (
+        <button
+          type="button"
+          data-testid="chat-message-fork"
+          aria-label={forkLabel}
+          title={
+            forkDisabledReason ??
+            "Fork to a new session. Uses the agent's native session fork when supported."
+          }
+          disabled={!threadId || !!forkDisabledReason || forking}
+          onClick={() => void fork()}
+          role={compact ? "menuitem" : undefined}
+          className={compact ? menuClass : button}
+        >
+          {forking ? (
+            <LoaderCircle aria-hidden="true" size={14} className="motion-safe:animate-spin" />
+          ) : (
+            <GitFork aria-hidden="true" size={14} />
+          )}
+          {compact && forkLabel}
+        </button>
+      )}
+    </>
+  );
+  const selectionMenu = hasContent ? (
     <Popover open={menuOpen} onOpenChange={setMenuOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           data-testid="chat-message-selection-menu"
           data-can-pin={!!threadId}
-          aria-label="Selection actions"
+          aria-label={compact && copied ? "Copied" : menuLabel}
           aria-haspopup="menu"
-          title="Selection actions"
+          title={menuLabel}
           onPointerDown={captureSelection}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown")
@@ -208,13 +261,13 @@ export const ChatMessageActions = memo(function ChatMessageActions({
           }}
           className={button}
         >
-          <TextCursor aria-hidden="true" size={14} />
+          <TriggerIcon aria-hidden size={compact ? 16 : 14} />
         </button>
       </PopoverTrigger>
       <PopoverContent
         data-testid="chat-message-selection-actions"
         role="menu"
-        aria-label="Selection actions"
+        aria-label={menuLabel}
         align="end"
         sideOffset={4}
         collisionPadding={8}
@@ -227,6 +280,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
         }}
         onKeyDown={moveMenuFocus}
       >
+        {compact && messageActions}
         {menuItem(
           "chat-message-selection-ask",
           <MessageSquareText aria-hidden="true" size={14} />,
@@ -281,22 +335,6 @@ export const ChatMessageActions = memo(function ChatMessageActions({
         data-testid="chat-message-actions"
         className={cn("flex items-center gap-0.5", reveal)}
       >
-        {content.trim() && (
-          <button
-            type="button"
-            data-testid="chat-message-copy"
-            aria-label={copied ? "Copied" : role === "user" ? "Copy your message" : "Copy response"}
-            title={copied ? "Copied" : "Copy message"}
-            onClick={() => void copy()}
-            className={button}
-          >
-            {copied ? (
-              <Check aria-hidden="true" size={14} />
-            ) : (
-              <Copy aria-hidden="true" size={14} />
-            )}
-          </button>
-        )}
         {role === "assistant" && onRetry && (
           <button
             type="button"
@@ -312,26 +350,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
             <RotateCcw aria-hidden="true" size={14} />
           </button>
         )}
-        {role === "assistant" && (
-          <button
-            type="button"
-            data-testid="chat-message-fork"
-            aria-label="Fork to new session"
-            title={
-              forkDisabledReason ??
-              "Fork to a new session. Uses the agent's native session fork when supported."
-            }
-            disabled={!threadId || !!forkDisabledReason || forking}
-            onClick={() => void fork()}
-            className={button}
-          >
-            {forking ? (
-              <LoaderCircle aria-hidden="true" size={14} className="motion-safe:animate-spin" />
-            ) : (
-              <GitFork aria-hidden="true" size={14} />
-            )}
-          </button>
-        )}
+        {!compact && messageActions}
         {selectionMenu}
       </div>
       {copied && (

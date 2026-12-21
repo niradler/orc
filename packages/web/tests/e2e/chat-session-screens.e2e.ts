@@ -1,6 +1,6 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { openChatSettings } from "./_chat-ui";
+import { openChatSettings, showSessionSection } from "./_chat-ui";
 import { repoRoot } from "./_helpers";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -540,15 +540,19 @@ for (const width of [1440, 390]) {
 
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
     await expect(page.getByTestId("chat-message-content").last()).toContainText("snapshots");
+    await page.getByTestId("session-project-breadcrumb").click();
+    if (width === 390) await page.getByTestId("chat-header-workspace").click();
+    await expect(page.getByTestId("chat-workspace-branch-name")).toBeVisible();
+    await page.keyboard.press("Escape");
+    if (width === 390) await page.keyboard.press("Escape");
     await expect(page.getByTestId("chat-workspace-folder")).toBeVisible();
     await expect(page.getByTestId("chat-workspace-branch")).toBeVisible();
-    await expect(page.getByTestId("chat-permission-chip")).toBeVisible();
-    // The header carries only the state; agent, model and cache live on the turn.
+    await expect(
+      page.getByTestId("chat-agent-model-button").filter({ visible: true }),
+    ).toHaveAttribute("data-mode", /.+/);
+    // Agent, model and cache live on the turn.
     await expect(page.getByTestId("chat-session-strip")).toHaveCount(0);
-    await expect(page.getByTestId("chat-header-state").filter({ visible: true })).toHaveAttribute(
-      "data-state",
-      "idle",
-    );
+    await expect(page.getByTestId("chat-header-state")).toHaveCount(0);
     // The turn records its own model, usage on the newest turn, and both dividers.
     await expect(page.getByTestId("chat-turn-model")).toHaveCount(2);
     await expect(page.getByTestId("chat-turn-divider-model")).toContainText("claude-opus-4-1");
@@ -578,10 +582,8 @@ for (const width of [1440, 390]) {
     await page.route(`**/api/chat/threads/${HOME.chatA}/analytics`, (route) =>
       route.fulfill({ json: analyticsFixture(Date.now()) }),
     );
-    const analyticsButton = page.getByTestId("chat-analytics-button").filter({ visible: true });
-    if (!(await analyticsButton.count()))
-      await page.getByTestId("chat-options-button").filter({ visible: true }).click();
-    await analyticsButton.first().click();
+    await page.getByTestId("chat-options-button").click();
+    await page.getByTestId("chat-analytics-button").filter({ visible: true }).first().click();
     const analytics = page.getByTestId("chat-analytics-dialog");
     await expect(analytics).toBeVisible();
     await expect(analytics.getByTestId("chat-analytics-turns")).toContainText("2");
@@ -610,7 +612,7 @@ for (const width of [1440, 390]) {
 
     // The session list now lives on the chat page; Recents shows every session flat.
     await page.goto("/chat?project=all&sessionList=show");
-    await page.getByTestId("session-navigation-recents").click();
+    await showSessionSection(page, "recents");
     await expect(
       page.getByTestId("chat-session-list").locator("[data-history-id]").first(),
     ).toBeVisible();
@@ -632,7 +634,8 @@ for (const width of [1440, 390]) {
           path: `${repoRoot()}/docs/public/screens/session-cache.png`,
           animations: "disabled",
         });
-      await page.getByTestId("session-analytics").locator("summary").click();
+      await view.getByTestId("session-view-actions").click();
+      await page.getByTestId("session-analytics").click();
       await expect(page.getByTestId("chat-context-map")).toBeVisible();
       await expect(page.getByTestId("chat-token-map")).toBeVisible();
       await expect(page.getByTestId("chat-context-chart")).toBeVisible();

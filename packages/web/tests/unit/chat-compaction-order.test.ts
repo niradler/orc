@@ -1,6 +1,22 @@
 import { expect, test } from "bun:test";
 import { appendChatActivity, type ChatMessage } from "@orcai/core/chat";
 import { chatDividers } from "../../src/lib/chat-dividers";
+import { groupChatMessages } from "../../src/lib/chat-message-groups";
+
+test("grouping a native tool-only record keeps the live paragraph and activity positions", () => {
+  const before = "Inspecting 🔎";
+  const answer = sample();
+  const tool = answer.activity.slice(0, 1);
+  const { messages } = groupChatMessages([
+    { id: "commentary", role: "assistant", timestamp: 90, content: before },
+    { id: "read", role: "assistant", timestamp: 100, content: "", activity: tool },
+    answer,
+  ]);
+  expect(messages[0]?.content).toBe(`${before}\n\n${answer.content}`);
+  expect(messages[0]?.activity?.[0]).toMatchObject({ contentOffset: before.length });
+  expect(messages[0]?.activity?.[1]).toMatchObject({ contentOffset: before.length + 2 });
+  expect(tool[0]).toMatchObject({ contentOffset: 0 });
+});
 
 const compact = (when: number) => ({
   recorded_at: new Date(when).toISOString(),

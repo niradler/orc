@@ -4,15 +4,21 @@ ORC can display sessions started outside ORC by supported coding agents, alongsi
 
 ## Find a session
 
-Open **Chat** and search by title or summary. Filter by agent or status. Select a session to read the transcript and check its folder. If it’s read-only, continue in the native app.
+Open **Chat** to see recent sessions across projects. Select **Recents** to switch to **Projects**, filter by agent or status, change the order, or show hidden sessions. ORC remembers your view and expanded projects. Select **Search sessions** to search titles and summaries. Turn on **Search inside conversations** for transcript matches.
+
+Hover over a provider icon or focus it with the keyboard to see the model, permissions and folder when available. Click or tap the icon to keep the details open. Select the session title to read its transcript.
 
 ## Continue or message
 
 When you open a long saved chat, ORC shows the latest messages first. Scroll to the top and select **Load older messages** to read earlier turns. A direct message link opens the relevant history automatically.
 
-Choose **Continue in chat** when available. To send a note to a running agent, use `/send <session id> <message>`. Check **Messages** in the session viewer for queued notes.
+Select a session in **Chat** to continue a supported conversation. A live session link (`sessionLive`) opens its running terminal if one exists. Otherwise, ORC resumes the chat when supported or shows the transcript. A transcript link (`sessionView`) always opens the history read-only.
 
-You may rename or hide a session from its actions. The X on an open session row also removes it from the session list and keeps its history and background work. Turn on **Show hidden sessions** in the session list to bring a hidden session back. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
+When the status says **sends queue**, type a note in the composer at the bottom of the chat. The running agent receives it at its next safe point, such as after a tool call. Expand **Messages** above the composer to check delivery, reorder queued notes or cancel one. If sending is locked, wait for the current turn to finish.
+
+In a connected channel, use `/send` to list live sessions, then `/send <session id> <message>` to queue a note.
+
+You may rename or hide a session from its actions. Right-click the title or select the time at the end of the row. Choose **Hide from sessions** on an open chat to keep its history and background work while hiding the row. Turn on **Show hidden sessions** in the session list to bring a hidden session back. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
 
 ## Handle interrupted sessions safely
 
@@ -31,6 +37,10 @@ If the session cannot resume, start a new one with the same folder and give it t
 
 Use the session transcript and inspector resources to find decisions, files, links and task associations. Link a relevant task or pull request when available so the session is easy to locate later. For work that should continue on another machine or through ORC, use [Session handoff](./session-handoff.md).
 
-## Choose a model
+## Configure a chat
 
-Pick a provider first, then select one of its available models. If the model you want is missing, check **Settings → Agents → Providers**. Some providers require a new session to switch models.
+Open the provider icon below your draft to choose **Provider**, **Model**, **Effort** and **Permissions**. The menu shows the choices your agent supports. An amber shield on the icon means **Full access** is on. Use **Saved profiles** to reuse a combination.
+
+Before sending your first message, choose a host and folder from the folder menu. In a Git repository, use the branch menu to choose a checkout or worktree. After the session starts, those menus show its folder and branch.
+
+If a model is missing, check **Settings → Agents → Providers**. Some providers require a new session to switch models. The microphone appears only when dictation is configured and enabled.

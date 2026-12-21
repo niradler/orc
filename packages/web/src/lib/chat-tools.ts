@@ -1,4 +1,11 @@
-import { type ChatActivity, type ChatMessage, readChatActivity } from "@orcai/core/chat";
+import {
+  type ChatActivity,
+  type ChatMessage,
+  fileToolKind,
+  readChatActivity,
+  toolKey,
+  toolOrigin,
+} from "@orcai/core/chat";
 import type { SessionFile } from "@orcai/core/session-file-types";
 import { structuredPatch } from "diff";
 
@@ -35,30 +42,6 @@ export type ToolView =
   | { kind: "task"; task: ToolTaskChange }
   | { kind: "generic" };
 
-const WRITE_TOOLS = new Set([
-  "write",
-  "write_file",
-  "writefile",
-  "create_file",
-  "createfile",
-  "create",
-  "notebook_write",
-  "save_file",
-]);
-const EDIT_TOOLS = new Set([
-  "edit",
-  "multiedit",
-  "edit_file",
-  "replace",
-  "str_replace",
-  "str_replace_editor",
-  "filechange",
-  "file_change",
-  "apply_patch",
-  "patch",
-  "notebook_edit",
-  "insert",
-]);
 const READ_TOOLS = new Set([
   "read",
   "read_file",
@@ -155,33 +138,6 @@ const MAX_LINK_FILES = 8;
 
 export const OUTPUT_TAIL_LINES = 12;
 
-export function toolKey(name: string): string {
-  return (
-    name
-      .trim()
-      .toLowerCase()
-      .split(/__|:\s*|\.\s*/)
-      .pop()
-      ?.trim() ?? ""
-  );
-}
-
-/** An MCP tool keeps its server, which the row shows as its origin. */
-export function toolOrigin(name: string): { key: string; server?: string; mcp: boolean } {
-  const trimmed = name.trim();
-  const mcpPrefix = /^mcp(?:__|:\s*|\.)(.+)$/i.exec(trimmed);
-  if (mcpPrefix?.[1]) {
-    const rest = mcpPrefix[1];
-    const [server, tool] = rest.includes("__") ? rest.split(/__(.+)/, 2) : [undefined, rest];
-    return {
-      key: toolKey(tool ?? rest),
-      ...(server ? { server } : {}),
-      mcp: true,
-    };
-  }
-  return { key: toolKey(trimmed), mcp: false };
-}
-
 function parseInput(input: string): unknown {
   try {
     return JSON.parse(input);
@@ -204,8 +160,10 @@ function text(...values: unknown[]): string | undefined {
 function countChanges(diff: string): Pick<ToolFileChange, "added" | "removed"> {
   let added = 0;
   let removed = 0;
+  let inHunk = false;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (line.startsWith("@@")) inHunk = true;
+    if (!inHunk && /^(?:\+\+\+|---)\s/.test(line)) continue;
     if (line.startsWith("+")) added++;
     else if (line.startsWith("-")) removed++;
   }
@@ -269,7 +227,11 @@ export function parseApplyPatch(patch: string): ToolFileChange[] {
 }
 
 function editFiles(input: unknown, created = false): ToolFileChange[] {
-  if (typeof input === "string") return input.includes("*** ") ? parseApplyPatch(input) : [];
+  if (typeof input === "string") {
+    // A clipped native patch cannot supply trustworthy line counts.
+    if (/\n… \[\d+ more characters\]$/.test(input)) return [];
+    return input.includes("*** ") ? parseApplyPatch(input) : [];
+  }
   if (Array.isArray(input))
     return mergeFiles(
       input.flatMap((change) => {
@@ -707,11 +669,12 @@ export function toolView(tool: ChatTool): ToolView {
     const browser = browserAction(input);
     if (browser) return { kind: "browser", ...browser };
   }
-  if (WRITE_TOOLS.has(key)) {
+  const fileKind = fileToolKind(key);
+  if (fileKind === "write") {
     const files = writeFiles(input);
     if (files.length) return { kind: "write", files };
   }
-  if (EDIT_TOOLS.has(key)) {
+  if (fileKind === "edit") {
     const files = editFiles(input);
     if (files.length) return { kind: "edit", files };
   }
@@ -728,7 +691,10 @@ export function toolView(tool: ChatTool): ToolView {
     const target = searchTarget(input);
     if (target) return { kind: "search", ...target };
   }
-  if (READ_TOOLS.has(key)) {
+  // Cursor ACP can identify a read by its display title and structured path.
+  const titledRead =
+    tool.name.startsWith("Read ") && tool.name.slice(5) === targetPath(input)?.split(/[\\/]/).pop();
+  if (READ_TOOLS.has(key) || titledRead) {
     const target = readTarget(input);
     if (target) return { kind: "read", ...target };
   }

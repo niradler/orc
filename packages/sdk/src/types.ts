@@ -337,10 +337,12 @@ export type TranscriptBlock =
       input: string;
       id?: string;
       result?: string;
+      isError?: boolean;
     }
-  | { type: "tool_result"; text: string; forId?: string };
+  | { type: "tool_result"; text: string; forId?: string; isError?: boolean };
 export type TranscriptTurn = {
   index: number;
+  outcome?: "interrupted" | "failed" | "completed";
   role: "user" | "assistant" | "tool" | "system" | "compaction";
   time: string | null;
   blocks: TranscriptBlock[];

@@ -5,6 +5,7 @@ import {
   chooseChatEffort,
   chooseChatModel,
   openChatModel,
+  sessionViewAction,
   showPickerTab,
   showSessionSection,
 } from "./_chat-ui";
@@ -209,25 +210,28 @@ test("phone picker uses Agent, Model and Effort tabs that advance on each pick",
   await page.goto("/?chat=open");
   await page.getByTestId("chat-agent-model-button").filter({ visible: true }).click();
   const tab = (name: string) => page.getByTestId(`chat-picker-tab-${name}`);
-  await expect(tab("model")).toHaveAttribute("aria-selected", "true");
-  await expect(tab("model")).toHaveText("Agent default");
+  await expect(tab("model")).toBeVisible();
+  await expect(tab("model")).toContainText("Agent default");
   await expect(page.getByTestId("chat-agent-select")).toBeHidden();
   expect((await tab("agent").boundingBox())?.height).toBeGreaterThanOrEqual(44);
   await tab("agent").click();
   await page.getByTestId("chat-agent-option-codex").click();
-  await expect(tab("model")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("chat-model-select")).toBeVisible();
   await page.getByTestId("chat-model-search").fill("sol");
   await page.getByTestId("chat-model-option-gpt-sol").click();
-  await expect(tab("effort")).toHaveAttribute("aria-selected", "true");
-  await expect(tab("model")).toHaveText("GPT sol");
+  await expect(page.getByTestId("chat-effort-select")).toBeVisible();
+  await expect(
+    page.getByTestId("chat-agent-model-button").filter({ visible: true }),
+  ).toHaveAccessibleName(/GPT sol/);
   await page.getByTestId("chat-effort-option-high").click();
   await expect(page.getByTestId("chat-agent-model-picker")).toBeHidden();
   await page.getByTestId("chat-agent-model-button").filter({ visible: true }).click();
-  await expect(tab("effort")).toHaveText("High");
+  await expect(tab("effort")).toContainText("High");
+  await tab("model").click();
   await page.getByTestId("chat-model-option-gpt-mini").click();
   await expect(page.getByTestId("chat-agent-model-picker")).toBeHidden();
   await page.getByTestId("chat-agent-model-button").filter({ visible: true }).click();
-  await expect(tab("model")).toHaveText("GPT mini");
+  await expect(tab("model")).toContainText("GPT mini");
   await expect(tab("effort")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -311,6 +315,7 @@ test("a selected model missing from the catalog keeps the full effort list", asy
     "aria-checked",
     "true",
   );
+  await showPickerTab(page, "effort");
   for (const value of ["low", "medium", "high", "xhigh", "max"])
     await expect(page.getByTestId(`chat-effort-option-${value}`)).toBeVisible();
 });
@@ -354,7 +359,16 @@ for (const width of [390, 1440]) {
     await expect(page.getByText("Session ready", { exact: true }).first()).toBeVisible();
 
     await input.fill("Reply with exactly: First response. after 10000ms");
+    await page.getByTestId("chat-agent-model-button").filter({ visible: true }).click();
+    await showPickerTab(page, "permissions");
+    await page.getByTestId("chat-permission-option-plan").click();
+    await expect(input).toHaveValue("Reply with exactly: First response. after 10000ms");
+    await page.screenshot({ path: testInfo.outputPath(`active-composer-${width}.png`) });
+    const nextTurn = page.waitForRequest(
+      (r) => r.url().endsWith("/api/chat/stream") && r.method() === "POST",
+    );
     await send.click();
+    expect((await nextTurn).postDataJSON().permissionMode).toBe("plan");
     await openChatModel(page);
     const next = page.getByTestId("chat-model-option-next-model");
     await expect(next).toBeEnabled();
@@ -439,14 +453,15 @@ test("closing an idle chat during a failed model save restores the saved choice"
     await panel
       .getByTestId("chat-tab")
       .filter({ has: page.locator('[data-testid="chat-session-select"][aria-current="true"]') })
-      .getByTestId("chat-tab-close")
+      .getByTestId("chat-session-actions")
       .click();
+    await page.getByTestId("chat-tab-close").click();
     await expect(panel.getByTestId("chat-message-content")).toHaveCount(0);
   } finally {
     hold.resolve();
   }
   await response;
-  await page.getByTestId("chat-session-hidden").click();
+  await sessionViewAction(page, "chat-session-hidden");
   await row.click();
   await expect(panel.getByTestId("chat-message-content").last()).toHaveText(title);
   await expect(page.getByTestId("chat-model-current")).toHaveText("First model");
@@ -486,6 +501,7 @@ test("reopening recovers a failed catalog and refreshes stale models without los
   await page.getByTestId("chat-model-search").fill("astra6.3");
   await page.getByTestId("chat-model-option-gpt-6.3-astra").click();
   await openChatModel(page);
+  await showPickerTab(page, "effort");
   await expect(page.getByTestId("chat-effort-option-persistent")).toHaveText("Persistent");
   await expect(page.getByTestId("chat-effort-option-ultra")).toBeVisible();
   await expect(page.getByTestId("chat-input")).toHaveValue("Keep this draft");

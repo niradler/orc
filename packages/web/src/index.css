@@ -164,6 +164,79 @@ html[data-chat-font="serif"] {
   line-height: 1.65;
   letter-spacing: 0.01em;
 }
+.chat-message:has([data-timed-summary]) .chat-footer-duration {
+  display: none;
+}
+
+.chat-message [data-streamdown="code-block"] {
+  gap: 0;
+  padding: 0;
+  background: var(--color-surface);
+  border: 0;
+  border-radius: 0.75rem;
+}
+
+.chat-message [data-streamdown="code-block-header"] {
+  height: 2.5rem;
+  padding-inline: 0.75rem 3.25rem;
+}
+
+.chat-message [data-streamdown="code-block-header"] span {
+  margin: 0;
+  font-family: inherit;
+  text-transform: capitalize;
+}
+
+.chat-message
+  [data-streamdown="code-block-header"]:is([data-language="ts"], [data-language="typescript"]) {
+  --code-label: "TypeScript";
+}
+
+.chat-message
+  [data-streamdown="code-block-header"]:is([data-language="js"], [data-language="javascript"]) {
+  --code-label: "JavaScript";
+}
+
+.chat-message
+  [data-streamdown="code-block-header"]:is(
+    [data-language="ts"],
+    [data-language="typescript"],
+    [data-language="js"],
+    [data-language="javascript"]
+  )
+  span {
+  display: none;
+}
+
+.chat-message [data-streamdown="code-block-header"]::before {
+  content: var(--code-label, none);
+}
+
+.chat-message [data-streamdown="code-block-actions"] {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: -0.5rem -0.5rem 0 0;
+}
+
+.chat-message [data-streamdown="code-block-copy-button"] {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.chat-message [data-streamdown="code-block-body"] {
+  padding: 0.25rem 0.75rem 0.75rem;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+.chat-message [data-streamdown="code-block-body"] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 /*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
@@ -226,13 +299,6 @@ html[data-chat-font="serif"] {
   }
 }
 
-@utility chat-compact-activity {
-  display: none;
-  html[data-compact-viewport="true"] & {
-    display: block;
-  }
-}
-
 @utility chat-activity-status {
   html[data-compact-viewport="true"] & {
     position: absolute;
@@ -292,6 +358,10 @@ html[data-chat-font="serif"] {
   }
 }
 
+.chat-composer-tools .composer-chip {
+  border: 0;
+}
+
 @container chat-composer (width < 640px) {
   .composer-chip {
     width: 32px;
@@ -310,19 +380,21 @@ html[data-chat-font="serif"] {
     gap: 0;
   }
 
-  /* The composite chip's border sits outside the inner button's 32px target. */
-  .composer-chip:has([data-chip-main]) {
-    width: 34px;
-  }
-
-  .chat-composer-tools,
   .chat-workspace-controls {
     flex-wrap: nowrap;
   }
 
+  .chat-context-value {
+    display: none;
+  }
+
+  .chat-composer-row {
+    flex-wrap: wrap;
+  }
+
   .chat-composer-tools {
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex: 1 0 auto;
+    max-width: 100%;
   }
 
   .chat-composer-tools > * {
@@ -330,7 +402,9 @@ html[data-chat-font="serif"] {
   }
 }
 
-@container chat-composer (width < 340px) {
+@container chat-composer (width < 420px) {
+  .chat-composer-row,
+  .chat-send-actions,
   .chat-composer-tools,
   .chat-workspace-controls {
     column-gap: 0;

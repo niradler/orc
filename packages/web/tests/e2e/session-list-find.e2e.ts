@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { searchSessions, sessionViewAction } from "./_chat-ui";
 import { demoProjects, type LiveRow, liveRows, mockDemo } from "./_session-demo";
 
 const ids = (rows: Locator, attribute: string) =>
@@ -48,6 +49,7 @@ for (const width of [1440, 390])
       await page.goto(sessionUrl);
       const rows = page.getByTestId("chat-session-list").getByTestId("chat-history-row");
       await expect(rows).toHaveCount(10);
+      await page.getByTestId("chat-session-filters").click();
       const needsYou = page.getByTestId("session-filter-needs-you");
       await expect(needsYou.getByTestId("session-filter-count")).toHaveText("3");
       await expect(
@@ -59,6 +61,7 @@ for (const width of [1440, 390])
       expect(await ids(rows, "data-state")).toEqual(["needs-you", "failed", "needs-you"]);
 
       await page.reload();
+      await page.getByTestId("chat-session-filters").click();
       await expect(page.getByTestId("session-filter-needs-you")).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -91,7 +94,7 @@ for (const width of [1440, 390])
         await expect(page).not.toHaveURL(/sessionLive=/);
       }
       await page.goto(sessionUrl);
-      await page.getByTestId("chat-session-search").fill("x");
+      await searchSessions(page, "x");
       await page.keyboard.press("Alt+KeyJ");
       await expect(page).not.toHaveURL(/sessionLive=demo-live/);
     });
@@ -161,7 +164,7 @@ for (const width of [1440, 390])
     }) => {
       const { sessions, events } = await setup(page, request);
       await page.goto(sessionUrl);
-      await page.getByTestId("session-filter-done").click();
+      await sessionViewAction(page, "session-filter-done");
       const rows = page.getByTestId("chat-session-list").getByTestId("chat-history-row");
       await expect(rows).toHaveCount(2);
       await rows.first().hover();
@@ -186,7 +189,7 @@ for (const width of [1440, 390])
           await route.fallback();
         });
         await page.goto(sessionUrl);
-        if (filter === "done") await page.getByTestId("session-filter-done").click();
+        if (filter === "done") await sessionViewAction(page, "session-filter-done");
         const rows = page.getByTestId("chat-session-list").locator("[data-history-id]");
         const row = rows.filter({ hasText: "Write release notes" });
         await expect(row).toHaveAttribute("data-state", "done");

@@ -130,9 +130,10 @@ test("stopping a reply before its run is named and closing the tab still stops t
   await panel.getByTestId("chat-cancel-button").click();
   await tabs
     .filter({ has: page.locator('[data-testid="chat-session-select"][aria-current="true"]') })
-    .getByTestId("chat-tab-close")
+    .getByTestId("chat-session-actions")
     .click();
-  await expect(panel.getByTestId("chat-tab-close")).toHaveCount(1);
+  await page.getByTestId("chat-tab-close").click();
+  await expect(tabs).toHaveCount(1);
   const cancelled = page.waitForRequest(
     (request) =>
       request.method() === "POST" && /\/api\/chat\/runs\/[^/]+\/cancel$/.test(request.url()),

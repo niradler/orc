@@ -1831,6 +1831,39 @@ test("joining a Slack thread includes its parent, shares the session, and only a
   expect(calls).toHaveLength(lastCall);
 });
 
+test("allowing Slack notices as a sender does not grant named user privileges", async () => {
+  const sender = "slack:system:channel_join";
+  await service.save({
+    id: "su-notices",
+    name: "Slack notices",
+    provider: "slack-user",
+    enabled: true,
+    credentials: { token: "xoxc-fixture", cookie: "xoxd-fixture" },
+    targets: [{ id: "me", name: "Me", chat_id: "C1", user_ids: ["nir", sender], inbound: true }],
+    routes: [
+      {
+        id: "welcome",
+        name: "Welcome",
+        condition: { field: "sender", op: "is", value: sender },
+        action: { type: "agent", agent: "default", instance_id: "assistant", project_id: "p1" },
+      },
+    ],
+  });
+  const before = calls.length;
+  await service.receive({
+    ...message,
+    connection: "su-notices",
+    chat: "C1",
+    sender,
+    event: "system",
+    is_direct: false,
+    message_id: "C1:join",
+    text: "<@nir> has joined the channel",
+  });
+  expect(calls).toHaveLength(before);
+  expect(String(sent.at(-1)?.text)).toContain("Only named senders can talk to assistant.");
+});
+
 test("Slack user session routes @orc mentions per thread and persists its own platform", async () => {
   requirePermission = false;
   await service.save({

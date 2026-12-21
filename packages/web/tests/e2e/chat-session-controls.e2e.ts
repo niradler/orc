@@ -1,13 +1,7 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { captureState } from "./_capture-state";
-import {
-  openChatActions,
-  openChatHistory,
-  openChatSettings,
-  openChatSurface,
-  waitHistoryClosed,
-} from "./_chat-ui";
+import { openChatHistory, openChatSettings, openChatSurface, waitHistoryClosed } from "./_chat-ui";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -30,13 +24,24 @@ for (const width of [1440, 390]) {
     const resumed: ChatThread = {
       ...saved,
       id: "80000000-0000-4000-8000-000000000002",
-      title: "Claude remote session",
-      config: ChatSettingsSchema.parse({ agent: "claude", model: "fixture-claude" }),
-      cwd: "/fixture/claude",
+      title: "Review the release build",
+      config: ChatSettingsSchema.parse({ agent: "claude", model: "claude-sonnet-4-6" }),
+      cwd: "/workspaces/storefront",
       host: "claude-host",
       runtimeId: "claude-runtime",
       sourceId: "native-claude",
       backend: "claude-cli",
+      projectId: "demo",
+      messages: [
+        { id: "u1", role: "user", content: "Check the release build.", timestamp: now - 60000 },
+        {
+          id: "a1",
+          role: "assistant",
+          content:
+            "The release build passed on `claude-host`. All **28 tests** passed.\n\nThe production bundle is ready in `dist/`. I left deployment pending.",
+          timestamp: now - 10000,
+        },
+      ],
       updatedAt: now - 1000,
     };
     let resumeCalls = 0;
@@ -46,8 +51,18 @@ for (const width of [1440, 390]) {
         localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret),
       API_SECRET,
     );
+    await page.route("**/api/projects?**", (route) =>
+      route.fulfill({
+        json: {
+          projects: [{ id: "demo", name: "Release", status: "active", path: resumed.cwd }],
+          total: 1,
+        },
+      }),
+    );
     await page.route("**/api/chat/models?**", (route) =>
-      route.fulfill({ json: { models: [], warning: null } }),
+      route.fulfill({
+        json: { models: [{ id: "claude-sonnet-4-6", label: "Sonnet 4.6" }], warning: null },
+      }),
     );
     await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
       if (route.request().method() === "POST") {
@@ -177,15 +192,10 @@ for (const width of [1440, 390]) {
     );
 
     await page.keyboard.press("Escape");
-    if (width === 1440) {
-      await expect(page.getByTestId("chat-header-actions")).toBeVisible();
-      await expect(page.getByTestId("chat-options-button")).toHaveCount(0);
-      await expect(page.getByTestId("chat-refresh-button")).toBeVisible();
-    } else {
-      if (await page.getByRole("dialog", { name: "Session actions", exact: true }).isVisible())
-        await page.keyboard.press("Escape");
-      await expect(page.getByTestId("chat-options-button")).toBeVisible();
-    }
+    await expect(page.getByTestId("chat-options-button")).toBeVisible();
+    await expect(page.getByTestId("chat-options-button")).toContainText(saved.title);
+    await expect(page.getByTestId("chat-refresh-button")).toHaveCount(0);
+    await expect(page.getByTestId("chat-analytics-button")).toHaveCount(0);
     await openChatHistory(page);
     await list
       .locator('[data-history-id="native:native-claude"]')
@@ -193,7 +203,7 @@ for (const width of [1440, 390]) {
       .click();
     await waitHistoryClosed(page);
     expect(resumeCalls).toBe(1);
-    await expect(page.getByTestId("chat-model-current")).toContainText("fixture-claude");
+    await expect(page.getByTestId("chat-model-current")).toContainText("Sonnet 4.6");
     await expect(
       page.getByTestId("chat-agent-model-button").filter({ visible: true }),
     ).toHaveAccessibleName(/Claude Code/);
@@ -203,15 +213,57 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Escape");
     if (await page.getByRole("dialog", { name: "Session actions", exact: true }).isVisible())
       await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-messages")).toContainText("The release build passed");
+    await expect(page.getByTestId("chat-input").filter({ visible: true })).toHaveCount(1);
+    await expect(page.getByTestId("session-view")).toHaveCount(0);
+    await expect(page.getByTestId("session-messages")).toHaveCount(0);
+    await captureState(page, {
+      path: testInfo.outputPath(`session-header-${width}.png`),
+      animations: "disabled",
+    });
     if (width === 390) {
-      await openChatActions(page);
-      await expect(page.getByTestId("chat-continue-terminal")).toBeVisible();
+      const reply = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+      await reply.getByTestId("chat-message-selection-menu").click();
+      await expect(page.getByTestId("chat-message-selection-actions")).toBeVisible();
       await captureState(page, {
-        path: testInfo.outputPath("session-actions-more-390.png"),
+        path: testInfo.outputPath("message-menu-390.png"),
         animations: "disabled",
       });
       await page.keyboard.press("Escape");
     }
+    if (width === 1440) {
+      await toggleThemeInPlace(page);
+      await captureState(page, {
+        path: testInfo.outputPath("session-header-light-1440.png"),
+        animations: "disabled",
+      });
+      await toggleThemeInPlace(page);
+    }
+    const title = page.getByTestId("chat-options-button");
+    await expect(title).toContainText(resumed.title);
+    const project = page.getByTestId("session-project-breadcrumb");
+    await expect(project).toHaveText("Release");
+    await project.click();
+    if (width === 390) await page.getByTestId("chat-header-workspace").click();
+    await expect(page.getByTestId("chat-workspace-full-path")).toContainText(resumed.cwd);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-header-workspace")).toBeFocused();
+    await page.keyboard.press(width === 390 ? "Escape" : "Tab");
+    await expect(title).toBeFocused();
+    await page.keyboard.press("Enter");
+    const menu = page.getByTestId("chat-actions-menu");
+    await expect(menu.getByTestId("chat-analytics-button")).toBeVisible();
+    await expect(menu.getByTestId("chat-compact-button")).toBeVisible();
+    for (const action of ["chat-continue-terminal", "chat-refresh-button"]) {
+      await expect(page.getByTestId(action)).toHaveCount(1);
+      await expect(menu.getByTestId(action)).toBeVisible();
+    }
+    await captureState(page, {
+      path: testInfo.outputPath(`session-actions-more-${width}.png`),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chat-options-button")).toBeFocused();
     await openChatHistory(page);
     const draft = list.locator('[data-history-id^="draft:"]');
     await draft.getByTestId("chat-session-select").click();
@@ -231,7 +283,7 @@ for (const width of [1440, 390]) {
       await openChatSurface(page);
       await page.getByTestId("chat-fullscreen-button").filter({ visible: true }).click();
       await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
-      await expect(page.getByTestId("chat-header-actions")).toBeVisible();
+      await expect(page.getByTestId("chat-options-button")).toBeVisible();
       await expect
         .poll(async () => (await page.getByTestId("chat-panel").boundingBox())?.width ?? 0)
         .toBeGreaterThan(1000);
@@ -318,6 +370,7 @@ test("temporary process-only sessions do not make the Done count jump on refresh
     route.fulfill({ json: { results: [] } }),
   );
   await page.goto("/tasks?chat=full");
+  await page.getByTestId("chat-session-filters").click();
   const count = (state: "done" | "all") =>
     page.getByTestId(`session-filter-${state}`).getByTestId("session-filter-count");
   const refresh = page.getByTestId("session-list-refresh").filter({ visible: true });

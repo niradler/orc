@@ -59,6 +59,7 @@ test("should import native Pi identity, name, usage and transcript while isolati
           message: {
             role: "toolResult",
             toolCallId: "call",
+            isError: true,
             content: [{ type: "text", text: "Read result" }],
           },
         }),
@@ -86,6 +87,7 @@ test("should import native Pi identity, name, usage and transcript while isolati
       name: "read",
       input: '{"path":"README.md"}',
       result: "Read result",
+      isError: true,
     });
     expect(JSON.stringify(transcript)).toContain("[Image]");
     expect(JSON.stringify(transcript)).not.toContain("private image bytes");

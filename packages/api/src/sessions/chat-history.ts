@@ -13,7 +13,7 @@ export function chatHistory(
   // OpenCode ACP stores the webchat instructions and the first prompt as one user message.
   const prefix = agent === "opencode" ? `${chatSystemPrompt(system, { webchat: true })}\n\n` : null;
   const messages: ChatMessage[] = [];
-  const timed = new Set<ChatMessage>();
+  const source = new Map<ChatMessage, { timed: boolean; outcome: TranscriptTurn["outcome"] }>();
   for (const [index, turn] of turns.entries()) {
     if (turn.role === "system" || turn.role === "compaction") continue;
     const raw = turn.blocks
@@ -65,7 +65,7 @@ export function chatHistory(
         if (block.result !== undefined)
           message.activity = appendChatActivity(message.activity, {
             type: "tool_result",
-            data: { toolUseId: id, content: block.result, isError: false },
+            data: { toolUseId: id, content: block.result, isError: block.isError ?? false },
           });
       }
       if (block.type === "tool_result") {
@@ -84,7 +84,7 @@ export function chatHistory(
             data: {
               toolUseId: block.forId ?? crypto.randomUUID(),
               content: block.text,
-              isError: false,
+              isError: block.isError ?? false,
             },
           },
           owner.content.length,
@@ -92,25 +92,31 @@ export function chatHistory(
         );
       }
     }
-    if (Number.isFinite(timestamp)) timed.add(message);
-    if (message.content || message.activity?.length) messages.push(message);
+    if (message.content || message.activity?.length) {
+      source.set(message, { timed: Number.isFinite(timestamp), outcome: turn.outcome });
+      messages.push(message);
+    }
   }
   let prompt: ChatMessage | undefined;
   let answer: ChatMessage | undefined;
   const close = () => {
+    if (!answer) return;
+    const record = source.get(answer);
     if (
       prompt &&
-      answer &&
-      timed.has(prompt) &&
-      timed.has(answer) &&
+      source.get(prompt)?.timed &&
+      record?.timed &&
       answer.timestamp >= prompt.timestamp
     )
       answer.turn = {
         startedAt: prompt.timestamp,
         finishedAt: answer.timestamp,
         durationMs: answer.timestamp - prompt.timestamp,
-        outcome: "completed",
+        outcome: record.outcome ?? "completed",
       };
+    // A page can start mid-answer. Keep the provider status without inventing a duration.
+    else if (record?.outcome)
+      answer.turn = { startedAt: answer.timestamp, outcome: record.outcome };
     answer = undefined;
   };
   for (const message of messages) {

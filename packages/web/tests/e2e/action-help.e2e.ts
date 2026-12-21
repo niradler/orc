@@ -166,10 +166,9 @@ for (const touch of [false, true])
         await robot.hover();
         await expect(help).toHaveText("Started automatically by a job, flow or channel");
         await provider.hover();
-        await expect(help.filter({ hasText: "Claude Code session" })).toBeVisible();
-        await row.getByTestId("chat-session-status").hover();
-        await expect(help.filter({ hasText: "Idle:" })).toBeVisible();
-        await row.locator("button").first().click();
+        const details = page.getByTestId("session-history-details");
+        await expect(details).toContainText("Claude Code · Idle");
+        await row.getByTestId("chat-resume-live").click();
       } else {
         await robot.dispatchEvent("pointerdown", { pointerType: "touch", bubbles: true });
         await expect(help).toHaveText("Started automatically by a job, flow or channel");
@@ -178,7 +177,14 @@ for (const touch of [false, true])
         await expect(page).toHaveURL(before);
         await page.locator("body").dispatchEvent("pointerdown", { pointerType: "touch" });
         await expect(help).toHaveCount(0);
-        await row.locator("button").first().tap();
+        await provider.tap();
+        await expect(page.getByTestId("session-history-details")).toContainText(
+          "Claude Code · Idle",
+        );
+        await expect(page).toHaveURL(before);
+        await provider.tap();
+        await expect(page.getByTestId("session-history-details")).toBeHidden();
+        await row.getByTestId("chat-resume-live").tap();
       }
       await expect(page).not.toHaveURL(before);
     });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { resetConfig } from "@orcai/core/config";
 import { hostSpawn } from "@orcai/core/exec-host";
 import { CodexAppSession } from "../codex-app.js";
-import { type AgentEvent, NativeSessionUnavailableError } from "../types.js";
+import { type AgentEvent, NativeSessionUnavailableError, SteerNotConsumedError } from "../types.js";
 
 const owned: { cwd: string; session: CodexAppSession }[] = [];
 afterEach(async () => {
@@ -135,6 +135,29 @@ test("rejects concurrent sends before asynchronous startup launches a second pro
   expect(launches).toBe(1);
   expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
 });
+
+test("steering before native startup was never dispatched and may safely queue", async () => {
+  const { session, cwd } = fixture(
+    `if(m.method==='turn/start') emit({id:m.id,result:{turn:{id:'current'}}}); if(m.method==='turn/interrupt') emit({id:m.id,result:{}});`,
+  );
+  const sending = session.send("hello");
+  expect(session.capabilities.steering).toBe(false);
+  await expect(session.steer("early")).rejects.toBeInstanceOf(SteerNotConsumedError);
+  await sending;
+  expect(session.capabilities.steering).toBe(true);
+  expect(readFileSync(join(cwd, "wire.ndjson"), "utf8")).not.toContain("turn/steer");
+});
+
+for (const result of [{ turnId: "other" }, {}, null])
+  test(`rejects an unmatched Codex steer acknowledgement ${JSON.stringify(result)}`, async () => {
+    const { session } =
+      fixture(`if(m.method==='turn/start') emit({id:m.id,result:{turn:{id:'current'}}});
+ if(m.method==='turn/steer') emit({id:m.id,result:${JSON.stringify(result)}}); if(m.method==='turn/interrupt') emit({id:m.id,result:{}});`);
+    await session.send("hello");
+    const error = await session.steer("focus").catch((cause: Error) => cause);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toContain("did not acknowledge");
+  });
 
 test("steers and interrupts the same native turn without replacing its thread", async () => {
   const { session, cwd } =

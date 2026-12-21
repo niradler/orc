@@ -1,37 +1,50 @@
-import { nativeChatAgent, nativeChatResumeUnavailableReason } from "@orcai/core/chat";
+import { nativeChatResumeUnavailableReason } from "@orcai/core/chat";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, Check, ChevronLeft, ChevronRight, Copy, RefreshCw, Search } from "lucide-react";
+import {
+  ArrowDown,
+  ChartColumn,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Ellipsis,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type LiveSession, type TranscriptPage } from "@/api/client";
+import { AgentIcon } from "@/components/AgentIcon";
 import { AgentMessageText } from "@/components/AgentMessageText";
-import { ChatSessionAnalytics } from "@/components/ChatSessionAnalytics";
+import { chipOption } from "@/components/ComposerChip";
 import { Markdown } from "@/components/Markdown";
 import { SessionActions } from "@/components/SessionActions";
 import { SessionCacheUsage } from "@/components/SessionCacheUsage";
+import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
 import { SessionLineage } from "@/components/SessionLineage";
-import { SessionMessageInbox } from "@/components/SessionMessageInbox";
 import { SnoozedWaitingBanner } from "@/components/SnoozeMenu";
 import { StateBadge } from "@/components/StateBadge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useTranscript } from "@/hooks/useSessions";
 import { liveSessionState } from "@/lib/agent-state";
+import { nativeHistoryEntry } from "@/lib/chat-history-list";
+import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
 import { formatTokens, formatWhen, resumeCommand } from "@/lib/live-sessions";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 
 type Turn = TranscriptPage["turns"][number];
 type TurnBlock = Turn["blocks"][number];
 
-const HIGHLIGHT = "session-search";
+const iconButton = {
+  variant: "ghost",
+  size: "icon",
+  className: "shrink-0 max-sm:size-11 pointer-coarse:size-11",
+} as const;
 
-const ROLE_STYLE: Record<Turn["role"], string> = {
-  user: "border-border/65",
-  assistant: "border-border/65",
-  tool: "border-border/65 bg-transparent",
-  system: "border-border/65 bg-transparent",
-  compaction: "border-border/65 bg-transparent",
-};
+const HIGHLIGHT = "session-search";
 
 const PREVIEW_KEYS = [
   "command",
@@ -43,9 +56,6 @@ const PREVIEW_KEYS = [
   "url",
   "description",
 ];
-
-const ACTION =
-  "inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs text-primary hover:bg-surface-highest disabled:opacity-50";
 
 function inputPreview(input: string): string {
   try {
@@ -125,6 +135,7 @@ function ToolBox({
   open: boolean;
 }) {
   const done = block.result !== undefined;
+  const failed = "isError" in block && block.isError === true;
   return (
     <details
       open={open || undefined}
@@ -136,8 +147,10 @@ function ToolBox({
         <span className="min-w-0 flex-1 truncate font-mono normal-case tracking-normal text-on-surface-variant">
           {inputPreview(block.input)}
         </span>
-        <span className={`shrink-0 ${done ? "text-outline" : "text-tertiary"}`}>
-          {done ? "done" : "no result"}
+        <span
+          className={`shrink-0 ${failed ? "text-error" : done ? "text-outline" : "text-tertiary"}`}
+        >
+          {failed ? "failed" : done ? "done" : "no result"}
         </span>
       </summary>
       <div className="space-y-2 border-t border-border px-2 py-2">
@@ -184,7 +197,7 @@ function Block({
       </summary>
       {block.type === "thinking" ? (
         <div className="mt-1">
-          <Markdown>{block.text}</Markdown>
+          <Markdown>{block.text.trim()}</Markdown>
         </div>
       ) : (
         <pre className="mt-1 max-h-96 overflow-auto rounded-lg bg-background p-2 font-mono text-xs text-on-surface-variant whitespace-pre-wrap wrap-break-word">
@@ -195,42 +208,23 @@ function Block({
   );
 }
 
-/**
- * The read-only view of a discovered session: its transcript, cache usage, lineage,
- * scratchpads and message queue. Resumable providers open in chat instead; this stays
- * the reader for providers whose store chat cannot continue and for reading without
- * importing the conversation.
- */
-/** Analytics stay collapsed: the transcript is the page, and the charts are
- *  worth loading only when someone asks for them. */
-function SessionAnalyticsDetails({ sessionId, live }: { sessionId: string; live: boolean }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details
-      data-testid="session-analytics"
-      className="mt-2 rounded-md border border-border"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer px-3 py-2 text-xs font-medium">Analytics</summary>
-      {open && (
-        <div className="max-h-[60vh] overflow-y-auto border-t border-border p-3">
-          <ChatSessionAnalytics sessionId={sessionId} streaming={live} hideOnError />
-        </div>
-      )}
-    </details>
-  );
-}
-
+/** Read a provider transcript without importing or changing chat history. */
 export function SessionView({
   sessionId,
   initialQuery = "",
-  onResumed,
+  onAnalytics,
 }: {
   sessionId: string;
   initialQuery?: string;
-  onResumed: () => void;
+  onAnalytics: () => void;
 }) {
-  const [query, setQuery] = useState(initialQuery);
+  const [query, setQuery] = useState<string | null>(initialQuery || null);
+  const searchOpen = query !== null;
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (searchOpen) searchInput.current?.focus();
+  }, [searchOpen]);
   const [cursor, setCursor] = useState(0);
   const sessionQuery = useQuery({
     queryKey: ["sessions", "live-one", sessionId],
@@ -239,7 +233,7 @@ export function SessionView({
   });
   const session: LiveSession | undefined = sessionQuery.data;
   const live = session !== undefined && session.status !== "stopped";
-  const search = query.trim().length >= 2 ? query.trim() : "";
+  const search = query && query.trim().length >= 2 ? query.trim() : "";
   const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useTranscript(sessionId);
 
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -289,36 +283,15 @@ export function SessionView({
     if (matches.length > 0) setCursor((c) => (c + step + matches.length) % matches.length);
   };
   const continueReason = session ? nativeChatResumeUnavailableReason(session.agent) : null;
-  const resumable = session ? Boolean(nativeChatAgent(session.agent)) : false;
-  const [resuming, setResuming] = useState(false);
-  const [resumeError, setResumeError] = useState("");
+  const [copyError, setCopyError] = useState("");
   const [copied, setCopied] = useState(false);
   const command = session ? (resumeCommand(session) ?? "") : "";
-  const chat = useChat();
   const copyCommand = async () => {
-    if (!command) return;
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setResumeError("Clipboard access failed. Allow clipboard access and try again.");
-    }
+    setCopyError("");
+    if (!(await copyText(command))) return setCopyError(CLIPBOARD_ERROR);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
-  const resume = async () => {
-    if (!session || resuming) return;
-    setResuming(true);
-    setResumeError("");
-    try {
-      chat.openThread(await api.chat.resume(session.id));
-      onResumed();
-    } catch (cause) {
-      setResumeError(cause instanceof Error ? cause.message : "The session could not be opened.");
-    } finally {
-      setResuming(false);
-    }
-  };
-
   const queryClient = useQueryClient();
   const humanRequests = useHumanRequests();
   const pendingRequests = useMemo(
@@ -345,47 +318,67 @@ export function SessionView({
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
   });
-  const effectiveState = session
-    ? pendingRequests.length > 0
-      ? "needs-you"
-      : liveSessionState(session)
-    : null;
+  const closeSearch = () => {
+    setQuery(null);
+    setCursor(0);
+    searchButton.current?.focus();
+  };
 
   return (
     <div data-testid="session-view" className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 border-b border-surface-highest px-4 py-4 sm:px-6">
-        <h2 className="text-sm font-medium">{session?.name ?? "Session"}</h2>
-        {/* One stable slot for the session header fields: the cache panel below
-              renders before this data arrives, and shifting its position would
-              remount it. */}
-        <div className="contents">
-          {session && effectiveState && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 font-body text-xs text-on-surface tabular-nums">
-              <span className="font-medium text-primary">{session.agent}</span>
-              <StateBadge state={effectiveState} />
-              <span>
-                <span className="text-on-surface-variant">tokens </span>
-                {formatTokens(session)}
-              </span>
-              <span>
-                <span className="text-on-surface-variant">started </span>
-                {formatWhen(session.created_at)}
-              </span>
-              <span>
-                <span className="text-on-surface-variant">active </span>
-                {formatWhen(session.last_activity_at)}
-              </span>
-              <SessionActions session={session} />
-              {resumable && (
-                <button
-                  type="button"
-                  data-testid="open-chat-resume"
-                  disabled={resuming}
-                  onClick={() => void resume()}
-                  className={ACTION}
-                >
-                  {resuming ? "Opening…" : "Continue in chat"}
-                </button>
+      <div className="max-h-[70%] shrink-0 overflow-y-auto border-b border-surface-highest px-4 py-1 sm:px-6">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {session && <AgentIcon agent={session.agent} />}
+          <span data-testid="session-view-read-only">Read-only</span>
+          {pendingRequests.length > 0 && <StateBadge state="needs-you" />}
+          {data && (
+            <span data-testid="transcript-status" className="truncate tabular-nums">
+              · {data.total} {data.total === 1 ? "turn" : "turns"}
+            </span>
+          )}
+          <span className="flex-1" />
+          <Button
+            ref={searchButton}
+            {...iconButton}
+            aria-label="Search this session"
+            data-testid="transcript-search-toggle"
+            aria-expanded={searchOpen}
+            onClick={() => (searchOpen ? closeSearch() : setQuery(""))}
+          >
+            <Search />
+          </Button>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                {...iconButton}
+                actionHelp={false}
+                title="Session actions"
+                aria-label="Session actions"
+                data-testid="session-view-actions"
+              >
+                <Ellipsis />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="w-72 p-1"
+              data-testid="session-view-menu"
+              aria-label="Session actions"
+            >
+              {session && (
+                <>
+                  <div className="mb-1 space-y-1 border-b border-border px-2 py-2 text-xs wrap-anywhere">
+                    <SessionHistoryDetails
+                      entry={nativeHistoryEntry(session)}
+                      state={pendingRequests.length ? "needs-you" : liveSessionState(session)}
+                    />
+                    {session.tokens_used != null && <p>{formatTokens(session)} tokens</p>}
+                    {live && data && (
+                      <p>Live · updated {new Date(dataUpdatedAt).toLocaleTimeString()}</p>
+                    )}
+                  </div>
+                  <SessionActions session={session} actionClass={chipOption} />
+                </>
               )}
               {command && (
                 <button
@@ -393,108 +386,103 @@ export function SessionView({
                   data-testid="copy-resume"
                   title={command}
                   onClick={() => void copyCommand()}
-                  className={ACTION}
+                  className={chipOption}
                 >
-                  {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-                  Copy resume command
+                  {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+                  {copied ? (
+                    <span data-testid="resume-feedback" role="status">
+                      Resume command copied
+                    </span>
+                  ) : (
+                    "Copy resume command"
+                  )}
                 </button>
               )}
-              {copied && (
-                <span data-testid="resume-feedback" className="text-secondary">
-                  Resume command copied
-                </span>
-              )}
-              <span className="truncate max-w-full text-on-surface-variant">{session.cwd}</span>
-            </div>
-          )}
-          {snoozedRequest && snoozedRequest.snooze_until !== null && (
-            <SnoozedWaitingBanner
-              compact
-              className="mt-2"
-              until={snoozedRequest.snooze_until}
-              busy={wakeSnoozed.isPending}
-              error={wakeSnoozed.error?.message ?? null}
-              onWake={() =>
-                wakeSnoozed.mutate({ id: snoozedRequest.id, version: snoozedRequest.version })
-              }
-            />
-          )}
-          {session && !resumable && continueReason && (
-            <p data-testid="session-view-read-only" className="mt-2 text-xs text-outline">
-              {continueReason}
-            </p>
-          )}
-          {resumeError && (
-            <p role="alert" className="mt-2 text-xs text-error">
-              {resumeError}
-            </p>
-          )}
+              <PopoverClose
+                data-testid="session-analytics"
+                className={chipOption}
+                onClick={onAnalytics}
+              >
+                <ChartColumn size={14} aria-hidden />
+                Analytics
+              </PopoverClose>
+              <PopoverClose
+                data-testid="transcript-refresh"
+                className={chipOption}
+                onClick={() => {
+                  stick.current = true;
+                  void refetch();
+                }}
+              >
+                <RefreshCw size={14} className={isFetching ? "animate-spin" : ""} />
+                Refresh session
+              </PopoverClose>
+            </PopoverContent>
+          </Popover>
         </div>
-        <SessionCacheUsage key={sessionId} sessionId={sessionId} live={live} />
-        <SessionAnalyticsDetails key={`analytics-${sessionId}`} sessionId={sessionId} live={live} />
-        {session && <SessionLineage sessionId={session.id} />}
-        {session && <SessionMessageInbox key={session.id} session={session} />}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[150px] flex-1">
-            <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-outline" />
-            <input
+        {searchOpen && (
+          <div className="flex items-center gap-2 py-1">
+            <Input
+              ref={searchInput}
               data-testid="transcript-search"
               aria-label="Search this session"
+              type="search"
               value={query}
+              placeholder="Search this session"
               onChange={(e) => {
                 setQuery(e.target.value);
                 setCursor(0);
               }}
-              placeholder="Search this session"
-              className="w-full bg-background border border-control-border rounded-lg min-h-11 pl-7 pr-2 py-2 font-body text-xs text-on-surface"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeSearch();
+                } else if (e.key === "Enter") go(e.shiftKey ? -1 : 1);
+              }}
+              className="min-w-0 flex-1"
             />
-          </div>
-          {search && (
-            <span
-              data-testid="transcript-match-count"
-              className="font-label text-xs font-medium text-outline"
-            >
-              {matches.length === 0 ? "no matches" : `${cursor + 1} / ${matches.length}`}
-            </span>
-          )}
-          <button
-            type="button"
-            aria-label="Previous match"
-            onClick={() => go(-1)}
-            className="min-h-11 min-w-11 p-2 text-outline hover:text-on-surface"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="Next match"
-            onClick={() => go(1)}
-            className="min-h-11 min-w-11 p-2 text-outline hover:text-on-surface"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            data-testid="transcript-refresh"
-            onClick={() => {
-              stick.current = true;
-              refetch();
-            }}
-            className="min-h-11 px-2 inline-flex items-center gap-1 font-label text-xs font-medium text-primary hover:text-on-surface"
-          >
-            <RefreshCw className={`h-3 w-3 ${isFetching ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-        </div>
-        {data && (
-          <div
-            data-testid="transcript-status"
-            className="mt-2 font-body text-xs text-on-surface-variant tabular-nums"
-          >
-            {data.total} turns
-            {live ? ` · live, updated ${new Date(dataUpdatedAt).toLocaleTimeString()}` : ""}
+            {search && (
+              <span data-testid="transcript-match-count" className="text-xs text-muted-foreground">
+                {matches.length === 0 ? "no matches" : `${cursor + 1} / ${matches.length}`}
+              </span>
+            )}
+            {matches.length > 1 && (
+              <>
+                <Button {...iconButton} aria-label="Previous match" onClick={() => go(-1)}>
+                  <ChevronLeft />
+                </Button>
+                <Button {...iconButton} aria-label="Next match" onClick={() => go(1)}>
+                  <ChevronRight />
+                </Button>
+              </>
+            )}
           </div>
         )}
+        {snoozedRequest && snoozedRequest.snooze_until !== null && (
+          <SnoozedWaitingBanner
+            compact
+            className="mt-2"
+            until={snoozedRequest.snooze_until}
+            busy={wakeSnoozed.isPending}
+            error={wakeSnoozed.error?.message ?? null}
+            onWake={() =>
+              wakeSnoozed.mutate({ id: snoozedRequest.id, version: snoozedRequest.version })
+            }
+          />
+        )}
+        {continueReason && (
+          <p data-testid="session-read-only-reason" className="py-1 text-xs text-outline">
+            {continueReason}
+          </p>
+        )}
+        {copyError && (
+          <p role="alert" className="mt-2 text-xs text-error">
+            {copyError}
+          </p>
+        )}
+        <SessionCacheUsage sessionId={sessionId} live={live} />
+        {session && <SessionLineage sessionId={session.id} />}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
@@ -529,11 +517,6 @@ export function SessionView({
               {error
                 ? `Could not load the conversation: ${error.message}`
                 : "No conversation was recorded for this session."}
-              <p className="mt-2">
-                {resumable
-                  ? "Open it from the session list to continue it in chat."
-                  : "This provider keeps its CLI history separate, so it cannot continue in chat."}
-              </p>
               <button
                 type="button"
                 className="mt-3 min-h-11 text-primary hover:underline"
@@ -560,7 +543,7 @@ export function SessionView({
                       contentVisibility: "auto",
                       containIntrinsicSize: "auto 120px",
                     }}
-                    className={`border-b px-4 py-3 text-on-surface space-y-2 ${ROLE_STYLE[turn.role]} ${turn.index === target ? "ring-1 ring-primary" : ""}`}
+                    className={`border-b border-border/65 px-4 py-3 text-on-surface space-y-2 ${turn.index === target ? "ring-1 ring-primary" : ""}`}
                   >
                     <div className="font-label text-xs font-medium text-outline">
                       {turn.role}

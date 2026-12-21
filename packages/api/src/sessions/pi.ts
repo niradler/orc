@@ -25,6 +25,7 @@ const entrySchema = z.object({
       role: z.string(),
       content: z.unknown(),
       toolCallId: z.string().optional(),
+      isError: z.boolean().optional(),
       model: z.string().optional(),
       usage: z
         .object({

@@ -3,7 +3,6 @@ import { Check, CircleAlert, LoaderCircle, Mic, RotateCcw, X } from "lucide-reac
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   createDecimator,
   dictationClock,
@@ -78,6 +77,7 @@ export function useDictation(
       request.current = controller;
       try {
         const text = await api.speech.transcribe(audio, controller.signal);
+        if (controller.signal.aborted) return;
         const field = input.current;
         const draft = field?.value ?? "";
         const end = field?.selectionEnd ?? draft.length;
@@ -246,37 +246,7 @@ export function ChatDictationButton({
   dictation: Dictation;
   disabled: boolean;
 }) {
-  if (!dictation.available)
-    return (
-      <Popover>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            data-testid="chat-dictation-button"
-            data-available="false"
-            aria-label="Dictation off"
-            className={cn(touchTarget, "text-outline hover:bg-surface hover:text-on-surface")}
-          >
-            <Mic size={16} />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          data-testid="chat-dictation-unavailable"
-          align="start"
-          className="w-auto text-sm"
-        >
-          Dictation off ·{" "}
-          <a
-            className="text-primary underline"
-            href="https://niradler.github.io/orc/docs/configuration#speech-tts"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Set up
-          </a>
-        </PopoverContent>
-      </Popover>
-    );
+  if (!dictation.available) return null;
   return (
     <ActionHelp label={`Dictate (${DICTATION_SHORTCUT})`}>
       <button

@@ -60,17 +60,18 @@ for (const width of [1440, 390]) {
         if (req.url().endsWith("/chat/uploads")) uploadRequests++;
       });
       const bytes = Buffer.from([0, 255, 1, 10]);
-      await page.getByTestId("chat-file-input").setInputFiles([
+      const attach = page.getByTestId("chat-attach-button");
+      if (width < 640) expect((await attach.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      const chooser = page.waitForEvent("filechooser");
+      await attach.click();
+      await (await chooser).setFiles([
         { name: "report.bin", mimeType: "application/octet-stream", buffer: bytes },
         { name: "report.bin", mimeType: "application/octet-stream", buffer: Buffer.from("second") },
       ]);
       await expect(page.getByTestId("chat-attachments")).toContainText("report.bin");
       expect(uploadRequests).toBe(0);
       await expect(page.getByTestId("chat-input")).toHaveValue("Read the uploaded report");
-      if (width < 640)
-        expect(
-          (await page.getByTestId("chat-attach-button").boundingBox())?.height,
-        ).toBeGreaterThanOrEqual(44);
+      await expect(attach).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`uploads-staged-${width}.png`) });
       await page.getByTestId("chat-send-button").click();
       await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
@@ -171,6 +172,31 @@ test("queued attachments remain bound to their message and can warn before losin
     const message = thread.messages.find((entry) => entry.attachments?.length);
     expect(message?.content).toBe("Read the queued file");
     expect(readFileSync(message?.attachments?.[0]?.path ?? "", "utf8")).toBe("queued attachment");
+    await page.getByTestId("chat-input").fill("Respond after 10000ms");
+    await page.getByTestId("chat-send-button").click();
+    await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "true");
+    await page.getByTestId("chat-file-input").setInputFiles({
+      name: "restored.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("after reload"),
+    });
+    await page.getByTestId("chat-input").fill("Read restored attachment");
+    await page.getByTestId("chat-send-button").click();
+    await page.getByTestId("chat-cancel-button").click();
+    await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+    await expect(page.getByTestId("chat-pending-count")).toContainText("Paused");
+    await page.reload();
+    await expect(page.getByTestId("chat-pending-count")).toContainText("Paused");
+    await page.getByTestId("chat-queue-toggle").click();
+    await page.getByTestId("chat-queued-force").click();
+    await expect(page.getByTestId("chat-message-attachments").last()).toContainText("restored.txt");
+    await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+    const restored = await apiGet<ChatThread>(request, `/chat/threads/${threadId}`);
+    const attachments = restored.messages.filter(
+      (m) => m.role === "user" && m.content === "Read restored attachment",
+    );
+    expect(attachments).toHaveLength(1);
+    expect(readFileSync(attachments[0]?.attachments?.[0]?.path ?? "", "utf8")).toBe("after reload");
     await page
       .getByTestId("chat-file-input")
       .setInputFiles({ name: "staged.txt", mimeType: "text/plain", buffer: Buffer.from("staged") });

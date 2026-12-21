@@ -392,7 +392,7 @@ app.openapi(
 
 function namesPath(value: unknown, path: string): boolean {
   if (typeof value === "string") {
-    const pathChar = /[\w.~/-]/;
+    const pathChar = /[\w.~\\/-]/;
     for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
       const end = at + path.length;
       const after = value[end] === "." ? (value[end + 1] ?? "") : (value[end] ?? "");
@@ -401,8 +401,25 @@ function namesPath(value: unknown, path: string): boolean {
     return false;
   }
   if (Array.isArray(value)) return value.some((item) => namesPath(item, path));
-  if (value && typeof value === "object")
+  if (value && typeof value === "object") {
+    // Tool inputs can contain JSON-escaped Windows separators. Only accept a whole argument.
+    if (
+      path.includes("\\") &&
+      "type" in value &&
+      value.type === "tool" &&
+      "input" in value &&
+      typeof value.input === "string" &&
+      value.input.includes(JSON.stringify(path))
+    ) {
+      try {
+        const args: unknown = JSON.parse(value.input);
+        if (args && typeof args === "object" && Object.values(args).includes(path)) return true;
+      } catch {
+        // Plain-text and incomplete inputs still use the literal path check below.
+      }
+    }
     return Object.values(value).some((item) => namesPath(item, path));
+  }
   return false;
 }
 

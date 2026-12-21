@@ -63,7 +63,14 @@ for await (const line of createInterface({input:process.stdin})) {
     else if(text.includes('GUARDED-QUESTION')){prompts.set(String(ask('single','oc-ses-1','call_guard_1')),{promptId:m.id,scenario:'single'});}
     else{
       const scenario=['single','multi','free','custom','unsupported','cancel'].find(name=>text.includes(name));
-      if(!scenario){update('oc-ses-1',{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'OPENCODE REPLY'}});emit({id:m.id,result:{stopReason:'end_turn'}});}
+      if(!scenario){
+        if(text.endsWith('hello')){
+          const shell={toolCallId:'shell-1',kind:'execute',rawInput:{command:'git diff'}};
+          update('oc-ses-1',{...shell,sessionUpdate:'tool_call',name:'shell',title:'git diff',status:'pending'});
+          update('oc-ses-1',{...shell,sessionUpdate:'tool_call_update',title:'git diff',status:'in_progress'});
+          update('oc-ses-1',{sessionUpdate:'tool_call_update',toolCallId:'shell-1',status:'completed',rawOutput:{}});
+        }
+        update('oc-ses-1',{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'OPENCODE REPLY'}});emit({id:m.id,result:{stopReason:'end_turn'}});}
       else prompts.set(String(ask(scenario,'oc-ses-1')),{promptId:m.id,scenario});
     }
   }
@@ -306,6 +313,9 @@ test("opencode backend runs the builtin ACP command with a provider executable o
         steering: true,
       });
       const events = await drainText(session);
+      expect(events.filter((event) => event.type === "tool_use")).toEqual([
+        { type: "tool_use", data: { id: "shell-1", name: "shell", input: "git diff" } },
+      ]);
       expect(events.some((event) => event.type === "text" && event.data === "OPENCODE REPLY")).toBe(
         true,
       );

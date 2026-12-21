@@ -373,6 +373,7 @@ describe("desktop preview API", () => {
     );
     await writeFile(join(shots, "open.png"), image);
     await writeFile(join(shots, "notes.md"), "# Notes\n");
+    await writeFile(join(shots, "notes"), "secret");
     await writeFile(join(shots, "open.png.bak"), "secret");
     await writeFile(join(shots, "unnamed.md"), "secret");
     await writeFile(join(shots, "own-line.txt"), "own line\n");
@@ -394,7 +395,10 @@ describe("desktop preview API", () => {
               type: "tool",
               id: "write",
               name: "Write",
-              input: JSON.stringify({ file_path: join(shots, "notes.md") }),
+              input: JSON.stringify({
+                file_path: join(shots, "notes.md"),
+                backup: join(shots, "unnamed.md.bak"),
+              }),
               result: "ok",
             },
           ],
@@ -427,21 +431,21 @@ describe("desktop preview API", () => {
     expect(await reopened.json()).toMatchObject({ content: "own line\n" });
     for (const target of [
       join(shots, "unnamed.md"),
+      join(shots, "notes"),
       join(shots, "open"),
       "shots/open.png",
       join(shots, ".git", "config"),
       join(shots, "alias.md"),
     ])
       expect((await open(target)).status).toBe(400);
-    expect(
-      (
-        await req(
-          app,
-          "GET",
-          `/desktop-preview/file?session_id=${session}&target=${encodeURIComponent(join(shots, "open.png"))}`,
-        )
-      ).status,
-    ).toBe(400);
+    for (const file of ["open.png", "notes.md"]) {
+      const other = await req(
+        app,
+        "GET",
+        `/desktop-preview/file?session_id=${session}&target=${encodeURIComponent(join(shots, file))}`,
+      );
+      expect(other.status).toBe(400);
+    }
     expect(
       (
         await req(app, "PUT", "/desktop-preview/file", {
