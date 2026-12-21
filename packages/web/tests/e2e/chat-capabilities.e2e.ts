@@ -1,6 +1,7 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import type { AgentCapabilities } from "@orcai/core/types";
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSettings } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
 const capabilities: AgentCapabilities = {
@@ -107,7 +108,11 @@ async function installSteeringFixture(
         if (url.pathname === `/api/chat/threads/${thread.id}/config`) {
           const patch = JSON.parse(String(init?.body));
           thread.config = { ...thread.config, ...patch };
-          return Response.json(thread);
+          // The stored conversation can predate the live capabilities event.
+          return Response.json({
+            ...thread,
+            capabilities: { ...thread.capabilities, steering: false },
+          });
         }
         if (url.pathname === `/api/chat/threads/${thread.id}`) return Response.json(thread);
         if (url.pathname === `/api/chat/threads/${thread.id}/session`)
@@ -186,6 +191,18 @@ for (const width of [390, 1440]) {
     await expect(queue).toBeDisabled();
     await expect(page.getByTestId("chat-steer-button")).toHaveCount(0);
     await expect(page.getByTestId("chat-send-outcome")).toHaveText("Sends steer this turn");
+    if (width === 1440) {
+      await openChatSettings(page, "customize");
+      const mode = page.getByTestId("chat-send-mode");
+      for (const choice of ["queue", "steer"]) {
+        await mode.selectOption(choice);
+        await expect(page.getByTestId("chat-send-outcome")).toHaveText(
+          choice === "queue" ? "Sends queue until the turn ends" : "Sends steer this turn",
+        );
+      }
+      await page.keyboard.press("Escape");
+      await expect(queue).toBeVisible();
+    }
     await input.fill("Focus on tests");
     await expect(queue).toBeEnabled();
     await expect(page.getByTestId("chat-send-button").filter({ visible: true })).toHaveAttribute(

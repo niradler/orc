@@ -21,7 +21,6 @@ import {
   LoaderCircle,
   Maximize2,
   Minimize2,
-  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -227,7 +226,13 @@ function ChatMessageFrame({
   );
 }
 
-function PersistentSessionPicker({ instance }: { instance: string }) {
+function PersistentSessionPicker({
+  instance,
+  onSelect,
+}: {
+  instance: string;
+  onSelect: () => void;
+}) {
   const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
   const inventory = useQuery({ queryKey: ["agent-instances"], queryFn: api.agentInstances.list });
@@ -236,11 +241,12 @@ function PersistentSessionPicker({ instance }: { instance: string }) {
     ...(inventory.data?.instances.map((item) => item.id) ?? []),
     instance,
   ]);
+  if (ids.size < 2) return null;
   return (
     <select
       aria-label="Persistent agent sessions"
       data-testid="persistent-sessions"
-      className="h-9 min-w-0 max-w-52 truncate rounded-md border border-border bg-surface px-2 text-sm"
+      className="h-9 w-full min-w-0 truncate rounded-md border border-border bg-surface px-2 text-sm pointer-coarse:h-11"
       value={instance}
       onChange={(event) => {
         const next = new URLSearchParams(params);
@@ -253,6 +259,7 @@ function PersistentSessionPicker({ instance }: { instance: string }) {
             : CHAT_THREAD_PARAM,
         );
         setParams(next);
+        onSelect();
       }}
     >
       {Array.from(ids, (id) => (
@@ -277,6 +284,8 @@ interface ChatPanelProps {
 }
 const iconButton =
   "inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40";
+
+const headerIconButton = cn(iconButton, "shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11");
 
 const textParts = {
   Text: ({ text }: { text: string }) => <AgentMessageText>{text}</AgentMessageText>,
@@ -898,10 +907,15 @@ export function ChatPanel({
       {projectName}
     </span>
   );
-  const sessionTitle = title ?? "New session";
+  const sessionTitle = title ?? namedInstance ?? (assistant ? "Assistant" : "New session");
   const heading = (
     <span className="min-w-0 text-left leading-tight">
       <span className="block truncate">{sessionTitle}</span>
+      {persistentSide && sessionTitle !== (namedInstance ?? "Assistant") && (
+        <span className="block truncate text-xs font-normal text-muted-foreground">
+          {namedInstance ?? "Assistant"}
+        </span>
+      )}
       {phone && !assistant && owner && (
         <span className="block truncate text-xs font-normal">{breadcrumb}</span>
       )}
@@ -941,18 +955,12 @@ export function ChatPanel({
             title={sessionTitle}
             data-testid="chat-options-button"
             className={cn(
-              "inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 text-sm font-medium hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-focus max-lg:min-h-11 pointer-coarse:min-h-11",
+              "inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-md px-1 text-sm font-medium hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-focus max-lg:min-h-11 pointer-coarse:min-h-11",
               sessionChanged && "text-warning",
             )}
           >
-            {persistentSide ? (
-              <MoreHorizontal size={17} />
-            ) : (
-              <>
-                {heading}
-                <ChevronDown size={13} className="shrink-0 text-muted-foreground" aria-hidden />
-              </>
-            )}
+            {heading}
+            <ChevronDown size={13} className="shrink-0 text-muted-foreground" aria-hidden />
           </button>
         </PopoverTrigger>
         <PopoverContent
@@ -961,6 +969,23 @@ export function ChatPanel({
           align="start"
           className="w-56 p-1 [&_svg]:size-4 [&_svg]:text-muted-foreground"
         >
+          {persistentSide && (
+            <PersistentSessionPicker
+              instance={persistentSide.id}
+              onSelect={() => setActionsOpen(false)}
+            />
+          )}
+          {phone && onBackToChat && (
+            <button
+              type="button"
+              data-testid="assistant-back-to-chat"
+              className={chipOption}
+              onClick={onBackToChat}
+            >
+              <ArrowLeft size={17} />
+              Back to chat
+            </button>
+          )}
           {assistant ? (
             <Link to={assistantSettingsUrl} className={chipOption}>
               <Settings2 size={17} />
@@ -1024,7 +1049,7 @@ export function ChatPanel({
     focusIssueDraft.current = false;
     input.current?.focus();
   }, [scheduledIssue]);
-  const promptMenu = useChatPromptMenu(draft, setDraft, input, projectId);
+  const promptMenu = useChatPromptMenu(assistant ? "" : draft, setDraft, input, projectId);
   const dictation = useDictation(input, setDraft);
   const voice = useVoiceMode(thread?.id, streaming);
   const activeCommandOption = promptMenu.matches[promptMenu.index];
@@ -1206,27 +1231,31 @@ export function ChatPanel({
       <MobileChatShell enabled={fullscreen && phone} home={home} context={context}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header
+            data-testid="chat-header"
             data-chat-gesture-header={phone ? "true" : undefined}
             className={cn(
               "chat-header @container shrink-0",
               phone
                 ? "flex items-center gap-1 px-1 py-0.5"
                 : "flex min-h-12 items-center gap-1 px-3 py-1",
-              !docked && !rail && !phone && (persistentSide ? "pl-20" : "pl-40"),
+              !docked &&
+                !rail &&
+                !phone &&
+                (assistantSessions ? "pl-20 pointer-coarse:pl-26" : "pl-40"),
             )}
           >
-            {onBackToChat && (
-              <button
-                type="button"
-                data-testid="assistant-back-to-chat"
-                aria-label="Back to chat"
-                title="Back to chat"
-                onClick={onBackToChat}
-                className={cn(iconButton, "mr-2 shrink-0 gap-1", phone && "min-h-11 min-w-11")}
-              >
-                <ArrowLeft size={17} />
-                <span className="hidden text-sm @min-[620px]:inline">Back to chat</span>
-              </button>
+            {onBackToChat && (!phone || terminalCenter || viewId) && (
+              <ActionHelp label="Back to chat">
+                <button
+                  type="button"
+                  data-testid="assistant-back-to-chat"
+                  aria-label="Back to chat"
+                  onClick={onBackToChat}
+                  className={headerIconButton}
+                >
+                  <ArrowLeft size={17} />
+                </button>
+              </ActionHelp>
             )}
             {!phone && terminalBack}
             {parentSession && (
@@ -1258,24 +1287,20 @@ export function ChatPanel({
                 </button>
               </>
             )}
-            {!phone && persistentSide ? (
-              <PersistentSessionPicker instance={persistentSide.id} />
-            ) : (
-              <h2
-                className="flex min-w-0 items-center gap-1 text-sm font-medium"
-                title={fullscreen ? `${projectName} / ${title ?? "New session"}` : title}
-              >
-                {!phone && fullscreen && !assistant && (owner || workspace) && (
-                  <span className="chat-header-controls flex min-w-0 max-w-[min(32cqw,18rem)] items-center gap-1 text-muted-foreground max-sm:shrink-0">
-                    {workspace || breadcrumb}
-                    <span aria-hidden="true" className="text-muted-foreground">
-                      /
-                    </span>
+            <h2
+              className="flex min-w-0 items-center gap-1 text-sm font-medium"
+              title={fullscreen ? `${projectName} / ${title ?? "New session"}` : title}
+            >
+              {!phone && fullscreen && !assistant && (owner || workspace) && (
+                <span className="chat-header-controls flex min-w-0 max-w-[min(32cqw,18rem)] items-center gap-1 text-muted-foreground max-sm:shrink-0">
+                  {workspace || breadcrumb}
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    /
                   </span>
-                )}
-                {sessionActions}
-              </h2>
-            )}
+                </span>
+              )}
+              {sessionActions}
+            </h2>
             <div className="min-w-0 flex-1" aria-hidden="true" />
             {phone && (
               <button
@@ -1306,7 +1331,7 @@ export function ChatPanel({
                 <SquarePen size={17} />
               </button>
             )}
-            {!phone && persistentSide && sessionActions}
+
             {fullscreen && <SessionHomeToggles home={home} gestures={phone} />}
             {onToggleFullscreen && (
               <ActionHelp label="Full screen chat">
@@ -1314,7 +1339,7 @@ export function ChatPanel({
                   type="button"
                   data-testid="chat-fullscreen-button"
                   onClick={onToggleFullscreen}
-                  className={cn(iconButton, "hidden xl:inline-flex")}
+                  className={cn(headerIconButton, "hidden xl:inline-flex")}
                   aria-label="Full screen chat"
                 >
                   <Maximize2 size={17} />
@@ -1327,7 +1352,7 @@ export function ChatPanel({
                   type="button"
                   data-testid="chat-side-panel-button"
                   onClick={onSidePanel}
-                  className={iconButton}
+                  className={headerIconButton}
                   aria-label="Side panel"
                 >
                   <Minimize2 size={17} />
@@ -1342,7 +1367,7 @@ export function ChatPanel({
                   type="button"
                   onClick={onClose ?? onToggle}
                   data-testid="chat-close-button"
-                  className={iconButton}
+                  className={headerIconButton}
                   aria-label="Close chat"
                 >
                   <X size={18} />
@@ -2131,9 +2156,9 @@ export function ChatPanel({
                     value={scheduledIssue ? issueStart?.prompt.split("\n\n", 1)[0] : draft}
                     onChange={(event) => {
                       setDraft(event.target.value);
-                      promptMenu.syncCaret();
+                      if (!assistant) promptMenu.syncCaret();
                     }}
-                    onSelect={promptMenu.syncCaret}
+                    onSelect={assistant ? undefined : promptMenu.syncCaret}
                     onScroll={(event) => {
                       if (inputBackdrop.current)
                         inputBackdrop.current.scrollTop = event.currentTarget.scrollTop;

@@ -168,7 +168,13 @@ export function useChatPromptMenu(
   );
 
   function syncCaret() {
-    if (input.current) setCaret(input.current.selectionStart);
+    const field = input.current;
+    if (!field) return;
+    const next = field.selectionStart;
+    // Native caret motion outside a token needs no chat panel render.
+    const position =
+      activeCommand(field.value, next) || activeMention(field.value, next) ? next : 0;
+    if (position !== caret) setCaret(position);
   }
 
   function choose(option: CommandOption) {

@@ -72,6 +72,10 @@ for (const width of [1440, 390]) {
     await input.press("Enter");
     await expect(input).toHaveValue("/code-review ");
     await expect(menu).toHaveCount(0);
+    await input.press("ArrowLeft");
+    await expect(options.first()).toContainText("/code-review");
+    await input.press("ArrowRight");
+    await expect(menu).toHaveCount(0);
 
     await input.fill("");
     await input.pressSequentially("@packages/ap");
@@ -85,6 +89,10 @@ for (const width of [1440, 390]) {
     await expect(options.first()).toContainText("package.json");
     await options.first().click();
     await expect(input).toHaveValue("@packages/api/package.json ");
+    await expect(menu).toHaveCount(0);
+    await input.press("ArrowLeft");
+    await expect(options.first()).toContainText("package.json");
+    await input.press("ArrowRight");
     await expect(menu).toHaveCount(0);
 
     const spaced = testInfo.outputPath("mention fixture");

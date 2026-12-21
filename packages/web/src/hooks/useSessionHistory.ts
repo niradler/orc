@@ -711,7 +711,7 @@ export function useSessionHistory({
         tab.thread?.assistant?.id === assistant?.instance &&
         (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
     ).length,
-    compactTrigger: !!assistant && chat.surface === "side",
+    compactTrigger: !!assistant,
     pending: pending || !!assistant?.disabled,
     error,
     setError,
