@@ -447,7 +447,9 @@ for (const [width, size, pixels] of [
     await page.getByTestId("chat-send-button").click();
     await page.waitForFunction(() => (window as unknown as StreamWindow).chatStreams === 1);
     const text = "The retry limit is 30 seconds.";
-    await push(page, 0, [{ type: "text", text: text + "\n\n```ts\nconst limit = 30;\n```" }]);
+    await push(page, 0, [
+      { type: "text", text: [text, "```ts\nconst limit = 30;\n```"].join("\n\n") },
+    ]);
     const reply = page.getByTestId("chat-message-content").last();
     const prose = reply.getByText(text, { exact: true });
     const code = reply.locator("pre");
