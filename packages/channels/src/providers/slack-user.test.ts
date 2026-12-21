@@ -405,3 +405,31 @@ test("trigger keywords are configurable and match whole words case-insensitively
   expect(() => slackUserTriggers({ triggers: [42] })).toThrow("triggers");
   expect(() => slackUserTriggers({ triggers: "x".repeat(101) })).toThrow("triggers");
 });
+
+test("slack system messages are dropped while user messages, broadcasts and file shares stay inbound", () => {
+  const base = { channel: "C1", user: "U_SELF", ts: "1732000000.000100" };
+  const triggers = ["@orc"];
+  for (const subtype of ["channel_join", "channel_leave", "group_join", "channel_topic"])
+    expect(
+      slackUserInbound(
+        { ...base, subtype, text: "<@U_SELF> has joined the channel" },
+        "su",
+        "U_SELF",
+        "nir",
+        triggers,
+      ),
+    ).toBeNull();
+  expect(
+    slackUserInbound(
+      { ...base, user: "U1", text: "<@U_SELF> look" },
+      "su",
+      "U_SELF",
+      "nir",
+      triggers,
+    ),
+  ).toMatchObject({ text: "look", is_mention: true });
+  for (const subtype of ["thread_broadcast", "file_share"])
+    expect(
+      slackUserInbound({ ...base, subtype, text: "@orc help" }, "su", "U_SELF", "nir", triggers),
+    ).toMatchObject({ text: "@orc help", is_mention: true });
+});

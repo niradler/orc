@@ -3,7 +3,7 @@ import { extractFromDesktop } from "@niradler55/earshot/session";
 import type { ChannelInbound } from "@orcai/core/channels";
 import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
-import { slack, slackSection } from "./slack.js";
+import { SLACK_MESSAGE_SUBTYPES, slack, slackSection } from "./slack.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
@@ -74,6 +74,7 @@ export function slackUserInbound(
   triggers: string[],
 ): ChannelInbound | null {
   if (!message.user || !message.channel || !message.ts) return null;
+  if (message.subtype && !SLACK_MESSAGE_SUBTYPES.includes(message.subtype)) return null;
   const raw = message.text;
   if (message.user === selfId && raw.startsWith(SLACK_USER_PREFIX)) return null;
   const mention = selfId ? `<@${selfId}>` : "";

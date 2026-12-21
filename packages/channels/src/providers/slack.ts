@@ -154,6 +154,8 @@ type SlackEnvelope = {
   };
 };
 
+export const SLACK_MESSAGE_SUBTYPES: string[] = ["file_share", "thread_broadcast"];
+
 export function slackInbound(
   envelope: SlackEnvelope,
   connection: string,
@@ -164,7 +166,7 @@ export function slackInbound(
   const action = payload.actions?.[0];
   const slash = envelope.type === "slash_commands" && payload.command === "/orc";
   if (e.bot_id || (botId && e.user === botId)) return null;
-  if (e.subtype && !["file_share", "thread_broadcast"].includes(e.subtype)) return null;
+  if (e.subtype && !SLACK_MESSAGE_SUBTYPES.includes(e.subtype)) return null;
   const attachments = action || slash ? [] : slackFiles(e as Record<string, unknown>);
   if (!action && !slash && !e.text && !attachments.length) return null;
   const sender = String(payload.user?.id ?? payload.user_id ?? e.user ?? "");
