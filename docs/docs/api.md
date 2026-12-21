@@ -259,6 +259,11 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 | `GET` | `/git/worktrees` | Checkouts of a repo |
 | `GET` | `/git/branches` | Local, remote and default branches of a repo |
 
+Open a local worktree in a terminal or chat session to receive live Git and file
+updates for that checkout. Watching the parent repository skips nested
+`.orc/worktrees` and `.claude/worktrees` folders, dependencies in `node_modules`,
+and output in `.cache`, `.next` and `dist`.
+
 #### Read session state
 
 | Field | Meaning |
