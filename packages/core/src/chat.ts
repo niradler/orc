@@ -304,6 +304,12 @@ const CodexActionSchema = z.object({
   cmd: z.string().optional(),
 });
 
+export function codexToolFailed(status: unknown, exitCode: unknown) {
+  return (
+    status === "failed" || status === "declined" || (typeof exitCode === "number" && exitCode !== 0)
+  );
+}
+
 // A compound command may also write files. Never infer a read from shell syntax.
 export function codexExploration(actions: unknown, command?: unknown) {
   if (!Array.isArray(actions) || actions.length !== 1) return;

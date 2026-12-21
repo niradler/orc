@@ -1882,7 +1882,7 @@ export function ChatPanel({
             <div
               data-hero={hero ? "true" : "false"}
               className={cn(
-                "chat-composer-footer relative w-full shrink-0 px-2 pt-2 pb-3 sm:px-6",
+                "chat-composer-footer relative w-full shrink-0 px-4 pt-2 pb-3 sm:px-6",
                 // The hero gives the composer the same column and width as the
                 // docked footer; only its place in the column changes.
                 hero && "pt-4",
@@ -2103,7 +2103,7 @@ export function ChatPanel({
                     className={`chat-composer-input ${composerText} relative block w-full resize-none overflow-y-auto bg-transparent placeholder:text-on-surface-variant focus-visible:outline-hidden disabled:opacity-60 ${highlighted ? "text-transparent caret-on-surface" : ""}`}
                   />
                 </div>
-                <div className="chat-composer-row flex items-center justify-between gap-2">
+                <div className="chat-composer-row flex items-center justify-between gap-2 max-sm:-mx-1">
                   {voice.active && <ChatVoiceOverlay voice={voice} />}
                   {dictation.phase !== "idle" && <ChatDictationPill dictation={dictation} />}
                   <div

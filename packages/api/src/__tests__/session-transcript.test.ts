@@ -193,6 +193,7 @@ describe("transcript readers", () => {
     const item = {
       type: "CommandExecution",
       id: "inner",
+      status: "failed",
       parsed_cmd: [{ type: "read", path: "src/a.ts", cmd: "cat src/a.ts" }],
     };
     const output = { type: "custom_tool_call_output", call_id: "outer", output: "hello" };
@@ -214,7 +215,7 @@ describe("transcript readers", () => {
     const page = await readTranscript(path, "codex");
     const tools = page.turns.flatMap((t) => t.blocks).filter((b) => b.type === "tool_use");
     expect(tools.map((t) => t.name)).toEqual(["read_file", "exec"]);
-    expect(tools[0]).toMatchObject({ id: "outer", result: "hello" });
+    expect(tools[0]).toMatchObject({ id: "outer", result: "hello", isError: true });
     expect(tools[0]?.input).toContain("src/a.ts");
   });
 
@@ -237,6 +238,7 @@ describe("transcript readers", () => {
           id,
           parsed_cmd: [{ type, path: id, cmd: "demo" }],
           aggregated_output: `${id} result`,
+          exit_code: id === "b" ? 1 : 0,
         },
       },
     });
@@ -269,6 +271,7 @@ describe("transcript readers", () => {
     const tools = (await readTranscript(path, "codex")).turns
       .flatMap((t) => t.blocks)
       .filter((b) => b.type === "tool_use");
+    expect(tools.filter((t) => t.isError).map((t) => t.id)).toEqual(["b"]);
     expect(tools.map((t) => [t.name, t.result])).toEqual([
       ["read_file", "a result"],
       ["read_file", "b result"],

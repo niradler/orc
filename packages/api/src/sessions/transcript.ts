@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { codexExploration } from "@orcai/core/chat";
+import { codexExploration, codexToolFailed } from "@orcai/core/chat";
 import { z } from "zod";
 import { GeminiSession, geminiText } from "./gemini.js";
 import { parsePiSession, piText } from "./pi.js";
@@ -200,6 +200,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
             type: "tool_use",
             id: item.id,
             ...action,
+            ...(codexToolFailed(item.status, item.exit_code) ? { isError: true } : {}),
             ...(typeof item.aggregated_output === "string"
               ? { result: cut(item.aggregated_output, TOOL_RESULT_MAX) }
               : {}),
@@ -224,6 +225,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
       if (matched && completedItems === 1 && native[0] && native[0].result === undefined) {
         block.name = native[0].name;
         block.input = native[0].input;
+        if (native[0].isError) block.isError = true;
         yield { role: "assistant", time, blocks: [block] };
       } else {
         const complete = native.filter((tool) => tool.result !== undefined);

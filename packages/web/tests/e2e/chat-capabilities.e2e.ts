@@ -198,9 +198,15 @@ for (const width of [390, 1440]) {
     for (const id of ["chat-workspace-branch", "chat-context-meter", "chat-send-button"]) {
       const control = page.getByTestId(id).filter({ visible: true });
       await expect(control).toBeInViewport({ ratio: 1 });
-      const box = await control.boundingBox();
-      const target = await queue.boundingBox();
-      expect(Math.abs((box?.y ?? -100) - (target?.y ?? 0))).toBeLessThanOrEqual(2);
+      // Sample both positions in one frame while the composer is moving.
+      const offset = await control.evaluate((el) => {
+        const target = el
+          .closest(".chat-composer-row")
+          ?.querySelector('[data-testid="chat-queue-button"]');
+        if (!target) throw new Error("Queue button missing from composer");
+        return Math.abs(el.getBoundingClientRect().y - target.getBoundingClientRect().y);
+      });
+      expect(offset).toBeLessThanOrEqual(2);
     }
     await page.screenshot({ path: testInfo.outputPath(`steering-${width}.png`) });
     if (process.env.ORC_SCREENSHOT_DIR) {

@@ -5,6 +5,7 @@ import {
   ChatQuestionSchema,
   type ChatSubagentPayload,
   codexExploration,
+  codexToolFailed,
 } from "@orcai/core/chat";
 import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
 import { loadConfig } from "@orcai/core/config";
@@ -517,10 +518,7 @@ export class CodexAppSession implements AgentSession {
                 ? (item.savedPath ?? item.failure ?? "")
                 : (item.result ?? item.aggregatedOutput ?? item.changes ?? item.error ?? ""),
             ),
-            isError:
-              item.status === "failed" ||
-              item.status === "declined" ||
-              (typeof item.exitCode === "number" && item.exitCode !== 0),
+            isError: codexToolFailed(item.status, item.exitCode),
           },
         });
     } else if (method === "turn/completed") {
