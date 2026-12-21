@@ -498,7 +498,7 @@ export type ChannelInbound = {
     channelType?: string | undefined;
     name?: string | undefined;
   };
-  event?: "reaction" | "edit";
+  event?: "reaction" | "edit" | "system";
   connection: string;
   sender: string;
   /** Provider display name, for agent context only; `sender` stays the identity. */
