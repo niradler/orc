@@ -465,6 +465,7 @@ test("ACP surfaces a retry pending on an interrupted OpenCode turn", async () =>
   await session.send("Go");
   const events = await run(session);
   expect(events).toContainEqual({ type: "system_status", data: "ACP turn stopped." });
+  expect(events.find((e) => e.type === "result")?.data.outcome).toBe("interrupted");
   expect(events).toContainEqual({
     type: "system_status",
     data: "A retry was still pending (attempt 2): Rate limited.",
@@ -741,6 +742,7 @@ test("ACP cancellation completes without losing native identity", async () => {
   await session.interrupt();
   const events = await run(session);
   expect(events.some((e) => e.type === "system_status" && e.data.includes("stopped"))).toBe(true);
+  expect(events.find((e) => e.type === "result")?.data.outcome).toBe("stopped");
   expect(session.getRuntimeSessionId()).toBe("native-acp");
 });
 

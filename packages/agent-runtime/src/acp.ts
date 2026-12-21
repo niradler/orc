@@ -1443,6 +1443,9 @@ export class AcpSession implements AgentSession {
           data: {
             runtimeSessionId: this.runtimeId,
             usage: result.usage,
+            ...(stopReason === "cancelled"
+              ? { outcome: this.cancelling ? "stopped" : "interrupted" }
+              : {}),
             ...(this.contextWindow ? { contextWindow: this.contextWindow } : {}),
             ...(this.movedFrom ? { cwd: this.effectiveCwd } : {}),
             ...(this.turnCompacted ? { compacted: true } : {}),
