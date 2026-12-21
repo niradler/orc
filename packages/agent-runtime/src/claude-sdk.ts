@@ -59,6 +59,7 @@ import {
   createSessionMessagesHook,
   sessionStartRuleContext,
 } from "./rules-hook.js";
+import { suggestSessionTitle } from "./session-title.js";
 import {
   type AgentBackend,
   type AgentEvent,
@@ -1892,6 +1893,7 @@ async function sshPreflight(
 function createClaudeSDKBackend(): AgentBackend {
   return {
     name: "claude",
+    suggestTitle: (opening, providerId) => suggestSessionTitle("claude", opening, providerId),
     isolation: ["team"],
     capabilities: CLAUDE_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: true },

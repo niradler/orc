@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostRuntime, LOCAL_HOST, SshError } from "@orcai/core/exec-host";
+import { sessionTitlePrefix } from "@orcai/core/home";
 import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
@@ -33,6 +34,23 @@ let app: ReturnType<typeof createApp>;
 const root = mkdtempSync(join(tmpdir(), "orc-sessions-"));
 const registry = join(root, "registry");
 mkdirSync(registry);
+
+test("Claude discovery excludes ephemeral title helpers while they are live", async () => {
+  const dir = join(root, "title-registry");
+  mkdirSync(dir);
+  for (const [sessionId, cwd] of [
+    ["helper", `${sessionTitlePrefix()}Abcd12`],
+    ["interactive", join(root, "orc-session-title-Abcd12")],
+  ]) {
+    writeFileSync(
+      join(dir, `${sessionId}.json`),
+      JSON.stringify({ sessionId, cwd, pid: process.pid, status: "running" }),
+    );
+  }
+  const adapter = claudeAdapter({ registry: dir, desktop: null, projects: null });
+  expect((await adapter.list(new Map())).map((entry) => entry.externalId)).toEqual(["interactive"]);
+});
+
 const SESSION_ID = "33583f12-72b3-4edf-a18d-8616b7d10723";
 const DEAD_PID = 2_000_000_000;
 const claude = () => claudeAdapter({ registry, desktop: null, projects: null });

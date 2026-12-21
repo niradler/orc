@@ -59,7 +59,7 @@ type StreamState = {
   lastAssistantText: string;
 };
 
-function buildClaudeEnv(overrides: Record<string, string> = {}): Record<string, string> {
+export function buildClaudeEnv(overrides: Record<string, string> = {}): Record<string, string> {
   const allowed = new Set([
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",

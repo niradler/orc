@@ -48,6 +48,7 @@ import { setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
 let original: AgentBackend;
+let suggestTitle: AgentBackend["suggestTitle"];
 const CODEX_CAPABILITIES = createBackend("codex-cli").capabilities;
 const calls: { id: string | null; opts: SessionOpts; prompt?: string }[] = [];
 const home = mkdtempSync(join(tmpdir(), "orc-chat-runtime-"));
@@ -372,6 +373,7 @@ beforeAll(() => {
   registerBackend("codex-cli", () => ({
     name: "codex-cli",
     capabilities: CODEX_CAPABILITIES,
+    suggestTitle: async (prompt, provider) => suggestTitle?.(prompt, provider) ?? null,
     preflight: async () => ({ ok: true }),
     stop: async () => {},
     startSession: async (opts) => {
@@ -1450,6 +1452,104 @@ describe("native chat runtime", () => {
     await turn({ context: changed, messages });
     expect(calls.at(-1)?.prompt).toContain("route: /tasks");
   });
+  test("a new chat gets a concise topic without changing the request or a later rename", async () => {
+    const prompt =
+      "Hi!\nCould you please fix checkout rounding on mobile? Check the totals in both currencies.";
+    const opened = (
+      await turn({
+        context: { source: "webchat", route: "/chat" },
+        messages: [{ role: "user", content: prompt }],
+      })
+    ).events[0];
+    if (opened?.type !== "thread") throw new Error("No conversation");
+    const id = opened.thread.id;
+    expect(opened.thread.title).toBe("Fix checkout rounding on mobile");
+    const read = async () =>
+      ChatThreadSchema.parse(await (await request(`/chat/threads/${id}`)).json());
+    const saved = await read();
+    expect(saved.title).toBe(opened.thread.title);
+    expect(saved.messages[0]?.content).toBe(prompt);
+    expect(calls.at(-1)?.prompt).toContain(prompt);
+    const renamed = await app.request(`/api/sessions/live/${id}`, {
+      method: "PATCH",
+      headers: AUTH,
+      body: JSON.stringify({ display_title: "Payment accuracy" }),
+    });
+    expect(renamed.status).toBe(200);
+    await turn({ threadId: id, messages: [{ role: "user", content: "Review the patch" }] });
+    expect((await read()).title).toBe("Payment accuracy");
+  });
+
+  test("titles run once in the background and an opt-out or rename wins", async () => {
+    const context = { source: "webchat", route: "/chat" };
+    const prompt = "Please check rounding. Use cents.";
+    const start = async () => {
+      const first = (await turn({ context, messages: [{ role: "user", content: prompt }] }))
+        .events[0];
+      if (first?.type !== "thread") throw new Error("No conversation");
+      return first.thread.id;
+    };
+    const store = new ChatStore(getSqlite());
+    const settings = async (enabled: boolean) => {
+      const response = await app.request("/api/settings", {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ ai_session_titles: enabled }),
+      });
+      expect(response.status).toBe(200);
+      expect(loadConfig().preferences.ai_session_titles).toBe(enabled);
+    };
+    const requested: string[] = [];
+    let pending = Promise.withResolvers<string>();
+    suggestTitle = async (opening, provider) => {
+      requested.push(opening);
+      expect(provider).toBe("codex");
+      return pending.promise;
+    };
+    try {
+      const id = await start();
+      expect(store.get(id)?.title).toBe("Check rounding");
+      const before = store.get(id);
+      if (!before) throw new Error("Missing chat before title generation");
+      pending.resolve("Checkout precision");
+      await Bun.sleep(0);
+      expect(store.get(id)).toEqual({ ...before, title: "Checkout precision" });
+      await turn({ threadId: id, context, messages: [{ role: "user", content: "And refunds?" }] });
+      expect(store.get(id)?.title).toBe("Checkout precision");
+      expect(requested).toEqual([prompt]);
+
+      pending = Promise.withResolvers<string>();
+      const manual = await start();
+      const response = await app.request(`/api/sessions/live/${manual}`, {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ display_title: "Billing" }),
+      });
+      expect(response.status).toBe(200);
+      pending.resolve("Late result");
+      await Bun.sleep(0);
+      expect(store.get(manual)?.title).toBe("Billing");
+
+      pending = Promise.withResolvers<string>();
+      const optingOut = await start();
+      await settings(false);
+      pending.resolve("Ignored after opt-out");
+      await Bun.sleep(0);
+      expect(store.get(optingOut)?.title).toBe("Check rounding");
+      expect(store.get(await start())?.title).toBe("Check rounding");
+      expect(requested).toEqual([prompt, prompt, prompt]);
+
+      await settings(true);
+      suggestTitle = async () => {
+        throw new Error("Provider unavailable");
+      };
+      expect(store.get(await start())?.title).toBe("Check rounding");
+    } finally {
+      suggestTitle = undefined;
+      await settings(true);
+    }
+  });
+
   test("web chat context reaches the agent but is not stored in the conversation", async () => {
     const result = await turn({
       messages: [{ role: "user", content: "what am I looking at?" }],
@@ -1464,7 +1564,7 @@ describe("native chat runtime", () => {
       await request(`/chat/threads/${opened.thread.id}`)
     ).json()) as ChatThread;
     expect(stored.messages[0]?.content).toBe("what am I looking at?");
-    expect(stored.title).toBe("what am I looking at?");
+    expect(stored.title).toBe("What am I looking at");
     for (const context of [
       { source: "telegram" },
       { source: "webchat", route: "//evil.example" },

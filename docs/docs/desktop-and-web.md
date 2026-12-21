@@ -33,6 +33,10 @@ Open the terminal drawer to run a command in the session folder. Closing the dra
 
 Each message shows its date and time in your local time zone. Select **…** beside the time to copy the message, save it to a scratchpad or fork an assistant reply into a new session. To save only an excerpt, select the text first. On a phone, long-press to select text.
 
+New chats get a short local title immediately. On supported local Claude Code and Codex providers, ORC can refine it in the background with one low-cost model request. This does not add a session to history. If you rename the chat, your title takes priority.
+
+To avoid the extra request, open **Settings → Agents → Chat**, clear **Generate session titles with AI** and choose **Save chat defaults**.
+
 Select the chat title for settings, analytics, refresh and supported actions such as **Continue in terminal** and **Compact context**. Select the project beside the title (on a phone, tap the title and choose **Workspace**) to check the host, copy the working folder or see the current branch. Choose the workspace in the composer before sending the first message.
 
 In a session viewer, select the magnifying glass to search the transcript. Open **Session actions** (•••) to copy the resume command, refresh, attach a task, rename, hide or send the session to a host. Linked tasks and scratchpads appear there when available.

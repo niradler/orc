@@ -13,6 +13,8 @@ Use **Settings** for everyday changes. For a service or container, use environme
 
 Changing the default leaves existing chats alone. Switching accounts for the same agent carries over limited history. Switching agents starts a new conversation.
 
+Under **Settings → Agents → Chat**, clear **Generate session titles with AI** and select **Save chat defaults** to keep titles local. The setting is on by default. For eligible new local Claude Code and Codex chats, ORC sends up to 1,200 characters of the opening request to a low-cost model on the same provider. This can count toward usage. Remote chats, chats with workspace environment overrides and providers without a supported model keep the local title.
+
 ### Separate Claude, Codex, Cursor and Pi accounts
 
 Enable **Use a separate account** when creating a provider. For an existing provider, choose **Config directory**. Use a different directory for each account.
