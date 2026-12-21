@@ -31,7 +31,7 @@ Select a file path in a reply or tool call to open it in **Inspector → Files**
 
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
-Each message shows its date and time in your local time zone. Select **…** beside the time to copy the message, save it to a scratchpad or fork an assistant reply into a new session. To save only an excerpt, select the text first. On a phone, long-press to select text.
+Each message shows the local date and time. Messages from other years also show the year. Hover over the time to see the full timestamp. Select **…** beside the time to copy the message, save it to a scratchpad or fork an assistant reply into a new session. To save only an excerpt, select the text first. On a phone, long-press to select text.
 
 New chats get a short local title immediately. On supported local Claude Code and Codex providers, ORC can refine it in the background with one low-cost model request. This does not add a session to history. If you rename the chat, your title takes priority.
 

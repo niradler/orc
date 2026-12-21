@@ -45,12 +45,18 @@ for (const width of [1440, 390]) {
       const local = await page.evaluate(
         (timestamp) =>
           new Date(timestamp).toLocaleString(undefined, {
-            dateStyle: "medium",
-            timeStyle: "short",
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
           }),
         message.timestamp as number,
       );
       await expect(time).toHaveText(local);
+      await expect(time).toHaveAttribute(
+        "title",
+        await page.evaluate((timestamp) => new Date(timestamp).toLocaleString(), message.timestamp),
+      );
       await expect(row.getByTestId("chat-message-selection-menu")).toHaveAccessibleName(
         "Message actions",
       );
@@ -74,5 +80,18 @@ for (const width of [1440, 390]) {
     await notice.getByRole("button", { name: "Open source chat" }).click();
     await expect(page.getByTestId("chat-fork-notice")).toHaveCount(0);
     await expect(page.getByTestId("chat-message-content").last()).toContainText("FORK-SOURCE");
+
+    // Revisit the same conversation a year later without changing its stored timestamps.
+    const sent = new Date(messages[0].timestamp);
+    const nextYear = new Date(sent);
+    nextYear.setFullYear(sent.getFullYear() + 1);
+    await page.clock.setFixedTime(nextYear);
+    await page.reload();
+    const original = page.locator(
+      `[data-testid="chat-message"][data-message-id="${messages[0].id}"]`,
+    );
+    await expect(original.getByTestId("chat-message-time")).toContainText(
+      String(sent.getFullYear()),
+    );
   });
 }
