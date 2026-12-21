@@ -244,10 +244,10 @@ for (const width of [1440, 390]) {
     const project = page.getByTestId("session-project-breadcrumb");
     await expect(project).toHaveText("Release");
     await project.click();
-    if (width === 390) await page.getByTestId("chat-workspace-folder").click();
+    if (width === 390) await page.getByTestId("chat-header-workspace").click();
     await expect(page.getByTestId("chat-workspace-full-path")).toContainText(resumed.cwd);
     await page.keyboard.press("Escape");
-    await expect(page.getByTestId("chat-workspace-folder")).toBeFocused();
+    await expect(page.getByTestId("chat-header-workspace")).toBeFocused();
     await page.keyboard.press(width === 390 ? "Escape" : "Tab");
     await expect(title).toBeFocused();
     await page.keyboard.press("Enter");

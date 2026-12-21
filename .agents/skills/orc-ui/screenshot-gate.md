@@ -2,6 +2,33 @@
 
 Every PR that changes user-visible UI must include visual proof of the changed states for Nir to review and approve before merge. Passing unit/E2E tests or token lint does **not** replace visual inspection.
 
+## Before and after review
+
+Use this format for design proposals and the final PR review. Show the proposal
+before substantial visual changes. A mock must be clearly labeled. For final
+review, replace it with the actual candidate and identify both revisions.
+
+1. Capture **Before** and **After** with the same realistic synthetic content,
+   route, theme, viewport, pane width, scroll anchor and interaction state.
+   Keep saved font, text size and width preferences identical. For chat, include
+   a populated long turn on desktop and phone. Check a narrow side chat and
+   supported width settings. When streaming changes, compare the same answer
+   during streaming, after completion and on reload.
+2. Keep **Before** clean. Provide a clean **After** and a **marked After**.
+   Put numbered outlines or pointers directly on the changed regions of the
+   After image. Add a short text label for each mark in a clear margin or a
+   keyed legend. Keep controls, code, errors and focus rings unobscured.
+   Use a separate image for each state when a single frame gets crowded.
+3. Include a numbered **What to look for** list beside the pair. Match every
+   number to the image. Say what moved, appeared or disappeared, how to reach
+   it now, and whether it costs another tap. Distinguish existing behavior,
+   approved decisions, fixes and the specific choices still awaiting direction.
+   For example, “1. Message actions — Copy and Fork move into ⋯ on phones.
+   One extra tap. Retry stays visible.”
+4. Verify the marks against the actual controls at display size and open every
+   link. Inspect both clean and marked captures yourself. Keep private content,
+   credentials and local reference material out of all images and captions.
+
 ## 1. Capture rules
 
 - **Synthetic demo data only**: capture from a dev server or Playwright fixture using isolated synthetic data (fake project names, temp `ORC_HOME`, mocked/seeded API responses). **Never capture from a real workspace or real user data.**

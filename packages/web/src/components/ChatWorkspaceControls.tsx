@@ -16,9 +16,11 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import {
+  ComposerAnchor,
   chipHeading,
   chipOption,
   composerChip,
+  composerMenu,
   focusChipOption,
   onChipListKeyDown,
 } from "@/components/ComposerChip";
@@ -234,6 +236,7 @@ export function ChatWorkspaceControls() {
       className="chat-workspace-controls m-0 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0"
     >
       <Popover open={folderOpen} onOpenChange={setFolderOpen}>
+        <ComposerAnchor />
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -267,9 +270,7 @@ export function ChatWorkspaceControls() {
         <PopoverContent
           data-testid="chat-workspace-folder-picker"
           aria-label="Workspace folder"
-          side="top"
-          align="start"
-          className="w-80 p-1.5"
+          {...composerMenu}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             focusChipOption(folderList.current, false);
@@ -278,12 +279,17 @@ export function ChatWorkspaceControls() {
         >
           <div ref={folderList} className="space-y-1">
             <div className="flex min-w-0 items-start gap-1 px-2 pt-1">
-              <span
+              <button
+                type="button"
+                aria-label={`Edit folder path: ${displayPath}`}
+                title="Edit folder path"
+                onClick={() => setPathDraft(pathDraft === null ? cwd : null)}
+                aria-expanded={pathDraft !== null}
                 data-testid="chat-workspace-full-path"
-                className="min-w-0 flex-1 self-center break-all font-mono text-xs text-on-surface-variant"
+                className="min-w-0 flex-1 self-center text-left break-all font-mono text-xs text-on-surface-variant"
               >
-                {displayPath}
-              </span>
+                {displayPath} <ChevronDown size={12} aria-hidden className="inline" />
+              </button>
               <button
                 type="button"
                 data-chip-option
@@ -306,76 +312,119 @@ export function ChatWorkspaceControls() {
                 {copied ? <Check size={14} /> : <Copy size={14} />}
               </button>
             </div>
-            {hostChoices.length + remoteChoices.length > 1 && (
-              <div
-                role="menu"
-                aria-label="Workspace host"
-                className="max-h-[min(16rem,45dvh)] overflow-y-auto"
+            {pathDraft !== null && (
+              <form
+                className="flex min-w-0 gap-1 border-t border-border px-1 pt-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  applyDraft();
+                }}
               >
-                {hostChoices.length > 0 && <p className={chipHeading}>This server</p>}
-                {hostChoices.map((alias) => (
-                  <button
-                    type="button"
-                    key={alias ?? "local"}
-                    role="menuitemradio"
-                    data-chip-option
-                    data-testid="chat-workspace-host-option"
-                    aria-checked={host === alias}
-                    disabled={disabled}
-                    className={chipOption}
-                    onClick={() => {
-                      const nextCwd = folderHistory(alias).last;
-                      setWorkspace({
-                        host: alias,
-                        cwd: nextCwd,
-                        worktree: worktree && !!nextCwd.trim(),
-                      });
-                      setPathDraft(null);
-                      setError("");
-                    }}
-                  >
-                    {alias ? (
-                      <Server size={14} aria-hidden="true" />
-                    ) : (
-                      <Folder size={14} aria-hidden="true" />
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate">{alias ?? THIS_SERVER}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {alias ? "SSH host" : (serverAddress ?? "This machine")}
+                <Input
+                  data-testid="chat-workspace-cwd"
+                  aria-label="Folder path"
+                  placeholder="Folder path"
+                  maxLength={4096}
+                  autoFocus
+                  value={pathDraft}
+                  disabled={disabled}
+                  onChange={(event) => setPathDraft(event.target.value)}
+                  className="min-w-0 font-mono text-xs"
+                />
+                <button
+                  type="submit"
+                  data-testid="chat-workspace-apply"
+                  disabled={disabled}
+                  className="inline-flex min-h-8 shrink-0 items-center rounded-md px-2 text-sm hover:bg-surface-highest focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 max-sm:min-h-11 pointer-coarse:min-h-11"
+                >
+                  Apply
+                </button>
+              </form>
+            )}
+            {hostChoices.length + remoteChoices.length > 1 && (
+              <details key={host ?? "local"}>
+                <summary
+                  className={cn(chipOption, "cursor-pointer list-none")}
+                  data-testid="chat-workspace-host"
+                >
+                  <Server size={14} aria-hidden />
+                  Host
+                  <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
+                    {hostLabel ?? THIS_SERVER}
+                  </span>
+                  <ChevronDown size={14} aria-hidden />
+                </summary>
+                <div
+                  role="menu"
+                  aria-label="Workspace host"
+                  className="max-h-[min(16rem,45dvh)] overflow-y-auto"
+                >
+                  {hostChoices.length > 0 && <p className={chipHeading}>This server</p>}
+                  {hostChoices.map((alias) => (
+                    <button
+                      type="button"
+                      key={alias ?? "local"}
+                      role="menuitemradio"
+                      data-chip-option
+                      data-testid="chat-workspace-host-option"
+                      aria-checked={host === alias}
+                      disabled={disabled}
+                      className={chipOption}
+                      onClick={() => {
+                        const nextCwd = folderHistory(alias).last;
+                        setWorkspace({
+                          host: alias,
+                          cwd: nextCwd,
+                          worktree: worktree && !!nextCwd.trim(),
+                        });
+                        setPathDraft(null);
+                        setError("");
+                      }}
+                    >
+                      {alias ? (
+                        <Server size={14} aria-hidden="true" />
+                      ) : (
+                        <Folder size={14} aria-hidden="true" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{alias ?? THIS_SERVER}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {alias ? "SSH host" : (serverAddress ?? "This machine")}
+                        </span>
                       </span>
-                    </span>
-                    {host === alias && <Check size={14} aria-hidden="true" />}
-                  </button>
-                ))}
-                {remoteChoices.length > 0 && <p className={chipHeading}>Remote ORC servers</p>}
-                {remoteChoices.map((choice) => (
-                  <button
-                    type="button"
-                    key={choice.value}
-                    role="menuitemradio"
-                    data-chip-option
-                    data-testid="chat-workspace-host-option"
-                    aria-checked={host === choice.value}
-                    disabled={disabled}
-                    className={chipOption}
-                    onClick={() => {
-                      setWorkspace({ host: choice.value, cwd: "", worktree: false });
-                      setPathDraft(null);
-                      setError("");
-                    }}
-                  >
-                    <Globe size={14} aria-hidden="true" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate">{choice.label}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {choice.detail}
+                      {host === alias && <Check size={14} aria-hidden="true" />}
+                    </button>
+                  ))}
+                  {remoteChoices.length > 0 && <p className={chipHeading}>Remote ORC servers</p>}
+                  {remoteChoices.map((choice) => (
+                    <button
+                      type="button"
+                      key={choice.value}
+                      role="menuitemradio"
+                      data-chip-option
+                      data-testid="chat-workspace-host-option"
+                      aria-checked={host === choice.value}
+                      disabled={disabled}
+                      className={chipOption}
+                      onClick={() => {
+                        setWorkspace({ host: choice.value, cwd: "", worktree: false });
+                        setPathDraft(null);
+                        setError("");
+                      }}
+                    >
+                      <Globe size={14} aria-hidden="true" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{choice.label}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {choice.detail}
+                        </span>
                       </span>
-                    </span>
-                    {host === choice.value && <Check size={14} aria-hidden="true" />}
-                  </button>
-                ))}
-              </div>
+                      {host === choice.value && <Check size={14} aria-hidden="true" />}
+                    </button>
+                  ))}
+                </div>
+              </details>
             )}
             <div>
               <p className={chipHeading}>Recent folders</p>
@@ -427,38 +476,12 @@ export function ChatWorkspaceControls() {
               <FolderOpen size={14} aria-hidden="true" />
               <span className="flex-1">Browse folders…</span>
             </button>
-            <form
-              className="flex min-w-0 gap-1 border-t border-border px-1 pt-1.5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                applyDraft();
-              }}
-            >
-              <Input
-                data-testid="chat-workspace-cwd"
-                aria-label="Folder path"
-                placeholder="Folder path"
-                maxLength={4096}
-                value={pathDraft ?? cwd}
-                disabled={disabled}
-                onChange={(event) => setPathDraft(event.target.value)}
-                className="min-w-0 font-mono text-xs"
-              />
-              <button
-                type="submit"
-                data-testid="chat-workspace-apply"
-                disabled={disabled}
-                className="inline-flex min-h-8 shrink-0 items-center rounded-md px-2 text-sm hover:bg-surface-highest focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 max-sm:min-h-11 pointer-coarse:min-h-11"
-              >
-                Apply
-              </button>
-            </form>
           </div>
         </PopoverContent>
       </Popover>
       {showBranch && (
         <Popover open={branchOpen} onOpenChange={closeBranch}>
+          <ComposerAnchor />
           <PopoverTrigger asChild>
             <button
               type="button"
@@ -488,9 +511,7 @@ export function ChatWorkspaceControls() {
           <PopoverContent
             data-testid="chat-workspace-branch-picker"
             aria-label="Branch"
-            side="top"
-            align="start"
-            className="w-80 max-w-[calc(100vw-2rem)] p-1.5"
+            {...composerMenu}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               focusChipOption(branchList.current);
@@ -724,6 +745,7 @@ export function SessionWorkspace({
   const host = thread.host;
   const cwd = thread.cwd;
   const [folderOpen, setFolderOpen] = useState(false);
+  const [branchOpen, setBranchOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const git = useQuery({
     queryKey: ["chat-workspace-git", host, cwd],
@@ -746,84 +768,174 @@ export function SessionWorkspace({
       /* The full path stays visible for manual copying. */
     }
   };
-  return (
-    <Popover
-      open={folderOpen}
-      onOpenChange={(open) => {
-        setFolderOpen(open);
-        if (!open) setCopied(false);
-      }}
-    >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-testid="chat-workspace-folder"
-          aria-label={`Session folder ${projectName ?? folderLabel}, ${location}`}
-          title={location}
-          className={
-            menu
-              ? chipOption
-              : projectName
-                ? "inline-flex min-w-0 items-center justify-center gap-1 rounded px-1 py-0.5 hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-focus"
-                : cn(composerChip, "max-w-56")
-          }
-        >
-          {(menu || !projectName) &&
-            (host ? <Server size={14} aria-hidden /> : <Folder size={14} aria-hidden />)}
-          <span
-            data-testid={
-              projectName && !menu ? "session-project-breadcrumb" : "chat-workspace-folder-name"
-            }
-            className="truncate"
-          >
-            {menu ? "Workspace" : (projectName ?? folderLabel)}
-          </span>
-          <ChevronDown
-            size={12}
-            className={cn("shrink-0 opacity-60", menu && "ml-auto")}
-            aria-hidden
-          />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        data-testid="chat-workspace-folder-picker"
-        aria-label="Session folder"
-        side={projectName ? "bottom" : "top"}
-        align="start"
-        className="w-80 max-w-[calc(100vw-2rem)] p-1.5"
+  const pathDetails = (
+    <div className="flex min-w-0 items-start gap-1 px-2 pt-1">
+      <span
+        data-testid="chat-workspace-full-path"
+        className="min-w-0 flex-1 self-center break-all font-mono text-xs text-on-surface-variant"
       >
-        <p className={chipHeading}>
-          {projectName && `${projectName} · `}
-          {host ?? THIS_SERVER}
-        </p>
-        <div className="flex min-w-0 items-start gap-1 px-2 pt-1">
-          <span
-            data-testid="chat-workspace-full-path"
-            className="min-w-0 flex-1 self-center break-all font-mono text-xs text-on-surface-variant"
-          >
-            {cwd}
-          </span>
+        {cwd}
+      </span>
+      <button
+        type="button"
+        data-testid="chat-workspace-copy-path"
+        aria-label={copied ? "Folder path copied" : "Copy folder path"}
+        title={copied ? "Folder path copied" : "Copy folder path"}
+        onClick={() => void copyPath()}
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus max-sm:size-11 pointer-coarse:size-11"
+      >
+        {copied ? <Check size={14} /> : <Copy size={14} />}
+      </button>
+    </div>
+  );
+  if (projectName)
+    return (
+      <Popover
+        open={folderOpen}
+        onOpenChange={(open) => {
+          setFolderOpen(open);
+          if (!open) setCopied(false);
+        }}
+      >
+        <PopoverTrigger asChild>
           <button
             type="button"
-            data-testid="chat-workspace-copy-path"
-            aria-label={copied ? "Folder path copied" : "Copy folder path"}
-            title={copied ? "Folder path copied" : "Copy folder path"}
-            onClick={() => void copyPath()}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus max-sm:size-11 pointer-coarse:size-11"
+            data-testid="chat-header-workspace"
+            aria-label={`Session folder ${projectName}, ${location}`}
+            title={location}
+            className={
+              menu
+                ? chipOption
+                : "inline-flex min-w-0 items-center justify-center gap-1 rounded px-1 py-0.5 hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-focus"
+            }
           >
-            {copied ? <Check size={14} /> : <Copy size={14} />}
+            {menu && (host ? <Server size={14} aria-hidden /> : <Folder size={14} aria-hidden />)}
+            <span
+              data-testid={!menu ? "session-project-breadcrumb" : "chat-workspace-folder-name"}
+              className="truncate"
+            >
+              {menu ? "Workspace" : projectName}
+            </span>
+            <ChevronDown
+              size={12}
+              className={cn("shrink-0 opacity-60", menu && "ml-auto")}
+              aria-hidden
+            />
           </button>
-        </div>
-        {showBranch && (
-          <p
-            data-testid="chat-workspace-branch-name"
-            className="flex items-center gap-2 px-2 py-1 text-xs break-all"
-          >
-            <GitBranch size={14} className="shrink-0" />
-            {branch ?? "Branch not reported for this folder."}
+        </PopoverTrigger>
+        <PopoverContent
+          data-testid="chat-workspace-folder-picker"
+          aria-label="Session folder"
+          side="bottom"
+          align="start"
+          className="w-80 max-w-[calc(100vw-2rem)] p-1.5"
+        >
+          <p className={chipHeading}>
+            {projectName} · {host ?? THIS_SERVER}
           </p>
-        )}
-      </PopoverContent>
-    </Popover>
+          {pathDetails}
+          {showBranch && (
+            <p
+              data-testid="chat-workspace-branch-name"
+              className="flex items-center gap-2 px-2 py-1 text-xs break-all"
+            >
+              <GitBranch size={14} className="shrink-0" />
+              {branch ?? "Branch not reported for this folder."}
+            </p>
+          )}
+        </PopoverContent>
+      </Popover>
+    );
+  return (
+    <fieldset
+      data-testid="chat-workspace"
+      data-session="true"
+      aria-label="Session workspace"
+      className="chat-workspace-controls m-0 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0"
+    >
+      <Popover
+        open={folderOpen}
+        onOpenChange={(open) => {
+          setFolderOpen(open);
+          if (!open) setCopied(false);
+        }}
+      >
+        <ComposerAnchor />
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            data-testid="chat-workspace-folder"
+            aria-label={`Session folder ${folderLabel}, ${location}`}
+            title={location}
+            className={cn(composerChip, "max-w-56")}
+          >
+            {host ? (
+              <Server size={14} aria-hidden="true" className="shrink-0" />
+            ) : (
+              <Folder size={14} aria-hidden="true" className="shrink-0" />
+            )}
+            <span
+              data-chip-label
+              data-testid="chat-workspace-folder-name"
+              className="min-w-0 truncate"
+            >
+              {folderLabel}
+            </span>
+            <ChevronDown
+              data-chip-label
+              size={12}
+              aria-hidden="true"
+              className="shrink-0 opacity-60"
+            />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          data-testid="chat-workspace-folder-picker"
+          aria-label="Session folder"
+          {...composerMenu}
+        >
+          {pathDetails}
+        </PopoverContent>
+      </Popover>
+      {showBranch && (
+        <Popover open={branchOpen} onOpenChange={setBranchOpen}>
+          <ComposerAnchor />
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              data-testid="chat-workspace-branch"
+              data-worktree="false"
+              aria-label={`Session branch: ${branch ?? "unavailable"}`}
+              title={branch ?? "Branch unavailable"}
+              className={cn(composerChip, "max-w-56")}
+            >
+              <GitBranch size={14} aria-hidden="true" className="shrink-0" />
+              <span data-chip-label className="min-w-0 truncate">
+                {branch ?? "No branch"}
+              </span>
+              <ChevronDown
+                data-chip-label
+                size={12}
+                aria-hidden="true"
+                className="shrink-0 opacity-60"
+              />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            data-testid="chat-workspace-branch-picker"
+            aria-label="Session branch"
+            {...composerMenu}
+          >
+            <p className={chipHeading}>Working branch</p>
+            <p
+              data-testid="chat-workspace-branch-name"
+              className="px-2 py-1 font-mono text-xs break-all"
+            >
+              {branch ?? "Branch not reported for this folder."}
+            </p>
+          </PopoverContent>
+        </Popover>
+      )}
+    </fieldset>
   );
 }

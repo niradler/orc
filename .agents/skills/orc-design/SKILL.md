@@ -23,6 +23,8 @@ audit on the result.
 
 ## Method
 
+Use the shared [before and after review](../orc-ui/screenshot-gate.md#before-and-after-review) for proposals and final evidence. Include the clean pair, a numbered After image and the matching What to look for list.
+
 Begin with the user request and the shortest existing path. Check the interaction in Assistant chat and the current product before proposing a surface. Show the specific gap and get direction on any new workflow. A feature name alone does not imply a new page, action or dialog.
 
 ```text

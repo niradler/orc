@@ -429,6 +429,50 @@ async function distanceFromBottom(page: Page) {
     .evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
 }
 
+for (const [width, size, pixels] of [
+  [1440, "x-large", 20],
+  [390, "default", 16],
+] as const) {
+  test(`streaming and completed replies respect chat typography at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.addInitScript((size) => {
+      localStorage.setItem("orc_chat_text", size);
+      localStorage.setItem("orc_chat_text_phone", size);
+    }, size);
+    await installStreamControl(page);
+    await page.goto("/chat?project=all");
+    await page.getByTestId("chat-input").fill("Show the retry limit");
+    await page.getByTestId("chat-send-button").click();
+    await page.waitForFunction(() => (window as unknown as StreamWindow).chatStreams === 1);
+    const text = "The retry limit is 30 seconds.";
+    await push(page, 0, [{ type: "text", text: text + "\n\n```ts\nconst limit = 30;\n```" }]);
+    const reply = page.getByTestId("chat-message-content").last();
+    const prose = reply.getByText(text, { exact: true });
+    const code = reply.locator("pre");
+    await expect(code).toContainText("const limit");
+    const typography = () =>
+      Promise.all(
+        [prose, code].map((node) =>
+          node.evaluate((el) => {
+            const { fontFamily, fontSize, lineHeight } = getComputedStyle(el);
+            return { fontFamily, fontSize, lineHeight };
+          }),
+        ),
+      );
+    await expect(reply.locator('[data-streamdown="code-block-body"]')).toHaveCSS(
+      "padding-top",
+      "8px",
+    );
+    const streaming = await typography();
+    await push(page, 0, [{ type: "done" }]);
+    await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+    await expect(prose).toHaveCSS("font-size", `${pixels}px`);
+    await expect.poll(typography).toEqual(streaming);
+  });
+}
+
 test("pre-tool prose stays visible as part of the reply", async ({ page }) => {
   await installStreamControl(page);
   await page.goto("/?chat=open");

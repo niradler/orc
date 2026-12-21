@@ -367,6 +367,7 @@ for (const width of [1440, 390]) {
       await page.getByTestId("chat-input").fill("reply after 3000ms");
       await page.getByTestId("chat-input").press("Enter");
       await openChatAgentModel(page);
+      await showPickerTab(page, "agent");
       await expect(page.getByTestId("chat-agent-option-claude")).toBeDisabled();
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false", {

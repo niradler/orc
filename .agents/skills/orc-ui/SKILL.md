@@ -17,7 +17,7 @@ First check whether the request belongs in chat or an existing view. Reuse the w
 - [ ] 2. Reuse ORC primitives from patterns.md (ViewHeader, FormDialog, ResponsiveFilters, ActionHelp)
 - [ ] 3. Guarantee phone (<768px) parity (44px touch targets, 16px inputs, zero horizontal overflow)
 - [ ] 4. Add/update unit tests (packages/web/tests/unit/) and data-testid Playwright E2E specs
-- [ ] 5. Capture populated demo-data screenshots (desktop 1440px dark/light + phone 390px + key states)
+- [ ] 5. Follow the before and after review in screenshot-gate.md. Pair identical demo states, mark the After image and include the numbered What to look for list.
 - [ ] 6. Inspect the whole viewport at actual size. For chat, open a populated
   session from the list, check the latest reply and bottom composer, then test
   queued work and read-only history separately against DESIGN.md. Check that

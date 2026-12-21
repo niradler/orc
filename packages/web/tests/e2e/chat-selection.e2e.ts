@@ -274,7 +274,7 @@ test.describe("touch", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openChatWithReply(page);
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
-    for (const id of ["chat-options-button", "chat-send-button", "chat-add-button"]) {
+    for (const id of ["chat-options-button", "chat-send-button", "chat-attach-button"]) {
       const box = await panel.getByTestId(id).boundingBox();
       // Touch emulation scales the layout viewport, so a 44px target measures
       // 43.98; round before comparing against the minimum.

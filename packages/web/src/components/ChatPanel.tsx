@@ -12,7 +12,6 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  AudioLines,
   ChartColumn,
   ChevronDown,
   ChevronsDownUp,
@@ -22,7 +21,6 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
@@ -75,7 +73,6 @@ import {
 import { ChatForkNotice } from "@/components/ChatForkNotice";
 import { ChatLiveAnnouncer } from "@/components/ChatLiveStatus";
 import { ChatMessageActions } from "@/components/ChatMessageActions";
-import { ChatPermissionChip } from "@/components/ChatPermissionSelect";
 import {
   ChatPromptMenu,
   chatCommandOptionId,
@@ -87,14 +84,14 @@ import { ChatSessionAnalytics } from "@/components/ChatSessionAnalytics";
 import { ChatContextMeter, useChatContextUsage } from "@/components/ChatSessionStrip";
 import { ChatIdleCompactionStatus, ChatTurnDivider } from "@/components/ChatTurnMeta";
 import {
+  ChatVoiceButton,
   ChatVoiceOverlay,
   isVoiceShortcut,
   useVoiceMode,
-  VOICE_SHORTCUT,
 } from "@/components/ChatVoiceMode";
 import { ChatWorkStatus } from "@/components/ChatWorkStatus";
 import { ChatWorkspaceControls, SessionWorkspace } from "@/components/ChatWorkspaceControls";
-import { chipOption } from "@/components/ComposerChip";
+import { ComposerBoxContext, chipOption } from "@/components/ComposerChip";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { MobileChatShell } from "@/components/chat-mobile/MobileChatShell";
 import { IssueStartCountdown } from "@/components/IssueStartCountdown";
@@ -113,7 +110,7 @@ import { SessionView } from "@/components/SessionView";
 import { SnoozedWaitingBanner } from "@/components/SnoozeMenu";
 import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLeaveAssistantView } from "@/hooks/useAssistantView";
 import { CHAT_THREAD_PARAM, SIDE_CHAT_THREAD_PARAM, useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
@@ -565,7 +562,6 @@ export function ChatPanel({
   // The software keyboard compacts the viewport, and then the composer docks so
   // it stays reachable instead of pushing the hero off screen.
   const hero = messages.length === 0 && !streaming && !editingQueuedId && !compactViewport;
-  const fileInput = useRef<HTMLInputElement>(null);
   const composerBox = useRef<HTMLFormElement>(null);
   // The hero rectangle of the composer, measured after layout-changing renders so
   // typing in the hero does not skew the handoff. Streaming tokens do not change
@@ -1886,7 +1882,7 @@ export function ChatPanel({
             <div
               data-hero={hero ? "true" : "false"}
               className={cn(
-                "chat-composer-footer relative w-full shrink-0 px-4 pt-2 pb-3 sm:px-6",
+                "chat-composer-footer relative w-full shrink-0 px-2 pt-2 pb-3 sm:px-6",
                 // The hero gives the composer the same column and width as the
                 // docked footer; only its place in the column changes.
                 hero && "pt-4",
@@ -1989,7 +1985,7 @@ export function ChatPanel({
                     if (!assistant) addFiles(Array.from(event.dataTransfer.files));
                   }
                 }}
-                className="chat-composer-box mx-auto w-full max-w-(--chat-width) rounded-2xl border border-border bg-surface p-2 focus-within:ring-2 focus-within:ring-focus"
+                className="chat-composer-box mx-auto w-full max-w-(--chat-width) rounded-2xl border border-border bg-surface p-2 max-sm:p-1.5 focus-within:ring-2 focus-within:ring-focus"
               >
                 {files.length > 0 && (
                   <ul data-testid="chat-attachments" className="flex flex-wrap gap-1 px-2 pb-1">
@@ -2103,89 +2099,55 @@ export function ChatPanel({
                         submit();
                       }
                     }}
-                    rows={hero ? 3 : 1}
+                    rows={1}
                     className={`chat-composer-input ${composerText} relative block w-full resize-none overflow-y-auto bg-transparent placeholder:text-on-surface-variant focus-visible:outline-hidden disabled:opacity-60 ${highlighted ? "text-transparent caret-on-surface" : ""}`}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-1 max-sm:gap-0">
+                <div className="chat-composer-row flex items-center justify-between gap-2">
                   {voice.active && <ChatVoiceOverlay voice={voice} />}
                   {dictation.phase !== "idle" && <ChatDictationPill dictation={dictation} />}
                   <div
                     data-testid="chat-composer-tools"
                     className={cn(
-                      "chat-composer-tools flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-0.5 max-sm:gap-x-0",
+                      "chat-composer-tools flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0.5",
                       (dictation.phase !== "idle" || voice.active) && "hidden",
                     )}
                   >
                     {!assistant && (
-                      <input
-                        ref={fileInput}
-                        type="file"
-                        multiple
-                        hidden
-                        data-testid="chat-file-input"
+                      <label
+                        className={`${iconButton} max-sm:min-h-11 max-sm:min-w-11 focus-within:ring-2 focus-within:ring-focus`}
                         aria-label="Attach files"
-                        disabled={!ready}
-                        onChange={(event) => {
-                          addFiles(Array.from(event.target.files ?? []));
-                          event.target.value = "";
-                        }}
-                      />
-                    )}
-                    {(!assistant || voice.available) && (
-                      <Popover>
-                        <PopoverTrigger
-                          type="button"
-                          data-testid="chat-add-button"
-                          aria-label="Composer actions"
+                        data-testid="chat-attach-button"
+                        title="Attach files (up to 20 MB total)"
+                      >
+                        <Plus size={17} />
+                        <input
+                          type="file"
+                          multiple
+                          data-testid="chat-file-input"
+                          aria-label="Attach files"
                           disabled={!ready}
-                          className={iconButton}
-                        >
-                          <Plus size={18} />
-                        </PopoverTrigger>
-                        <PopoverContent
-                          side="top"
-                          align="start"
-                          aria-label="Composer actions"
-                          className="w-52 p-1"
-                        >
-                          {!assistant && (
-                            <PopoverClose
-                              data-testid="chat-attach-button"
-                              className={chipOption}
-                              onClick={() => fileInput.current?.click()}
-                              title="Up to 20 MB total"
-                            >
-                              <Paperclip size={16} /> Attach files
-                            </PopoverClose>
-                          )}
-                          {voice.available && (
-                            <PopoverClose
-                              data-testid="chat-voice-button"
-                              className={chipOption}
-                              disabled={dictation.busy}
-                              onClick={() => void voice.start()}
-                            >
-                              <AudioLines size={16} /> Voice mode
-                              <span aria-hidden className="ml-auto text-xs text-muted-foreground">
-                                {VOICE_SHORTCUT}
-                              </span>
-                            </PopoverClose>
-                          )}
-                        </PopoverContent>
-                      </Popover>
+                          className="sr-only"
+                          onChange={(event) => {
+                            addFiles(Array.from(event.target.files ?? []));
+                            event.target.value = "";
+                          }}
+                        />
+                      </label>
                     )}
-                    <ChatAgentModelPicker key={thread?.id ?? "new"} />
-                    {!assistant && (!thread || !fullscreen) && <ChatWorkspaceControls />}
                     <ChatDictationButton dictation={dictation} disabled={!ready} />
+                    <ChatVoiceButton voice={voice} disabled={!ready || dictation.busy} />
+                    <ComposerBoxContext value={composerBox}>
+                      <ChatAgentModelPicker key={thread?.id ?? "new"} />
+                      {!assistant && <ChatWorkspaceControls />}
+                    </ComposerBoxContext>
                   </div>
                   <div
                     className={cn(
-                      "flex shrink-0 items-center gap-0.5 max-sm:gap-0",
+                      "chat-send-actions ml-auto flex items-center gap-1",
                       voice.active && "hidden",
                     )}
                   >
-                    {!assistant && dictation.phase === "idle" && <ChatPermissionChip />}
                     <ChatContextMeter
                       usage={latestUsage ?? frozenUsage}
                       window={latestUsage?.context_window ?? contextWindow}

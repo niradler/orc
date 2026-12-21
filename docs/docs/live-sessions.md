@@ -37,6 +37,10 @@ If the session cannot resume, start a new one with the same folder and give it t
 
 Use the session transcript and inspector resources to find decisions, files, links and task associations. Link a relevant task or pull request when available so the session is easy to locate later. For work that should continue on another machine or through ORC, use [Session handoff](./session-handoff.md).
 
-## Choose a model
+## Configure a chat
 
-Pick a provider first, then select one of its available models. If the model you want is missing, check **Settings → Agents → Providers**. Some providers require a new session to switch models.
+Open the provider icon below your draft to choose **Provider**, **Model**, **Effort** and **Permissions**. The menu shows the choices your agent supports. An amber shield on the icon means **Full access** is on. Use **Saved profiles** to reuse a combination.
+
+Before sending your first message, choose a host and folder from the folder menu. In a Git repository, use the branch menu to choose a checkout or worktree. After the session starts, those menus show its folder and branch.
+
+If a model is missing, check **Settings → Agents → Providers**. Some providers require a new session to switch models. The microphone appears only when dictation is configured and enabled.

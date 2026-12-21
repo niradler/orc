@@ -447,7 +447,8 @@ one touch menu and preserve native text selection. On desktop, expose actions on
 hover and keyboard focus.
 
 Use one bottom composer for an interactive session. Keep the provider mark and model
-together, group attachments and voice under **+**, and show dictation only when
+together with permissions in one menu. Use **+** for attachments. Show Voice when
+available and dictation only when
 configured and enabled. Show queue and steering controls only when they apply.
 An empty delivery history takes no space. An explicit read-only transcript identifies
 itself, offers search and puts analytics in the actions menu. It has no send form or

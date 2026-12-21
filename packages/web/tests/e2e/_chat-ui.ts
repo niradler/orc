@@ -21,9 +21,15 @@ export async function openChatAgentModel(page: Page): Promise<void> {
   await expect(page.getByTestId("chat-agent-model-picker")).toBeVisible();
 }
 
-export async function showPickerTab(page: Page, tab: "agent" | "model" | "effort"): Promise<void> {
+export async function showPickerTab(
+  page: Page,
+  tab: "agent" | "model" | "effort" | "profiles" | "permissions",
+): Promise<void> {
   const trigger = page.getByTestId(`chat-picker-tab-${tab}`);
-  if (await trigger.isVisible()) await trigger.click();
+  if (await page.getByTestId(`chat-${tab}-select`).isVisible()) return;
+  const back = page.getByTestId("chat-picker-back");
+  if (await back.isVisible()) await back.click();
+  await trigger.click();
 }
 
 export async function chooseChatAgent(page: Page, agent: string): Promise<void> {
@@ -73,12 +79,16 @@ export async function closeWorkspaceFolder(page: Page): Promise<void> {
 
 export async function chooseWorkspaceHost(page: Page, host: string): Promise<void> {
   await openWorkspaceFolder(page);
+  if (!(await page.getByTestId("chat-workspace-host-option").first().isVisible()))
+    await page.getByTestId("chat-workspace-host").click();
   await page.getByTestId("chat-workspace-host-option").filter({ hasText: host }).click();
   await closeWorkspaceFolder(page);
 }
 
 export async function setWorkspaceFolder(page: Page, cwd: string): Promise<void> {
   await openWorkspaceFolder(page);
+  if (!(await page.getByTestId("chat-workspace-cwd").isVisible()))
+    await page.getByTestId("chat-workspace-full-path").click();
   await page.getByTestId("chat-workspace-cwd").fill(cwd);
   await page.getByTestId("chat-workspace-apply").click();
   await expect(page.getByTestId("chat-workspace-folder-picker")).toBeHidden();

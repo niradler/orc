@@ -541,11 +541,15 @@ for (const width of [1440, 390]) {
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
     await expect(page.getByTestId("chat-message-content").last()).toContainText("snapshots");
     await page.getByTestId("session-project-breadcrumb").click();
-    if (width === 390) await page.getByTestId("chat-workspace-folder").click();
+    if (width === 390) await page.getByTestId("chat-header-workspace").click();
     await expect(page.getByTestId("chat-workspace-branch-name")).toBeVisible();
     await page.keyboard.press("Escape");
     if (width === 390) await page.keyboard.press("Escape");
-    await expect(page.getByTestId("chat-permission-chip")).toBeVisible();
+    await expect(page.getByTestId("chat-workspace-folder")).toBeVisible();
+    await expect(page.getByTestId("chat-workspace-branch")).toBeVisible();
+    await expect(
+      page.getByTestId("chat-agent-model-button").filter({ visible: true }),
+    ).toHaveAttribute("data-mode", /.+/);
     // Agent, model and cache live on the turn.
     await expect(page.getByTestId("chat-session-strip")).toHaveCount(0);
     await expect(page.getByTestId("chat-header-state")).toHaveCount(0);
