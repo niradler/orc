@@ -148,7 +148,11 @@ test("offers the same actions in the message menu for keyboard use", async ({ pa
   await page.keyboard.press("Enter");
   const menu = page.getByTestId("chat-message-selection-actions");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveCount(5);
+  await expect(menu.getByTestId("chat-message-copy")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("chat-message-fork")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("chat-message-selection-ask")).toBeFocused();
   await expect(menu.getByTestId("chat-message-pin")).toHaveText("Pin to Inspector");
   await page.keyboard.press("Enter");
 

@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () => void }) {
   const [config, setConfig] = useState<ChatSettings | null>(null);
+  const [aiTitles, setAiTitles] = useState(true);
   const [models, setModels] = useState("");
   const [feedback, setFeedback] = useState("");
   const [pending, setPending] = useState(false);
@@ -24,6 +25,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
         if (disposed) return;
         const saved = ChatSettingsSchema.parse(preferences.chat ?? {});
         setConfig(saved);
+        setAiTitles(preferences.ai_session_titles ?? true);
         setIdleCompaction(preferences.idle_compaction ?? {});
         setModels(saved.models.map((model) => `${model.agent}: ${model.id}`).join("\n"));
       })
@@ -55,7 +57,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
         model: latest.model,
         models: entries,
       });
-      await api.settings.save({ chat });
+      await api.settings.save({ chat, ai_session_titles: aiTitles });
       setConfig(chat);
       window.dispatchEvent(new Event("orc-chat-settings-changed"));
       setFeedback("Chat defaults saved. They apply to new sessions on every device.");
@@ -142,6 +144,23 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
           <ChatPermissionSelect config={config} onChange={setConfig} disabled={pending} />
           <ChatSendModeSelect config={config} onChange={setConfig} disabled={pending} />
           <ChatSpawnNotifySelect config={config} onChange={setConfig} disabled={pending} />
+          <div className="flex items-center gap-1">
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-foreground"
+                checked={aiTitles}
+                disabled={pending}
+                data-testid="chat-ai-titles"
+                onChange={(event) => setAiTitles(event.target.checked)}
+              />
+              Generate session titles with AI
+            </label>
+            <HelpPopover label="AI session titles" testId="chat-ai-titles-help">
+              New chats can use one extra request to a low-cost model on the same provider. This may
+              count toward usage. Turn it off to keep short local titles.
+            </HelpPopover>
+          </div>
           <Button data-testid="chat-settings-save" disabled={pending} onClick={() => void save()}>
             {pending ? "Saving…" : "Save chat defaults"}
           </Button>

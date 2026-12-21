@@ -1649,7 +1649,6 @@ export function ChatPanel({
                                 !!stored?.model ||
                                 !!usage?.input_tokens) && (
                                 <ChatMessageActions
-                                  phone={phone}
                                   threadId={message.id === streamingId ? undefined : thread?.id}
                                   messageId={message.id}
                                   role={message.role === "user" ? "user" : "assistant"}

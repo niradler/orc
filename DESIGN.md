@@ -442,9 +442,9 @@ conversation and stream while switching presentation. Use one compact header and
 composer; activity indicators must not move or obscure Send/Stop.
 
 Keep the title clear of duplicate status icons. Show progress and requests in the
-conversation and status in the session list. On phones, group message actions in
-one touch menu and preserve native text selection. On desktop, expose actions on
-hover and keyboard focus.
+conversation and status in the session list. Show the local date and time below
+each message beside a visible message actions menu on desktop and phone. Preserve
+native text selection and keyboard access.
 
 Use one bottom composer for an interactive session. Keep the provider mark and model
 together with permissions in one menu. Use **+** for attachments. Show Voice when
