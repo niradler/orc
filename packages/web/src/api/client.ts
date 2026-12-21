@@ -1160,6 +1160,7 @@ export const api = {
     configure: (
       id: string,
       patch: {
+        providerId?: string;
         model?: ChatThread["config"]["model"];
         agentOptions?: ChatThread["config"]["agentOptions"];
         sendWhileRunning?: ChatThread["config"]["sendWhileRunning"];

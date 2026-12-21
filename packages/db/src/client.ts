@@ -342,6 +342,27 @@ function setupDb(sqlite: Database): void {
     CREATE INDEX IF NOT EXISTS flow_node_runs_run_idx ON flow_node_runs(flow_run_id, created_at);
     CREATE INDEX IF NOT EXISTS flow_node_runs_status_idx ON flow_node_runs(status);
 
+    CREATE TABLE IF NOT EXISTS standing_goals (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      owner TEXT NOT NULL,
+      spec TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'active',
+      next_review INTEGER NOT NULL,
+      evidence TEXT,
+      pending INTEGER NOT NULL DEFAULT 0,
+      reviews INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS standing_due ON standing_goals(owner,state,next_review);
+    CREATE TABLE IF NOT EXISTS heartbeat_offers (
+      id TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      sent_at INTEGER NOT NULL,
+      day TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS heartbeat_history ON heartbeat_offers(owner,sent_at);
+
     CREATE TABLE IF NOT EXISTS goals (
       id TEXT PRIMARY KEY,
       task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
