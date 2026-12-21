@@ -95,13 +95,7 @@ test("force send stops the live run and prioritizes the selected message once", 
   expect(sent.slice(1)).toEqual(["Reply with exactly: NOW.", "Reply with exactly: LATER."]);
 });
 
-test("a pending entry is confirmed only after the browser commits the write", async ({ page }) => {
-  const panel = page.getByTestId("chat-panel");
-  await send(panel, "Reply with exactly: READY.");
-  await expect(panel.getByTestId("chat-message-content").last()).toHaveText("READY");
-  await expect(panel).toHaveAttribute("data-streaming", "false");
-  await send(panel, "Respond after 10000ms. Reply with exactly: HOLD.");
-  await expect(panel.getByTestId("chat-cancel-button")).toBeVisible();
+async function holdQueueWrite(page: Page) {
   // Hold the write lock without changing the stored messages.
   await page.evaluate(
     () =>
@@ -131,6 +125,16 @@ test("a pending entry is confirmed only after the browser commits the write", as
         };
       }),
   );
+}
+
+test("a pending entry is confirmed only after the browser commits the write", async ({ page }) => {
+  const panel = page.getByTestId("chat-panel");
+  await send(panel, "Reply with exactly: READY.");
+  await expect(panel.getByTestId("chat-message-content").last()).toHaveText("READY");
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  await send(panel, "Respond after 10000ms. Reply with exactly: HOLD.");
+  await expect(panel.getByTestId("chat-cancel-button")).toBeVisible();
+  await holdQueueWrite(page);
   try {
     await send(panel, "Keep me after reload");
     await expect(panel.getByTestId("chat-queue-saving")).toBeVisible();
@@ -278,41 +282,55 @@ test("queued messages stay with their background conversation across refresh", a
   expect(sent).toHaveLength(3);
 });
 
-test("forcing before a run is named waits for cancellation before dispatching", async ({
-  page,
-}) => {
-  const sent = posts(page);
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let first = true;
-  await page.route("**/api/chat/stream", async (route) => {
-    if (first) {
-      first = false;
-      await held;
+for (const saved of [false, true]) {
+  test(`forcing before a run is named waits for cancellation in a ${saved ? "saved" : "new"} chat`, async ({
+    page,
+  }) => {
+    const panel = page.getByTestId("chat-panel");
+    if (saved) {
+      await send(panel, "Reply with exactly: READY.");
+      await expect(panel.getByTestId("chat-message-content").last()).toHaveText("READY");
+      await expect(panel).toHaveAttribute("data-streaming", "false");
     }
-    await route.continue();
+    const sent = posts(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    await page.route("**/api/chat/stream", async (route) => {
+      if (first) {
+        first = false;
+        await held;
+      }
+      await route.continue();
+    });
+    const streamed = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/api/chat/stream"),
+    );
+    await send(panel, "Respond after 10000ms. Reply with exactly: DELAYED.");
+    await streamed;
+    await send(panel, "Reply with exactly: FORCED.");
+    await expandQueue(panel);
+    if (saved) await holdQueueWrite(page);
+    await panel.getByTestId("chat-queued-force").click();
+    expect(sent).toHaveLength(1);
+    const cancelled = page.waitForRequest((request) =>
+      /\/chat\/runs\/[^/]+\/cancel$/.test(request.url()),
+    );
+    const named = page.waitForResponse("**/api/chat/stream");
+    release();
+    await named;
+    if (saved) {
+      await expect(panel.getByTestId("chat-queue-saving")).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event("finish-queue-write")));
+    }
+    await cancelled;
+    await expect(panel.getByTestId("chat-queued-message")).toHaveCount(0);
+    await expect(panel.getByTestId("chat-message-content").last()).toContainText("FORCED");
+    expect(sent).toHaveLength(2);
   });
-  const panel = page.getByTestId("chat-panel");
-  const streamed = page.waitForRequest(
-    (request) => request.method() === "POST" && request.url().endsWith("/api/chat/stream"),
-  );
-  await send(panel, "Respond after 10000ms. Reply with exactly: DELAYED.");
-  await streamed;
-  await send(panel, "Reply with exactly: FORCED.");
-  await expandQueue(panel);
-  await panel.getByTestId("chat-queued-force").click();
-  expect(sent).toHaveLength(1);
-  const cancelled = page.waitForRequest((request) =>
-    /\/chat\/runs\/[^/]+\/cancel$/.test(request.url()),
-  );
-  release();
-  await cancelled;
-  await expect(panel.getByTestId("chat-queued-message")).toHaveCount(0);
-  await expect(panel.getByTestId("chat-message-content").last()).toContainText("FORCED");
-  expect(sent).toHaveLength(2);
-});
+}
 
 test("a failed stop leaves the queue pending and displays the error", async ({ page }) => {
   const sent = posts(page);

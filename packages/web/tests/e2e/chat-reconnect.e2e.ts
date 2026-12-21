@@ -90,7 +90,10 @@ test.beforeEach(async ({ page }) => {
         );
         if (state.denied && url.pathname === "/api/settings")
           return Response.json({ error: "Unauthorized" }, { status: 401 });
-        if (url.pathname.endsWith("/cancel")) state.cancels++;
+        if (url.pathname.endsWith("/cancel")) {
+          state.cancels++;
+          return Response.json({ ok: true });
+        }
         if (url.pathname === `/api/chat/threads/${thread.id}`) {
           state.reads++;
           if (sessionStorage.getItem("daemon-restarting"))
@@ -121,6 +124,7 @@ test.beforeEach(async ({ page }) => {
                   () => next.error(new DOMException("Aborted", "AbortError")),
                   { once: true },
                 );
+                if (sessionStorage.getItem("hold-first-id") && state.attaches === 1) return;
                 emit({ type: "thread", thread, runId: "10000000-0000-4000-8000-000000000012" });
                 emit({ type: "text", text: "First " });
               },
@@ -156,6 +160,26 @@ for (const error of [false, true]) {
     await expect(page.getByTestId("chat-message-content")).toHaveCount(2);
   });
 }
+
+test("Stop survives reconnect before and after a live attachment gets its run ID", async ({
+  page,
+}) => {
+  await page.evaluate(() => sessionStorage.setItem("hold-first-id", "true"));
+  await openChatActions(page);
+  await page.getByTestId("chat-refresh-button").click();
+  const stop = page.getByTestId("chat-cancel-button");
+  await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(1);
+  await stop.click();
+  await expect(stop).toBeDisabled();
+  expect(await page.evaluate(() => window.reconnectTest.state.cancels)).toBe(0);
+  for (const count of [2, 3]) {
+    await page.evaluate(() => window.reconnectTest.drop(true));
+    await expect.poll(() => page.evaluate(() => window.reconnectTest.state.attaches)).toBe(count);
+    await expect(page.getByTestId("chat-message-content").last()).toContainText("First");
+    await expect(stop).toBeDisabled();
+    expect(await page.evaluate(() => window.reconnectTest.state.cancels)).toBe(1);
+  }
+});
 
 test("refresh follows the same live turn and reloads a completed conversation at mobile width", async ({
   page,

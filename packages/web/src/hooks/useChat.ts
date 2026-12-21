@@ -132,6 +132,7 @@ export interface ChatTab extends PendingQueue {
   historyBefore: ChatCursor | null;
   loadingHistory: boolean;
   streaming: boolean;
+  stopRequested?: boolean;
   reconnecting: boolean;
   refreshing: boolean;
   streamText: string;
@@ -385,9 +386,7 @@ function useChatStore(desktopViewport: boolean) {
       activeKeysRef.current[surface === "page" ? "side" : "page"] === key,
     [],
   );
-  const streams = useRef(
-    new Map<string, { controller: AbortController; cancel: boolean; closed: boolean }>(),
-  );
+  const streams = useRef(new Map<string, { controller: AbortController; closed: boolean }>());
   // The link loader and saved tabs can request the same conversation at startup.
   // Share in-flight reads only, never a stale snapshot after a completed request.
   const restoring = useRef(
@@ -593,19 +592,32 @@ function useChatStore(desktopViewport: boolean) {
     [],
   );
 
+  const cancelRun = useCallback(
+    (key: string, runId: string) => {
+      void api.chat.cancel(runId).catch((cause) => {
+        if (cause instanceof ApiError && cause.status === 409) return;
+        update(key, (tab) =>
+          tab.streaming && tab.runId === runId
+            ? {
+                stopRequested: false,
+                queuePaused: true,
+                error: message(cause, "The response could not be stopped."),
+              }
+            : {},
+        );
+      });
+    },
+    [update],
+  );
+
   const apply = useCallback(
     (key: string, event: ChatEvent) => {
       const background = !isTabVisible(key);
       if (event.type === "thread") {
         const stream = streams.current.get(key);
-        if (stream?.cancel)
-          void api.chat.cancel(event.runId).catch((cause) => {
-            if (!(cause instanceof ApiError && cause.status === 409))
-              update(key, () => ({
-                queuePaused: true,
-                error: message(cause, "The response could not be stopped."),
-              }));
-          });
+        const current = find(key);
+        // Stop can precede the first thread event. A replay must not cancel twice.
+        if (current?.stopRequested && !current.runId) cancelRun(key, event.runId);
         if (stream?.closed) {
           streams.current.delete(key);
           stream.controller.abort();
@@ -616,6 +628,7 @@ function useChatStore(desktopViewport: boolean) {
           return {
             thread: event.thread,
             runId: event.runId,
+            ...(tab.runId && tab.runId !== event.runId ? { stopRequested: false } : {}),
             ...(moved ? { historyBefore: null } : {}),
             messages: (moved ? tab.messages.slice(-1) : tab.messages).map((message, index, list) =>
               index === list.length - 1 && message.role === "user"
@@ -711,7 +724,7 @@ function useChatStore(desktopViewport: boolean) {
           return { activity: appendChatActivity(tab.activity, event, tab.streamText.length) };
         });
     },
-    [isTabVisible, update],
+    [cancelRun, find, isTabVisible, update],
   );
   const finish = useCallback(
     (key: string) =>
@@ -778,7 +791,7 @@ function useChatStore(desktopViewport: boolean) {
       recover?: { messageId: string },
     ): Promise<boolean | "busy"> => {
       streams.current.get(key)?.controller.abort();
-      const stream = { controller: new AbortController(), cancel: false, closed: false };
+      const stream = { controller: new AbortController(), closed: false };
       streams.current.set(key, stream);
       const current = () => streams.current.get(key) === stream;
       let connect = open;
@@ -998,6 +1011,7 @@ function useChatStore(desktopViewport: boolean) {
         () =>
           update(key, (tab) => ({
             streaming: true,
+            ...(tab.streaming ? {} : { runId: "", stopRequested: false }),
             assistantId: crypto.randomUUID(),
             interjectionSegments: [],
             respondingAgent: tab.config.agent,
@@ -1465,6 +1479,7 @@ function useChatStore(desktopViewport: boolean) {
         queued: tab.queued.filter((entry) => entry.id !== userMessage.id),
         messages: [...tab.messages, { ...userMessage, timestamp: Date.now() }],
         streaming: true,
+        stopRequested: false,
         streamText: "",
         activity: [],
         error: null,
@@ -1652,21 +1667,11 @@ function useChatStore(desktopViewport: boolean) {
   const stop = useCallback(
     (key: string) => {
       const current = find(key);
-      const stream = streams.current.get(key);
-      if (!current?.streaming) return;
-      if (!current.runId) {
-        if (stream) stream.cancel = true;
-        return;
-      }
-      void api.chat.cancel(current.runId).catch((cause) => {
-        if (!(cause instanceof ApiError && cause.status === 409))
-          update(key, () => ({
-            queuePaused: true,
-            error: message(cause, "The response could not be stopped."),
-          }));
-      });
+      if (!current?.streaming || current.stopRequested) return;
+      update(key, () => ({ stopRequested: true, error: null }));
+      if (current.runId) cancelRun(key, current.runId);
     },
-    [update, find],
+    [cancelRun, find, update],
   );
 
   const cancel = useCallback(
@@ -1747,6 +1752,7 @@ function useChatStore(desktopViewport: boolean) {
       const tab = find(key);
       const entry = tab?.queued.find((entry) => entry.id === id);
       if (!tab || !entry || tab.refreshing || tab.editingQueuedId) return;
+      const stream = streams.current.get(key);
       queueHolds.current.get(key)?.abort();
       update(key, () => ({
         queued: [entry, ...tab.queued.filter((item) => item.id !== id)],
@@ -1756,7 +1762,14 @@ function useChatStore(desktopViewport: boolean) {
       }));
       if (!tab.streaming || (await find(key)?.queueWrite) === false) return;
       const current = find(key);
-      if (current?.queued[0] === entry && current.runId === tab.runId && scope === queueScope())
+      // The running stream can receive its first ID while the queue write commits.
+      if (
+        stream &&
+        streams.current.get(key) === stream &&
+        current?.queued[0] === entry &&
+        (!tab.runId || current.runId === tab.runId) &&
+        scope === queueScope()
+      )
         stop(key);
     },
     [find, stop, update, scope],
@@ -2382,6 +2395,7 @@ function useChatSurfaceController(
     moveQueued,
     forceQueued,
     streaming: tab.streaming,
+    stopRequested: tab.stopRequested,
     reconnecting: tab.reconnecting,
     refreshing: tab.refreshing,
     refresh,

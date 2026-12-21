@@ -315,6 +315,7 @@ export function ChatPanel({
     hiddenMessages,
     streamingId,
     streaming,
+    stopRequested,
     reconnecting,
     refreshing,
     refresh,
@@ -555,17 +556,7 @@ export function ChatPanel({
       );
     }
   };
-  // Stop is cooperative: the turn keeps running until the agent ends it. Show that the
-  // request landed instead of letting a second click look like a no-op.
-  const [stopRequested, setStopRequested] = useState(false);
-  useEffect(() => {
-    if (!streaming) setStopRequested(false);
-  }, [streaming]);
   const stopping = streaming && (stopRequested || session.data?.stopping === true);
-  const requestStop = () => {
-    setStopRequested(true);
-    cancel();
-  };
   const { pathname } = useLocation();
   const ownsSessionHome = fullscreen || pathname !== "/chat";
   const home = useSessionHome();
@@ -2296,7 +2287,7 @@ export function ChatPanel({
                           type="button"
                           data-testid="chat-cancel-button"
                           aria-label={stopping ? "Stopping response" : "Stop response"}
-                          onClick={requestStop}
+                          onClick={cancel}
                           disabled={stopping}
                           className={cn(iconButton, stopping && "opacity-60")}
                         >
