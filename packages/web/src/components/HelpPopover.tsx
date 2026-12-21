@@ -7,12 +7,14 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 export function HelpPopover({
   label,
   children,
+  icon = <Info aria-hidden />,
   testId = "view-help",
   side = "bottom",
   className = "size-11 shrink-0 text-outline lg:size-8",
 }: {
   label: string;
   children: ReactNode;
+  icon?: ReactNode;
   testId?: string;
   side?: "top" | "bottom";
   className?: string;
@@ -38,14 +40,17 @@ export function HelpPopover({
             aria-label={`About ${label}`}
             data-testid={testId}
             ref={trigger}
-            onBlur={dismiss}
+            onBlur={(event) => {
+              // Clicking non-focusable text in pinned help blurs the trigger too.
+              if (event.relatedTarget) dismiss();
+            }}
             onClick={(event) => {
               event.preventDefault();
               setPreviewOpen(false);
               setPinned((previous) => !previous);
             }}
           >
-            <Info aria-hidden />
+            {icon}
           </Button>
         </TooltipTrigger>
         <Portal>

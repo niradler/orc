@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Open chat on the current page through the chat=open deep link, without a
  * reload so in-memory drafts, queued edits and workspace panes survive. */
@@ -114,9 +114,30 @@ export async function openChatSettings(
 export async function showSessionSection(
   page: Page,
   section: "projects" | "recents",
-): Promise<void> {
-  const tab = page.getByTestId(`session-navigation-${section}`).filter({ visible: true }).first();
-  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  scope: Page | Locator = page,
+) {
+  const view = scope.getByTestId("chat-session-filters").filter({ visible: true }).first();
+  if ((await view.getAttribute("data-section")) !== section) {
+    await view.click();
+    await page.getByTestId(`session-navigation-${section}`).click();
+  }
+}
+
+export async function searchSessions(page: Page, query: string) {
+  const input = page.getByTestId("chat-session-search");
+  if (!(await input.isVisible())) await page.getByTestId("chat-session-search-toggle").click();
+  await input.fill(query);
+}
+
+export async function sessionViewAction(page: Page, id: string) {
+  await page.getByTestId("chat-session-filters").click();
+  await page.getByTestId(id).click();
+  await page.keyboard.press("Escape");
+}
+
+export async function hideSession(page: Page, row: Locator) {
+  await row.getByTestId("chat-session-actions").click();
+  await page.getByTestId("chat-tab-close").click();
 }
 
 export async function openChatHistory(

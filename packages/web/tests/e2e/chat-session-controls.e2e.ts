@@ -354,6 +354,7 @@ test("temporary process-only sessions do not make the Done count jump on refresh
     route.fulfill({ json: { results: [] } }),
   );
   await page.goto("/tasks?chat=full");
+  await page.getByTestId("chat-session-filters").click();
   const count = (state: "done" | "all") =>
     page.getByTestId(`session-filter-${state}`).getByTestId("session-filter-count");
   const refresh = page.getByTestId("session-list-refresh").filter({ visible: true });

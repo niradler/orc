@@ -1,7 +1,6 @@
 import {
   Activity,
   Bot,
-  Shield,
   ShieldAlert,
   ShieldCheck,
   ShieldEllipsis,
@@ -12,15 +11,14 @@ import {
 import type { ReactNode } from "react";
 import type { LiveSession } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
-import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
+
 import { StateBadge } from "@/components/StateBadge";
 import { type AgentState, waitingLabel } from "@/lib/agent-state";
 import { sessionModeLabel } from "@/lib/chat-history-list";
-import { cn } from "@/lib/utils";
 
-export const sessionRowClass = "group flex min-w-0 items-center rounded-md";
+export const sessionRowClass = "group/row flex min-w-0 items-center rounded-md";
 export const sessionRowButtonClass =
-  "flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left disabled:opacity-60 max-sm:min-h-11 pointer-coarse:min-h-11";
+  "flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-md px-0.5 py-1 text-left disabled:opacity-60 max-sm:min-h-11 pointer-coarse:min-h-11";
 
 export function AutomaticSessionIcon() {
   return (
@@ -48,10 +46,11 @@ export const MODE_ICONS = {
   "danger-full-access": ShieldAlert,
 } as const;
 
-export function SessionModeIcon({ mode }: { mode: string | null | undefined }): ReactNode {
+function SessionModeIcon({ mode }: { mode: string | null | undefined }): ReactNode {
   if (!mode) return null;
   const scope = mode.split("/").pop() ?? mode;
-  const Icon = MODE_ICONS[scope as keyof typeof MODE_ICONS] ?? Shield;
+  const Icon = MODE_ICONS[scope as keyof typeof MODE_ICONS];
+  if (Icon !== ShieldAlert) return null;
   const label = sessionModeLabel(mode);
   return (
     <ActionHelp label={label}>
@@ -60,7 +59,7 @@ export function SessionModeIcon({ mode }: { mode: string | null | undefined }): 
         aria-label={label}
         data-testid="chat-session-mode"
         data-mode={mode}
-        className={cn("inline-flex shrink-0", Icon === ShieldAlert && "text-warning")}
+        className="inline-flex shrink-0 text-warning"
       >
         <Icon size={12} aria-hidden="true" />
       </span>
@@ -130,9 +129,8 @@ export function SessionRowContent({
   compact = true,
   marker,
   mode,
-  model,
   badge,
-  details,
+  project,
 }: {
   agent: string;
   title: ReactNode;
@@ -141,12 +139,12 @@ export function SessionRowContent({
   compact?: boolean;
   marker?: ReactNode;
   mode?: string | null;
-  model?: string;
   badge?: ReactNode;
-  details?: ReactNode;
+  project?: string;
 }): ReactNode {
   const stateBadge = (
     <StateBadge
+      className={state === "idle" || state === "ended" ? "sr-only" : "size-4"}
       state={state}
       compact={compact}
       context={compact ? agent || undefined : undefined}
@@ -155,33 +153,20 @@ export function SessionRowContent({
   );
   return (
     <>
-      <ActionHelp label={`${agentDisplayName(agent)} session`}>
-        <AgentIcon
-          agent={agent}
-          data-testid="chat-session-provider"
-          data-provider={agent || "unknown"}
-          className="size-5 shrink-0 text-muted-foreground"
-        />
-      </ActionHelp>
-      {mode || model || badge ? (
+      {badge || project ? (
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px]">{title}</span>
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            {details}
-            <SessionModeIcon mode={mode} />
-            {model && (
-              <span data-testid="chat-session-run" className="min-w-0 truncate">
-                {model}
-              </span>
-            )}
+            {project && <span className="min-w-0 truncate">{project}</span>}
             {badge}
           </span>
         </span>
       ) : (
         <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
       )}
+      <SessionModeIcon mode={mode} />
       {marker}
-      {!(mode || model || badge) && details}
+
       {stateBadge}
     </>
   );

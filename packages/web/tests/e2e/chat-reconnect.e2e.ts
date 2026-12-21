@@ -1,6 +1,12 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { closeChatHistory, openChatActions, openChatHistory } from "./_chat-ui";
+import {
+  closeChatHistory,
+  hideSession,
+  openChatActions,
+  openChatHistory,
+  sessionViewAction,
+} from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 declare global {
@@ -195,13 +201,13 @@ test("closing a session keeps background reconnect and history without cancellin
   await page.evaluate(() => window.reconnectTest.drop(false));
   await expect(page.getByTestId("chat-reconnecting")).toBeVisible();
   await openChatHistory(page);
-  await page.getByTestId("chat-session-list").getByTestId("chat-tab-close").click();
+  await hideSession(page, page.getByTestId("chat-session-list").getByTestId("chat-tab"));
   await closeChatHistory(page);
   await page.clock.fastForward(10_000);
   expect(await page.evaluate(() => window.reconnectTest.state.attaches)).toBe(1);
   await page.getByTestId("chat-sessions-button").filter({ visible: true }).click();
   await expect(page.getByTestId("chat-sessions-dialog")).toBeVisible();
-  await page.getByTestId("chat-session-hidden").click();
+  await sessionViewAction(page, "chat-session-hidden");
   await page
     .getByTestId("chat-session-list")
     .getByTestId("chat-session-select")
