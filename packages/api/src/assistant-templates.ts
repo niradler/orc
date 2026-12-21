@@ -68,3 +68,24 @@ export function morningBriefJob(
     },
   };
 }
+
+export function heartbeatJob(projectId: string, agent: string, owner: string): JobTemplate {
+  return {
+    name: "heartbeat",
+    description: "Review standing goals and send due follow-ups to the owning conversation.",
+    project_id: projectId,
+    trigger_type: "cron",
+    cron_expr: "*/15 * * * *",
+    enabled: false,
+    timeout_secs: 60,
+    notify_on: "never",
+    action: {
+      type: "agent",
+      agent,
+      permissions: "read_only",
+      mcp: "none",
+      heartbeat: { owner },
+      prompt: "Review standing goals using ORC task evidence and outreach limits.",
+    },
+  };
+}

@@ -26,13 +26,17 @@ On a phone, Assistant opens full screen. Choose **Back to chat** to return to re
 
 Ask for “a developer” to start a temporary worker from a profile. Name an existing persistent agent to continue its conversation. Check which project it will use.
 
+## Follow up on work
+
+Ask Assistant to [track a standing goal](./task-flows.md#standing-goals) in a named project. Enable its heartbeat in **Jobs** to receive review cards here. A card does not start a new conversation or grant permission to act.
+
 ## Where Assistant runs
 
 Assistant sessions, the workers they spawn and their scheduled routines run on the configured [execution host](./configuration.md), like Chat. When ORC runs in a container and `ssh.host` points at another machine, Assistant works on that machine instead of inside the container. Its profile and memory stay with ORC; only the working folder moves to the host. If a routine fails to start, confirm the selected agent is installed on the execution host.
 
 ## Channel replies
 
-In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize the chat and sender, then choose **Set up agent replies**. Select Assistant or another persistent agent. Each channel thread keeps its own transcript.
+In **Settings → Connections → Channels**, edit a connection. Under **Recipients**, authorize the chat and sender, then choose **Set up agent replies**. Select Assistant or another persistent agent. Each channel thread keeps its own transcript. For an ambient message without a direct mention, the agent can return exactly `ORC_QUIET` to keep the turn in history without posting a reply, progress message or reaction. Direct messages and mentions keep their usual feedback.
 
 ## Team access
 

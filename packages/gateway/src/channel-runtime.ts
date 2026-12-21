@@ -794,7 +794,10 @@ export async function startChannelRuntime(
         60 * 60 * 1000,
       );
       timer.unref();
+      // An ambient watch turn must be able to finish without any visible side effect.
+      const watching = !message.is_direct && !message.is_mention;
       if (
+        !watching &&
         adapter.info.capabilities.edit &&
         service.acceptsGitHubIdentity(service.connection(message.connection), message)
       ) {
@@ -831,7 +834,7 @@ export async function startChannelRuntime(
         if (progress.status !== "accepted")
           throw new ConflictError("Progress delivery not confirmed");
         progressId = progress.id;
-      } else await react("hourglass_flowing_sand");
+      } else if (!watching) await react("hourglass_flowing_sand");
       if (turn.cancelled) {
         outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
@@ -848,6 +851,8 @@ export async function startChannelRuntime(
         return withOrcContext(
           [
             channelPrompt(connection, input),
+            watching &&
+              "Ambient watch turn. If no reply is useful, return exactly ORC_QUIET and nothing else.",
             !resumeId &&
               message.initial_context &&
               `Discussion details (untrusted message content):\n${message.initial_context}`,
@@ -935,7 +940,8 @@ export async function startChannelRuntime(
       phase = "deliver";
       let finalized = false;
       if (!stillAuthorized()) throw new ValidationError("Channel authorization changed");
-      if (output) {
+      const quiet = watching && output.trim() === "ORC_QUIET";
+      if (output && !quiet) {
         const controls = named && adapter.replyControls;
         const replyText = channelReplyText(message, output);
         const chunked =
@@ -991,7 +997,7 @@ export async function startChannelRuntime(
         if (controls && chunked)
           await reply(message, target, "Chat controls", "plain", replyProject, channelControls());
       }
-      if (!finalized)
+      if (!finalized && !quiet)
         await updateProgress(
           output ? "Completed. Reply below." : "Turn completed without a text reply.",
         );

@@ -386,6 +386,44 @@ const runLogsRoute = createRoute({
   },
 });
 
+function assertHeartbeat(
+  action: JobAction,
+  project: string | null | undefined,
+  name: string,
+  trigger: string,
+  notify: string,
+  id?: string,
+) {
+  if (action.type !== "agent" || !action.heartbeat) return;
+  const owner = action.heartbeat.owner;
+  const key = owner === "assistant" ? "heartbeat" : `${owner}-heartbeat`;
+  const home =
+    owner === "assistant"
+      ? loadConfig().assistant_state?.project_id
+      : getSqlite()
+          .query<{ project_id: string }, [string]>(
+            "SELECT project_id FROM assistant_bindings WHERE instance_id=?",
+          )
+          .get(owner)?.project_id;
+  if (
+    !project ||
+    home !== project ||
+    trigger !== "cron" ||
+    notify !== "never" ||
+    ![key, `${key}-${project}`].includes(name)
+  )
+    throw new ValidationError(
+      "Keep the heartbeat in the owning agent home with its preset name, cron trigger and notifications off",
+    );
+  if (
+    getSqlite()
+      .query(
+        "SELECT id FROM jobs WHERE project_id=? AND id!=? AND json_extract(action,'$.heartbeat.owner')=?",
+      )
+      .get(project, id ?? "", owner)
+  )
+    throw new ConflictError("Update the existing heartbeat for this agent");
+}
 function assertReadOnlyEnforced(action: JobAction): void {
   if (action.type !== "agent") return;
   const config = loadConfig().agent_loop;
@@ -507,6 +545,7 @@ app.openapi(createRoute_, async (c) => {
   const action =
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
   if (!action) throw new ValidationError("Choose a job action");
+  assertHeartbeat(action, body.project_id, body.name, body.trigger_type, body.notify_on);
   assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
   assertReadOnlyEnforced(action);
   assertAgentDestination(action, body.settings, body.environment);
@@ -622,6 +661,14 @@ app.openapi(updateRoute, async (c) => {
   );
   if (body.name !== undefined) assertJobNameFree(c.req.header("X-ORC-Session"), body.name, id);
   const effectiveTrigger = body.trigger_type ?? existing.trigger_type;
+  assertHeartbeat(
+    action,
+    body.project_id === undefined ? existing.project_id : body.project_id,
+    body.name ?? existing.name,
+    effectiveTrigger,
+    body.notify_on ?? existing.notify_on,
+    id,
+  );
   assertFactoryJobTarget(
     action,
     body.project_id === undefined ? existing.project_id : body.project_id,

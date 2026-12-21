@@ -22,8 +22,8 @@ export const AgentDefinitionSchema = z
       .max(5)
       .default([]),
     routines: z
-      .array(z.enum(["morning-brief", "memory-digest"]))
-      .max(2)
+      .array(z.enum(["morning-brief", "memory-digest", "heartbeat"]))
+      .max(3)
       .default([]),
   })
   .strict();

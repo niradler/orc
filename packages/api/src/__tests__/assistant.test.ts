@@ -296,6 +296,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
     )
     .all(a.projectId as string);
   expect(seeded).toEqual([
+    { name: "heartbeat", enabled: 0, working_dir: scope },
     { name: "memory-digest", enabled: 1, working_dir: orcHome() },
     { name: "morning-brief", enabled: 0, working_dir: scope },
   ]);
@@ -1046,4 +1047,135 @@ test("seeded read-only routines fall back to an allowlist-capable agent", async 
   ]);
   for (const job of jobs)
     expect((JSON.parse(job.action) as { agent: string }).agent).toBe("claude");
+});
+
+test("standing goals follow evidence without waking a worker or exceeding the agent's budget", async () => {
+  const thread = await current();
+  const db = getSqlite();
+  const job = db
+    .query<{ id: string; action: string }, []>("SELECT id,action FROM jobs WHERE name='heartbeat'")
+    .get();
+  if (!job) throw new Error("Missing heartbeat preset");
+  const action = JSON.parse(job.action);
+  const project = await (await req(app, "POST", "/projects", { name: "dispatch" })).json<{
+    id: string;
+  }>();
+  const source = await (
+    await req(app, "POST", "/tasks", {
+      title: "Dispatch sent",
+      project_id: project.id,
+      status: "doing",
+      required_review: false,
+    })
+  ).json<{ id: string }>();
+  const invoke = async (name: string, args: Record<string, unknown>, id = thread.id) => {
+    const res = await mcp(id, "tools/call", {
+      name: "tool_invoke",
+      arguments: { name, arguments: args },
+    });
+    return res.result;
+  };
+  const read = async (name: string, args: Record<string, unknown>) => {
+    const r = await invoke(name, args);
+    expect(r.isError, r.content[0].text).not.toBe(true);
+    return JSON.parse(r.content[0].text);
+  };
+  const review = async () => {
+    const result = await req(app, "POST", `/jobs/${job.id}/trigger?sync=true`, {});
+    const body = await result.json<{ status: string; stdout: string }>();
+    expect(body.status).toBe("success");
+    return JSON.parse(body.stdout);
+  };
+  const configure = async (enabled: boolean, start_hour = 0, end_hour = 24, daily_limit = 1) => {
+    const r = await req(app, "PATCH", `/jobs/${job.id}`, {
+      enabled,
+      action: {
+        ...action,
+        heartbeat: { ...action.heartbeat, start_hour, end_hour, daily_limit },
+      },
+    });
+    expect(r.status).toBe(200);
+  };
+  const standing = {
+    kind: "follow_up",
+    criteria: "Confirm receipt",
+    next_step: "Ask about receipt",
+  };
+  const input = { project: "dispatch", objective: "Receipt", standing };
+  expect((await invoke("goal_create", input, crypto.randomUUID())).isError).toBe(true);
+  expect((await invoke("goal_create", { ...input, check: "exit 0" })).isError).toBe(true);
+  expect(
+    (await invoke("goal_create", { ...input, standing: { ...standing, watch_task: "missing" } }))
+      .isError,
+  ).toBe(true);
+  const first = await read("goal_create", input);
+  expect((await read("goal_create", input)).task_id).toBe(first.task_id);
+  const other = await read("goal_create", { ...input, objective: "Second receipt" });
+  const tracked = await read("goal_create", {
+    ...input,
+    objective: "Ship",
+    standing: { ...standing, kind: "achieve", watch_task: source.id, autonomy: "execute" },
+  });
+  const status = (id: string) => read("goal_status", { id });
+  const decision = (id: string, decision: string) => read("goal_stop", { id, decision });
+  const calls = launches.length;
+  expect((await review()).quiet).toBe(true);
+  expect((await status(first.task_id)).reviews).toBe(0);
+  const start = (new Date().getUTCHours() + 3) % 24;
+  await configure(true, start, start + 1);
+  expect(await review()).toMatchObject({ quiet: true, reviewed: 3, offered: 0 });
+  await configure(true);
+  expect(await review()).toMatchObject({ offered: 1 });
+  expect(await review()).toMatchObject({ quiet: true, offered: 0 });
+  expect(launches).toHaveLength(calls);
+  expect(db.query("SELECT count(*) n FROM heartbeat_offers WHERE owner='assistant'").get()).toEqual(
+    { n: 1 },
+  );
+  expect(
+    db.query("SELECT count(*) n FROM session_messages WHERE sender_label='Goal review'").get(),
+  ).toEqual({ n: 1 });
+  expect((await decision(first.task_id, "decline")).state).toBe("declined");
+  expect((await invoke("goal_stop", { id: first.task_id, decision: "resume" })).isError).toBe(true);
+  expect((await decision(other.task_id, "pause")).state).toBe("paused");
+  expect(
+    (await req(app, "PATCH", `/tasks/${source.id}`, { status: "done", progress: 100 })).status,
+  ).toBe(200);
+  expect(await review()).toMatchObject({ completed: 1, quiet: true });
+  expect(await status(tracked.task_id)).toMatchObject({
+    state: "completed",
+    status: "done",
+    reviews: 2,
+    evidence: "done (100%)",
+  });
+  expect((await status(first.task_id)).state).toBe("declined");
+  expect(await review()).toMatchObject({ reviewed: 0, offered: 0 });
+  expect((await req(app, "PATCH", `/jobs/${job.id}`, { notify_on: "always" })).status).toBe(400);
+  expect((await req(app, "PATCH", `/jobs/${job.id}`, { project_id: project.id })).status).toBe(400);
+  await configure(true, 0, 24, 3);
+  const maintenance = await read("goal_create", {
+    ...input,
+    objective: "Keep shipping",
+    standing: { ...standing, kind: "maintain", watch_task: source.id },
+  });
+  const update = async (status: string, progress: number) => {
+    expect((await req(app, "PATCH", `/tasks/${source.id}`, { status, progress })).status).toBe(200);
+    return review();
+  };
+  expect(await review()).toMatchObject({ reviewed: 1, offered: 0 });
+  expect(await update("doing", 45)).toMatchObject({ offered: 1 });
+  expect(await update("done", 100)).toMatchObject({ offered: 0 });
+  expect(await update("doing", 70)).toMatchObject({ offered: 0 });
+  expect((await status(maintenance.task_id)).pending).toBe(1);
+  expect(await update("done", 100)).toMatchObject({ offered: 0 });
+  expect(await status(maintenance.task_id)).toMatchObject({
+    state: "active",
+    offers: 1,
+    reviews: 5,
+    pending: 0,
+  });
+  await configure(false);
+  expect((await decision(first.task_id, "reopen")).state).toBe("active");
+  expect((await decision(other.task_id, "abandon")).state).toBe("abandoned");
+  expect((await review()).quiet).toBe(true);
+  expect(launches).toHaveLength(calls);
 });
