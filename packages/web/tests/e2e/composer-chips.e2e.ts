@@ -118,8 +118,7 @@ for (const width of [390, 820, 1440]) {
     const folder = page.getByTestId("chat-workspace-folder");
     const agent = page.getByTestId("chat-agent-model-button");
     const branch = page.getByTestId("chat-workspace-branch");
-    const permission = page.getByTestId("chat-permission-chip");
-    await expect(permission).toBeVisible();
+    await expect(agent).toHaveAttribute("data-mode", /.+/);
     const compact = width !== 820;
     for (const label of [
       folder.getByTestId("chat-workspace-folder-name"),
@@ -129,7 +128,7 @@ for (const width of [390, 820, 1440]) {
       else await expect(label).toBeVisible();
     }
     const row = await agent.boundingBox();
-    for (const control of [folder, agent, branch, permission]) {
+    for (const control of [folder, agent, branch]) {
       const bounds = await control.boundingBox();
       expect(bounds).not.toBeNull();
       if (compact) expect(bounds?.width).toBe(width < 640 ? 44 : 32);
@@ -143,6 +142,18 @@ for (const width of [390, 820, 1440]) {
     await expect(folder).toBeFocused();
     await agent.click();
     await expect(page.getByTestId("chat-agent-model-picker")).toBeVisible();
+    const menu = page.getByTestId("chat-agent-model-picker");
+    await expect
+      .poll(async () => {
+        const popup = await menu.boundingBox();
+        const box = await page.getByTestId("chat-composer-box").boundingBox();
+        if (!box || !popup) return false;
+        const gap = box.y - popup.y - popup.height;
+        return gap >= 0 && gap <= 12 && popup.x >= 0 && popup.x + popup.width <= width;
+      })
+      .toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`agent-menu-${width}.png`) });
+    await page.getByTestId("chat-picker-tab-model").click();
     await expect(page.getByTestId("chat-model-option-default")).toHaveAttribute(
       "aria-checked",
       "true",
@@ -191,11 +202,15 @@ for (const width of [1440, 390]) {
     await openChat(page);
     const picker = page.getByTestId("chat-agent-model-button");
     await picker.click();
+    await page.getByTestId("chat-picker-tab-model").click();
+
     await expect(page.getByTestId("chat-model-option-codex-project")).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByTestId("chat-workspace-folder").click();
     await page.getByTestId("chat-workspace-recent-option").filter({ hasText: OLDER }).click();
     await picker.click();
+    await page.getByTestId("chat-picker-tab-model").click();
+
     await expect(page.getByTestId("chat-model-option-codex-service")).toBeVisible();
     await expect(page.getByTestId("chat-model-option-codex-project")).toHaveCount(0);
     await page.getByTestId("chat-agent-model-picker").screenshot({
@@ -218,6 +233,7 @@ test("Codex composer uses the host default with no folder history", async ({ pag
   });
   await openChat(page);
   await page.getByTestId("chat-agent-model-button").click();
+  await page.getByTestId("chat-picker-tab-model").click();
   await expect(page.getByTestId("chat-model-option-codex-host-default")).toBeVisible();
 });
 
@@ -298,6 +314,7 @@ test("@sanity long model names stay readable in the composer chip and picker", a
           path: test.info().outputPath(`chip-${scenario.agent}-${width}.png`),
         });
       }
+      await page.getByTestId("chat-picker-tab-model").click();
       const option = page.getByTestId(`chat-model-option-${scenario.id}`);
       const label = page.getByTestId(`chat-model-label-${scenario.id}`);
       // The row is the provider's label only; hovering it opens the only popover.
@@ -361,6 +378,7 @@ test.describe("touch composer", () => {
     await expect(page.getByTestId("chat-model-help")).toHaveCount(0);
     await page.getByTestId("chat-agent-model-button").tap();
     await expect(page.getByTestId("chat-agent-model-picker")).toBeVisible();
+    await page.getByTestId("chat-picker-tab-model").click();
     // The row shows the whole label in one line and scrolls it sideways on touch.
     await expect(page.getByTestId(`chat-model-option-${raw.id}`)).toContainText(raw.label);
     await expect(page.getByTestId(`chat-model-option-${raw.id}`)).not.toContainText(
@@ -389,8 +407,9 @@ test("folder changes in two clicks and agent+model change from one pill", async 
 
   const pill = page.getByTestId("chat-agent-model-button");
   await pill.click();
+  await page.getByTestId("chat-picker-tab-agent").click();
   await expect(page.getByTestId("chat-agent-select")).toBeVisible();
-  await expect(page.getByTestId("chat-model-select")).toBeVisible();
+  await expect(page.getByTestId("chat-model-select")).toBeHidden();
   await page.getByTestId("chat-agent-option-claude").click();
   await expect(page.getByTestId("chat-agent-option-claude")).toHaveAttribute(
     "aria-checked",
@@ -407,8 +426,9 @@ test("composer chips are fully keyboard operable", async ({ page }) => {
   const pill = page.getByTestId("chat-agent-model-button");
   await pill.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("chat-agent-option-codex")).toBeFocused();
-  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("chat-picker-tab-agent")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
   await expect(page.getByTestId("chat-model-option-default")).toBeFocused();
   await page.keyboard.press("End");
   await expect(page.getByTestId("chat-model-option-custom")).toBeFocused();
@@ -542,22 +562,44 @@ test("long pastes become a text attachment unless pasted as plain text", async (
   await expect(page.getByTestId("chat-attachments")).toContainText("pasted-text-2.txt");
 });
 
-test("permission chip appears only when the mode is not the default", async ({ page, request }) => {
+test("full access stays visible before capabilities arrive", async ({ page, request }) => {
+  await request.patch("/api/settings", {
+    headers,
+    data: { chat: { ...defaults, agent: "claude", permissionMode: "bypassPermissions" } },
+  });
+  await page.route("**/api/chat/capabilities?**", (r) => r.abort());
+  await openChat(page);
+  await expect(page.getByTestId("chat-full-access")).toBeVisible();
+});
+test("agent menu keeps default permissions reachable and flags full access", async ({
+  page,
+  request,
+}) => {
   await request.patch("/api/settings", {
     headers,
     data: { chat: { ...defaults, permissionMode: "acceptEdits" } },
   });
   await openChat(page);
-  const chip = page.getByTestId("chat-permission-chip");
-  await expect(chip).toHaveText("Auto");
-  await expect(chip).toHaveAccessibleName("Permissions: Auto");
+  const chip = page.getByTestId("chat-agent-model-button");
+  await expect(page.getByTestId("chat-permission-chip")).toHaveCount(0);
+  await expect(chip).toHaveAccessibleName(/Permissions: Auto/);
   await chip.click();
+  await page.getByTestId("chat-picker-tab-permissions").click();
   await expect(page.getByTestId("chat-permission-option-acceptEdits")).toBeFocused();
   await page.getByTestId("chat-permission-option-bypassPermissions").click();
   await expect(chip).toHaveAttribute("data-mode", "bypassPermissions");
+  await expect(chip.getByTestId("chat-full-access")).toBeVisible();
   await chip.click();
+  await page.getByTestId("chat-picker-tab-permissions").click();
   await page.getByTestId("chat-permission-option-default").click();
-  await expect(chip).toHaveCount(0);
+  await expect(chip).toHaveAttribute("data-mode", "default");
+  await expect(chip.getByTestId("chat-full-access")).toHaveCount(0);
+  await chip.click();
+  await page.getByTestId("chat-picker-tab-permissions").click();
+  await expect(page.getByTestId("chat-permission-option-default")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 });
 
 for (const width of [1440, 390]) {
@@ -571,10 +613,12 @@ for (const width of [1440, 390]) {
       data: { chat: { ...defaults, agent: "claude", permissionMode: "plan" } },
     });
     await openChat(page);
-    const chip = page.getByTestId("chat-permission-chip");
+    const chip = page.getByTestId("chat-agent-model-button");
     await expect(chip).toHaveAttribute("data-mode", "plan");
-    await expect(chip).toHaveAccessibleName("Permissions: Plan");
+    await expect(chip).toHaveAccessibleName(/Permissions: Plan/);
     await chip.click();
+    await page.getByTestId("chat-picker-tab-permissions").click();
+    await page.screenshot({ path: test.info().outputPath(`permissions-${width}.png`) });
     const plan = page.getByTestId("chat-permission-option-plan");
     await expect(plan).toHaveAttribute("aria-checked", "true");
     await expect(plan).toContainText("Reads and plans, never edits");
@@ -584,11 +628,12 @@ for (const width of [1440, 390]) {
     await expect(chip).toHaveAttribute("data-mode", "acceptEdits");
 
     await page.getByTestId("chat-agent-model-button").click();
-    if (width < 640) await page.getByTestId("chat-picker-tab-agent").click();
+    await page.getByTestId("chat-picker-tab-agent").click();
     await page.getByTestId("chat-agent-option-codex").click();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("chat-agent-model-picker")).toBeHidden();
     await chip.click();
+    await page.getByTestId("chat-picker-tab-permissions").click();
     await expect(page.getByTestId("chat-permission-option-plan")).toBeVisible();
     await expect(page.getByTestId("chat-permission-option-auto")).toContainText(
       "Workspace only, reviewer decides",
@@ -605,11 +650,13 @@ for (const width of [1440, 390]) {
     await openChat(page);
     await expect(chip).toHaveAttribute("data-mode", "plan");
     await chip.click();
+    await page.getByTestId("chat-picker-tab-permissions").click();
     await expect(
       page.getByRole("menu", { name: "Permissions" }).getByRole("menuitemradio"),
     ).toHaveCount(2);
     await page.getByTestId("chat-permission-option-default").click();
-    await expect(chip).toHaveCount(0);
+    await expect(chip).toHaveAttribute("data-mode", "default");
+    await expect(chip.getByTestId("chat-full-access")).toHaveCount(0);
   });
 }
 
@@ -646,6 +693,9 @@ test("backend capabilities lock the model column and hide the permission chip", 
   );
   await openChat(page);
   await page.getByTestId("chat-agent-model-button").click();
+  await expect(page.getByTestId("chat-picker-tab-permissions")).toHaveCount(0);
+  await page.getByTestId("chat-picker-tab-model").click();
+  await expect(page.getByTestId("chat-picker-back")).toBeFocused();
   await expect(page.getByTestId("chat-model-option-default")).toBeDisabled();
   await expect(page.getByTestId("chat-model-option-custom")).toBeDisabled();
   await page.getByTestId("chat-agent-model-help").click();

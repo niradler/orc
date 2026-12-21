@@ -1,12 +1,26 @@
 import { ChatModelSchema } from "@orcai/core/chat";
 import { agentLabel } from "@orcai/core/coding-agents";
-import { Check, ChevronDown, Settings, Star } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Gauge,
+  Settings,
+  Shield,
+  ShieldAlert,
+  SlidersHorizontal,
+  Star,
+} from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { AgentIcon } from "@/components/AgentIcon";
 import {
+  ComposerAnchor,
   chipHeading,
   chipOption,
   composerChip,
+  composerMenu,
   focusChipOption,
   onChipListKeyDown,
 } from "@/components/ComposerChip";
@@ -150,6 +164,9 @@ function ModelRow({
 }
 
 export function AgentModelPicker({
+  composer = false,
+  preferenceError,
+  permissions,
   agent,
   selectedModel,
   agents,
@@ -185,6 +202,11 @@ export function AgentModelPicker({
   onProviderSettings,
   footer,
 }: {
+  composer?: boolean;
+  preferenceError?: string | undefined;
+  permissions?:
+    | { mode: string; label: string; render?: (close: () => void) => ReactNode }
+    | undefined;
   agent: string;
   selectedModel: string;
   agents: string[];
@@ -230,7 +252,11 @@ export function AgentModelPicker({
   const [model, setModel] = useState("");
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<"agent" | "model" | "effort">("model");
+  const [tab, setTab] = useState<
+    "main" | "agent" | "model" | "effort" | "permissions" | "profiles"
+  >("model");
+  const back = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const phone = useMediaQuery("(max-width: 520px)");
   const agentList = useRef<HTMLDivElement>(null);
   const modelList = useRef<HTMLDivElement>(null);
@@ -241,6 +267,44 @@ export function AgentModelPicker({
   const effortChoices = efforts ?? [];
   const shown = tab === "effort" && !effortChoices.length ? "model" : tab;
   const effortLabel = effortChoices.find((choice) => choice.value === (effort ?? ""))?.label;
+
+  const sections = (
+    [
+      {
+        key: "agent",
+        label: composer ? "Provider" : "Agent",
+        value: name,
+        icon: <AgentIcon agent={agent} decorative size={17} />,
+      },
+      { key: "model", label: "Model", value: modelName, icon: <SlidersHorizontal size={15} /> },
+      {
+        key: "effort",
+        label: "Effort",
+        value: effortLabel ?? "Default",
+        icon: <Gauge size={15} />,
+        hidden: !effortChoices.length,
+      },
+      {
+        key: "permissions",
+        label: "Permissions",
+        value: permissions?.label,
+        icon: <Shield size={15} />,
+        hidden: !permissions?.render,
+      },
+      {
+        key: "profiles",
+        label: "Saved profiles",
+        value: profileName,
+        icon: <Bookmark size={15} />,
+        hidden: !composer || !footer,
+      },
+    ] as const
+  ).filter((item) => !("hidden" in item && item.hidden));
+  const current = sections.find((item) => item.key === shown);
+  useLayoutEffect(() => {
+    if (!composer || !open || !panel.current) return;
+    if (!focusChipOption(panel.current, shown !== "main")) back.current?.focus();
+  }, [composer, open, shown]);
   const search = query.trim().toLowerCase();
   // Accept names like "Astra6.3" even when the CLI puts the version first.
   const terms = search.split(/\s+|(?<=[a-z])(?=\d)/);
@@ -265,7 +329,7 @@ export function AgentModelPicker({
   }
   function showModels(): void {
     setTab("model");
-    focusChipOption(modelList.current);
+    if (!composer) focusChipOption(modelList.current);
   }
   function chooseModel(next: string): void {
     onModel(next);
@@ -275,6 +339,14 @@ export function AgentModelPicker({
   }
   function columns(event: KeyboardEvent<HTMLElement>): void {
     if (event.target instanceof HTMLInputElement) return;
+    if (composer) {
+      if (event.key === "ArrowLeft" && shown !== "main") {
+        event.preventDefault();
+        reset();
+        setTab("main");
+      }
+      return;
+    }
     const target = event.target as Node;
     if (event.key === "ArrowRight" && agentList.current?.contains(target)) {
       event.preventDefault();
@@ -297,13 +369,24 @@ export function AgentModelPicker({
   const trigger = (
     <button
       type="button"
+      data-mode={permissions?.mode}
       data-chip-main
       data-testid={`${testIdPrefix}-agent-model-button`}
-      aria-label={`Agent and model: ${name}, ${accessibleSummary ?? modelName}${profileName ? `, profile ${profileName}` : ""}`}
+      aria-label={`Agent and model: ${name}, ${accessibleSummary ?? modelName}${permissions && permissions.mode !== "default" ? `, Permissions: ${permissions.label}` : ""}${profileName ? `, profile ${profileName}` : ""}`}
       disabled={!ready}
       className="inline-flex min-w-0 flex-1 self-stretch items-center gap-1.5 focus-visible:outline-hidden"
     >
-      <AgentIcon agent={agent} decorative size={14} />
+      <span className="relative shrink-0">
+        <AgentIcon agent={agent} decorative size={composer ? 17 : 14} />
+        {permissions?.mode === "bypassPermissions" && (
+          <ShieldAlert
+            data-testid="chat-full-access"
+            className="absolute -bottom-1 -right-1.5 rounded-full bg-surface text-warning"
+            size={12}
+            aria-hidden
+          />
+        )}
+      </span>
       {showAgent && (
         <>
           <span
@@ -344,7 +427,7 @@ export function AgentModelPicker({
       className={cn(
         composerChip,
         wide ? "max-w-full" : "max-w-[min(16rem,100%)]",
-        "gap-1 text-on-surface max-[767px]:min-h-[46px] max-[767px]:min-w-[46px] pointer-coarse:min-h-[46px] pointer-coarse:min-w-[46px] any-pointer-coarse:min-h-[46px] any-pointer-coarse:min-w-[46px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus has-[:disabled]:opacity-40 has-[[data-state=open]]:bg-surface-highest has-[[data-state=open]]:text-on-surface",
+        "gap-1 text-on-surface max-[767px]:min-h-[44px] max-[767px]:min-w-[44px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] any-pointer-coarse:min-h-[44px] any-pointer-coarse:min-w-[44px] has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus has-[:disabled]:opacity-40 has-[[data-state=open]]:bg-surface-highest has-[[data-state=open]]:text-on-surface",
       )}
     >
       <Popover
@@ -352,27 +435,77 @@ export function AgentModelPicker({
         onOpenChange={(next) => {
           setOpen(next);
           if (next) {
-            setTab("model");
+            setTab(composer ? "main" : "model");
             onOpen?.();
           } else reset();
         }}
       >
+        {composer && <ComposerAnchor />}
         <PopoverTrigger asChild>{trigger}</PopoverTrigger>
         <PopoverContent
           data-testid={`${testIdPrefix}-agent-model-picker`}
           aria-label="Choose agent and model"
-          side="top"
-          align="start"
-          collisionPadding={12}
-          // Width follows the columns' content; it is not a fixed panel.
-          className="max-h-[min(36rem,60vh)] w-fit max-w-[calc(100vw-1.5rem)] overflow-y-auto p-1.5 max-[520px]:w-[calc(100vw-1.5rem)]"
+          {...composerMenu}
+          ref={panel}
+          className={cn(composerMenu.className, !composer && "w-fit")}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            focusChipOption(started || phone ? modelList.current : agentList.current);
+            focusChipOption(
+              composer ? panel.current : started || phone ? modelList.current : agentList.current,
+            );
           }}
           onKeyDown={columns}
         >
-          {phone && (
+          {composer &&
+            (shown === "main" ? (
+              <div role="menu" aria-label="Agent settings" onKeyDown={onChipListKeyDown}>
+                {sections.map(({ key, label, value, icon }) => (
+                  <button
+                    key={key}
+                    aria-label={value ? `${label}: ${value}` : label}
+                    data-testid={`chat-picker-tab-${key}`}
+                    data-chip-option
+                    role="menuitem"
+                    type="button"
+                    onClick={() => setTab(key)}
+                    className={cn(
+                      chipOption,
+                      "min-h-10 gap-3",
+                      key === "profiles" && "mt-1 border-t border-border",
+                      key === "permissions" &&
+                        permissions?.mode === "bypassPermissions" &&
+                        "text-warning",
+                    )}
+                  >
+                    {icon}
+                    <span className="shrink-0">{label}</span>
+                    <span
+                      className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground"
+                      title={value}
+                    >
+                      {value}
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <button
+                type="button"
+                ref={back}
+                data-testid="chat-picker-back"
+                className={cn(chipOption, "mb-1 border-b border-border font-medium")}
+                onClick={() => {
+                  reset();
+                  setTab("main");
+                }}
+                aria-label="Back to agent settings"
+              >
+                <ChevronLeft size={16} />
+                {current?.label}
+              </button>
+            ))}
+          {phone && !composer && (
             <Tabs value={shown} onValueChange={(value) => setTab(value as typeof tab)}>
               <TabsList
                 aria-label="Agent, model and effort"
@@ -381,26 +514,11 @@ export function AgentModelPicker({
                   effortChoices.length ? "grid-cols-3" : "grid-cols-2",
                 )}
               >
-                {(
-                  [
-                    ["agent", "Agent", name, name],
-                    ["model", "Model", modelName, modelName],
-                    ...(effortChoices.length
-                      ? [
-                          [
-                            "effort",
-                            "Effort",
-                            effortLabel ?? "Default",
-                            effortLabel ?? "Default",
-                          ] as const,
-                        ]
-                      : []),
-                  ] as const
-                ).map(([value, kind, pick, full]) => (
+                {sections.map(({ key: value, label, value: pick }) => (
                   <TabsTrigger
                     key={value}
                     value={value}
-                    aria-label={`${kind}: ${full}`}
+                    aria-label={`${label}: ${pick}`}
                     data-testid={`${testIdPrefix}-picker-tab-${value}`}
                     className="min-w-0 px-2"
                   >
@@ -412,7 +530,7 @@ export function AgentModelPicker({
           )}
           <div
             className={cn(
-              "grid items-start gap-1.5 max-[520px]:grid-cols-1",
+              composer ? "block" : "grid items-start gap-1.5 max-[520px]:grid-cols-1",
               effortChoices.length ? "grid-cols-[auto_auto_auto]" : "grid-cols-[auto_auto]",
             )}
           >
@@ -423,11 +541,12 @@ export function AgentModelPicker({
               data-testid={`${testIdPrefix}-agent-select`}
               onKeyDown={onChipListKeyDown}
               className={cn(
-                "min-w-0 max-w-[12rem] border-border min-[521px]:border-r min-[521px]:pr-1.5",
-                phone && shown !== "agent" && "hidden",
+                !composer &&
+                  "min-w-0 max-w-[12rem] border-border min-[521px]:border-r min-[521px]:pr-1.5",
+                (composer || phone) && shown !== "agent" && "hidden",
               )}
             >
-              {!phone && <p className={chipHeading}>Agent</p>}
+              {!composer && !phone && <p className={chipHeading}>Agent</p>}
               {(providers?.length
                 ? providers
                 : agents.map((id) => ({ id, name: agentLabel(id), agent: id }))
@@ -443,10 +562,7 @@ export function AgentModelPicker({
                         ? `${testIdPrefix}-agent-option-${entry.id}`
                         : `${testIdPrefix}-provider-option-${entry.id}`
                     }
-                    disabled={
-                      !ready ||
-                      (streaming && entry.agent === agent && entry.id !== (providerId ?? agent))
-                    }
+                    disabled={!ready || (streaming && entry.id !== (providerId ?? agent))}
                     onClick={() => {
                       if (providers?.length && onProvider) {
                         reset();
@@ -489,12 +605,14 @@ export function AgentModelPicker({
               data-testid={`${testIdPrefix}-model-select`}
               onKeyDown={onChipListKeyDown}
               className={cn(
-                "min-w-[11rem] max-w-[20rem]",
-                effortChoices.length && "border-border min-[521px]:border-r min-[521px]:pr-1.5",
-                phone && shown !== "model" && "hidden",
+                !composer && "min-w-[11rem] max-w-[20rem]",
+                !composer &&
+                  effortChoices.length &&
+                  "border-border min-[521px]:border-r min-[521px]:pr-1.5",
+                (composer || phone) && shown !== "model" && "hidden",
               )}
             >
-              {!phone && <p className={chipHeading}>Model</p>}
+              {!composer && !phone && <p className={chipHeading}>Model</p>}
               {(choices.size > 6 || query) && (
                 <Input
                   data-testid={`${testIdPrefix}-model-search`}
@@ -616,11 +734,11 @@ export function AgentModelPicker({
                 data-testid={`${testIdPrefix}-effort-select`}
                 onKeyDown={onChipListKeyDown}
                 className={cn(
-                  "min-w-[8.5rem] max-w-[10rem]",
-                  phone && shown !== "effort" && "hidden",
+                  !composer && "min-w-[8.5rem] max-w-[10rem]",
+                  (composer || phone) && shown !== "effort" && "hidden",
                 )}
               >
-                {!phone && <p className={chipHeading}>Effort</p>}
+                {!composer && !phone && <p className={chipHeading}>Effort</p>}
                 <div className="max-h-64 overflow-y-auto">
                   {[{ value: "", label: "Default" }, ...effortChoices].map((choice) => (
                     <button
@@ -633,7 +751,7 @@ export function AgentModelPicker({
                       disabled={modelsDisabled || streaming}
                       onClick={() => {
                         onEffort?.(choice.value);
-                        if (phone) setOpen(false);
+                        if (phone || composer) setOpen(false);
                       }}
                       className={chipOption}
                     >
@@ -645,8 +763,14 @@ export function AgentModelPicker({
               </div>
             )}
           </div>
-          {footer?.(() => setOpen(false))}
-          {note && (
+          {preferenceError && (
+            <p role="alert" className="px-2 py-1 text-xs text-error">
+              {preferenceError}
+            </p>
+          )}
+          {shown === "permissions" && permissions?.render?.(() => setOpen(false))}
+          {(!composer || shown === "profiles") && footer?.(() => setOpen(false))}
+          {note && (!composer || shown === "model" || shown === "agent") && (
             <div className="mt-1.5 flex items-center gap-1 border-t border-border px-2 pt-1.5 text-xs text-muted-foreground">
               Selection guidance
               <HelpPopover

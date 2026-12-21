@@ -542,7 +542,9 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-message-content").last()).toContainText("snapshots");
     await expect(page.getByTestId("chat-workspace-folder")).toBeVisible();
     await expect(page.getByTestId("chat-workspace-branch")).toBeVisible();
-    await expect(page.getByTestId("chat-permission-chip")).toBeVisible();
+    await expect(
+      page.getByTestId("chat-agent-model-button").filter({ visible: true }),
+    ).toHaveAttribute("data-mode", /.+/);
     // The header carries only the state; agent, model and cache live on the turn.
     await expect(page.getByTestId("chat-session-strip")).toHaveCount(0);
     await expect(page.getByTestId("chat-header-state").filter({ visible: true })).toHaveAttribute(

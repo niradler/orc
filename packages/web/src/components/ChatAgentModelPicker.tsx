@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { AgentModelPicker } from "@/components/AgentModelPicker";
-import { chipHeading } from "@/components/ComposerChip";
+import { permissionMenu } from "@/components/ChatPermissionSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { providerSelection } from "@/hooks/chat-provider-config";
@@ -217,6 +217,13 @@ export function ChatAgentModelPicker() {
             : undefined;
   return (
     <AgentModelPicker
+      composer
+      preferenceError={preferences.error?.message}
+      permissions={
+        assistant
+          ? undefined
+          : permissionMenu(config, capabilities, streaming, chat.changePermissions)
+      }
       agent={config.agent}
       agentName={name}
       providers={assistant ? providers.filter((item) => item === selectedProvider) : providers}
@@ -259,8 +266,7 @@ export function ChatAgentModelPicker() {
         assistant
           ? undefined
           : (close) => (
-              <div data-testid="chat-profiles" className="mt-1.5 border-t border-border pt-1.5">
-                <p className={chipHeading}>Profiles</p>
+              <div data-testid="chat-profiles">
                 <div className="flex flex-wrap items-center gap-1 px-1">
                   {preferences.profiles.map((profile) => (
                     <span
@@ -373,11 +379,6 @@ export function ChatAgentModelPicker() {
                     </form>
                   )}
                 </div>
-                {preferences.error && (
-                  <p role="alert" className="px-2 pt-1 text-xs text-error">
-                    {preferences.error.message}
-                  </p>
-                )}
               </div>
             )
       }
