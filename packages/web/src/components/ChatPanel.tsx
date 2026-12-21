@@ -1004,12 +1004,13 @@ export function ChatPanel({
   } | null>(null);
   const [savedPad, setSavedPad] = useState<{ id: string; title: string } | null>(null);
   const lastActiveKey = useRef(activeKey);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastActiveKey.current === activeKey) return;
     lastActiveKey.current = activeKey;
+    dictation.cancel();
     setActionsOpen(false);
     setSavedPad(null);
-  }, [activeKey]);
+  }, [activeKey, dictation.cancel]);
   // Selection actions insert into the active tab's draft, so they survive a
   // tab switch like text the user typed there.
   const actOnSelection = useCallback(

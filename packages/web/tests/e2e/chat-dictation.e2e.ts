@@ -1,4 +1,5 @@
 import { expect, type Page, type Route, test } from "@playwright/test";
+import { openChatHistory } from "./_chat-ui";
 import { gotoView } from "./_helpers";
 
 test.use({
@@ -117,6 +118,32 @@ for (const [label, size] of [
       expect(await input.evaluate((field: HTMLTextAreaElement) => field.selectionStart)).toBe(13);
       await expect(page.getByTestId("chat-send-button")).toBeEnabled();
       expect(chatPosts).toEqual([]);
+    });
+
+    test("switching sessions cancels pending dictation before it can edit either draft", async ({
+      page,
+    }) => {
+      await openComposer(page, true);
+      const pending = Promise.withResolvers<Route>();
+      await page.route("**/api/speech/transcribe", (route) => pending.resolve(route));
+      const input = page.getByTestId("chat-input");
+      await input.fill("First draft");
+      await page.getByTestId("chat-dictation-button").click();
+      await expect(page.getByTestId("chat-dictation-elapsed")).toHaveText(/0:0[1-9]/);
+      await page.getByTestId("chat-dictation-stop").click();
+      const route = await pending.promise;
+      await page.getByTestId("chat-clear-button").filter({ visible: true }).first().click();
+      await expect(input).toHaveValue("");
+      await input.fill("Second draft");
+      await route.fulfill({ json: { text: "late transcription" } });
+      await expect(page.getByTestId("chat-dictation-pill")).toHaveCount(0);
+      await expect(input).toHaveValue("Second draft");
+      await openChatHistory(page);
+      await page
+        .locator('[data-history-id^="draft:"]:not([data-active="true"])')
+        .getByTestId("chat-session-select")
+        .click();
+      await expect(input).toHaveValue("First draft");
     });
 
     test("the shortcut starts and Escape discards the recording", async ({ page }) => {

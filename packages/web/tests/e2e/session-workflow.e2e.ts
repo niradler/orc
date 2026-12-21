@@ -121,6 +121,7 @@ for (const width of [1440, 390]) {
       await actions.click();
       const firstTask = menu.getByTestId("detail-open-task").filter({ hasText: task.title });
       await expect(firstTask).toBeVisible();
+      if (width === 1440) await actions.click();
 
       let releaseTasks = () => {};
       const taskModule = new Promise<void>((resolve) => {
@@ -135,7 +136,6 @@ for (const width of [1440, 390]) {
       await pauseBrowserClock(page);
       try {
         if (width === 1440) {
-          await actions.click();
           await page.getByTestId("chat-session-search").fill(title);
           await expect(row).toHaveCount(1);
           await expect(row.locator('select[data-testid="link-task"]')).toHaveCount(0);
