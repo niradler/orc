@@ -151,17 +151,16 @@ for (const width of [1440, 390]) {
     expect(source).toBeDefined();
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "sessions");
-    await page.goto(`/chat?project=all&sessionView=${source?.id}`);
     const prepared = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname.endsWith("/api/chat/threads") &&
         response.request().method() === "POST",
       { timeout: 30_000 },
     );
-    await page
-      .getByTestId("session-view")
-      .getByTestId("open-chat-resume")
-      .click({ timeout: 30_000 });
+    await page.goto(`/chat?project=all&sessionLive=${source?.id}`);
+    await expect(page.getByTestId("open-chat-resume")).toHaveCount(0);
+    await expect(page.getByTestId("chat-input")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId("session-view")).toHaveCount(0);
     const thread = await (await prepared).json();
     expect(thread.historyBefore).toBe(605);
     expect(thread.messages).toHaveLength(15);

@@ -1,7 +1,8 @@
-import { nativeChatAgent, nativeChatResumeUnavailableReason } from "@orcai/core/chat";
+import { nativeChatResumeUnavailableReason } from "@orcai/core/chat";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
+  ChartColumn,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -14,21 +15,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type LiveSession, type TranscriptPage } from "@/api/client";
 import { AgentIcon } from "@/components/AgentIcon";
 import { AgentMessageText } from "@/components/AgentMessageText";
-import { ChatSessionAnalytics } from "@/components/ChatSessionAnalytics";
 import { chipOption } from "@/components/ComposerChip";
 import { Markdown } from "@/components/Markdown";
 import { SessionActions } from "@/components/SessionActions";
 import { SessionCacheUsage } from "@/components/SessionCacheUsage";
 import { SessionHistoryDetails } from "@/components/SessionHistoryDetails";
 import { SessionLineage } from "@/components/SessionLineage";
-import { SessionMessageInbox } from "@/components/SessionMessageInbox";
 import { SnoozedWaitingBanner } from "@/components/SnoozeMenu";
 import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useChat } from "@/hooks/useChat";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useTranscript } from "@/hooks/useSessions";
 import { liveSessionState } from "@/lib/agent-state";
@@ -210,41 +208,15 @@ function Block({
   );
 }
 
-/**
- * The read-only view of a discovered session: its transcript, cache usage, lineage,
- * scratchpads and message queue. Resumable providers open in chat instead; this stays
- * the reader for providers whose store chat cannot continue and for reading without
- * importing the conversation.
- */
-/** Analytics stay collapsed: the transcript is the page, and the charts are
- *  worth loading only when someone asks for them. */
-function SessionAnalyticsDetails({ sessionId, live }: { sessionId: string; live: boolean }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details
-      data-testid="session-analytics"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer py-2 text-xs text-muted-foreground max-sm:py-3.5 pointer-coarse:py-3.5">
-        Analytics
-      </summary>
-      {open && (
-        <div className="max-h-[60vh] overflow-y-auto border-t border-border p-3">
-          <ChatSessionAnalytics sessionId={sessionId} streaming={live} hideOnError />
-        </div>
-      )}
-    </details>
-  );
-}
-
+/** Read a provider transcript without importing or changing chat history. */
 export function SessionView({
   sessionId,
   initialQuery = "",
-  onResumed,
+  onAnalytics,
 }: {
   sessionId: string;
   initialQuery?: string;
-  onResumed: () => void;
+  onAnalytics: () => void;
 }) {
   const [query, setQuery] = useState<string | null>(initialQuery || null);
   const searchOpen = query !== null;
@@ -311,32 +283,15 @@ export function SessionView({
     if (matches.length > 0) setCursor((c) => (c + step + matches.length) % matches.length);
   };
   const continueReason = session ? nativeChatResumeUnavailableReason(session.agent) : null;
-  const resumable = session ? Boolean(nativeChatAgent(session.agent)) : false;
-  const [resuming, setResuming] = useState(false);
-  const [resumeError, setResumeError] = useState("");
+  const [copyError, setCopyError] = useState("");
   const [copied, setCopied] = useState(false);
   const command = session ? (resumeCommand(session) ?? "") : "";
-  const chat = useChat();
   const copyCommand = async () => {
-    setResumeError("");
-    if (!(await copyText(command))) return setResumeError(CLIPBOARD_ERROR);
+    setCopyError("");
+    if (!(await copyText(command))) return setCopyError(CLIPBOARD_ERROR);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
-  const resume = async () => {
-    if (!session || resuming) return;
-    setResuming(true);
-    setResumeError("");
-    try {
-      chat.openThread(await api.chat.resume(session.id));
-      onResumed();
-    } catch (cause) {
-      setResumeError(cause instanceof Error ? cause.message : "The session could not be opened.");
-    } finally {
-      setResuming(false);
-    }
-  };
-
   const queryClient = useQueryClient();
   const humanRequests = useHumanRequests();
   const pendingRequests = useMemo(
@@ -374,25 +329,14 @@ export function SessionView({
       <div className="max-h-[70%] shrink-0 overflow-y-auto border-b border-surface-highest px-4 py-1 sm:px-6">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           {session && <AgentIcon agent={session.agent} />}
+          <span data-testid="session-view-read-only">Read-only</span>
           {pendingRequests.length > 0 && <StateBadge state="needs-you" />}
           {data && (
             <span data-testid="transcript-status" className="truncate tabular-nums">
-              {data.total} {data.total === 1 ? "turn" : "turns"}
+              · {data.total} {data.total === 1 ? "turn" : "turns"}
             </span>
           )}
           <span className="flex-1" />
-          {resumable && (
-            <Button
-              data-testid="open-chat-resume"
-              variant="ghost"
-              size="sm"
-              className="max-sm:h-11 pointer-coarse:h-11 text-primary"
-              disabled={resuming}
-              onClick={() => void resume()}
-            >
-              {resuming ? "Opening…" : "Continue in chat"}
-            </Button>
-          )}
           <Button
             ref={searchButton}
             {...iconButton}
@@ -454,6 +398,14 @@ export function SessionView({
                   )}
                 </button>
               )}
+              <PopoverClose
+                data-testid="session-analytics"
+                className={chipOption}
+                onClick={onAnalytics}
+              >
+                <ChartColumn size={14} aria-hidden />
+                Analytics
+              </PopoverClose>
               <PopoverClose
                 data-testid="transcript-refresh"
                 className={chipOption}
@@ -519,20 +471,18 @@ export function SessionView({
             }
           />
         )}
-        {session && !resumable && continueReason && (
-          <p data-testid="session-view-read-only" className="mt-2 text-xs text-outline">
+        {continueReason && (
+          <p data-testid="session-read-only-reason" className="py-1 text-xs text-outline">
             {continueReason}
           </p>
         )}
-        {resumeError && (
+        {copyError && (
           <p role="alert" className="mt-2 text-xs text-error">
-            {resumeError}
+            {copyError}
           </p>
         )}
         <SessionCacheUsage sessionId={sessionId} live={live} />
-        <SessionAnalyticsDetails sessionId={sessionId} live={live} />
         {session && <SessionLineage sessionId={session.id} />}
-        {session && <SessionMessageInbox session={session} />}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
@@ -567,11 +517,6 @@ export function SessionView({
               {error
                 ? `Could not load the conversation: ${error.message}`
                 : "No conversation was recorded for this session."}
-              <p className="mt-2">
-                {resumable
-                  ? "Open it from the session list to continue it in chat."
-                  : "This provider keeps its CLI history separate, so it cannot continue in chat."}
-              </p>
               <button
                 type="button"
                 className="mt-3 min-h-11 text-primary hover:underline"

@@ -633,7 +633,8 @@ for (const width of [1440, 390]) {
           path: `${repoRoot()}/docs/public/screens/session-cache.png`,
           animations: "disabled",
         });
-      await page.getByTestId("session-analytics").locator("summary").click();
+      await view.getByTestId("session-view-actions").click();
+      await page.getByTestId("session-analytics").click();
       await expect(page.getByTestId("chat-context-map")).toBeVisible();
       await expect(page.getByTestId("chat-token-map")).toBeVisible();
       await expect(page.getByTestId("chat-context-chart")).toBeVisible();

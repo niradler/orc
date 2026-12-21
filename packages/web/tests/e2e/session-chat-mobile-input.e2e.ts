@@ -211,7 +211,7 @@ for (const width of [1280, 390])
     );
     await cursor.getByTestId("chat-resume-live").click();
     const view = page.getByTestId("session-view");
-    await expect(view.getByTestId("session-view-read-only")).toContainText(
+    await expect(view.getByTestId("session-read-only-reason")).toContainText(
       "separate session stores",
     );
     await expect(view.getByTestId("open-chat-resume")).toHaveCount(0);

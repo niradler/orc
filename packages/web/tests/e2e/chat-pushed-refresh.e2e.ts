@@ -191,6 +191,8 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-agent-running")).toHaveText(
       "Running in its own agent · sends queue",
     );
+    const messages = page.getByTestId("session-messages");
+    await expect(messages).toHaveCount(0);
     await input.fill("Also check the eval split");
     await expect(send).toBeEnabled();
     await expect(send).toHaveAccessibleName("Queue for its next safe point");
@@ -198,9 +200,14 @@ for (const width of [1440, 390]) {
     await expect.poll(() => inbox.length).toBe(1);
     expect(inbox[0]?.body).toBe("Also check the eval split");
     await expect(input).toHaveValue("");
-    const messages = page.getByTestId("session-messages");
     await expect(messages).toContainText("1 queued");
-    await expect(messages.getByTestId("session-message-compose")).toHaveCount(0);
+    const toggle = messages.getByTestId("session-messages-toggle");
+    await toggle.click();
+    await expect(messages.getByTestId("session-message-row")).toContainText(
+      "Also check the eval split",
+    );
+    await expect(messages.getByRole("textbox")).toHaveCount(0);
+    await toggle.click();
     await page.screenshot({ path: testInfo.outputPath(`agent-queue-${width}.png`) });
 
     state.changed = true;

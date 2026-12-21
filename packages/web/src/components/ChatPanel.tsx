@@ -1346,7 +1346,7 @@ export function ChatPanel({
               <SessionView
                 key={viewId}
                 sessionId={viewId}
-                onResumed={() => home.go({ listOpen: false, viewId: null }, { replace: true })}
+                onAnalytics={() => setAnalyticsOpen(true)}
               />
             </div>
           )}
@@ -1969,7 +1969,7 @@ export function ChatPanel({
                       {queueToAgent.error.message}
                     </p>
                   )}
-                  {agentInbox && <SessionMessageInbox session={agentInbox} compose={false} />}
+                  {agentInbox && <SessionMessageInbox sessionId={agentInbox.id} />}
                 </div>
               )}
               {streaming && (
@@ -2356,8 +2356,9 @@ export function ChatPanel({
           <DialogTitle className="sr-only">Session analytics</DialogTitle>
           {analyticsOpen && (
             <ChatSessionAnalytics
-              threadId={thread?.id}
-              streaming={false}
+              threadId={viewId ? null : thread?.id}
+              sessionId={viewId}
+              streaming={Boolean(viewId && viewed && viewed.status !== "stopped")}
               focusModel={analyticsFocusModel}
             />
           )}
