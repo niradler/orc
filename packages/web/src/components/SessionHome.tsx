@@ -218,7 +218,7 @@ export function SessionHomeToggles({
           data-testid="session-drawer-toggle"
           aria-label={home.drawer ? "Hide terminal" : "Show terminal"}
           aria-pressed={home.drawer}
-          className={iconButton}
+          className={cn(iconButton, gestures && "min-h-11 min-w-11")}
           onClick={() => home.go({ drawer: !home.drawer })}
         >
           <PanelBottom size={17} />
@@ -237,7 +237,7 @@ export function SessionHomeToggles({
           data-testid="session-inspector-toggle"
           aria-label={home.inspector ? "Hide inspector" : "Show inspector"}
           aria-pressed={!!home.inspector}
-          className={iconButton}
+          className={cn(iconButton, gestures && "min-h-11 min-w-11")}
           onClick={() => home.go({ inspector: home.inspector ? null : "overview" })}
         >
           <PanelRight size={17} />
