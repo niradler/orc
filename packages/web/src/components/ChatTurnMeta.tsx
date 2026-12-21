@@ -191,7 +191,7 @@ export const ChatTurnMeta = memo(function ChatTurnMeta({
           title={[`${verb} ${formatDuration(durationMs)}`, ended && `ended ${ended}`]
             .filter(Boolean)
             .join(", ")}
-          className="tabular-nums"
+          className="chat-footer-duration tabular-nums"
         >
           {!reason && <span className="sr-only">{verb} </span>}
           {formatDuration(durationMs)}

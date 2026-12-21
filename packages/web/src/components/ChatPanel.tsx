@@ -1,5 +1,6 @@
 import { MessagePrimitive, ThreadPrimitive } from "@assistant-ui/react";
 import { ChatTurnSchema } from "@orcai/core/chat";
+import { ORC_HANDOFF_PREAMBLE } from "@orcai/core/chat-context";
 import { agentLabel, supportsManualCompaction } from "@orcai/core/coding-agents";
 import {
   parseSessionDeliveryEnvelope,
@@ -32,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  type ComponentProps,
   Fragment,
   type ReactNode,
   useCallback,
@@ -90,8 +92,8 @@ import {
   useVoiceMode,
 } from "@/components/ChatVoiceMode";
 import { ChatWorkStatus } from "@/components/ChatWorkStatus";
-import { ChatWorkspaceControls } from "@/components/ChatWorkspaceControls";
-import { ComposerBoxContext } from "@/components/ComposerChip";
+import { ChatWorkspaceControls, SessionWorkspace } from "@/components/ChatWorkspaceControls";
+import { ComposerBoxContext, chipOption } from "@/components/ComposerChip";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { MobileChatShell } from "@/components/chat-mobile/MobileChatShell";
 import { IssueStartCountdown } from "@/components/IssueStartCountdown";
@@ -108,7 +110,6 @@ import { SessionLineage } from "@/components/SessionLineage";
 import { SessionMessageInbox } from "@/components/SessionMessageInbox";
 import { SessionView } from "@/components/SessionView";
 import { SnoozedWaitingBanner } from "@/components/SnoozeMenu";
-import { StateBadge } from "@/components/StateBadge";
 import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -134,16 +135,10 @@ import {
   useSessionSubagents,
 } from "@/hooks/useSessions";
 import { useCompactViewport } from "@/hooks/useVisualViewport";
-import {
-  type AgentState,
-  chatSessionState,
-  liveSessionState,
-  pendingLabel,
-} from "@/lib/agent-state";
+import { pendingLabel } from "@/lib/agent-state";
 import { chatBackgroundWork } from "@/lib/chat-background";
 import { commandSegments } from "@/lib/chat-commands";
 import { chatDividers } from "@/lib/chat-dividers";
-
 import { retryPrompt } from "@/lib/chat-retry";
 import {
   appendDraftQuote,
@@ -163,7 +158,6 @@ import {
   composerHandoffTransform,
 } from "@/lib/composer-handoff";
 import { ChatFilePreviewContext, useDesktopPreview } from "@/lib/desktop-preview-context";
-import { THIS_SERVER } from "@/lib/host-labels";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
@@ -174,6 +168,64 @@ import { cn } from "@/lib/utils";
 const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
 // Three rows of 16px text at leading-relaxed, plus the composer's own padding.
 const HERO_INPUT_HEIGHT = 96;
+
+// Share one observer per scroller. Keep each anchor for history links and preserve
+// the measured row height while the rich contents are outside the reading area.
+function historyWindow(root: HTMLElement) {
+  const listeners = new Map<Element, (entry: IntersectionObserverEntry) => void>();
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) listeners.get(entry.target)?.(entry);
+    },
+    { root, rootMargin: "900px 0px" },
+  );
+  return (row: HTMLElement, notify: (entry: IntersectionObserverEntry) => void) => {
+    listeners.set(row, notify);
+    observer.observe(row);
+    return () => {
+      observer.unobserve(row);
+      listeners.delete(row);
+    };
+  };
+}
+
+function ChatMessageFrame({
+  observe,
+  children,
+  style,
+  plainText,
+  ...props
+}: ComponentProps<typeof MessagePrimitive.Root> & {
+  observe: ReturnType<typeof historyWindow> | null;
+  plainText: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row || !observe) return;
+    return observe(row, (entry) => {
+      if (entry.isIntersecting) setHeight(null);
+      else if (
+        entry.boundingClientRect.height &&
+        !row.matches(":focus-within") &&
+        !row.querySelector("details[open]") &&
+        !window.getSelection()?.containsNode(row, true)
+      )
+        setHeight(entry.boundingClientRect.height);
+    });
+  }, [observe]);
+  const reserved = observe && height;
+  return (
+    <MessagePrimitive.Root
+      {...props}
+      ref={ref}
+      style={reserved ? { height: reserved, position: "relative" } : style}
+    >
+      {reserved ? <span className="sr-only">{plainText}</span> : children}
+    </MessagePrimitive.Root>
+  );
+}
 
 function PersistentSessionPicker({ instance }: { instance: string }) {
   const { pathname } = useLocation();
@@ -225,8 +277,7 @@ interface ChatPanelProps {
 }
 const iconButton =
   "inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40";
-const actionButton =
-  "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40";
+
 const textParts = {
   Text: ({ text }: { text: string }) => <AgentMessageText>{text}</AgentMessageText>,
 };
@@ -243,100 +294,10 @@ function attachmentKey(file: File): string {
   return key;
 }
 
-/** Refresh and Compact render inline in wide headers and as labeled rows in the
- *  actions menu; one component keeps every presentation identical. */
-function ChatRefreshAction({
-  row = false,
-  large = false,
-  stale,
-  busy,
-  disabled,
-  onRefresh,
-}: {
-  row?: boolean;
-  large?: boolean;
-  stale: boolean;
-  busy: boolean;
-  disabled: boolean;
-  onRefresh: () => void;
-}) {
-  const button = (
-    <button
-      type="button"
-      data-testid="chat-refresh-button"
-      onClick={onRefresh}
-      disabled={disabled}
-      className={cn(
-        row ? actionButton : iconButton,
-        large && "min-h-11 min-w-11",
-        stale && "text-warning",
-      )}
-      data-stale={stale || undefined}
-      aria-label={stale ? "Refresh session: it changed outside this chat" : "Refresh session"}
-    >
-      <RefreshCw size={17} className={busy ? "animate-spin" : undefined} />
-      {row && "Refresh session"}
-    </button>
-  );
-  return row ? button : <ActionHelp label="Refresh session">{button}</ActionHelp>;
+function hasItems(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.length > 0;
 }
 
-function ChatAnalyticsAction({
-  row = false,
-  large = false,
-  disabled,
-  onOpen,
-}: {
-  row?: boolean;
-  large?: boolean;
-  disabled: boolean;
-  onOpen: () => void;
-}) {
-  const button = (
-    <button
-      type="button"
-      data-testid="chat-analytics-button"
-      onClick={onOpen}
-      disabled={disabled}
-      className={cn(row ? actionButton : iconButton, large && "min-h-11 min-w-11")}
-      aria-label="Session analytics"
-    >
-      <ChartColumn size={17} />
-      {row && "Session analytics"}
-    </button>
-  );
-  return row ? button : <ActionHelp label="Session analytics">{button}</ActionHelp>;
-}
-
-function ChatCompactAction({
-  agent,
-  row = false,
-  large = false,
-  disabled,
-  onCompact,
-}: {
-  agent: string;
-  row?: boolean;
-  large?: boolean;
-  disabled: boolean;
-  onCompact: () => void;
-}) {
-  if (!supportsManualCompaction(agent)) return null;
-  const button = (
-    <button
-      type="button"
-      data-testid="chat-compact-button"
-      aria-label="Compact context"
-      className={cn(row ? actionButton : iconButton, large && "min-h-11 min-w-11")}
-      disabled={disabled}
-      onClick={onCompact}
-    >
-      <ChevronsDownUp size={17} />
-      {row && "Compact context"}
-    </button>
-  );
-  return row ? button : <ActionHelp label="Compact context">{button}</ActionHelp>;
-}
 export function ChatPanel({
   open,
   onToggle,
@@ -354,6 +315,7 @@ export function ChatPanel({
     hiddenMessages,
     streamingId,
     streaming,
+    stopRequested,
     reconnecting,
     refreshing,
     refresh,
@@ -385,6 +347,8 @@ export function ChatPanel({
     setDraft,
     queued,
     queuePaused,
+    queueWarning,
+    queueSaving,
     editingQueuedId,
     queuedDraft,
     setQueuedDraft,
@@ -492,19 +456,6 @@ export function ChatPanel({
     () => threadPendingRequests.find((request) => isRequestSnoozed(request)) ?? null,
     [threadPendingRequests],
   );
-  const runClaim = !!session.data?.running || session.data?.live?.status === "running";
-  const sessionState: AgentState | null = chatSessionState({
-    needsYou: !!permission || !!question || threadPendingRequests.length > 0,
-    failed: !!error,
-    streaming,
-    reconnecting,
-    refreshing,
-    turnElsewhere,
-    runClaim,
-    hasThread: !!thread,
-    workingChildren: session.data?.workingChildren,
-    waitingChildren: session.data?.waitingChildren,
-  });
   const childWorking = session.data?.workingChildren ?? 0;
   const childWaiting = session.data?.waitingChildren ?? 0;
   useEffect(() => {
@@ -564,7 +515,7 @@ export function ChatPanel({
     lastMessage?.role === "assistant" && lastMessage.turn?.outcome === "failed"
       ? lastMessage.turn.error
       : undefined;
-  const bannerError = error && error !== lastTurnError ? error : null;
+  const bannerError = error && error !== lastTurnError ? error : queueWarning;
   const background = chatBackgroundWork(
     streaming ? activity : lastMessage?.role === "assistant" ? (lastMessage.activity ?? []) : [],
     children.data ?? [],
@@ -605,17 +556,7 @@ export function ChatPanel({
       );
     }
   };
-  // Stop is cooperative: the turn keeps running until the agent ends it. Show that the
-  // request landed instead of letting a second click look like a no-op.
-  const [stopRequested, setStopRequested] = useState(false);
-  useEffect(() => {
-    if (!streaming) setStopRequested(false);
-  }, [streaming]);
   const stopping = streaming && (stopRequested || session.data?.stopping === true);
-  const requestStop = () => {
-    setStopRequested(true);
-    cancel();
-  };
   const { pathname } = useLocation();
   const ownsSessionHome = fullscreen || pathname !== "/chat";
   const home = useSessionHome();
@@ -785,7 +726,6 @@ export function ChatPanel({
     : viewId
       ? (viewed?.name ?? "Session")
       : (session.data?.title ?? thread?.title);
-  const headerState = viewId ? (viewed ? liveSessionState(viewed) : null) : sessionState;
   const dividers = useMemo(
     () =>
       chatDividers(
@@ -880,6 +820,14 @@ export function ChatPanel({
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
   });
+  const longHistory = messages.length > 100;
+  const observeHistory = useMemo(
+    () =>
+      scroll.element && longHistory && typeof IntersectionObserver !== "undefined"
+        ? historyWindow(scroll.element)
+        : null,
+    [scroll.element, longHistory],
+  );
   useInventoryJump(scroll.element, scroll.revealMessage, {
     thread,
     messages,
@@ -930,9 +878,6 @@ export function ChatPanel({
     refreshing ||
     queued.length > 0 ||
     files.length > 0;
-  const header = useRef<HTMLElement>(null);
-  const [headerWidth, setHeaderWidth] = useState(0);
-  const headerWide = headerWidth >= 620;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   // Which pending question the human folded away; a new request id opens expanded.
@@ -945,76 +890,133 @@ export function ChatPanel({
     setAnalyticsFocusModel(model);
     setAnalyticsOpen(true);
   };
-  const actionMenuRows = (includeSessionActions: boolean) => (
-    <>
-      {assistant ? (
-        <Link to={assistantSettingsUrl} className={actionButton}>
-          <Settings2 size={17} />
-          {assistantSettingsLabel}
-        </Link>
-      ) : (
-        <button
-          type="button"
-          data-testid="chat-config-button"
-          aria-label="Session settings"
-          className={actionButton}
-          onClick={() => {
-            setActionsOpen(false);
-            setSettingsOpen(true);
-          }}
+  const workspace = thread && fullscreen && !assistant && !viewId && !terminalCenter && (
+    <SessionWorkspace thread={thread} projectName={projectName} menu={phone} />
+  );
+  const breadcrumb = (
+    <span data-testid="session-project-breadcrumb" className="truncate text-muted-foreground">
+      {projectName}
+    </span>
+  );
+  const sessionTitle = title ?? "New session";
+  const heading = (
+    <span className="min-w-0 text-left leading-tight">
+      <span className="block truncate">{sessionTitle}</span>
+      {phone && !assistant && owner && (
+        <span className="block truncate text-xs font-normal">{breadcrumb}</span>
+      )}
+    </span>
+  );
+  const refreshAction = (
+    <button
+      type="button"
+      data-testid="chat-refresh-button"
+      onClick={() => {
+        setActionsOpen(false);
+        void reload();
+      }}
+      disabled={!thread || refreshing}
+      className={cn(chipOption, sessionChanged && "text-warning")}
+      data-stale={sessionChanged || undefined}
+      aria-label={
+        sessionChanged ? "Refresh session: it changed outside this chat" : "Refresh session"
+      }
+    >
+      <RefreshCw size={17} className={refreshing || reconnecting ? "animate-spin" : undefined} />
+      Refresh session
+    </button>
+  );
+  const terminalAction = !assistant && (
+    <ChatContinueInTerminal control={terminalControl} onOpen={() => setActionsOpen(false)} />
+  );
+  const sessionActions =
+    viewId || terminalCenter ? (
+      heading
+    ) : (
+      <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Session actions for ${sessionTitle}`}
+            title={sessionTitle}
+            data-testid="chat-options-button"
+            className={cn(
+              "inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 text-sm font-medium hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-focus max-lg:min-h-11 pointer-coarse:min-h-11",
+              sessionChanged && "text-warning",
+            )}
+          >
+            {persistentSide ? (
+              <MoreHorizontal size={17} />
+            ) : (
+              <>
+                {heading}
+                <ChevronDown size={13} className="shrink-0 text-muted-foreground" aria-hidden />
+              </>
+            )}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          data-testid="chat-actions-menu"
+          aria-label="Session actions"
+          align="start"
+          className="w-56 p-1 [&_svg]:size-4 [&_svg]:text-muted-foreground"
         >
-          <Settings2 size={17} />
-          Session settings
-        </button>
-      )}
-      {!assistant && !terminalCenter && (
-        <ChatContinueInTerminal
-          control={terminalControl}
-          onOpen={() => setActionsOpen(false)}
-          labelled
-        />
-      )}
-      {includeSessionActions && (
-        <>
-          <ChatRefreshAction
-            row
-            stale={sessionChanged}
-            busy={refreshing || reconnecting}
-            disabled={!thread || refreshing}
-            onRefresh={() => {
-              setActionsOpen(false);
-              void reload();
-            }}
-          />
-          <ChatAnalyticsAction
-            row
+          {assistant ? (
+            <Link to={assistantSettingsUrl} className={chipOption}>
+              <Settings2 size={17} />
+              {assistantSettingsLabel}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              data-testid="chat-config-button"
+              aria-label="Session settings"
+              className={chipOption}
+              onClick={() => {
+                setActionsOpen(false);
+                setSettingsOpen(true);
+              }}
+            >
+              <Settings2 size={17} />
+              Session settings
+            </button>
+          )}
+          {phone && workspace}
+          {terminalAction}
+          {refreshAction}
+          <button
+            type="button"
+            data-testid="chat-analytics-button"
             disabled={!thread}
-            onOpen={() => {
+            className={chipOption}
+            onClick={() => {
               setActionsOpen(false);
               setAnalyticsOpen(true);
             }}
-          />
-          <ChatCompactAction
-            row
-            agent={config.agent}
-            disabled={compactDisabled}
-            onCompact={() => {
-              setActionsOpen(false);
-              void send("/compact");
-            }}
-          />
-        </>
-      )}
-    </>
-  );
+          >
+            <ChartColumn size={17} />
+            Session analytics
+          </button>
+          {supportsManualCompaction(config.agent) && (
+            <button
+              type="button"
+              data-testid="chat-compact-button"
+              className={chipOption}
+              disabled={compactDisabled}
+              onClick={() => {
+                setActionsOpen(false);
+                void send("/compact");
+              }}
+            >
+              <ChevronsDownUp size={17} />
+              Compact context
+            </button>
+          )}
+        </PopoverContent>
+      </Popover>
+    );
   useEffect(() => {
-    if (!open || headerWide) setActionsOpen(false);
-  }, [open, headerWide]);
-  useLayoutEffect(() => {
-    if (!open || !header.current) return;
-    const observer = new ResizeObserver(([entry]) => setHeaderWidth(entry?.contentRect.width ?? 0));
-    observer.observe(header.current);
-    return () => observer.disconnect();
+    if (!open) setActionsOpen(false);
   }, [open]);
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -1038,11 +1040,13 @@ export function ChatPanel({
   } | null>(null);
   const [savedPad, setSavedPad] = useState<{ id: string; title: string } | null>(null);
   const lastActiveKey = useRef(activeKey);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastActiveKey.current === activeKey) return;
     lastActiveKey.current = activeKey;
+    dictation.cancel();
+    setActionsOpen(false);
     setSavedPad(null);
-  }, [activeKey]);
+  }, [activeKey, dictation.cancel]);
   // Selection actions insert into the active tab's draft, so they survive a
   // tab switch like text the user typed there.
   const actOnSelection = useCallback(
@@ -1094,15 +1098,12 @@ export function ChatPanel({
   const highlighted = draftSegments.some((segment) => segment.command);
   useLayoutEffect(() => {
     if (!open) return;
-    // Three rows in the hero; one row once the composer is docked.
-    const floor = hero ? HERO_INPUT_HEIGHT : 42;
+    // Measure the placeholder too. It can wrap on a narrow phone.
+    const floor = hero && !draft ? HERO_INPUT_HEIGHT : 42;
     const measure = () => {
       if (!input.current) return;
       input.current.style.height = "auto";
-      // Typed text decides its own height; an empty hero keeps three rows.
-      const height = draft
-        ? Math.min(Math.max(input.current.scrollHeight, 42), 160)
-        : Math.min(floor, 160);
+      const height = Math.min(Math.max(input.current.scrollHeight, floor), 160);
       input.current.style.height = `${height}px`;
     };
     measure();
@@ -1205,10 +1206,9 @@ export function ChatPanel({
       <MobileChatShell enabled={fullscreen && phone} home={home} context={context}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header
-            ref={header}
             data-chat-gesture-header={phone ? "true" : undefined}
             className={cn(
-              "chat-header shrink-0",
+              "chat-header @container shrink-0",
               phone
                 ? "flex items-center gap-1 px-1 py-0.5"
                 : "flex min-h-12 items-center gap-1 px-3 py-1",
@@ -1225,7 +1225,7 @@ export function ChatPanel({
                 className={cn(iconButton, "mr-2 shrink-0 gap-1", phone && "min-h-11 min-w-11")}
               >
                 <ArrowLeft size={17} />
-                {headerWide && <span className="text-sm">Back to chat</span>}
+                <span className="hidden text-sm @min-[620px]:inline">Back to chat</span>
               </button>
             )}
             {!phone && terminalBack}
@@ -1243,7 +1243,7 @@ export function ChatPanel({
                 </button>
               </ActionHelp>
             )}
-            {phone ? (
+            {phone && (
               <>
                 {terminalBack}
                 <button
@@ -1256,192 +1256,58 @@ export function ChatPanel({
                 >
                   <History size={17} />
                 </button>
-                <button
-                  type="button"
-                  data-testid="chat-clear-button"
-                  aria-label="New session"
-                  title="New session"
-                  disabled={
-                    assistantSessions
-                      ? assistantSessions.disabled
-                      : tabs.some(
-                          (tab) =>
-                            tab.key !== activeKey &&
-                            (tab.permissions.length ||
-                              tab.questions.length ||
-                              tab.attention ||
-                              tab.error),
-                        )
-                  }
-                  className={cn(iconButton, "min-h-11 min-w-11 shrink-0")}
-                  onClick={() => {
-                    if (assistantSessions) return assistantSessions.choose({ action: "new" });
-                    leaveAssistant();
-                    newTab();
-                    if (ownsSessionHome) home.go({ terminalId: null });
-                  }}
-                >
-                  <SquarePen size={17} />
-                </button>
-                <div className="min-w-0 flex-1">
-                  <h2
-                    className="truncate text-sm font-medium"
-                    title={`${projectName} / ${title ?? "New session"}`}
-                  >
-                    {title ?? "New session"}
-                  </h2>
-                  <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                    {headerState && (
-                      <StateBadge
-                        state={headerState}
-                        compact
-                        testId="chat-header-state"
-                        className="shrink-0"
-                      />
-                    )}
-                    <span className="truncate">
-                      <span data-testid="session-project-breadcrumb">{projectName}</span>
-                      {" · "}
-                      {(viewId ? viewed?.host : thread?.host) ?? THIS_SERVER}
-                    </span>
-                  </p>
-                </div>
-                {streaming && !viewId && (
-                  <LoaderCircle
-                    size={14}
-                    aria-hidden="true"
-                    className="chat-compact-activity shrink-0 text-progress motion-safe:animate-spin"
-                  />
-                )}
-                <SessionHomeToggles home={home} gestures />
-                {!viewId && (
-                  <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
-                    <PopoverTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label="Session actions"
-                        data-testid="chat-options-button"
-                        className={cn(
-                          iconButton,
-                          "min-h-11 min-w-11 shrink-0",
-                          sessionChanged && "text-warning",
-                        )}
-                      >
-                        <MoreHorizontal size={17} />
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent
-                      data-testid="chat-actions-menu"
-                      aria-label="Session actions"
-                      align="end"
-                      className="flex w-56 flex-col gap-1 p-1"
-                    >
-                      {actionMenuRows(!terminalCenter)}
-                    </PopoverContent>
-                  </Popover>
-                )}
               </>
-            ) : persistentSide ? (
+            )}
+            {!phone && persistentSide ? (
               <PersistentSessionPicker instance={persistentSide.id} />
-            ) : title || fullscreen ? (
+            ) : (
               <h2
-                className="flex min-w-0 shrink items-center gap-1.5 text-sm font-medium"
+                className="flex min-w-0 items-center gap-1 text-sm font-medium"
                 title={fullscreen ? `${projectName} / ${title ?? "New session"}` : title}
               >
-                {fullscreen && !assistant && (
-                  <>
-                    <span
-                      data-testid="session-project-breadcrumb"
-                      className={cn("max-w-[40%]", "truncate text-muted-foreground")}
-                    >
-                      {projectName}
-                    </span>
+                {!phone && fullscreen && !assistant && (owner || workspace) && (
+                  <span className="chat-header-controls flex min-w-0 max-w-[min(32cqw,18rem)] items-center gap-1 text-muted-foreground max-sm:shrink-0">
+                    {workspace || breadcrumb}
                     <span aria-hidden="true" className="text-muted-foreground">
                       /
                     </span>
-                  </>
+                  </span>
                 )}
-                <span className="min-w-0 truncate">{title ?? "New session"}</span>
+                {sessionActions}
               </h2>
-            ) : null}
-            {!phone && Boolean(title || fullscreen) && (
-              <span aria-hidden="true" className="h-3 w-px shrink-0 bg-outline-variant" />
             )}
-            {!phone &&
-              headerState &&
-              !(headerState === "working" && headerWide && !terminalCenter && !viewId) && (
-                <StateBadge
-                  state={headerState}
-                  compact={!headerWide}
-                  testId="chat-header-state"
-                  className="shrink-0"
-                />
-              )}
-            {/* Session facts sit beside the title; actions stay at the right edge. */}
-            {!phone && <div className="min-w-0 flex-1" aria-hidden="true" />}
-            {!phone &&
-              (terminalCenter || viewId ? null : headerWide ? (
-                <div data-testid="chat-header-actions" className="flex shrink-0 items-center gap-1">
-                  <ChatRefreshAction
-                    stale={sessionChanged}
-                    busy={refreshing || reconnecting || headerState === "working"}
-                    disabled={!thread || refreshing}
-                    onRefresh={() => void reload()}
-                  />
-                  <ChatAnalyticsAction disabled={!thread} onOpen={() => setAnalyticsOpen(true)} />
-                  {!assistant && <ChatContinueInTerminal control={terminalControl} />}
-                  <ChatCompactAction
-                    agent={config.agent}
-                    disabled={compactDisabled}
-                    onCompact={() => void send("/compact")}
-                  />
-                  {assistant ? (
-                    <ActionHelp label={assistantSettingsLabel}>
-                      <Link
-                        to={assistantSettingsUrl}
-                        className={iconButton}
-                        aria-label={assistantSettingsLabel}
-                      >
-                        <Settings2 size={17} />
-                      </Link>
-                    </ActionHelp>
-                  ) : (
-                    <ActionHelp label="Session settings">
-                      <button
-                        type="button"
-                        data-testid="chat-config-button"
-                        aria-label="Session settings"
-                        className={iconButton}
-                        onClick={() => setSettingsOpen(true)}
-                      >
-                        <Settings2 size={17} />
-                      </button>
-                    </ActionHelp>
-                  )}
-                </div>
-              ) : (
-                <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label="Session actions"
-                      data-testid="chat-options-button"
-                      className={cn(iconButton, sessionChanged && "text-warning")}
-                    >
-                      <MoreHorizontal size={17} />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    data-testid="chat-actions-menu"
-                    aria-label="Session actions"
-                    align="end"
-                    className="flex w-52 flex-col gap-1 p-1"
-                  >
-                    {actionMenuRows(true)}
-                  </PopoverContent>
-                </Popover>
-              ))}
-            {fullscreen && !phone && <SessionHomeToggles home={home} />}
+            <div className="min-w-0 flex-1" aria-hidden="true" />
+            {phone && (
+              <button
+                type="button"
+                data-testid="chat-clear-button"
+                aria-label="New session"
+                title="New session"
+                disabled={
+                  assistantSessions
+                    ? assistantSessions.disabled
+                    : tabs.some(
+                        (tab) =>
+                          tab.key !== activeKey &&
+                          (tab.permissions.length ||
+                            tab.questions.length ||
+                            tab.attention ||
+                            tab.error),
+                      )
+                }
+                className={cn(iconButton, "min-h-11 min-w-11 shrink-0")}
+                onClick={() => {
+                  if (assistantSessions) return assistantSessions.choose({ action: "new" });
+                  leaveAssistant();
+                  newTab();
+                  if (ownsSessionHome) home.go({ terminalId: null });
+                }}
+              >
+                <SquarePen size={17} />
+              </button>
+            )}
+            {!phone && persistentSide && sessionActions}
+            {fullscreen && <SessionHomeToggles home={home} gestures={phone} />}
             {onToggleFullscreen && (
               <ActionHelp label="Full screen chat">
                 <button
@@ -1505,7 +1371,7 @@ export function ChatPanel({
               <SessionView
                 key={viewId}
                 sessionId={viewId}
-                onResumed={() => home.go({ listOpen: false, viewId: null }, { replace: true })}
+                onAnalytics={() => setAnalyticsOpen(true)}
               />
             </div>
           )}
@@ -1604,12 +1470,33 @@ export function ChatPanel({
                       const usage = message.id === lastAssistant?.id ? turnUsage : null;
                       const deliveries =
                         message.role === "user"
-                          ? Array.isArray(custom.deliveries) && custom.deliveries.length > 0
+                          ? hasItems(custom.deliveries)
                             ? (custom.deliveries as SessionDelivery[])
                             : parseSessionDeliveryEnvelope(content)
                           : null;
                       const isDelivery = !!deliveries?.length;
                       const sections = dividers.inline.get(message.id);
+                      const attachments = hasItems(custom.attachments) && (
+                        <ChatAttachments value={custom.attachments} />
+                      );
+                      // A grouped assistant bubble can inherit the first message's turn.
+                      const activityTurn =
+                        !live && !turn && custom.turn
+                          ? ChatTurnSchema.safeParse(custom.turn).data
+                          : turn;
+                      const renderActivity = (value: unknown, last = true) =>
+                        (hasItems(value) ||
+                          (last &&
+                            (hasItems(custom.providerActivity) ||
+                              activityTurn?.outcome === "stopped"))) && (
+                          <ChatActivityList
+                            value={value}
+                            providerActivity={last ? custom.providerActivity : undefined}
+                            turn={last ? activityTurn : undefined}
+                            live={last && live}
+                            subagents={subagentLinks}
+                          />
+                        );
                       return (
                         <>
                           {dividers.byMessage.get(message.id)?.map((divider, index) => (
@@ -1632,7 +1519,20 @@ export function ChatPanel({
                               />
                             </div>
                           )}
-                          <MessagePrimitive.Root
+                          <ChatMessageFrame
+                            key={message.id}
+                            observe={
+                              // Never replace hidden context, deliveries or interactive forms with raw source.
+                              !observeHistory ||
+                              live ||
+                              message.id === lastAssistant?.id ||
+                              isDelivery ||
+                              /<|orc-ui/i.test(content) ||
+                              ORC_HANDOFF_PREAMBLE.test(content)
+                                ? null
+                                : observeHistory
+                            }
+                            plainText={content}
                             style={
                               live || message.id === lastAssistant?.id
                                 ? undefined
@@ -1669,7 +1569,7 @@ export function ChatPanel({
                               >
                                 {sections ? (
                                   <>
-                                    <ChatAttachments value={custom.attachments} />
+                                    {attachments}
                                     {sections.map((section, index) => {
                                       const last = index === sections.length - 1;
                                       return (
@@ -1678,15 +1578,7 @@ export function ChatPanel({
                                           {section.divider && (
                                             <ChatTurnDivider divider={section.divider} />
                                           )}
-                                          <ChatActivityList
-                                            value={section.activity}
-                                            providerActivity={
-                                              last ? custom.providerActivity : undefined
-                                            }
-                                            turn={last ? custom.turn : undefined}
-                                            live={last && live}
-                                            subagents={subagentLinks}
-                                          />
+                                          {renderActivity(section.activity, last)}
                                           {section.content && (
                                             <AgentTextStreamProvider streaming={last && live}>
                                               <AgentMessageText>{section.content}</AgentMessageText>
@@ -1698,13 +1590,7 @@ export function ChatPanel({
                                   </>
                                 ) : (
                                   <>
-                                    <ChatActivityList
-                                      value={custom.activity}
-                                      providerActivity={custom.providerActivity}
-                                      turn={custom.turn}
-                                      live={live}
-                                      subagents={subagentLinks}
-                                    />
+                                    {renderActivity(custom.activity)}
                                     {isDelivery ? (
                                       <ChatDeliveryList
                                         deliveries={deliveries}
@@ -1716,7 +1602,7 @@ export function ChatPanel({
                                       />
                                     ) : (
                                       <>
-                                        <ChatAttachments value={custom.attachments} />
+                                        {attachments}
                                         <AgentTextStreamProvider streaming={live}>
                                           <MessagePrimitive.Parts
                                             components={
@@ -1738,6 +1624,7 @@ export function ChatPanel({
                                 !!stored?.model ||
                                 !!usage?.input_tokens) && (
                                 <ChatMessageActions
+                                  phone={phone}
                                   threadId={message.id === streamingId ? undefined : thread?.id}
                                   messageId={message.id}
                                   role={message.role === "user" ? "user" : "assistant"}
@@ -1766,7 +1653,7 @@ export function ChatPanel({
                                   onSelectionAction={actOnSelection}
                                 />
                               )}
-                          </MessagePrimitive.Root>
+                          </ChatMessageFrame>
                         </>
                       );
                     }}
@@ -1972,10 +1859,16 @@ export function ChatPanel({
                     size={14}
                     className="shrink-0 transition-transform group-open:rotate-180"
                   />
-                  <span role="status" data-testid="chat-pending-count">
-                    {queued.length + answers.length + queuedSessionMessages.length} pending
-                    {queuePaused ? " · Paused" : ""}
-                  </span>
+                  {queueSaving && queued.length ? (
+                    <span role="status" data-testid="chat-queue-saving">
+                      Saving…
+                    </span>
+                  ) : (
+                    <span role="status" data-testid="chat-pending-count">
+                      {queued.length + answers.length + queuedSessionMessages.length} pending
+                      {queuePaused ? " · Paused" : ""}
+                    </span>
+                  )}
                 </summary>
                 <ol className="max-h-[min(30vh,14rem)] overflow-y-auto pb-1">
                   {answers.map((answer) => (
@@ -2069,7 +1962,7 @@ export function ChatPanel({
             <div
               data-hero={hero ? "true" : "false"}
               className={cn(
-                "chat-composer-footer relative w-full shrink-0 px-2 pt-2 pb-3 sm:px-6",
+                "chat-composer-footer relative w-full shrink-0 px-4 pt-2 pb-3 sm:px-6",
                 // The hero gives the composer the same column and width as the
                 // docked footer; only its place in the column changes.
                 hero && "pt-4",
@@ -2121,7 +2014,7 @@ export function ChatPanel({
                       {queueToAgent.error.message}
                     </p>
                   )}
-                  {agentInbox && <SessionMessageInbox session={agentInbox} compose={false} />}
+                  {agentInbox && <SessionMessageInbox sessionId={agentInbox.id} />}
                 </div>
               )}
               {streaming && (
@@ -2290,7 +2183,7 @@ export function ChatPanel({
                     className={`chat-composer-input ${composerText} relative block w-full resize-none overflow-y-auto bg-transparent placeholder:text-on-surface-variant focus-visible:outline-hidden disabled:opacity-60 ${highlighted ? "text-transparent caret-on-surface" : ""}`}
                   />
                 </div>
-                <div className="chat-composer-row flex items-center justify-between gap-2">
+                <div className="chat-composer-row flex items-center justify-between gap-2 max-sm:-mx-1">
                   {voice.active && <ChatVoiceOverlay voice={voice} />}
                   {dictation.phase !== "idle" && <ChatDictationPill dictation={dictation} />}
                   <div
@@ -2394,7 +2287,7 @@ export function ChatPanel({
                           type="button"
                           data-testid="chat-cancel-button"
                           aria-label={stopping ? "Stopping response" : "Stop response"}
-                          onClick={requestStop}
+                          onClick={cancel}
                           disabled={stopping}
                           className={cn(iconButton, stopping && "opacity-60")}
                         >
@@ -2474,8 +2367,9 @@ export function ChatPanel({
           <DialogTitle className="sr-only">Session analytics</DialogTitle>
           {analyticsOpen && (
             <ChatSessionAnalytics
-              threadId={thread?.id}
-              streaming={false}
+              threadId={viewId ? null : thread?.id}
+              sessionId={viewId}
+              streaming={Boolean(viewId && viewed && viewed.status !== "stopped")}
               focusModel={analyticsFocusModel}
             />
           )}

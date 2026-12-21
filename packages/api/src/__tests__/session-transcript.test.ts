@@ -5,14 +5,117 @@ import { join } from "node:path";
 import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
+import { chatHistory } from "../sessions/chat-history.js";
 import { claudeAdapter } from "../sessions/claude.js";
 import { findRg } from "../sessions/search.js";
-import { readTranscript } from "../sessions/transcript.js";
+import { parseTranscriptContent, readTranscript } from "../sessions/transcript.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof createApp>;
 const root = mkdtempSync(join(tmpdir(), "orc-transcripts-"));
 const jsonl = (lines: object[]) => lines.map((l) => JSON.stringify(l)).join("\n");
+
+test("native edits retain whole inputs across providers while unrelated and oversized tools stay bounded", async () => {
+  const oldString = Array.from({ length: 160 }, (_, i) => `const item${i} = ${i};`).join("\n");
+  const edit = {
+    filePath: "index.ts",
+    oldString,
+    newString: oldString.replace("item3 = 3", "item3 = 4"),
+  };
+  const patch = [
+    "*** Begin Patch",
+    "*** Update File: index.ts",
+    "@@",
+    oldString,
+    "-old",
+    "+new",
+    "*** End Patch",
+  ].join("\n");
+  const native = (tool: string, input: unknown) => ({
+    message: { role: "assistant" },
+    parts: [{ type: "tool", tool, state: { input, status: "completed", output: "ok" } }],
+  });
+  const read = async (agent: string, lines: object[]) => {
+    const turns = await parseTranscriptContent(jsonl(lines), agent, crypto.randomUUID(), "1");
+    return chatHistory(turns, agent).flatMap(
+      (m) => m.activity?.flatMap((a) => (a.type === "tool" ? [a.input] : [])) ?? [],
+    );
+  };
+  const [file, command, mcp, large, dense] = await read("opencode", [
+    native("edit", edit),
+    native("bash", edit),
+    native("mcp__ext__edit", edit),
+    native("write", { filePath: "huge.ts", content: "a".repeat(30000) }),
+    native("edit", {
+      filePath: "dense.txt",
+      oldString: "a\n".repeat(1000),
+      newString: "b\n".repeat(1000),
+    }),
+  ]);
+  expect(file).toBe(JSON.stringify(edit));
+  for (const preview of [command, mcp, large, dense]) expect(preview).toMatch(/more characters\]$/);
+  expect(
+    await read("claude", [
+      {
+        type: "assistant",
+        message: { content: [{ type: "tool_use", name: "Edit", input: edit }] },
+      },
+    ]),
+  ).toEqual([JSON.stringify(edit)]);
+  expect(
+    await read("codex", [
+      {
+        type: "response_item",
+        payload: { type: "custom_tool_call", name: "apply_patch", input: patch },
+      },
+    ]),
+  ).toEqual([patch]);
+});
+
+test("Codex abort applies to the answer before a paired tool result, never to the next turn", async () => {
+  const message = (role: string, text: string) => ({
+    type: "response_item",
+    payload: { type: "message", role, content: [{ text }] },
+  });
+  const content = jsonl(
+    [
+      message("user", "first"),
+      message("assistant", "checking"),
+      { type: "response_item", payload: { type: "function_call", name: "read", call_id: "r" } },
+      {
+        type: "response_item",
+        payload: { type: "function_call_output", call_id: "r", output: "ok" },
+      },
+      { type: "event_msg", payload: { type: "turn_aborted", reason: "interrupted" } },
+      message("user", "second"),
+      message("assistant", "done"),
+    ].map((item, i) => ({ ...item, timestamp: new Date(1000 * i).toISOString() })),
+  );
+  const turns = await parseTranscriptContent(content, "codex", crypto.randomUUID(), "1");
+  expect(chatHistory(turns, "codex").flatMap((m) => (m.turn ? [m.turn.outcome] : []))).toEqual([
+    "interrupted",
+    "completed",
+  ]);
+});
+
+test("Claude transcript keeps the answer when a tool has no input or result content", async () => {
+  const content = jsonl([
+    {
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "incomplete", name: "Read" }] },
+    },
+    {
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "incomplete", is_error: true }] },
+    },
+    { type: "assistant", message: { content: "Recovered" } },
+  ]);
+  const turns = await parseTranscriptContent(content, "claude", crypto.randomUUID(), "1");
+  expect(turns.flatMap((turn) => turn.blocks)).toMatchObject([
+    { type: "tool_use", input: "", result: "" },
+    { type: "text", text: "Recovered" },
+  ]);
+});
 
 const CLAUDE_ID = "22222222-aaaa-bbbb-cccc-000000000001";
 const claudeLines = [
@@ -57,7 +160,9 @@ const claudeLines = [
   {
     type: "user",
     message: {
-      content: [{ type: "tool_result", tool_use_id: "t1", content: "3 pass 1 fail" }],
+      content: [
+        { type: "tool_result", tool_use_id: "t1", is_error: true, content: "3 pass 1 fail" },
+      ],
     },
   },
   {
@@ -150,6 +255,7 @@ describe("transcript readers", () => {
       type: "tool_use",
       name: "Bash",
       result: "3 pass 1 fail",
+      isError: true,
     });
     expect(page.turns[3]?.blocks[0]).toMatchObject({
       type: "tool_result",
@@ -171,6 +277,7 @@ describe("transcript readers", () => {
     const item = {
       type: "CommandExecution",
       id: "inner",
+      status: "failed",
       parsed_cmd: [{ type: "read", path: "src/a.ts", cmd: "cat src/a.ts" }],
     };
     const output = { type: "custom_tool_call_output", call_id: "outer", output: "hello" };
@@ -192,7 +299,7 @@ describe("transcript readers", () => {
     const page = await readTranscript(path, "codex");
     const tools = page.turns.flatMap((t) => t.blocks).filter((b) => b.type === "tool_use");
     expect(tools.map((t) => t.name)).toEqual(["read_file", "exec"]);
-    expect(tools[0]).toMatchObject({ id: "outer", result: "hello" });
+    expect(tools[0]).toMatchObject({ id: "outer", result: "hello", isError: true });
     expect(tools[0]?.input).toContain("src/a.ts");
   });
 
@@ -215,6 +322,7 @@ describe("transcript readers", () => {
           id,
           parsed_cmd: [{ type, path: id, cmd: "demo" }],
           aggregated_output: `${id} result`,
+          exit_code: id === "b" ? 1 : 0,
         },
       },
     });
@@ -247,6 +355,7 @@ describe("transcript readers", () => {
     const tools = (await readTranscript(path, "codex")).turns
       .flatMap((t) => t.blocks)
       .filter((b) => b.type === "tool_use");
+    expect(tools.filter((t) => t.isError).map((t) => t.id)).toEqual(["b"]);
     expect(tools.map((t) => [t.name, t.result])).toEqual([
       ["read_file", "a result"],
       ["read_file", "b result"],

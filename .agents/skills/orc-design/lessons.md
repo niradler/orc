@@ -33,3 +33,7 @@ row as a rule.
    this skill it changed.
 4. If a later pass proves a row wrong, rewrite it. Do not stack a second opinion
    underneath; the ledger records the current lesson, not its history.
+
+### Chat comparison fidelity
+
+A changed chat width or font size can make a mock look denser by overriding the user’s preferences. Hold those settings constant, mark the changed areas on After, and identify each decision in the [review list](../orc-ui/screenshot-gate.md#before-and-after-review).

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { codexToolFailed } from "@orcai/core/chat";
 import { ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type ExecHost,
@@ -286,9 +287,7 @@ export class CodexSession implements AgentSession {
             data: {
               toolUseId: id,
               content: JSON.stringify(item.result ?? item.aggregated_output ?? item.error),
-              isError:
-                item.status === "failed" ||
-                (typeof item.exit_code === "number" && item.exit_code !== 0),
+              isError: codexToolFailed(item.status, item.exit_code),
             },
           });
         }

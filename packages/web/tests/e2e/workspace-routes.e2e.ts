@@ -99,6 +99,33 @@ test("Chat is generic and its open view restores from the URL across breakpoints
   await expect(page.getByTestId("session-home")).toBeVisible();
 });
 
+test("workspace footer keeps connection details and utility shortcuts accessible", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoView(page, "activity");
+  const sidebar = page.getByTestId("workspace-sidebar").filter({ visible: true });
+  const status = sidebar.getByTestId("workspace-connection-status");
+  const details = page.getByTestId("workspace-connection-status-content");
+  await expect(status).toContainText("Connected");
+  await status.focus();
+  await expect(details).toContainText("Connected");
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  for (const id of ["settings", "terminals"]) {
+    await expect(sidebar.getByTestId(`nav-${id}`)).toBeVisible();
+    await expect(sidebar.locator("nav").getByTestId(`nav-${id}`)).toHaveCount(0);
+  }
+  await sidebar.screenshot({ path: info.outputPath("footer.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("mobile-nav-open").click();
+  await status.click();
+  await expect(details).toContainText("Connected");
+  await page.keyboard.press("Escape");
+  await sidebar.getByTestId("nav-settings").click();
+  await expect(page).toHaveURL(/\/settings/);
+});
+
 test("root link preserves shared state and mobile navigation returns focus", async ({ page }) => {
   await gotoView(page, "tasks");
   await page.goto("/?project=unassigned&chat=open#shared-view");

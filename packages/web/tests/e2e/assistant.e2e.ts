@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { ChatSettingsSchema } from "@orcai/core/chat";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import { showSessionSection } from "./_chat-ui";
 import { API_SECRET, repoRoot, toggleThemeInPlace } from "./_helpers";
 
 test.describe.configure({ mode: "serial" });
@@ -202,11 +203,34 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   await expect(reply).toContainText("Keep the Assistant chain readable.");
 
   const input = side.getByRole("textbox", { name: "Message Assistant" });
-  await input.fill("Reply with exactly: NEW-SESSION-ANSWER.");
-  await side.getByTestId("chat-send-button").click();
+  // Queue another message before the first response announces the replacement thread.
+  const gate = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/chat/stream",
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await input.fill("Reply with exactly: NEW-SESSION-ANSWER.");
+    await side.getByTestId("chat-send-button").click();
+    await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "true");
+    await input.fill("Reply with exactly: QUEUED-AFTER-HANDOFF.");
+    await side.getByTestId("chat-send-button").click();
+    await expect(side.getByTestId("chat-pending-count")).toHaveText("1 pending");
+  } finally {
+    gate.resolve();
+  }
+  await expect(
+    side
+      .locator("[data-testid='chat-message'][data-role='assistant']")
+      .filter({ hasText: "NEW-SESSION-ANSWER" }),
+  ).toHaveCount(1);
   await expect(
     side.locator("[data-testid='chat-message'][data-role='assistant']").last(),
-  ).toContainText("NEW-SESSION-ANSWER");
+  ).toContainText("QUEUED-AFTER-HANDOFF");
   await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
   await expect(page).toHaveURL((url) => {
     const id = url.searchParams.get("chatThread");
@@ -214,13 +238,22 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   });
   const current = new URL(page.url()).searchParams.get("chatThread") ?? "";
   const saved = await request.get(`/api/chat/threads/${current}`, { headers });
-  expect((await saved.json()).assistant.previous).toBe(previous);
   await expect(side.getByText("PREVIOUS-ANSWER")).toHaveCount(0);
+  const thread = await saved.json();
+  expect(thread.assistant.previous).toBe(previous);
+  expect(
+    thread.messages.filter(
+      (entry: { role: string; content: string }) =>
+        entry.role === "user" && entry.content.includes("QUEUED-AFTER-HANDOFF"),
+    ),
+  ).toHaveLength(1);
 
   await page.reload();
   await expect(
     side.locator("[data-testid='chat-message'][data-role='assistant']").last(),
-  ).toContainText("NEW-SESSION-ANSWER");
+  ).toContainText("QUEUED-AFTER-HANDOFF");
+  await expect(side.getByText("NEW-SESSION-ANSWER", { exact: true })).toHaveCount(1);
+  await expect(side.getByTestId("chat-queued-message")).toHaveCount(0);
   await side.getByTestId("assistant-load-previous").click();
   const dividers = side.getByTestId("assistant-session-divider");
   await expect(dividers).toHaveCount(1);
@@ -229,6 +262,12 @@ test("Assistant follows a handoff into a new session and scrolls back through ol
   await expect(side.getByText("PREVIOUS-ANSWER")).toBeVisible();
 
   const viewport = side.getByTestId("chat-messages");
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  // The first upward scroll finishes the previous session's paginated history.
+  await expect(side.getByText(/^FILLER-0 /)).toBeAttached();
+  await expect(dividers).toHaveCount(1);
   await viewport.evaluate((element) => {
     element.scrollTop = 0;
   });
@@ -462,29 +501,43 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
     );
     await expect(side.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
   };
-  await side.getByTestId("chat-clear-button").click();
-  await expect(side.getByTestId("chat-message")).toHaveCount(0);
-  await send("Reply with exactly: Review the release notes");
-  await side.getByTestId("chat-clear-button").click();
-  await expect(side.getByTestId("chat-message")).toHaveCount(0);
-  await send("Reply with exactly: Plan the next milestone");
+  const start = async (text: string) => {
+    // The previous Assistant conversation can already be empty.
+    const previous = new URL(page.url()).searchParams.get("chatThread");
+    await side.getByTestId("chat-clear-button").click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.has("chatThread") && url.searchParams.get("chatThread") !== previous,
+    );
+    await expect(side.getByTestId("chat-message")).toHaveCount(0);
+    await send(text);
+  };
+  await expect(page).toHaveURL((url) => url.searchParams.has("chatThread"));
+  await start("Reply with exactly: Review the release notes");
+  await start("Reply with exactly: Plan the next milestone");
   await side.getByTestId("chat-sessions-button").click();
   const drawer = page.getByTestId("chat-sessions-dialog");
-  await drawer.getByTestId("session-navigation-recents").click();
+  await showSessionSection(page, "recents", drawer);
   const rows = page.locator("[data-history-id]");
+  await drawer.getByTestId("chat-session-search-toggle").click();
   await expect(drawer.getByTestId("chat-session-search")).toBeVisible();
   await expect(drawer).not.toContainText("REGULAR-SESSION");
   await expect(rows.first()).toContainText("Plan the next milestone");
   await page.screenshot({ path: test.info().outputPath("assistant-persistent-side.png") });
   await drawer.getByTestId("chat-session-search").fill("release notes");
   await expect(rows).toHaveCount(1);
-  await rows.filter({ hasText: "Review the release notes" }).locator("button").first().click();
+  await rows
+    .filter({ hasText: "Review the release notes" })
+    .getByTestId(/^chat-(session-select|resume-thread)$/)
+    .click();
   await expect(side.getByTestId("chat-message").last()).toContainText("Review the release notes");
   await send("Reply with exactly: Ready to publish");
   await picker.selectOption("reviewer");
   await expect(picker).toHaveValue("reviewer");
   await expect(side.getByRole("textbox", { name: "Message reviewer" })).toBeVisible();
   await side.getByTestId("chat-sessions-button").click();
+  if (!(await drawer.getByTestId("chat-session-search").isVisible()))
+    await drawer.getByTestId("chat-session-search-toggle").click();
   await drawer.getByTestId("chat-session-search").clear();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).not.toContainText("release notes");
@@ -508,28 +561,35 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   await sidebar.getByTestId("session-list-collapse").click();
   await expect(page.getByTestId("session-rail")).toBeVisible();
   await page.getByTestId("session-list-expand").click();
+  await sidebar.getByTestId("chat-session-search-toggle").click();
   await expect(sidebar.getByTestId("chat-session-search")).toBeVisible();
   const assistantId = new URL(page.url()).searchParams.get("chatThread");
   expect(assistantId).toBeTruthy();
   await page.getByTestId("assistant-back-to-chat").click();
   await expect(page).toHaveURL((url) => !url.searchParams.has("assistant"));
   const regularSidebar = page.getByTestId("chat-session-sidebar");
-  await regularSidebar.getByTestId("session-navigation-recents").click();
+  await showSessionSection(page, "recents", regularSidebar);
   await expect(regularSidebar.locator(`[data-history-id="chat:${assistantId}"]`)).toHaveCount(0);
-  await regularSidebar.locator(`[data-history-id="chat:${regular}"] button`).first().click();
+  await regularSidebar
+    .locator(`[data-history-id="chat:${regular}"]`)
+    .getByTestId(/^chat-(session-select|resume-thread)$/)
+    .click();
   await expect(page.getByText("REGULAR-ANSWER")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/chat?project=all&assistant=1");
   await page.getByTestId("chat-sessions-button").click();
   await expect(drawer).toBeVisible();
   await expect(drawer).not.toContainText("REGULAR-SESSION");
-  await drawer.getByTestId("session-navigation-recents").click();
+  await showSessionSection(page, "recents", drawer);
   await expectNoHorizontalOverflow(page);
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("assistant-sessions-phone.png"),
   });
-  await rows.filter({ hasText: "Plan the next milestone" }).locator("button").first().click();
+  await rows
+    .filter({ hasText: "Plan the next milestone" })
+    .getByTestId(/^chat-(session-select|resume-thread)$/)
+    .click();
   await expect(page.getByTestId("chat-message").last()).toContainText("Plan the next milestone");
   await page.screenshot({
     animations: "disabled",

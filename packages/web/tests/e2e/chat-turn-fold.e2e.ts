@@ -154,12 +154,13 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("chat-turn-fold-label")).toHaveText(
       "Worked for 42s · 45 tools · 3 files changed (+6 −3)",
     );
+    await expect(page.getByTestId("chat-message-duration")).toBeHidden();
     await expect(fold).toHaveAttribute("data-failed", "true");
     await expect(page.getByTestId("chat-turn-fold-summary")).toContainText("1 failed");
     await expect(page.getByText("Refactor the chat scroll")).toBeVisible();
     await expect(page.getByText("Refactor finished: the panel now follows")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`fold-${width}.png`) });
-    await expect(page.getByTestId("chat-tool").first()).toBeHidden();
+    await expect(page.getByTestId("chat-tool")).toHaveCount(0);
 
     await page.getByTestId("chat-turn-fold-summary").click();
     await expect(fold).toHaveAttribute("open", "");
@@ -170,11 +171,17 @@ for (const width of [1440, 390]) {
     await expect(edit.getByTestId("chat-diff-stat").first()).toHaveAccessibleName(
       "1 addition, 2 deletions",
     );
+    await expect(fold.getByTestId("chat-tool-diff")).toHaveCount(0);
     await edit.locator("summary").click();
     const diff = edit.getByTestId("chat-tool-diff");
     await expect(diff).toBeVisible();
     await expect(diff.getByTestId("git-diff-add")).toContainText("usePinnedScroll(options)");
     await expect(diff.getByTestId("git-diff-remove").first()).toContainText("useRef(null)");
+
+    await edit.locator("summary").click();
+    await expect(diff).toHaveCount(0);
+    await edit.locator("summary").click();
+    await expect(diff.getByTestId("git-diff-add")).toContainText("usePinnedScroll(options)");
 
     const command = fold.locator('[data-testid="chat-tool"][data-kind="run"]').first();
     await expect(command).toContainText("bun test tests/unit/case-2.test.ts");
@@ -427,6 +434,62 @@ async function distanceFromBottom(page: Page) {
   return page
     .getByTestId("chat-messages")
     .evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+}
+
+for (const [width, size, pixels] of [
+  [1440, "x-large", 20],
+  [390, "default", 16],
+] as const) {
+  test(`streaming and completed replies respect chat typography at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.addInitScript((size) => {
+      localStorage.setItem("orc_chat_text", size);
+      localStorage.setItem("orc_chat_text_phone", size);
+    }, size);
+    await installStreamControl(page);
+    await page.goto("/chat?project=all");
+    await page.getByTestId("chat-input").fill("Show the retry limit");
+    await page.getByTestId("chat-send-button").click();
+    await page.waitForFunction(() => (window as unknown as StreamWindow).chatStreams === 1);
+    const text = "The retry limit is 30 seconds.";
+    await push(page, 0, [
+      { type: "text", text: [text, "```ts\nconst limit = 30;\n```"].join("\n\n") },
+    ]);
+    const reply = page.getByTestId("chat-message-content").last();
+    const prose = reply.getByText(text, { exact: true });
+    const code = reply.locator("pre");
+    await expect(code).toContainText("const limit");
+    const typography = () =>
+      Promise.all(
+        [prose, code].map((node) =>
+          node.evaluate((el) => {
+            const { fontFamily, fontSize, lineHeight } = getComputedStyle(el);
+            return { fontFamily, fontSize, lineHeight };
+          }),
+        ),
+      );
+    const block = reply.locator('[data-streamdown="code-block"]');
+    await expect(code).toHaveCSS("white-space", "pre-wrap");
+    await expect(reply.locator('[data-streamdown="code-block-body"]')).toHaveCSS(
+      "border-top-width",
+      "0px",
+    );
+    await expect(block.locator('[data-streamdown="code-block-copy-button"]')).toBeVisible();
+    expect(
+      await block.evaluate((el) => {
+        const code = el.querySelector("code");
+        if (!code) throw new Error("Missing code element");
+        return code.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      }),
+    ).toBeLessThanOrEqual(44);
+    const streaming = await typography();
+    await push(page, 0, [{ type: "done" }]);
+    await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+    await expect(prose).toHaveCSS("font-size", `${pixels}px`);
+    await expect.poll(typography).toEqual(streaming);
+  });
 }
 
 test("pre-tool prose stays visible as part of the reply", async ({ page }) => {

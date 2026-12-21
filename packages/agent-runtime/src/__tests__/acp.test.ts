@@ -12,13 +12,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetConfig } from "@orcai/core/config";
 import type { AgentCapabilities } from "@orcai/core/types";
-import { AcpSession, SteerNotConsumedError } from "../acp.js";
+import { AcpSession } from "../acp.js";
 import { OPENCODE_CAPABILITIES } from "../capabilities.js";
 import {
   type AgentEvent,
   NativeSessionUnavailableError,
   type PermissionResult,
   type SessionOpts,
+  SteerNotConsumedError,
 } from "../types.js";
 
 const owned: { cwd: string; session: AcpSession }[] = [];
@@ -48,7 +49,7 @@ for await (const line of createInterface({input:process.stdin})) {
  const m=JSON.parse(line);appendFileSync('wire.ndjson',line+'\\n');
  if(m.id==='client-access') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.error)}});emit({id:promptId,result:{stopReason:'end_turn'}});continue;}
  if(m.id==='late-cancel') {emit({id:promptId,result:{stopReason:'cancelled'}});continue;}
- if(m.method==='initialize') emit({id:m.id,result:{protocolVersion:mode==='bad-version'?99:1,...(mode==='steer-extension'||mode==='steer-decline'||mode==='deny-continue'?{_meta:{steering:{supported:true}}}:{}),agentCapabilities:{loadSession:mode!=='no-resume',...(caps?{sessionCapabilities:caps}:{}),promptCapabilities:{image:true},mcpCapabilities:{http:true}}}});
+ if(m.method==='initialize') emit({id:m.id,result:{protocolVersion:mode==='bad-version'?99:1,...(mode==='steer-extension'||mode==='steer-decline'||mode==='steer-unknown'||mode==='deny-continue'?{_meta:{steering:{supported:true}}}:{}),agentCapabilities:{loadSession:mode!=='no-resume',...(caps?{sessionCapabilities:caps}:{}),promptCapabilities:{image:true},mcpCapabilities:{http:true}}}});
  else if(m.method==='session/new') {emit({id:m.id,result:{sessionId:session,...(mode==='model-effort'?{configOptions:[{id:'model',name:'Model',category:'model',type:'select',currentValue:'default',options:[{value:'big-model',name:'Big model'}]},{id:'effort',name:'Effort',category:'thought_level',type:'select',currentValue:'default',options:[{value:'none',name:'None'},{value:'high',name:'High'}]}]}:{}),...(mode==='model'||mode==='delete-fail'?{configOptions:[{id:'model',name:'Model',category:'model',type:'select',currentValue:'default',options:[{value:'test-model',name:'Test model'}]}]}:{}),...(['effort','effort-switch','child-updates','child-permission'].includes(mode)?{configOptions:[{id:'effort',name:'Effort',category:'thought_level',type:'select',currentValue:'default',options:[{value:'none',name:'None'},{value:'high',name:'High'},{value:'default',name:'Default'}]}]}:{})}});if(mode==='idle-permission')setTimeout(()=>ask('late-idle'),20);}
  else if(m.method==='session/set_config_option') { if(mode==='delete-fail'){emit({id:m.id,error:{code:-32602,message:'Invalid params: model not found: '+m.params.value}});continue;} emit({id:m.id,result:{configOptions:mode==='model-effort'&&m.params.configId==='model'?[{id:'model',name:'Model',category:'model',type:'select',currentValue:m.params.value,options:[{value:'big-model',name:'Big model'}]},{id:'effort',name:'Effort',category:'thought_level',type:'select',currentValue:'low',options:[{value:'low',name:'Low'},{value:'max',name:'Max'}]}]:[]}}); }
  else if(m.method==='session/delete') emit({id:m.id,result:{}});
@@ -64,7 +65,7 @@ for await (const line of createInterface({input:process.stdin})) {
   else if(mode==='deny-twice'&&promptIds.length===1) {ask('p1');ask('p2');}
   else if(mode==='deny-continue'&&promptIds.length===1) ask('c1');
   else if((mode==='deny-reason'||mode==='deny-twice')&&promptIds.length>1) {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'FOLLOW-UP '+m.params.prompt[0].text}});emit({id:m.id,result:{stopReason:'end_turn'}});}
-  else if(mode==='cancel'||mode==='cancel-late'||mode==='cancel-hold'||mode==='steer-extension'||mode==='steer-decline'||mode==='steer-legacy') {}
+  else if(mode==='cancel'||mode==='cancel-late'||mode==='cancel-hold'||mode==='steer-extension'||mode==='steer-decline'||mode==='steer-unknown'||mode==='steer-legacy') {}
   else if(mode==='client-fs'||mode==='client-terminal') {emit({id:'client-access',method:mode==='client-fs'?'fs/write_text_file':'terminal/create',params:mode==='client-fs'?{sessionId:session,path:process.cwd()+'/forbidden.txt',content:'must not write'}:{sessionId:session,command:'node',args:['-e',"require('fs').writeFileSync('forbidden.txt','must not run')"],env:[]}});}
   else if(mode==='result-exit') {update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'last frame'}});emit({id:promptId,result:{stopReason:'end_turn'}});process.exit(0);}
   else if(mode==='usage') {update(session,{sessionUpdate:'usage_update',used:0,size:0});update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'USAGE'}});update(session,{sessionUpdate:'usage_update',used:19828,size:200000,cost:{amount:0,currency:'USD'}});emit({id:promptId,result:{stopReason:'end_turn'}});}
@@ -195,7 +196,7 @@ for await (const line of createInterface({input:process.stdin})) {
   update(session,{sessionUpdate:'tool_call_update',toolCallId:'read-1',status:'completed',rawOutput:'file contents'});
   update(session,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result)}});
   emit({id:promptId,result:{stopReason:'end_turn'}});
- } else if(m.method==='_session/steering') emit({id:m.id,result:mode==='steer-decline'?{outcome:'promptRequired',reason:'noRunningTurn'}:{outcome:'injected'}});
+ } else if(m.method==='_session/steering') emit({id:m.id,result:mode==='steer-unknown'?{}:mode==='steer-decline'?{outcome:'promptRequired',reason:'noRunningTurn'}:{outcome:'injected'}});
  else if(m.method==='session/cancel') {if(mode==='cancel-late')ask('late-cancel');else if(mode!=='cancel-hold')for(const id of promptIds)emit({id,result:{stopReason:'cancelled'}});}
 }`,
   );
@@ -464,6 +465,7 @@ test("ACP surfaces a retry pending on an interrupted OpenCode turn", async () =>
   await session.send("Go");
   const events = await run(session);
   expect(events).toContainEqual({ type: "system_status", data: "ACP turn stopped." });
+  expect(events.find((e) => e.type === "result")?.data.outcome).toBe("interrupted");
   expect(events).toContainEqual({
     type: "system_status",
     data: "A retry was still pending (attempt 2): Rate limited.",
@@ -707,6 +709,17 @@ test("ACP surfaces a promptRequired steer decline as not consumed and keeps the 
   expect(wire.filter((m) => m.method === "session/prompt")).toHaveLength(1);
 });
 
+test("OpenCode missing steering outcome is ambiguous, never safe to resend", async () => {
+  const { session } = fixture({}, "steer-unknown", OPENCODE_CAPABILITIES);
+  await session.initialize();
+  await session.send("Wait");
+  const error = await session.steer("steer").catch((cause: unknown) => cause);
+  expect(error).not.toBeInstanceOf(SteerNotConsumedError);
+  expect(String(error)).toContain("did not confirm");
+  await session.interrupt();
+  await run(session);
+});
+
 test("ACP without the steering extension still steers via a second prompt", async () => {
   const { session, cwd } = fixture({}, "steer-legacy", OPENCODE_CAPABILITIES);
   await session.initialize();
@@ -729,6 +742,7 @@ test("ACP cancellation completes without losing native identity", async () => {
   await session.interrupt();
   const events = await run(session);
   expect(events.some((e) => e.type === "system_status" && e.data.includes("stopped"))).toBe(true);
+  expect(events.find((e) => e.type === "result")?.data.outcome).toBe("stopped");
   expect(session.getRuntimeSessionId()).toBe("native-acp");
 });
 

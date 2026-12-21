@@ -82,6 +82,7 @@ let bigToolResults = 0;
 let resultIdentity: string | undefined;
 let resultDurationMs: number | undefined;
 let narrateBeforeTool = false;
+let nativeBreak = "";
 let reportedModel: string | undefined;
 let planUpdate: { status: "pending" | "in_progress" | "completed" | "failed"; content: string }[] =
   [];
@@ -310,7 +311,7 @@ function session(call: (typeof calls)[number]): AgentSession {
         type: "tool_result",
         data: { toolUseId: "tool-1", content: "Workspace context", isError: false },
       };
-      yield { type: "text", data: "Hello from the native session" };
+      yield { type: "text", data: `${nativeBreak}Hello from the native session` };
       if (failBeforeResult) {
         yield { type: "error", data: "Native turn failed" };
         return;
@@ -659,26 +660,31 @@ describe("native chat runtime", () => {
       calls.length = 0;
     }
   });
-  test("should keep pre-tool prose in the reply instead of folding it as narration", async () => {
-    narrateBeforeTool = true;
-    try {
-      const result = await turn({ messages: [{ role: "user", content: "Inspect and summarize" }] });
-      const opened = result.events.find((event) => event.type === "thread");
-      if (opened?.type !== "thread") throw new Error("Missing thread");
-      const stored = ChatThreadSchema.parse(
-        await (await request(`/chat/threads/${opened.thread.id}`)).json(),
-      );
-      expect(stored.messages.at(-1)?.content).toBe(
-        "First I will inspect the workspace.\n\nHello from the native session",
-      );
-      expect(stored.messages.at(-1)?.activity ?? []).not.toContainEqual(
-        expect.objectContaining({ type: "status", text: "First I will inspect the workspace." }),
-      );
-    } finally {
-      narrateBeforeTool = false;
-      calls.length = 0;
-    }
-  });
+  for (const separator of ["", "\n\n"])
+    test(`should keep pre-tool prose with one paragraph break for ${separator ? "separated" : "plain"} native text`, async () => {
+      narrateBeforeTool = true;
+      nativeBreak = separator;
+      try {
+        const result = await turn({
+          messages: [{ role: "user", content: "Inspect and summarize" }],
+        });
+        const opened = result.events.find((event) => event.type === "thread");
+        if (opened?.type !== "thread") throw new Error("Missing thread");
+        const stored = ChatThreadSchema.parse(
+          await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+        );
+        expect(stored.messages.at(-1)?.content).toBe(
+          "First I will inspect the workspace.\n\nHello from the native session",
+        );
+        expect(stored.messages.at(-1)?.activity ?? []).not.toContainEqual(
+          expect.objectContaining({ type: "status", text: "First I will inspect the workspace." }),
+        );
+      } finally {
+        nativeBreak = "";
+        narrateBeforeTool = false;
+        calls.length = 0;
+      }
+    });
   test("should freeze per-turn token usage at turn end", async () => {
     const transcript = join(home, "usage-fixture.jsonl");
     writeFileSync(

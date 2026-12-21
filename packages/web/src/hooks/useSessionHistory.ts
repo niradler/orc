@@ -111,9 +111,9 @@ function store(key: string, value: string): void {
 
 function storedSection(): SessionSection {
   try {
-    return localStorage.getItem(SECTION_KEY) === "recents" ? "recents" : "projects";
+    return localStorage.getItem(SECTION_KEY) === "projects" ? "projects" : "recents";
   } catch {
-    return "projects";
+    return "recents";
   }
 }
 
@@ -160,7 +160,24 @@ export function useSessionHistory({
   const { data: projects, isLoading: projectsLoading, error: projectsError } = projectsQuery;
   const { data: ssh } = useSsh();
   const [section, setSection] = useState<SessionSection>(storedSection);
-  const [expandedProjects, setExpandedProjects] = useState<string[]>([]);
+  const [expandedProjects, setExpandedProjects] = useState<string[]>(() => {
+    try {
+      const ids: unknown = JSON.parse(
+        localStorage.getItem("orc_expanded_session_projects") ?? "[]",
+      );
+      return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(
+    () =>
+      store(
+        "orc_expanded_session_projects",
+        JSON.stringify(expandedProjects.filter((id) => !id.startsWith(UNASSIGNED_SECTION))),
+      ),
+    [expandedProjects],
+  );
   const [adoptFolder, setAdoptFolder] = useState<{ cwd: string; name: string } | null>(null);
   const [deep, setDeepState] = useState(() => storedFlag(DEEP_KEY));
   const [agentFilter, setAgentFilterState] = useState(storedAgent);
@@ -332,8 +349,8 @@ export function useSessionHistory({
     const raw = entryAgent(entry);
     return resolveAgentId(raw) ?? raw;
   };
-  const agentOptions = [...new Set(entries.map(agentOf).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b),
+  const agentOptions = [...new Set(entries.map(agentOf).concat(agentFilter).filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b),
   );
   const scopedEntries = agentFilter
     ? entries.filter((entry) => agentOf(entry) === agentFilter)
@@ -737,6 +754,7 @@ export function useSessionHistory({
     isSelected,
     stable,
     shown,
+    projectById,
     projectGroups,
     unassignedRows,
     unassignedFolders,

@@ -395,7 +395,10 @@ describe("desktop preview API", () => {
               type: "tool",
               id: "write",
               name: "Write",
-              input: JSON.stringify({ file_path: join(shots, "notes.md") }),
+              input: JSON.stringify({
+                file_path: join(shots, "notes.md"),
+                backup: join(shots, "unnamed.md.bak"),
+              }),
               result: "ok",
             },
           ],

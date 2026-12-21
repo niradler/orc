@@ -3,7 +3,9 @@ import { openChatHistory } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 for (const width of [1440, 390]) {
-  test(`a live session row shows its model and permission mode at ${width}px`, async ({ page }) => {
+  test(`a live session row discloses its model and keeps elevated access visible at ${width}px`, async ({
+    page,
+  }) => {
     const now = Date.now();
     const row = (id: string, name: string, extra: object) => ({
       id,
@@ -46,63 +48,34 @@ for (const width of [1440, 390]) {
     await page.route("**/api/sessions/archive?**", (route) =>
       route.fulfill({ json: { sessions: [], has_more: false } }),
     );
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/tasks?chat=full");
     await openChatHistory(page);
     const list = page.getByTestId("chat-session-list");
     const withRun = list.locator('[data-history-id="native:with-run"]');
-    await expect(withRun.getByTestId("chat-session-run")).toContainText("Opus 5.5");
-    for (const [id, label] of [
-      ["with-run", "Allow edits"],
-      ["long-run", "Full access"],
-    ]) {
-      const row = list.locator(`[data-history-id="native:${id}"]`);
-      const icon = row.getByTestId("chat-session-mode");
-      await expect(icon).toBeVisible();
-      await expect(icon).toHaveAttribute("aria-label", label);
-      const iconBox = await icon.boundingBox();
-      const rowBox = await row.getByTestId("chat-resume-live").boundingBox();
-      expect(iconBox && rowBox).toBeTruthy();
-      if (!iconBox || !rowBox) continue;
-      expect(iconBox.width).toBeGreaterThan(0);
-      expect(iconBox.x).toBeGreaterThanOrEqual(rowBox.x);
-      expect(iconBox.x + iconBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width);
-      expect(iconBox.y).toBeGreaterThanOrEqual(rowBox.y);
-      expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(rowBox.y + rowBox.height);
-    }
-    await expect(
-      list.locator('[data-history-id="native:long-run"]').getByTestId("chat-session-mode"),
-    ).toHaveAttribute("data-mode", "never/danger-full-access");
-    if (width < 640)
-      await expect(withRun.getByTestId("chat-resume-live")).not.toContainText("Claude Code");
-    await expect(withRun.getByTestId("chat-session-status")).toBeVisible();
-    await expect(list.locator('[data-history-id="native:without-run"]')).toBeVisible();
-    await expect(
-      list.locator('[data-history-id="native:without-run"]').getByTestId("chat-session-run"),
-    ).toHaveCount(0);
+    await expect(withRun).not.toContainText("Opus 5.5");
+    await expect(withRun.getByTestId("chat-session-mode")).toHaveCount(0);
+    const longRun = list.locator('[data-history-id="native:long-run"]');
+    const elevated = longRun.getByTestId("chat-session-mode");
+    await expect(elevated).toBeVisible();
+    await expect(elevated).toHaveAttribute("aria-label", "Full access");
+    await expect(elevated).toHaveAttribute("data-mode", "never/danger-full-access");
+    await longRun.getByTestId("chat-session-details").click();
+    const longDetails = page.getByTestId("session-history-details");
+    await expect(longDetails).toContainText("GPT-6.1 Terra");
+    await expect(longDetails).toContainText("Full access");
+    expect(await longDetails.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(longDetails).toBeHidden();
     await expect(
       list.locator('[data-history-id="native:without-run"]').getByTestId("chat-session-mode"),
     ).toHaveCount(0);
-
-    const longRun = list
-      .locator('[data-history-id="native:long-run"]')
-      .getByTestId("chat-session-run");
-    await expect(longRun).toContainText("GPT-6.1 Terra");
-    const clipped = await longRun.evaluate((el) => {
-      const box = el.closest(".truncate") as HTMLElement;
-      return {
-        right: box.getBoundingClientRect().right,
-        truncated: box.scrollWidth > box.clientWidth,
-      };
-    });
-    expect(clipped.truncated).toBe(true);
-    expect(clipped.right).toBeLessThanOrEqual(width);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
       ),
     ).toBe(true);
-
     const rowButton = withRun.getByTestId("chat-resume-live");
     const chip = rowButton.getByTestId("chat-session-subagent-count");
     await expect(chip).toHaveText("1");
@@ -116,22 +89,16 @@ for (const width of [1440, 390]) {
       expect((await rowButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
     await rowButton.hover();
     await expect(page.getByTestId("session-history-details")).toHaveCount(0);
-    const hint = rowButton.getByTestId("chat-session-details");
-    const modelBox = await rowButton.getByTestId("chat-session-run").boundingBox();
-    const hintBox = await hint.boundingBox();
-    expect(modelBox && hintBox).toBeTruthy();
-    if (modelBox && hintBox) {
-      expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(modelBox.x);
-      expect(
-        Math.abs(hintBox.y + hintBox.height / 2 - (modelBox.y + modelBox.height / 2)),
-      ).toBeLessThan(4);
-    }
+    const hint = withRun.getByTestId("chat-session-details");
     await hint.hover();
+    await hint.click();
+    await page.mouse.move(0, 0);
     const details = page.getByTestId("session-history-details");
     await expect(details).toBeVisible();
     await expect(details).toContainText("Created");
     await expect(details).toContainText("/fixture/run");
     await expect(details).toContainText("Opus 5.5");
+    await expect(details).toContainText("Allow edits");
     await expect(details).not.toContainText("Host");
     await expect(details).not.toContainText("Not recorded");
     const detailsBounds = await details.boundingBox();
@@ -145,13 +112,33 @@ for (const width of [1440, 390]) {
       });
     const active = await withRun.getAttribute("data-active");
     await details.click();
+    await expect(details).toBeVisible();
     await expect(withRun).toHaveAttribute("data-active", active ?? "false");
     await page.keyboard.press("Escape");
     await expect(details).toHaveCount(0);
     await rowButton.focus();
     await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
+    await expect(hint).toBeFocused();
     await expect(page.getByTestId("session-history-details")).toBeVisible();
+    await page.keyboard.press("Escape");
+    if (width === 390) {
+      for (const id of ["chat-session-actions", "chat-session-details"]) {
+        const box = await withRun.getByTestId(id).boundingBox();
+        expect(box?.width).toBeGreaterThanOrEqual(44);
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+      }
+      await page.setViewportSize({ width, height: 360 });
+    }
+    await rowButton.click({ button: "right" });
+    await expect(page.getByTestId("session-history-details")).toBeVisible();
+    await expect(withRun).toHaveAttribute("data-active", active ?? "false");
+    const send = page.getByTestId("session-send-to-host");
+    await send.scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport();
+    await page.getByTestId("rename-session").click();
+    await expect(page.getByTestId("session-rename-input")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("session-rename-input")).toBeHidden();
     expect(
       await rowButton.evaluate((el) => el.querySelectorAll("[aria-label^='About']").length),
     ).toBe(0);

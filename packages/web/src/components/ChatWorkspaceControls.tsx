@@ -732,7 +732,15 @@ export function ChatWorkspaceControls() {
 /** Workspace identity of an open conversation: where it runs and the branch of
  *  that checkout. A running session keeps its folder, so there is nothing to
  *  pick here; the chips only show and copy it. */
-function SessionWorkspace({ thread }: { thread: ChatThread }) {
+export function SessionWorkspace({
+  thread,
+  projectName,
+  menu,
+}: {
+  menu?: boolean;
+  thread: ChatThread;
+  projectName?: string;
+}) {
   const { data: ssh } = useSsh();
   const host = thread.host;
   const cwd = thread.cwd;
@@ -760,6 +768,84 @@ function SessionWorkspace({ thread }: { thread: ChatThread }) {
       /* The full path stays visible for manual copying. */
     }
   };
+  const pathDetails = (
+    <div className="flex min-w-0 items-start gap-1 px-2 pt-1">
+      <span
+        data-testid="chat-workspace-full-path"
+        className="min-w-0 flex-1 self-center break-all font-mono text-xs text-on-surface-variant"
+      >
+        {cwd}
+      </span>
+      <button
+        type="button"
+        data-testid="chat-workspace-copy-path"
+        aria-label={copied ? "Folder path copied" : "Copy folder path"}
+        title={copied ? "Folder path copied" : "Copy folder path"}
+        onClick={() => void copyPath()}
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus max-sm:size-11 pointer-coarse:size-11"
+      >
+        {copied ? <Check size={14} /> : <Copy size={14} />}
+      </button>
+    </div>
+  );
+  if (projectName)
+    return (
+      <Popover
+        open={folderOpen}
+        onOpenChange={(open) => {
+          setFolderOpen(open);
+          if (!open) setCopied(false);
+        }}
+      >
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            data-testid="chat-header-workspace"
+            aria-label={`Session folder ${projectName}, ${location}`}
+            title={location}
+            className={
+              menu
+                ? chipOption
+                : "inline-flex min-w-0 items-center justify-center gap-1 rounded px-1 py-0.5 hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-focus"
+            }
+          >
+            {menu && (host ? <Server size={14} aria-hidden /> : <Folder size={14} aria-hidden />)}
+            <span
+              data-testid={!menu ? "session-project-breadcrumb" : "chat-workspace-folder-name"}
+              className="truncate"
+            >
+              {menu ? "Workspace" : projectName}
+            </span>
+            <ChevronDown
+              size={12}
+              className={cn("shrink-0 opacity-60", menu && "ml-auto")}
+              aria-hidden
+            />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          data-testid="chat-workspace-folder-picker"
+          aria-label="Session folder"
+          side="bottom"
+          align="start"
+          className="w-80 max-w-[calc(100vw-2rem)] p-1.5"
+        >
+          <p className={chipHeading}>
+            {projectName} · {host ?? THIS_SERVER}
+          </p>
+          {pathDetails}
+          {showBranch && (
+            <p
+              data-testid="chat-workspace-branch-name"
+              className="flex items-center gap-2 px-2 py-1 text-xs break-all"
+            >
+              <GitBranch size={14} className="shrink-0" />
+              {branch ?? "Branch not reported for this folder."}
+            </p>
+          )}
+        </PopoverContent>
+      </Popover>
+    );
   return (
     <fieldset
       data-testid="chat-workspace"
@@ -808,24 +894,7 @@ function SessionWorkspace({ thread }: { thread: ChatThread }) {
           aria-label="Session folder"
           {...composerMenu}
         >
-          <div className="flex min-w-0 items-start gap-1 px-2 pt-1">
-            <span
-              data-testid="chat-workspace-full-path"
-              className="min-w-0 flex-1 self-center break-all font-mono text-xs text-on-surface-variant"
-            >
-              {cwd}
-            </span>
-            <button
-              type="button"
-              data-testid="chat-workspace-copy-path"
-              aria-label={copied ? "Folder path copied" : "Copy folder path"}
-              title={copied ? "Folder path copied" : "Copy folder path"}
-              onClick={() => void copyPath()}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus max-sm:size-11 pointer-coarse:size-11"
-            >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-            </button>
-          </div>
+          {pathDetails}
         </PopoverContent>
       </Popover>
       {showBranch && (

@@ -77,6 +77,7 @@ export function useDictation(
       request.current = controller;
       try {
         const text = await api.speech.transcribe(audio, controller.signal);
+        if (controller.signal.aborted) return;
         const field = input.current;
         const draft = field?.value ?? "";
         const end = field?.selectionEnd ?? draft.length;

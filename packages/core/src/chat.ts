@@ -304,6 +304,12 @@ const CodexActionSchema = z.object({
   cmd: z.string().optional(),
 });
 
+export function codexToolFailed(status: unknown, exitCode: unknown) {
+  return (
+    status === "failed" || status === "declined" || (typeof exitCode === "number" && exitCode !== 0)
+  );
+}
+
 // A compound command may also write files. Never infer a read from shell syntax.
 export function codexExploration(actions: unknown, command?: unknown) {
   if (!Array.isArray(actions) || actions.length !== 1) return;
@@ -329,6 +335,64 @@ const ChatThinkingSchema = z.object({
   id: z.string(),
   text: z.string(),
 });
+const WRITE_TOOLS = new Set([
+  "write",
+  "write_file",
+  "writefile",
+  "create_file",
+  "createfile",
+  "create",
+  "notebook_write",
+  "save_file",
+]);
+const EDIT_TOOLS = new Set([
+  "edit",
+  "multiedit",
+  "edit_file",
+  "replace",
+  "str_replace",
+  "str_replace_editor",
+  "filechange",
+  "file_change",
+  "apply_patch",
+  "patch",
+  "notebook_edit",
+  "insert",
+]);
+
+export function toolKey(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .split(/__|:\s*|\.\s*/)
+      .pop()
+      ?.trim() ?? ""
+  );
+}
+
+/** An MCP tool keeps its server, which the row shows as its origin. */
+export function toolOrigin(name: string): { key: string; server?: string; mcp: boolean } {
+  const trimmed = name.trim();
+  const mcpPrefix = /^mcp(?:__|:\s*|\.)(.+)$/i.exec(trimmed);
+  if (mcpPrefix?.[1]) {
+    const rest = mcpPrefix[1];
+    const [server, tool] = rest.includes("__") ? rest.split(/__(.+)/, 2) : [undefined, rest];
+    return {
+      key: toolKey(tool ?? rest),
+      ...(server ? { server } : {}),
+      mcp: true,
+    };
+  }
+  return { key: toolKey(trimmed), mcp: false };
+}
+
+/** The native transcript reader must retain the same file arguments used by chat diffs. */
+export function fileToolKind(key: string) {
+  if (WRITE_TOOLS.has(key)) return "write";
+  if (EDIT_TOOLS.has(key)) return "edit";
+}
+
 export const ChatToolSchema = z.object({
   type: z.literal("tool"),
   id: z.string(),
@@ -1141,7 +1205,7 @@ export function appendChatActivity(
 ): ChatActivity[] {
   if (event.type === "thinking") {
     const last = activity[activity.length - 1];
-    if (last?.type === "thinking")
+    if (last?.type === "thinking" && last.contentOffset === contentOffset)
       return [...activity.slice(0, -1), { ...last, text: (last.text + event.text).slice(-100000) }];
     return [
       ...activity,

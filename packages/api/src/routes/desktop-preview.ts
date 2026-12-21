@@ -392,7 +392,7 @@ app.openapi(
 
 function namesPath(value: unknown, path: string): boolean {
   if (typeof value === "string") {
-    const pathChar = /[\w.~/-]/;
+    const pathChar = /[\w.~\\/-]/;
     for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
       const end = at + path.length;
       const after = value[end] === "." ? (value[end + 1] ?? "") : (value[end] ?? "");

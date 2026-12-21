@@ -1314,6 +1314,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -1360,6 +1361,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -1434,6 +1436,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2051,6 +2054,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -2097,6 +2101,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -2171,6 +2176,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2338,7 +2344,9 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -2593,6 +2601,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -2639,6 +2648,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -2713,6 +2723,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2835,9 +2846,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -3068,6 +3082,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -3114,6 +3129,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -3188,6 +3204,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -3292,6 +3309,58 @@ export interface paths {
                             };
                             hidden?: boolean;
                             updatedAt: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/threads/{id}/tools/{toolId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read one stored tool call in full, after a windowed read clipped its output. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    toolId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored tool call */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            type: "tool";
+                            id: string;
+                            name: string;
+                            input: string;
+                            result?: string;
+                            resultChars?: number;
+                            isError?: boolean;
+                            startedAt?: number;
+                            contentOffset?: number;
+                            /** @enum {string} */
+                            background?: "command" | "subagent";
                         };
                     };
                 };
@@ -3546,6 +3615,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -3592,6 +3662,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -3666,6 +3737,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4083,6 +4155,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -4129,6 +4202,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -4203,6 +4277,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4567,6 +4642,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -4613,6 +4689,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -4687,6 +4764,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -5133,7 +5211,9 @@ export interface paths {
         /** @description Rebuild the conversation from its native session transcript. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5364,6 +5444,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -5410,6 +5491,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -5484,6 +5566,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -5913,6 +5996,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -5959,6 +6043,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -6033,6 +6118,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -6153,8 +6239,9 @@ export interface paths {
         };
         get: {
             parameters: {
-                query: {
-                    before: number;
+                query?: {
+                    before?: number;
+                    beforeId?: string;
                     view?: "inventory";
                 };
                 header?: never;
@@ -6165,7 +6252,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Older native transcript messages */
+                /** @description Older messages: stored ones before beforeId, then the native transcript before before */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -6214,6 +6301,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -6260,6 +6348,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -6334,6 +6423,7 @@ export interface paths {
                                 }[];
                             }[];
                             before: number | null;
+                            beforeId?: string | null;
                         };
                     };
                 };
@@ -6596,6 +6686,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -6642,6 +6733,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -6716,6 +6808,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -7129,6 +7222,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -7175,6 +7269,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -7249,6 +7344,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -7443,6 +7539,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -7489,6 +7586,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -9916,7 +10014,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preview a bounded file inside a trusted session workspace */
+        /** Preview a bounded file inside a trusted session workspace, or an absolute path the conversation named */
         get: {
             parameters: {
                 query: {
@@ -21398,6 +21496,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -21444,6 +21543,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -21518,6 +21618,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -21913,6 +22014,7 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
                                     contentOffset?: number;
@@ -21959,6 +22061,7 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
                                         contentOffset?: number;
@@ -22033,6 +22136,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -30111,6 +30215,8 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant" | "tool" | "system" | "compaction";
                                 time: string | null;
+                                /** @enum {string} */
+                                outcome?: "interrupted" | "failed" | "completed";
                                 blocks: ({
                                     /** @enum {string} */
                                     type: "text";
@@ -30126,11 +30232,13 @@ export interface paths {
                                     input: string;
                                     id?: string;
                                     result?: string;
+                                    isError?: boolean;
                                 } | {
                                     /** @enum {string} */
                                     type: "tool_result";
                                     text: string;
                                     forId?: string;
+                                    isError?: boolean;
                                 })[];
                             }[];
                         };

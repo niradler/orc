@@ -23,6 +23,8 @@ audit on the result.
 
 ## Method
 
+Use the shared [before and after review](../orc-ui/screenshot-gate.md#before-and-after-review) for proposals and final evidence. Include the clean pair, a numbered After image and the matching What to look for list.
+
 Begin with the user request and the shortest existing path. Check the interaction in Assistant chat and the current product before proposing a surface. Show the specific gap and get direction on any new workflow. A feature name alone does not imply a new page, action or dialog.
 
 ```text
@@ -54,6 +56,11 @@ Audit is read-only. No edits between step 3 and step 6, even obvious ones.
 - **Show the product, not an abstraction.** A visual earns its place by showing a real
   state or one concrete object from the work. No decorative gradients, gradient text,
   glow, glass or "AI" imagery; generated images need explicit approval and real alt text.
+- **Review the whole task.** Follow the usual entry point with populated data.
+  Identify what the user is reading and what they can do next. Flag duplicate
+  actions, empty secondary rows, misleading labels and controls for another state.
+  Compare the title, menu and remaining content space at phone width with the
+  approved references. Check the relevant interaction in DESIGN.md.
 - **Hierarchy survives grayscale.** Check the screenshot in black and white; if the
   primary action and the page title read the same weight, hierarchy is wrong.
 - **Calm by subtraction.** Remove the second emphasis before adding a new one. One

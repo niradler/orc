@@ -1,4 +1,4 @@
-export { type AcpEffortChoice, SteerNotConsumedError } from "./acp.js";
+export type { AcpEffortChoice } from "./acp.js";
 export {
   ACPX_MISSING_MESSAGE,
   type AcpxResolution,
@@ -45,7 +45,7 @@ export type {
   PromptCacheObservation,
   SessionOpts,
 } from "./types.js";
-export { NativeSessionUnavailableError } from "./types.js";
+export { NativeSessionUnavailableError, SteerNotConsumedError } from "./types.js";
 
 // Registration order matters: `claude` is the in-process SDK backend, and
 // claude-cli / codex-cli register under their own names so they are selectable

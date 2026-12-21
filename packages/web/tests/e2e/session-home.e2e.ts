@@ -77,7 +77,9 @@ for (const width of [1440, 390])
       await expect(page.getByTestId("chat-header-actions")).toBeHidden();
 
       list = await sessionList(page, narrow);
-      await row(list, `chat:${HOME.chatB}`).locator("button").first().click();
+      await row(list, `chat:${HOME.chatB}`)
+        .getByTestId(/^chat-(session-select|resume-thread)$/)
+        .click();
       await expect(page.getByText("Three billing bugs are open.").first()).toBeVisible();
       await expect(page).not.toHaveURL(/sessionTerminal=/);
       await expect(page.getByTestId("session-terminal")).toBeHidden();
@@ -207,7 +209,9 @@ for (const width of [1440, 390])
       await expect(page.getByTestId("session-view")).toHaveCount(0);
 
       const list = await sessionList(page, narrow);
-      await row(list, `chat:${HOME.chatA}`).locator("button").first().click();
+      await row(list, `chat:${HOME.chatA}`)
+        .getByTestId(/^chat-(session-select|resume-thread)$/)
+        .click();
       await expect(page.getByText("Here is the checkout plan.").first()).toBeVisible();
 
       // The chat page has no close button: Back walks out through its
@@ -277,7 +281,9 @@ for (const width of [1440, 390])
         .click();
       await expect(page.getByText("Resumed.").first()).toBeVisible();
       const list = await sessionList(page, width < 1280);
-      await row(list, `chat:${HOME.chatA}`).locator("button").first().click();
+      await row(list, `chat:${HOME.chatA}`)
+        .getByTestId(/^chat-(session-select|resume-thread)$/)
+        .click();
       await expect(
         page.getByTestId("session-project-breadcrumb").filter({ visible: true }),
       ).toHaveText("Shop");
@@ -420,8 +426,7 @@ test("breadcrumb uses recorded project ownership and unlinked terminal state sta
   await expect(unknown.getByTestId("chat-session-status")).toHaveAttribute("aria-label", /Unknown/);
   await showSessionSection(page, "recents");
   await row(page.getByTestId("chat-session-list"), `chat:${HOME.chatB}`)
-    .locator("button")
-    .first()
+    .getByTestId(/^chat-(session-select|resume-thread)$/)
     .click();
   await expect(page.getByTestId("session-project-breadcrumb").filter({ visible: true })).toHaveText(
     "Unknown project",

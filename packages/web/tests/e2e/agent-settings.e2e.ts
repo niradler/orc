@@ -249,14 +249,14 @@ for (const width of [1440, 390]) {
     );
     await page.goto("/tasks?chat=full");
     await expect(page.getByTestId("chat-input")).toBeEnabled();
-    await openChatActions(page);
+    await openChatActions(page, "chat-compact-button");
     await expect(page.getByTestId("chat-compact-button")).toBeDisabled();
     await page.keyboard.press("Escape");
     await page.getByTestId("chat-input").fill("Reply with exactly: compact ready");
     await page.getByTestId("chat-input").press("Enter");
     await expect(page.getByTestId("chat-messages")).toContainText("compact ready");
     await page.getByTestId("chat-input").fill("Keep this draft");
-    await openChatActions(page);
+    await openChatActions(page, "chat-compact-button");
     await expect(page.getByTestId("chat-compact-button")).toBeEnabled();
     await page.getByTestId("chat-compact-button").hover();
     await page.screenshot({ path: testInfo.outputPath(`compaction-menu-${width}.png`) });

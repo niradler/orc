@@ -218,6 +218,24 @@ describe("parseAcpxLine", () => {
   });
 });
 
+it("keeps thoughts out of fenced answers in mixed ACP content", () => {
+  const update = {
+    sessionUpdate: "agent_message_chunk",
+    content: [
+      { type: "text", text: "```ts\n" },
+      { content: { type: "thinking", text: "check the type" } },
+      { type: "text", text: "let n = 1;\n```" },
+    ],
+  };
+  expect(
+    createAcpxParser()(JSON.stringify({ method: "session/update", params: { update } })),
+  ).toEqual([
+    { type: "text", data: "```ts\n" },
+    { type: "thinking", data: "check the type" },
+    { type: "text", data: "let n = 1;\n```" },
+  ]);
+});
+
 it("preserves ACP thought chunks, array text and structured failed tool output", () => {
   const event = (update: unknown) =>
     parseAcpxLine(JSON.stringify({ method: "session/update", params: { update } }));

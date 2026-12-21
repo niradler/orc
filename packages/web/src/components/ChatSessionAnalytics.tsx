@@ -101,13 +101,11 @@ export function ChatSessionAnalytics({
   threadId,
   sessionId,
   streaming,
-  hideOnError = false,
   focusModel = null,
 }: {
   threadId?: string | null;
   sessionId?: string | null;
   streaming: boolean;
-  hideOnError?: boolean;
   focusModel?: string | null;
 }) {
   const id = threadId ?? sessionId ?? null;
@@ -137,7 +135,6 @@ export function ChatSessionAnalytics({
       </p>
     );
   if (isError) {
-    if (hideOnError) return null;
     const signInExpired = error instanceof ApiError && error.code === PROXY_SIGN_IN;
     return (
       <div className="space-y-2 text-sm">

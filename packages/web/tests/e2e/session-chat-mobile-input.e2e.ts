@@ -138,6 +138,12 @@ for (const width of [1440, 390]) {
       route.fulfill({ json: { sessions: [], has_more: false } }),
     );
     let reject = true;
+    await page.route(`**/api/chat/threads/${thread.id}/live`, (route) =>
+      route.fulfill({ status: 204 }),
+    );
+    await page.route(`**/api/chat/threads/${thread.id}{,?window=tail}`, (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.route("**/api/chat/threads{,?window=tail}", (route) => {
       if (route.request().method() !== "POST") return route.continue();
       expect(route.request().postDataJSON()).toEqual({ sourceSessionId: session.id });
@@ -160,6 +166,7 @@ for (const width of [1440, 390]) {
       "Native history restored",
     );
     await expect(page.getByTestId("chat-input").filter({ visible: true })).toBeEnabled();
+    await expect(page.getByTestId("chat-error")).toHaveCount(0);
     await expect(page).toHaveURL(/\/chat/);
     await page.screenshot({ path: testInfo.outputPath(`chat-resume-${width}.png`) });
   });
@@ -204,7 +211,7 @@ for (const width of [1280, 390])
     );
     await cursor.getByTestId("chat-resume-live").click();
     const view = page.getByTestId("session-view");
-    await expect(view.getByTestId("session-view-read-only")).toContainText(
+    await expect(view.getByTestId("session-read-only-reason")).toContainText(
       "separate session stores",
     );
     await expect(view.getByTestId("open-chat-resume")).toHaveCount(0);
@@ -212,10 +219,7 @@ for (const width of [1280, 390])
     await expect(page.locator('h2[title$="/ cursor-agent"]').filter({ visible: true })).toHaveCount(
       1,
     );
-    await expect(page.getByTestId("chat-header-state").filter({ visible: true })).toHaveAttribute(
-      "data-state",
-      "idle",
-    );
+    await expect(page.getByTestId("chat-header-state")).toHaveCount(0);
     await expect(page.getByTestId("chat-header-actions").filter({ visible: true })).toHaveCount(0);
     await expect(page.getByTestId("chat-options-button").filter({ visible: true })).toHaveCount(0);
     await expect(view).toBeVisible();

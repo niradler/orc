@@ -285,11 +285,13 @@ const TranscriptBlockSchema = z.discriminatedUnion("type", [
     input: z.string(),
     id: z.string().optional(),
     result: z.string().optional(),
+    isError: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("tool_result"),
     text: z.string(),
     forId: z.string().optional(),
+    isError: z.boolean().optional(),
   }),
 ]);
 
@@ -320,6 +322,7 @@ const liveTranscriptRoute = createRoute({
                 index: z.number(),
                 role: z.enum(["user", "assistant", "tool", "system", "compaction"]),
                 time: z.string().nullable(),
+                outcome: z.enum(["interrupted", "failed", "completed"]).optional(),
                 blocks: z.array(TranscriptBlockSchema),
               }),
             ),

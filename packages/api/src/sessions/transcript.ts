@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { codexExploration } from "@orcai/core/chat";
+import { codexExploration, codexToolFailed, fileToolKind, toolOrigin } from "@orcai/core/chat";
 import { z } from "zod";
 import { GeminiSession, geminiText } from "./gemini.js";
 import { parsePiSession, piText } from "./pi.js";
@@ -13,11 +13,13 @@ export type TranscriptBlock =
       input: string;
       id?: string;
       result?: string;
+      isError?: boolean;
     }
-  | { type: "tool_result"; text: string; forId?: string };
+  | { type: "tool_result"; text: string; forId?: string; isError?: boolean };
 
 export type TranscriptTurn = {
   index: number;
+  outcome?: "interrupted" | "failed" | "completed";
   role: "user" | "assistant" | "tool" | "system" | "compaction";
   time: string | null;
   model?: string;
@@ -64,10 +66,22 @@ async function* jsonLines(content: string): AsyncGenerator<Record<string, unknow
 function stringify(value: unknown): string {
   if (typeof value === "string") return value;
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(value) ?? "";
   } catch {
     return String(value);
   }
+}
+
+function toolInput(name: unknown, value: unknown): string {
+  const input = stringify(value);
+  if (input.length <= TOOL_INPUT_MAX) return input;
+  // Partial JSON loses the entire diff. Keep complete, bounded edits only.
+  if (input.length <= TEXT_MAX && typeof name === "string") {
+    const { key, mcp } = toolOrigin(name);
+    // Bound the line diff as well as length when many short lines are replaced.
+    if (!mcp && fileToolKind(key) && (input.match(/\\n|\n/g)?.length ?? 0) <= 512) return input;
+  }
+  return cut(input, TOOL_INPUT_MAX);
 }
 
 function resultText(content: unknown): string {
@@ -90,6 +104,7 @@ type RawBlock = {
   content?: unknown;
   id?: string;
   tool_use_id?: string;
+  is_error?: boolean;
 };
 
 function anthropicBlocks(content: unknown): TranscriptBlock[] {
@@ -104,13 +119,14 @@ function anthropicBlocks(content: unknown): TranscriptBlock[] {
       out.push({
         type: "tool_use",
         name: raw.name ?? "tool",
-        input: cut(stringify(raw.input), TOOL_INPUT_MAX),
+        input: toolInput(raw.name, raw.input),
         ...(raw.id ? { id: raw.id } : {}),
       });
     else if (raw.type === "tool_result")
       out.push({
         type: "tool_result",
         text: cut(resultText(raw.content), TOOL_RESULT_MAX),
+        ...(raw.is_error === true ? { isError: true } : {}),
         ...(raw.tool_use_id ? { forId: raw.tool_use_id } : {}),
       });
   }
@@ -121,13 +137,9 @@ const isSystemText = (text: string) =>
   /^\s*<(system-reminder|command-|local-command|environment_context|user_instructions)/.test(
     text,
   ) || /^\s*<([a-z][\w-]*)[\s>][\s\S]*<\/\1>\s*$/.test(text);
-type Draft = {
-  role: TranscriptTurn["role"];
-  time: string | null;
-  model?: string;
-  blocks: TranscriptBlock[];
-  key?: string;
-};
+type Draft =
+  | { terminal: NonNullable<TranscriptTurn["outcome"]> }
+  | (Omit<TranscriptTurn, "index" | "outcome"> & { key?: string });
 
 async function* claudeTurns(content: string): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
@@ -197,6 +209,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
             type: "tool_use",
             id: item.id,
             ...action,
+            ...(codexToolFailed(item.status, item.exit_code) ? { isError: true } : {}),
             ...(typeof item.aggregated_output === "string"
               ? { result: cut(item.aggregated_output, TOOL_RESULT_MAX) }
               : {}),
@@ -212,7 +225,8 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
         }
       }
     }
-    if (line.type !== "response_item") continue;
+    const aborted = line.type === "event_msg" && p.type === "turn_aborted";
+    if (line.type !== "response_item" && !aborted) continue;
     if (pending) {
       const { time, block, completedItems, reads } = pending;
       pending = undefined;
@@ -221,6 +235,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
       if (matched && completedItems === 1 && native[0] && native[0].result === undefined) {
         block.name = native[0].name;
         block.input = native[0].input;
+        if (native[0].isError) block.isError = true;
         yield { role: "assistant", time, blocks: [block] };
       } else {
         const complete = native.filter((tool) => tool.result !== undefined);
@@ -230,6 +245,10 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
         }
         yield { role: "assistant", time, blocks: [block, ...complete] };
       }
+    }
+    if (aborted) {
+      yield { terminal: "interrupted" };
+      continue;
     }
     const time = (line.timestamp as string | undefined) ?? null;
     const kind = String(p.type ?? "");
@@ -276,7 +295,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
       const block = {
         type: "tool_use" as const,
         name: String(p.name ?? kind),
-        input: cut(stringify(p.arguments ?? p.action ?? p.input ?? ""), TOOL_INPUT_MAX),
+        input: toolInput(p.name, p.arguments ?? p.action ?? p.input ?? ""),
         ...(p.call_id ? { id: String(p.call_id) } : {}),
       };
       if (kind === "custom_tool_call" && block.name === "exec" && block.id) {
@@ -333,7 +352,7 @@ async function* geminiTurns(content: string): AsyncGenerator<Draft> {
         type: "tool_use",
         id: tool.id,
         name: tool.name,
-        input: cut(stringify(tool.args), TOOL_INPUT_MAX),
+        input: toolInput(tool.name, tool.args),
         ...(tool.result != null
           ? {
               result: cut(geminiText(tool.result) || stringify(tool.result), TOOL_RESULT_MAX),
@@ -369,7 +388,7 @@ type OpenCodePart = {
   };
 };
 
-function openCodeCompactionError(error: unknown): string {
+function openCodeError(error: unknown): string {
   if (typeof error === "string") return error.trim();
   if (error && typeof error === "object") {
     const record = error as { message?: unknown; type?: unknown };
@@ -381,7 +400,17 @@ function openCodeCompactionError(error: unknown): string {
 
 async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
-    const message = (line.message ?? {}) as { role?: string };
+    const message = (line.message ?? {}) as {
+      role?: string;
+      outcome?: unknown;
+      error?: { name?: unknown };
+    };
+    if (message.role === "idle") {
+      const outcome = message.outcome;
+      if (outcome === "interrupted" || outcome === "failed" || outcome === "succeeded")
+        yield { terminal: outcome === "succeeded" ? "completed" : outcome };
+      continue;
+    }
     const parts = Array.isArray(line.parts) ? (line.parts as OpenCodePart[]) : [];
     const blocks: TranscriptBlock[] = [];
     for (const part of parts) {
@@ -389,7 +418,7 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
       if (part.type === "compaction") {
         const summary = typeof part.summary === "string" ? part.summary.trim() : "";
         if (part.status === "failed") {
-          const error = openCodeCompactionError(part.error);
+          const error = openCodeError(part.error);
           blocks.push({
             type: "text",
             text: error ? `Compaction failed: ${error}` : "Compaction failed.",
@@ -402,44 +431,43 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
       else if (part.type === "reasoning" && part.text)
         blocks.push({ type: "thinking", text: cut(part.text, TEXT_MAX) });
       else if (part.type === "tool") {
-        const output = part.state?.output ?? part.state?.content ?? part.state?.error;
-        const errorMessage =
-          output && typeof output === "object" && !Array.isArray(output)
-            ? (output as { message?: unknown }).message
-            : undefined;
+        const { output, content, error, status } = part.state ?? {};
+        const failed = status === "error" || (status == null && error != null);
+        const result = output ?? content;
+        const outputText = resultText(result ?? "");
+        const reason = failed ? openCodeError(error) : "";
+        const text =
+          reason && !outputText.includes(reason)
+            ? [reason, outputText].filter(Boolean).join("\n")
+            : outputText;
         blocks.push({
           type: "tool_use",
           name: part.tool ?? "tool",
-          input: cut(stringify(part.state?.input ?? ""), TOOL_INPUT_MAX),
+          input: toolInput(part.tool, part.state?.input ?? ""),
           ...(part.callID ? { id: part.callID } : {}),
-          ...(output != null
-            ? {
-                result: cut(
-                  typeof errorMessage === "string" && errorMessage.trim()
-                    ? errorMessage
-                    : resultText(output),
-                  TOOL_RESULT_MAX,
-                ),
-              }
-            : {}),
+          ...(failed ? { isError: true } : {}),
+          ...(result != null || failed ? { result: cut(text, TOOL_RESULT_MAX) } : {}),
         });
       }
     }
-    if (!blocks.length) continue;
-    yield {
-      role:
-        message.role === "user"
-          ? "user"
-          : message.role === "assistant"
-            ? "assistant"
-            : message.role === "compaction"
-              ? "compaction"
-              : message.role === "shell"
-                ? "tool"
-                : "system",
-      time: typeof line.time === "number" ? new Date(line.time).toISOString() : null,
-      blocks,
-    };
+    if (blocks.length) {
+      yield {
+        role:
+          message.role === "user"
+            ? "user"
+            : message.role === "assistant"
+              ? "assistant"
+              : message.role === "compaction"
+                ? "compaction"
+                : message.role === "shell"
+                  ? "tool"
+                  : "system",
+        time: typeof line.time === "number" ? new Date(line.time).toISOString() : null,
+        blocks,
+      };
+    }
+    if (message.role === "assistant" && message.error?.name === "MessageAbortedError")
+      yield { terminal: "interrupted" };
   }
 }
 
@@ -462,6 +490,7 @@ async function* piTurns(content: string): AsyncGenerator<Draft> {
       blocks.push({
         type: "tool_result",
         text: cut(piText(message.content), TOOL_RESULT_MAX),
+        ...(message.isError === true ? { isError: true } : {}),
         ...(message.toolCallId ? { forId: message.toolCallId } : {}),
       });
     } else if (typeof message.content === "string") {
@@ -480,7 +509,7 @@ async function* piTurns(content: string): AsyncGenerator<Draft> {
             type: "tool_use",
             id: block.id,
             name: block.name,
-            input: cut(stringify(block.arguments), TOOL_INPUT_MAX),
+            input: toolInput(block.name, block.arguments),
           });
         else if (block.type === "image") blocks.push({ type: "text", text: "[Image]" });
       }
@@ -522,6 +551,7 @@ function pairToolCalls(turns: TranscriptTurn[]): TranscriptTurn[] {
       const call = block.type === "tool_result" && block.forId ? calls.get(block.forId) : undefined;
       if (!call || block.type !== "tool_result") return true;
       call.result = block.text;
+      if (block.isError) call.isError = true;
       return false;
     });
   }
@@ -547,7 +577,13 @@ export async function parseTranscriptContent(
 
   const turns: TranscriptTurn[] = [];
   let lastKey: string | undefined;
+  let answer: TranscriptTurn | undefined;
   for await (const draft of reader(content)) {
+    // Terminal events can follow paired tool output and system notices.
+    if ("terminal" in draft) {
+      if (answer) answer.outcome = draft.terminal;
+      continue;
+    }
     const prev = turns[turns.length - 1];
     if (draft.key && prev && lastKey === draft.key && prev.role === "assistant") {
       prev.blocks.push(...draft.blocks);
@@ -560,6 +596,8 @@ export async function parseTranscriptContent(
         ...(draft.model ? { model: draft.model } : {}),
         blocks: [...draft.blocks],
       });
+      if (draft.role === "assistant") answer = turns.at(-1);
+      if (draft.role === "user") answer = undefined;
       lastKey = draft.key;
     }
   }

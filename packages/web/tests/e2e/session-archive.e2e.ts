@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ArchiveSearchResult } from "@orcai/core/session-archive";
 import { expect } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { searchSessions, settingsSection } from "./_chat-ui";
 import {
   API_BASE,
   API_SECRET,
@@ -194,7 +194,7 @@ test("offline project sync via trusted helper is idempotent, incremental and sea
   expect((await sync()).stdout).toContain("UPDATED");
   expect(readFileSync(path, "utf8")).toContain("incremental canary saved");
   await gotoView(page, "sessions");
-  await page.getByTestId("chat-session-search").fill("quartz butterfly");
+  await searchSessions(page, "quartz butterfly");
   const row = page.locator('[data-testid="chat-history-row"][data-history-id^="archive:"]');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("quartz butterfly");
@@ -335,8 +335,9 @@ test("connected embedding HTTP provider enables semantic retrieval and failure v
       .toBe(true);
     unavailable = true;
     await gotoView(page, "sessions");
+    await page.getByTestId("chat-session-search-toggle").click();
     await page.getByTestId("chat-session-deep-search").click();
-    await page.getByTestId("chat-session-search").fill("sunrise");
+    await searchSessions(page, "sunrise");
     await expect(page.getByTestId("chat-session-degraded")).toContainText("keyword");
     await expect(
       page.locator('[data-testid="chat-history-row"][data-history-id^="archive:"]'),
