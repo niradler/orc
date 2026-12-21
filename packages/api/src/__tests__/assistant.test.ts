@@ -1205,6 +1205,32 @@ test("standing goals follow evidence without waking a worker or exceeding the ag
     reviews: 5,
     pending: 0,
   });
+  const future = new Date((Math.floor(Date.now() / 1000) + 48 * 3600) * 1000).toISOString();
+  const reminder = await read("goal_create", {
+    ...input,
+    objective: "Later receipt",
+    standing: { ...standing, review_at: future },
+  });
+  await decision(reminder.task_id, "pause");
+  expect((await decision(reminder.task_id, "resume")).next_review).toBe(future);
+  const laterSuggestion = await read("goal_create", {
+    ...input,
+    objective: "Check the completed delivery later",
+    standing: { ...standing, review_at: future, watch_task: source.id },
+  });
+  const overdue = await read("goal_create", {
+    ...input,
+    objective: "Overdue receipt",
+    standing: { ...standing, review_at: "2020-01-01T00:00:00Z" },
+  });
+  await decision(overdue.task_id, "pause");
+  await configure(true, 0, 24, 10);
+  expect(await review()).toMatchObject({ offered: 0 });
+  await decision(overdue.task_id, "resume");
+  expect(await review()).toMatchObject({ offered: 1 });
+  expect(await status(overdue.task_id)).toMatchObject({ offers: 1 });
+  expect(await status(reminder.task_id)).toMatchObject({ reviews: 0, offers: 0 });
+  expect(await status(laterSuggestion.task_id)).toMatchObject({ reviews: 0, offers: 0 });
   await configure(false);
   expect((await decision(first.task_id, "reopen")).state).toBe("active");
   expect((await decision(other.task_id, "abandon")).state).toBe("abandoned");

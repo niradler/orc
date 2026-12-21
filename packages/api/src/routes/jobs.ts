@@ -425,7 +425,8 @@ function assertHeartbeat(
     throw new ConflictError("Update the existing heartbeat for this agent");
 }
 function assertReadOnlyEnforced(action: JobAction): void {
-  if (action.type !== "agent") return;
+  // Heartbeats read task evidence directly and never launch the configured backend.
+  if (action.type !== "agent" || action.heartbeat) return;
   const config = loadConfig().agent_loop;
   const agent = action.agent === "default" ? config.default_backend : action.agent;
   if (

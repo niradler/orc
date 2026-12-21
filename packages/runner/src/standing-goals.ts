@@ -141,8 +141,8 @@ function transition(id: string, state: string, status: TaskStatus, effects: Arra
     if (!result.ok) throw new ConflictError(result.error ?? "Tracking task transition failed");
   }
   db.query(
-    "UPDATE standing_goals SET state=?, pending=0,next_review=unixepoch() WHERE task_id=?",
-  ).run(state, id);
+    "UPDATE standing_goals SET state=?, pending=CASE WHEN ? THEN pending ELSE 0 END WHERE task_id=?",
+  ).run(state, Number(state === "paused" || state === "active"), id);
   if (status === "done") db.query("UPDATE tasks SET progress=100 WHERE id=?").run(id);
 }
 export function decideStandingGoal(id: string, decision: unknown, session?: string | null) {
@@ -270,17 +270,11 @@ export function runHeartbeat(jobId: string, input: Heartbeat, now = epoch()) {
           ? "unavailable"
           : "awaiting confirmation";
       const changed = !!row.evidence && row.evidence !== current;
-      if (
-        !changed &&
-        !row.pending &&
-        now < row.next_review &&
-        !(source?.status === "done" && !row.evidence)
-      )
-        continue;
+      const complete =
+        source?.status === "done" && spec.kind !== "maintain" && spec.autonomy === "execute";
+      if (!changed && !row.pending && now < row.next_review && !complete) continue;
       if (!row.pending || changed) {
         reviewed++;
-        const complete =
-          source?.status === "done" && spec.kind !== "maintain" && spec.autonomy === "execute";
         const pending =
           !complete &&
           spec.autonomy !== "observe" &&

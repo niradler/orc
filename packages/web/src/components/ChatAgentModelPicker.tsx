@@ -205,19 +205,20 @@ export function ChatAgentModelPicker() {
   const fixedModel = capabilities?.modelSelection === false;
   const modelsDisabled = !ready || fixedModel || savingModel || (streaming && !thread);
 
-  const note = builtin
+  const assistantNote = builtin
     ? "Switching providers keeps this chat and sends prior context to the new provider on your next message. Model, effort and permissions reset to defaults."
-    : assistant
-      ? "Agent and effort are managed in Settings → Assistant. Model changes apply to the next turn."
-      : fixedModel
-        ? `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
-        : streaming
-          ? "Model changes apply to the next response. Switch providers or change effort after this response finishes."
-          : thread
-            ? "Switching to another account of the same agent continues this chat with your prior context. Changing agent starts a new session. Model and effort changes apply to the next turn."
-            : config.agent === "opencode" && !effortChoices.length
-              ? "Effort levels load from the agent when the session starts."
-              : undefined;
+    : "Agent and effort are managed in Settings → Assistant. Model changes apply to the next turn.";
+  const note = assistant
+    ? assistantNote
+    : fixedModel
+      ? `${name} picks its own model here.${thread ? " Changing agent starts a new session." : ""}`
+      : streaming
+        ? "Model changes apply to the next response. Switch providers or change effort after this response finishes."
+        : thread
+          ? "Switching to another account of the same agent continues this chat with your prior context. Changing agent starts a new session. Model and effort changes apply to the next turn."
+          : config.agent === "opencode" && !effortChoices.length
+            ? "Effort levels load from the agent when the session starts."
+            : undefined;
   return (
     <AgentModelPicker
       composer

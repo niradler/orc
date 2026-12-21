@@ -54,6 +54,6 @@ In **Settings → Assistant**, choose a **Heartbeat interval**, check **Enabled*
 
 **Observe** records evidence silently. **Suggest** sends a card in the owning conversation when a review is due. **Execute** requires a watched task and can only complete the tracking goal when that task reaches done. It cannot contact a vendor, run commands or approve work. The written criteria guide human review. ORC does not infer success from text.
 
-Ask Assistant to pause, resume, complete or abandon a goal. Declining a topic pauses it until you explicitly ask to reopen it. Keep the tracking task separate from queued work. A heartbeat only reviews its idle tracking tasks.
+Ask Assistant to pause, resume, complete or abandon a goal. Resuming keeps the original review time. An overdue reminder becomes eligible on the next heartbeat. Declining a topic pauses it until you explicitly ask to reopen it. Keep the tracking task separate from queued work. A heartbeat only reviews its idle tracking tasks.
 
 Reviews use task status, progress and time without starting a model. Default hours are 09:00–18:00 UTC, with up to three cards per agent per local day, a 24-hour cooldown per goal and five cards over the life of a goal. An eligible reminder outside those limits waits for the next allowed review. The lifetime limit stops further cards. See the [goal and heartbeat fields](./mcp.md#goals).
