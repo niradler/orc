@@ -286,7 +286,7 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
   const unsubscribe = changes.subscribe((change) => {
     if (change.resources.includes("files")) files++;
   });
-  const release = retainChangeSources();
+  let release = retainChangeSources();
   try {
     await observeCheckout(LOCAL_HOST, plain);
     const before = files;
@@ -297,15 +297,34 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     await waitForChange(() => files, before);
     const nested = join(repo, ".orc", "worktrees", "feature");
     mkdirSync(nested, { recursive: true });
+    expect(Bun.spawnSync(["git", "init", "-q", nested]).exitCode).toBe(0);
+    const refs = join(repo, ".git", "refs", "remotes", "origin");
+    mkdirSync(refs, { recursive: true });
     const beforeScan = files;
     await observeCheckout(LOCAL_HOST, repo);
     await waitForChange(() => files, beforeScan);
     const shallow = files;
+    await observeCheckout(LOCAL_HOST, `${repo.replaceAll("\\", "/")}/.`);
     writeFileSync(join(nested, "ignored.txt"), "x");
+    writeFileSync(join(repo, ".git", "objects", "ignored"), "x");
+    writeFileSync(join(refs, "main.lock"), "x");
     await Bun.sleep(400);
     expect(files).toBe(shallow);
     writeFileSync(join(repo, "deep", "nested", "seen.txt"), "x");
     await waitForChange(() => files, shallow);
+    const beforeDirectory = files;
+    mkdirSync(join(repo, "deep", "added"));
+    await waitForChange(() => files, beforeDirectory);
+    const beforeRef = files;
+    writeFileSync(join(refs, "main"), "a".repeat(40));
+    await waitForChange(() => files, beforeRef);
+
+    release();
+    release = retainChangeSources();
+    await observeCheckout(LOCAL_HOST, nested);
+    const reopened = files;
+    writeFileSync(join(nested, "ignored.txt"), "updated");
+    await waitForChange(() => files, reopened);
   } finally {
     release();
     unsubscribe();
