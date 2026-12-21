@@ -37,6 +37,13 @@ test("should normalise tool names across agents and MCP prefixes", () => {
   expect(toolOrigin("Read")).toEqual({ key: "read", mcp: false });
 });
 
+test("a Cursor read title must match the structured file path", () => {
+  const path = "C:\\demo\\sample.txt";
+  expect(toolView(tool("Read sample.txt", { path }))).toMatchObject({ kind: "read", path });
+  expect(toolView(tool("Read sample.txt", { path: "other.txt" }))).toEqual({ kind: "generic" });
+  expect(toolView(tool("Read sample.txt", "incomplete"))).toEqual({ kind: "generic" });
+});
+
 test("counts increment and decrement expressions inside diff hunks", () => {
   expect(
     toolView(tool("Edit", { path: "n.ts", old_string: "--i", new_string: "++i" })),

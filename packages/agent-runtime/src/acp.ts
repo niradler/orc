@@ -25,6 +25,7 @@ import {
   type SessionConfigOption,
   type SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk";
+import { signalProcessGroup } from "@orcai/core/background-jobs";
 import {
   AGENT_COMMAND_PATTERN,
   CHAT_QUESTION_DISMISS_ANSWER,
@@ -902,14 +903,7 @@ export class AcpSession implements AgentSession {
   async initialize(): Promise<void> {
     if (this.closed) throw new Error("ACP connection is closed.");
     try {
-      this.child = await hostSpawn(sessionExecHost(this.opts), this.command, {
-        cwd: this.opts.cwd,
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, ...this.opts.env },
-        passEnv: Object.keys(this.opts.env ?? {}),
-      });
+      this.child = await spawnAcp(this.opts, this.command, "pipe");
       const child = this.child;
       this.stderr = stderrTail(child.proc.stderr);
       if (!child.proc.stdout || typeof child.proc.stdout === "number")
@@ -1689,6 +1683,38 @@ type AcpProbeOptions = {
   env?: Record<string, string> | undefined;
 };
 
+async function spawnAcp(
+  opts: AcpProbeOptions,
+  command: readonly string[],
+  stderr: "pipe" | "ignore",
+): Promise<HostProcess> {
+  const host = sessionExecHost(opts);
+  const child = await hostSpawn(host, command, {
+    cwd: opts.cwd,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr,
+    env: { ...process.env, ...opts.env },
+    passEnv: Object.keys(opts.env ?? {}),
+  });
+  // Cursor's Windows launcher starts PowerShell and Node. Killing the wrapper alone
+  // leaves the server holding the probe directory and its protocol pipes open.
+  if (
+    process.platform !== "win32" ||
+    host.kind !== "local" ||
+    !/(?:^|[\\/])cursor-agent(?:\.cmd|\.bat)?$/i.test(command[0] ?? "")
+  )
+    return child;
+  const { proc } = child;
+  return {
+    proc,
+    kill: () => {
+      if (proc.exitCode === null && proc.signalCode === null)
+        signalProcessGroup(proc.pid, "SIGKILL");
+    },
+  };
+}
+
 async function withAcpProbe<T>(
   opts: AcpProbeOptions,
   command: readonly string[],
@@ -1698,14 +1724,7 @@ async function withAcpProbe<T>(
   let connection: ClientConnection | undefined;
   const deadline = setTimeout(() => child?.kill(), 15_000);
   try {
-    child = await hostSpawn(sessionExecHost(opts), command, {
-      cwd: opts.cwd,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-      env: { ...process.env, ...opts.env },
-      passEnv: Object.keys(opts.env ?? {}),
-    });
+    child = await spawnAcp(opts, command, "ignore");
     if (!child.proc.stdout || typeof child.proc.stdout === "number")
       throw new Error("ACP agent has no protocol output.");
     const proc = child;

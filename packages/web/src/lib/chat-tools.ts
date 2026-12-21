@@ -730,7 +730,10 @@ export function toolView(tool: ChatTool): ToolView {
     const target = searchTarget(input);
     if (target) return { kind: "search", ...target };
   }
-  if (READ_TOOLS.has(key)) {
+  // Cursor ACP can identify a read by its display title and structured path.
+  const titledRead =
+    tool.name.startsWith("Read ") && tool.name.slice(5) === targetPath(input)?.split(/[\\/]/).pop();
+  if (READ_TOOLS.has(key) || titledRead) {
     const target = readTarget(input);
     if (target) return { kind: "read", ...target };
   }
