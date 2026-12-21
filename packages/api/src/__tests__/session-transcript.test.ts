@@ -15,6 +15,63 @@ let app: ReturnType<typeof createApp>;
 const root = mkdtempSync(join(tmpdir(), "orc-transcripts-"));
 const jsonl = (lines: object[]) => lines.map((l) => JSON.stringify(l)).join("\n");
 
+test("native edits retain whole inputs across providers while unrelated and oversized tools stay bounded", async () => {
+  const oldString = Array.from({ length: 160 }, (_, i) => `const item${i} = ${i};`).join("\n");
+  const edit = {
+    filePath: "index.ts",
+    oldString,
+    newString: oldString.replace("item3 = 3", "item3 = 4"),
+  };
+  const patch = [
+    "*** Begin Patch",
+    "*** Update File: index.ts",
+    "@@",
+    oldString,
+    "-old",
+    "+new",
+    "*** End Patch",
+  ].join("\n");
+  const native = (tool: string, input: unknown) => ({
+    message: { role: "assistant" },
+    parts: [{ type: "tool", tool, state: { input, status: "completed", output: "ok" } }],
+  });
+  const read = async (agent: string, lines: object[]) => {
+    const turns = await parseTranscriptContent(jsonl(lines), agent, crypto.randomUUID(), "1");
+    return chatHistory(turns, agent).flatMap(
+      (m) => m.activity?.flatMap((a) => (a.type === "tool" ? [a.input] : [])) ?? [],
+    );
+  };
+  const [file, command, mcp, large, dense] = await read("opencode", [
+    native("edit", edit),
+    native("bash", edit),
+    native("mcp__ext__edit", edit),
+    native("write", { filePath: "huge.ts", content: "a".repeat(30000) }),
+    native("edit", {
+      filePath: "dense.txt",
+      oldString: "a\n".repeat(1000),
+      newString: "b\n".repeat(1000),
+    }),
+  ]);
+  expect(file).toBe(JSON.stringify(edit));
+  for (const preview of [command, mcp, large, dense]) expect(preview).toMatch(/more characters\]$/);
+  expect(
+    await read("claude", [
+      {
+        type: "assistant",
+        message: { content: [{ type: "tool_use", name: "Edit", input: edit }] },
+      },
+    ]),
+  ).toEqual([JSON.stringify(edit)]);
+  expect(
+    await read("codex", [
+      {
+        type: "response_item",
+        payload: { type: "custom_tool_call", name: "apply_patch", input: patch },
+      },
+    ]),
+  ).toEqual([patch]);
+});
+
 test("Codex abort applies to the answer before a paired tool result, never to the next turn", async () => {
   const message = (role: string, text: string) => ({
     type: "response_item",

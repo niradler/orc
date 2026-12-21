@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { codexExploration, codexToolFailed } from "@orcai/core/chat";
+import { codexExploration, codexToolFailed, fileToolKind, toolOrigin } from "@orcai/core/chat";
 import { z } from "zod";
 import { GeminiSession, geminiText } from "./gemini.js";
 import { parsePiSession, piText } from "./pi.js";
@@ -72,6 +72,18 @@ function stringify(value: unknown): string {
   }
 }
 
+function toolInput(name: unknown, value: unknown): string {
+  const input = stringify(value);
+  if (input.length <= TOOL_INPUT_MAX) return input;
+  // Partial JSON loses the entire diff. Keep complete, bounded edits only.
+  if (input.length <= TEXT_MAX && typeof name === "string") {
+    const { key, mcp } = toolOrigin(name);
+    // Bound the line diff as well as length when many short lines are replaced.
+    if (!mcp && fileToolKind(key) && (input.match(/\\n|\n/g)?.length ?? 0) <= 512) return input;
+  }
+  return cut(input, TOOL_INPUT_MAX);
+}
+
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -107,7 +119,7 @@ function anthropicBlocks(content: unknown): TranscriptBlock[] {
       out.push({
         type: "tool_use",
         name: raw.name ?? "tool",
-        input: cut(stringify(raw.input), TOOL_INPUT_MAX),
+        input: toolInput(raw.name, raw.input),
         ...(raw.id ? { id: raw.id } : {}),
       });
     else if (raw.type === "tool_result")
@@ -283,7 +295,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
       const block = {
         type: "tool_use" as const,
         name: String(p.name ?? kind),
-        input: cut(stringify(p.arguments ?? p.action ?? p.input ?? ""), TOOL_INPUT_MAX),
+        input: toolInput(p.name, p.arguments ?? p.action ?? p.input ?? ""),
         ...(p.call_id ? { id: String(p.call_id) } : {}),
       };
       if (kind === "custom_tool_call" && block.name === "exec" && block.id) {
@@ -340,7 +352,7 @@ async function* geminiTurns(content: string): AsyncGenerator<Draft> {
         type: "tool_use",
         id: tool.id,
         name: tool.name,
-        input: cut(stringify(tool.args), TOOL_INPUT_MAX),
+        input: toolInput(tool.name, tool.args),
         ...(tool.result != null
           ? {
               result: cut(geminiText(tool.result) || stringify(tool.result), TOOL_RESULT_MAX),
@@ -431,7 +443,7 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
         blocks.push({
           type: "tool_use",
           name: part.tool ?? "tool",
-          input: cut(stringify(part.state?.input ?? ""), TOOL_INPUT_MAX),
+          input: toolInput(part.tool, part.state?.input ?? ""),
           ...(part.callID ? { id: part.callID } : {}),
           ...(failed ? { isError: true } : {}),
           ...(result != null || failed ? { result: cut(text, TOOL_RESULT_MAX) } : {}),
@@ -497,7 +509,7 @@ async function* piTurns(content: string): AsyncGenerator<Draft> {
             type: "tool_use",
             id: block.id,
             name: block.name,
-            input: cut(stringify(block.arguments), TOOL_INPUT_MAX),
+            input: toolInput(block.name, block.arguments),
           });
         else if (block.type === "image") blocks.push({ type: "text", text: "[Image]" });
       }

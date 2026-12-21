@@ -335,6 +335,64 @@ const ChatThinkingSchema = z.object({
   id: z.string(),
   text: z.string(),
 });
+const WRITE_TOOLS = new Set([
+  "write",
+  "write_file",
+  "writefile",
+  "create_file",
+  "createfile",
+  "create",
+  "notebook_write",
+  "save_file",
+]);
+const EDIT_TOOLS = new Set([
+  "edit",
+  "multiedit",
+  "edit_file",
+  "replace",
+  "str_replace",
+  "str_replace_editor",
+  "filechange",
+  "file_change",
+  "apply_patch",
+  "patch",
+  "notebook_edit",
+  "insert",
+]);
+
+export function toolKey(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .split(/__|:\s*|\.\s*/)
+      .pop()
+      ?.trim() ?? ""
+  );
+}
+
+/** An MCP tool keeps its server, which the row shows as its origin. */
+export function toolOrigin(name: string): { key: string; server?: string; mcp: boolean } {
+  const trimmed = name.trim();
+  const mcpPrefix = /^mcp(?:__|:\s*|\.)(.+)$/i.exec(trimmed);
+  if (mcpPrefix?.[1]) {
+    const rest = mcpPrefix[1];
+    const [server, tool] = rest.includes("__") ? rest.split(/__(.+)/, 2) : [undefined, rest];
+    return {
+      key: toolKey(tool ?? rest),
+      ...(server ? { server } : {}),
+      mcp: true,
+    };
+  }
+  return { key: toolKey(trimmed), mcp: false };
+}
+
+/** The native transcript reader must retain the same file arguments used by chat diffs. */
+export function fileToolKind(key: string) {
+  if (WRITE_TOOLS.has(key)) return "write";
+  if (EDIT_TOOLS.has(key)) return "edit";
+}
+
 export const ChatToolSchema = z.object({
   type: z.literal("tool"),
   id: z.string(),

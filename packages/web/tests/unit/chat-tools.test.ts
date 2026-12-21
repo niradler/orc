@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { toolKey, toolOrigin } from "@orcai/core/chat";
 import {
   MAX_TOOL_IMAGE_BYTES,
   outputTail,
@@ -9,8 +10,6 @@ import {
   stripInlineImages,
   toolDetail,
   toolImages,
-  toolKey,
-  toolOrigin,
   toolView,
 } from "../../src/lib/chat-tools";
 
@@ -42,6 +41,12 @@ test("a Cursor read title must match the structured file path", () => {
   expect(toolView(tool("Read sample.txt", { path }))).toMatchObject({ kind: "read", path });
   expect(toolView(tool("Read sample.txt", { path: "other.txt" }))).toEqual({ kind: "generic" });
   expect(toolView(tool("Read sample.txt", "incomplete"))).toEqual({ kind: "generic" });
+});
+
+test("a clipped native patch stays available as raw input without partial file statistics", () => {
+  const clipped =
+    "*** Begin Patch\n*** Update File: x.ts\n@@\n-old\n+new\n… [10300 more characters]";
+  expect(toolView(tool("apply_patch", clipped))).toEqual({ kind: "generic" });
 });
 
 test("counts increment and decrement expressions inside diff hunks", () => {
