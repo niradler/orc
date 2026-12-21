@@ -109,52 +109,6 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   ]);
 });
 
-test("OpenCode-only agents can seed and edit a model-free heartbeat without relaxing other jobs", async () => {
-  const original = readProviderSettings();
-  const id = "hourly-watch";
-  try {
-    saveProviderSettings({
-      ...original,
-      default_provider_id: "opencode",
-      providers: original.providers.map((p) => ({ ...p, enabled: p.id === "opencode" })),
-    });
-    saveDefinition(
-      AgentDefinitionSchema.parse({
-        id,
-        profile: BUILTIN_PROFILE,
-        settings: { providerId: "opencode" },
-        routines: ["heartbeat"],
-      }),
-    );
-    const project = assistantProject(id);
-    await seedAssistant(project, id);
-    const listing = await req(app, "GET", `/jobs?project_id=${project.id}`);
-    const [job] = (await listing.json()).jobs;
-    expect(job).toMatchObject({
-      name: `${id}-heartbeat`,
-      enabled: false,
-      cron_expr: "0 * * * *",
-      action: {
-        agent: "opencode",
-        permissions: "read_only",
-        mcp: "none",
-        heartbeat: { owner: id },
-      },
-    });
-    const path = `/jobs/${job.id}`;
-    const action = { ...job.action, heartbeat: { ...job.action.heartbeat, daily_limit: 2 } };
-    expect((await req(app, "PATCH", path, { action })).status).toBe(200);
-    expect(
-      (await req(app, "PATCH", path, { action: { ...action, permissions: "ask" } })).status,
-    ).toBe(400);
-    const ordinary = await req(app, "PATCH", path, { action: { ...action, heartbeat: undefined } });
-    expect(ordinary.status).toBe(400);
-    expect(await ordinary.text()).toContain("cannot enforce read-only tools");
-  } finally {
-    saveProviderSettings({ ...original, revision: readProviderSettings().revision });
-  }
-});
-
 test("persistent Assistant profiles reject linked APM directories before writing", () => {
   for (const id of ["linked-apm", "linked-agents"]) {
     saveDefinition(AgentDefinitionSchema.parse({ id, profile: BUILTIN_PROFILE }));

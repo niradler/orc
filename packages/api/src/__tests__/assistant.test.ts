@@ -38,7 +38,7 @@ import {
 } from "../routes/chat";
 import { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
-import { saveDefinition } from "../sessions/agent-definitions";
+import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { closeSessionArchive } from "../sessions/archive";
 import {
   assistantLaunch,
@@ -1067,6 +1067,54 @@ test("seeded read-only routines fall back to an allowlist-capable agent", async 
   ]);
   for (const job of jobs)
     expect((JSON.parse(job.action) as { agent: string }).agent).toBe("claude");
+});
+
+test("a sole provider without tool restrictions supports only model-free read-only jobs", async () => {
+  const original = readProviderSettings();
+  const work = original.providers.find((profile) => profile.id === "work-profile");
+  if (!work) throw new Error("Missing work provider fixture");
+  const id = "hourly-watch";
+  try {
+    saveProviderSettings({
+      ...original,
+      default_provider_id: work.id,
+      providers: original.providers.map((p) => ({ ...p, enabled: p.id === work.id })),
+    });
+    saveDefinition(
+      AgentDefinitionSchema.parse({
+        id,
+        profile: BUILTIN_PROFILE,
+        settings: { providerId: work.id },
+        routines: ["heartbeat"],
+      }),
+    );
+    const project = assistantProject(id);
+    await seedAssistant(project, id);
+    const listing = await req(app, "GET", `/jobs?project_id=${project.id}`);
+    const [job] = (await listing.json()).jobs;
+    expect(job).toMatchObject({
+      name: `${id}-heartbeat`,
+      enabled: false,
+      cron_expr: "0 * * * *",
+      action: {
+        agent: work.agent,
+        permissions: "read_only",
+        mcp: "none",
+        heartbeat: { owner: id },
+      },
+    });
+    const path = `/jobs/${job.id}`;
+    const action = { ...job.action, heartbeat: { ...job.action.heartbeat, daily_limit: 2 } };
+    expect((await req(app, "PATCH", path, { action })).status).toBe(200);
+    expect(
+      (await req(app, "PATCH", path, { action: { ...action, permissions: "ask" } })).status,
+    ).toBe(400);
+    const ordinary = await req(app, "PATCH", path, { action: { ...action, heartbeat: undefined } });
+    expect(ordinary.status).toBe(400);
+    expect(await ordinary.text()).toContain("cannot enforce read-only tools");
+  } finally {
+    saveProviderSettings({ ...original, revision: readProviderSettings().revision });
+  }
 });
 
 test("standing goals follow evidence without waking a worker or exceeding the agent's budget", async () => {
