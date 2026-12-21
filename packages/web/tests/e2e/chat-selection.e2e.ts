@@ -188,6 +188,15 @@ test("saves the selection to a linked scratchpad", async ({ page, request }) => 
 
 test("keeps the toolbar and the menu path inside a phone viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          document.body.dataset.copied = value;
+        },
+      },
+    }),
+  );
   const { assistant, reply } = await openChatWithReply(page);
   await selectReply(reply);
   const toolbar = page.getByTestId("chat-selection-toolbar");
@@ -207,6 +216,10 @@ test("keeps the toolbar and the menu path inside a phone viewport", async ({ pag
   await trigger.click();
   await expect(page.getByTestId("chat-message-selection-actions")).toBeVisible();
   await expect(page.getByTestId("chat-message-selection-copy")).toBeVisible();
+  await page.getByTestId("chat-message-selection-actions").getByTestId("chat-message-copy").click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", /^SELECTION-SOURCE\s*$/);
+  await expect(trigger).toHaveAccessibleName("Copied");
+  await expect(trigger).toHaveAccessibleName("Message actions");
 });
 
 test.describe("touch", () => {

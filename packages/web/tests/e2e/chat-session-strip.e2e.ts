@@ -133,6 +133,9 @@ test("chat title stays inside a 320px phone", async ({ page }, testInfo) => {
   await expect(page.getByTestId("chat-turn-cache")).toContainText("cached");
   await expect(page.getByTestId("chat-message-duration")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  const input = page.getByTestId("chat-input").filter({ visible: true });
+  await expect(input).toHaveValue("");
+  expect(await input.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
   const box = await title.boundingBox();
   expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);

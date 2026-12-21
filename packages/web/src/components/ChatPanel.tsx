@@ -1041,15 +1041,12 @@ export function ChatPanel({
   const highlighted = draftSegments.some((segment) => segment.command);
   useLayoutEffect(() => {
     if (!open) return;
-    // Three rows in the hero; one row once the composer is docked.
-    const floor = hero ? HERO_INPUT_HEIGHT : 42;
+    // Measure the placeholder too. It can wrap on a narrow phone.
+    const floor = hero && !draft ? HERO_INPUT_HEIGHT : 42;
     const measure = () => {
       if (!input.current) return;
       input.current.style.height = "auto";
-      // Typed text decides its own height; an empty hero keeps three rows.
-      const height = draft
-        ? Math.min(Math.max(input.current.scrollHeight, 42), 160)
-        : Math.min(floor, 160);
+      const height = Math.min(Math.max(input.current.scrollHeight, floor), 160);
       input.current.style.height = `${height}px`;
     };
     measure();

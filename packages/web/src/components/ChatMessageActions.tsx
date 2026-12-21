@@ -203,6 +203,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   const copyLabel = copied ? "Copied" : role === "user" ? "Copy your message" : "Copy response";
   const forkLabel = "Fork to new session";
   const menuLabel = compact ? "Message actions" : "Selection actions";
+  const TriggerIcon = compact ? (copied ? Check : Ellipsis) : TextCursor;
   const messageActions = (
     <>
       {hasContent && (
@@ -250,7 +251,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
           type="button"
           data-testid="chat-message-selection-menu"
           data-can-pin={!!threadId}
-          aria-label={menuLabel}
+          aria-label={compact && copied ? "Copied" : menuLabel}
           aria-haspopup="menu"
           title={menuLabel}
           onPointerDown={captureSelection}
@@ -260,7 +261,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
           }}
           className={button}
         >
-          {compact ? <Ellipsis aria-hidden size={16} /> : <TextCursor aria-hidden size={14} />}
+          <TriggerIcon aria-hidden size={compact ? 16 : 14} />
         </button>
       </PopoverTrigger>
       <PopoverContent
