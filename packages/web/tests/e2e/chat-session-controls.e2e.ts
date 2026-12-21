@@ -24,9 +24,9 @@ for (const width of [1440, 390]) {
     const resumed: ChatThread = {
       ...saved,
       id: "80000000-0000-4000-8000-000000000002",
-      title: "Claude remote session",
-      config: ChatSettingsSchema.parse({ agent: "claude", model: "fixture-claude" }),
-      cwd: "/fixture/claude",
+      title: "Review the release build",
+      config: ChatSettingsSchema.parse({ agent: "claude", model: "claude-sonnet-4-6" }),
+      cwd: "/workspaces/storefront",
       host: "claude-host",
       runtimeId: "claude-runtime",
       sourceId: "native-claude",
@@ -37,7 +37,8 @@ for (const width of [1440, 390]) {
         {
           id: "a1",
           role: "assistant",
-          content: "Build passed on the remote host. All 28 tests passed.",
+          content:
+            "The release build passed on `claude-host`. All **28 tests** passed.\n\nThe production bundle is ready in `dist/`. I left deployment pending.",
           timestamp: now - 10000,
         },
       ],
@@ -59,7 +60,9 @@ for (const width of [1440, 390]) {
       }),
     );
     await page.route("**/api/chat/models?**", (route) =>
-      route.fulfill({ json: { models: [], warning: null } }),
+      route.fulfill({
+        json: { models: [{ id: "claude-sonnet-4-6", label: "Sonnet 4.6" }], warning: null },
+      }),
     );
     await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
       if (route.request().method() === "POST") {
@@ -200,7 +203,7 @@ for (const width of [1440, 390]) {
       .click();
     await waitHistoryClosed(page);
     expect(resumeCalls).toBe(1);
-    await expect(page.getByTestId("chat-model-current")).toContainText("fixture-claude");
+    await expect(page.getByTestId("chat-model-current")).toContainText("Sonnet 4.6");
     await expect(
       page.getByTestId("chat-agent-model-button").filter({ visible: true }),
     ).toHaveAccessibleName(/Claude Code/);
@@ -210,7 +213,10 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Escape");
     if (await page.getByRole("dialog", { name: "Session actions", exact: true }).isVisible())
       await page.keyboard.press("Escape");
-    await expect(page.getByTestId("chat-messages")).toContainText("Build passed");
+    await expect(page.getByTestId("chat-messages")).toContainText("The release build passed");
+    await expect(page.getByTestId("chat-input").filter({ visible: true })).toHaveCount(1);
+    await expect(page.getByTestId("session-view")).toHaveCount(0);
+    await expect(page.getByTestId("session-messages")).toHaveCount(0);
     await captureState(page, {
       path: testInfo.outputPath(`session-header-${width}.png`),
       animations: "disabled",

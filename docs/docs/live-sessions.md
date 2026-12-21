@@ -12,7 +12,11 @@ Hover over a provider icon or focus it with the keyboard to see the model, permi
 
 When you open a long saved chat, ORC shows the latest messages first. Scroll to the top and select **Load older messages** to read earlier turns. A direct message link opens the relevant history automatically.
 
-Choose **Continue in chat** when available. To send a note to a running agent, use `/send <session id> <message>`. Check **Messages** in the session viewer for queued notes.
+Select a session in **Chat** to continue a supported conversation. A live session link (`sessionLive`) opens its running terminal if one exists. Otherwise, ORC resumes the chat when supported or shows the transcript. A transcript link (`sessionView`) always opens the history read-only.
+
+When the status says **sends queue**, type a note in the composer at the bottom of the chat. The running agent receives it at its next safe point, such as after a tool call. Expand **Messages** above the composer to check delivery, reorder queued notes or cancel one. If sending is locked, wait for the current turn to finish.
+
+In a connected channel, use `/send` to list live sessions, then `/send <session id> <message>` to queue a note.
 
 You may rename or hide a session from its actions. Right-click the title or select the time at the end of the row. Choose **Hide from sessions** on an open chat to keep its history and background work while hiding the row. Turn on **Show hidden sessions** in the session list to bring a hidden session back. Hiding changes the list, not the agent's process. A fork starts a separate conversation from available context; it does not stop the original session.
 

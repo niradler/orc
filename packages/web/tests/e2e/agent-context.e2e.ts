@@ -109,6 +109,7 @@ for (const width of [1440, 390]) {
     await actions.click();
     const menu = page.getByTestId("session-view-menu");
     await expect(menu.getByTestId("copy-resume")).toBeVisible();
+    await expect(menu.getByTestId("session-analytics")).toBeVisible();
     await expect(menu).not.toContainText("Created");
     await expect(menu).not.toContainText("tokens");
     await page.screenshot({
@@ -119,6 +120,12 @@ for (const width of [1440, 390]) {
     await expect(actions).toBeFocused();
     await actions.press("Enter");
     await expect(menu.getByTestId("link-task")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await actions.click();
+    const analytics = page.waitForRequest("**/api/sessions/live/context-fixture/analytics");
+    await menu.getByTestId("session-analytics").click();
+    await analytics;
+    await expect(page.getByTestId("chat-analytics-dialog")).toBeVisible();
     await page.keyboard.press("Escape");
     const searches: string[] = [];
     page.on("request", (request) => {
@@ -144,7 +151,9 @@ for (const width of [1440, 390]) {
     await search.press("Escape");
     await expect(detail.getByTestId("transcript-search-toggle")).toBeFocused();
     if (width === 1440) await toggleThemeInPlace(page);
-    await detail.getByTestId("open-chat-resume").click();
+    await page.goto("/chat?project=all&sessionLive=context-fixture");
+    await expect(page.getByTestId("chat-input")).toBeVisible();
+    await expect(detail).toHaveCount(0);
     const message = page.getByTestId("chat-message-content").filter({ visible: true });
     await expect(message.getByTestId("agent-context")).toHaveCount(2);
     const panel = message.locator('[data-tag="recommended_plugins"]');

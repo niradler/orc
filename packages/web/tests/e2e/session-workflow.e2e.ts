@@ -83,7 +83,10 @@ for (const width of [1440, 390]) {
       await expect(detail.getByTestId("transcript-turn")).toContainText(
         "Inspect the terminal workflow",
       );
-      await expect(detail.getByTestId("open-chat-resume")).toHaveText("Continue in chat");
+      await expect(detail.getByTestId("open-chat-resume")).toHaveCount(0);
+      await expect(detail.getByTestId("session-messages")).toHaveCount(0);
+      await expect(detail.getByRole("textbox")).toHaveCount(0);
+      await expect(detail.getByTestId("session-view-read-only")).toContainText("Read-only");
       const menu = page.getByTestId("session-view-menu");
       const actions = detail.getByTestId("session-view-actions");
       await actions.click();

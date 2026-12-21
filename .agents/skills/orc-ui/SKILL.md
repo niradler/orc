@@ -18,8 +18,11 @@ First check whether the request belongs in chat or an existing view. Reuse the w
 - [ ] 3. Guarantee phone (<768px) parity (44px touch targets, 16px inputs, zero horizontal overflow)
 - [ ] 4. Add/update unit tests (packages/web/tests/unit/) and data-testid Playwright E2E specs
 - [ ] 5. Capture populated demo-data screenshots (desktop 1440px dark/light + phone 390px + key states)
-- [ ] 6. Visually inspect every screenshot yourself and fix defects before uploading
-- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and flag Nir's visual signoff gate
+- [ ] 6. Inspect the whole viewport at actual size. For chat, open a populated
+  session from the list, check the latest reply and bottom composer, then test
+  queued work and read-only history separately against DESIGN.md. Check that
+  each screenshot shows the intended route and state. Fix defects before uploading.
+- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and flag Nir's visual signoff gate. Label each state and keep the PR preview links current.
 ```
 
 ## Non-negotiable rules
