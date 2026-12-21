@@ -52,6 +52,7 @@ type AcpxUpdate = {
     | { type?: string; text?: string }
     | Array<{ type?: string; text?: string; content?: { type?: string; text?: string } }>;
   toolCallId?: string;
+  name?: string;
   title?: string;
   kind?: string;
   status?: string;
@@ -143,18 +144,21 @@ export function formatAcpxToolOutput(update: AcpxUpdate): { content: string; isE
 
 /** ACP streams a tool call as a start plus updates; this merges them into ORC tool events. */
 export function createAcpxParser(): (line: string) => AgentEvent[] {
-  const tools = new Map<string, { name: string; input: string }>();
+  const tools = new Map<string, { name: string; input: string; toolName?: string }>();
 
   const toolUse = (update: AcpxUpdate): AgentEvent | null => {
     const id = update.toolCallId ?? ulid();
     const previous = tools.get(id);
-    const name = update._meta?.claudeCode?.toolName ?? update.title ?? previous?.name ?? "";
+    const toolName =
+      update._meta?.claudeCode?.toolName ??
+      (typeof update.name === "string" && update.name ? update.name : previous?.toolName);
+    const name = toolName ?? update.title ?? previous?.name ?? "";
     const input =
       update.rawInput === undefined
         ? (previous?.input ?? "")
         : formatAcpxToolInput(update.rawInput) || (previous?.input ?? "");
     if (previous && previous.name === name && previous.input === input) return null;
-    tools.set(id, { name, input });
+    tools.set(id, { name, input, ...(toolName ? { toolName } : {}) });
     return { type: "tool_use", data: { id, name, input } };
   };
 

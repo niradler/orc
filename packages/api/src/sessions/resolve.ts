@@ -6,6 +6,7 @@ import { getDb, getSqlite } from "@orcai/db/client";
 import { gateway_sessions } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { LIVE_CHAT_ID } from "./common.js";
+import type { TranscriptBlock, TranscriptPage, TranscriptTurn } from "./transcript.js";
 
 export type GatewaySessionRow = typeof gateway_sessions.$inferSelect;
 
@@ -203,19 +204,6 @@ export function resolveSessionRef(
   return null;
 }
 
-type TranscriptBlock =
-  | { type: "text"; text: string }
-  | { type: "thinking"; text: string }
-  | { type: "tool_use"; name: string; input: string; id?: string; result?: string }
-  | { type: "tool_result"; text: string; forId?: string };
-
-type TranscriptTurn = {
-  index: number;
-  role: "user" | "assistant" | "tool" | "system";
-  time: string | null;
-  blocks: TranscriptBlock[];
-};
-
 function messageBlocks(message: ChatMessage): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   for (const item of message.activity ?? []) {
@@ -228,6 +216,7 @@ function messageBlocks(message: ChatMessage): TranscriptBlock[] {
         input: item.input,
         id: item.id,
         ...(item.result !== undefined ? { result: item.result } : {}),
+        ...(item.isError ? { isError: true } : {}),
       });
     } else if (item.type === "status") {
       blocks.push({ type: "text", text: item.text });
@@ -242,7 +231,7 @@ function messageBlocks(message: ChatMessage): TranscriptBlock[] {
 export function chatThreadTranscript(
   thread: ChatThread,
   opts: { offset: number; limit: number; q?: string | undefined },
-): { total: number; offset: number; matches: number[]; turns: TranscriptTurn[] } {
+): TranscriptPage {
   const turns: TranscriptTurn[] = thread.messages.map((message, index) => ({
     index,
     role: message.role,

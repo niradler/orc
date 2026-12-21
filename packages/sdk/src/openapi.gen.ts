@@ -30230,11 +30230,13 @@ export interface paths {
                                     input: string;
                                     id?: string;
                                     result?: string;
+                                    isError?: boolean;
                                 } | {
                                     /** @enum {string} */
                                     type: "tool_result";
                                     text: string;
                                     forId?: string;
+                                    isError?: boolean;
                                 })[];
                             }[];
                         };

@@ -509,6 +509,7 @@ test("should read a structured OpenCode tool error message", async () => {
         tool: "bash",
         state: {
           status: "error",
+          content: [],
           input: { command: "rm -rf ." },
           error: { type: "permission", message: "permission denied" },
         },
@@ -517,10 +518,14 @@ test("should read a structured OpenCode tool error message", async () => {
   };
   const bytes = new TextEncoder().encode(JSON.stringify(line));
   const page = await readTranscriptBytes(bytes, "opencode", "opencode-error-test", {});
+  expect(chatHistory(page.turns, "opencode")[0]?.activity).toMatchObject([
+    { type: "tool", id: "call_denied", result: "permission denied", isError: true },
+  ]);
   expect(page.turns[0]?.blocks).toEqual([
     {
       type: "tool_use",
       id: "call_denied",
+      isError: true,
       name: "bash",
       input: '{"command":"rm -rf ."}',
       result: "permission denied",
@@ -639,7 +644,17 @@ test("should read an inline OpenCode tool result from state.content", async () =
   const line = {
     time: 9000,
     message: { role: "assistant" },
-    parts: [tool("call_done", [{ type: "text", text: "2 matches" }]), tool("call_empty", [])],
+    parts: [
+      tool("call_done", [{ type: "text", text: "2 matches" }]),
+      tool("call_empty", []),
+      {
+        type: "tool",
+        tool: "report",
+        state: { status: "completed", output: { type: "report", message: "ok", rows: 2 } },
+      },
+      { type: "tool", tool: "read", state: { status: "completed", output: "    code\n" } },
+      { type: "tool", tool: "run", state: { status: "error", output: "partial", error: "denied" } },
+    ],
   };
   const bytes = new TextEncoder().encode(JSON.stringify(line));
   const page = await readTranscriptBytes(bytes, "opencode", "opencode-inline-test", {});
@@ -652,6 +667,14 @@ test("should read an inline OpenCode tool result from state.content", async () =
       result: "2 matches",
     },
     { type: "tool_use", id: "call_empty", name: "grep", input: '{"pattern":"x"}', result: "" },
+    {
+      type: "tool_use",
+      name: "report",
+      input: "",
+      result: '{"type":"report","message":"ok","rows":2}',
+    },
+    { type: "tool_use", name: "read", input: "", result: "    code\n" },
+    { type: "tool_use", name: "run", input: "", result: "denied\npartial", isError: true },
   ]);
 });
 
