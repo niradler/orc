@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { AgentTab, ConnectionTab, SettingsGroupId } from "../../src/lib/settings-navigation";
 
 /** Open chat on the current page through the chat=open deep link, without a
  * reload so in-memory drafts, queued edits and workspace panes survive. */
@@ -181,8 +182,8 @@ export async function closeChatHistory(page: Page): Promise<void> {
 
 export async function settingsSection(
   page: Page,
-  group: string,
-  tabs: { agentsTab?: string; connectionsTab?: string } = {},
+  group: SettingsGroupId,
+  tabs: { agentsTab?: AgentTab; connectionsTab?: ConnectionTab } = {},
 ): Promise<void> {
   const back = page.getByTestId("settings-back");
   const phoneItem = page.getByTestId(`settings-list-${group}`);

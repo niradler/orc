@@ -195,7 +195,9 @@ for (const width of [390, 1440]) {
       const mode = page.getByTestId("chat-send-mode");
       for (const choice of ["queue", "steer"]) {
         await mode.selectOption(choice);
-        await expect(mode).toHaveValue(choice);
+        await expect(
+          page.getByTestId("chat-send-button").filter({ visible: true }),
+        ).toHaveAttribute("aria-label", choice === "queue" ? "Queue message" : "Send now");
       }
       await page.keyboard.press("Escape");
       await expect(queue).toBeVisible();

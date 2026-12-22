@@ -162,7 +162,16 @@ test.describe("first-run setup", () => {
     await expect(page.getByTestId("first-run-suggestion-0")).toContainText("C:/dev/orc");
     await expect(page.getByTestId("first-run-suggestion-0")).toContainText("12 sessions");
     await expect(page.getByTestId("first-run-suggestion-1")).toContainText("blog");
-    await expect(page.getByTestId("first-run-phone-link")).toBeVisible();
+    const channels = page.getByTestId("first-run-phone-link");
+    await expect(channels).toHaveAttribute(
+      "href",
+      "/settings?settingsSection=connections&connectionsTab=channels",
+    );
+    await channels.click();
+    await expect(page.getByTestId("connections-tab-channels")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   test("shows on a fresh home whose only project is the Assistant's own", async ({

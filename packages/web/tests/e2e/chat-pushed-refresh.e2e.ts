@@ -237,6 +237,12 @@ for (const width of [1440, 390]) {
         path: `${process.env.ORC_SCREENSHOT_DIR}/composer-waiting-${width}.png`,
       });
 
+    const tool = `command_${"tool".repeat(60)}`;
+    state.live.waiting_for = { reason: "permission", tool };
+    await chat.pushSessions();
+    await expect(line).toContainText(tool);
+    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
     state.live = { id: "live-1", agent: "claude", status: "idle" };
     await chat.pushSessions();
     await expect(page.getByTestId("chat-agent-running")).toHaveCount(0);
