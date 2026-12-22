@@ -14,8 +14,8 @@ import { InspectorChangesHelp } from "@/components/inspector/InspectorChangesHel
 import { InspectorOverview } from "@/components/inspector/InspectorOverview";
 import { LinkedPullReview } from "@/components/inspector/InspectorPullRequests";
 import { InspectorTabs } from "@/components/inspector/InspectorTabs";
+import { InspectorFiles } from "@/components/inspector/OutsideFile";
 import { SessionTerminalHeader } from "@/components/SessionTerminalHeader";
-import { FilePanel } from "@/components/terminals/FilePanel";
 import { GitPanelBody } from "@/components/terminals/GitPanel";
 import { TerminalViewport } from "@/components/terminals/TerminalViewport";
 import { Button } from "@/components/ui/button";
@@ -443,9 +443,7 @@ function InspectorBody({
               }
             />
           )}
-          {shown === "files" && git && (
-            <FilePanel terminal={git} paneId={INSPECTOR_PANE_ID} active />
-          )}
+          {shown === "files" && git && <InspectorFiles terminal={git} sessionId={sessionId} />}
         </div>
       )}
     </div>

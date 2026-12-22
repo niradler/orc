@@ -616,13 +616,15 @@ async function toLiveDtos(rows: GatewayRow[]) {
             host: string | null;
             runtimeId: string | null;
             sourceId: string | null;
+            backgroundCount: number | null;
           },
           [string, string]
         >(
           `SELECT id, title,
             coalesce(json_extract(data, '$.backend'), json_extract(data, '$.config.agent')) AS backend,
             json_extract(data, '$.host') AS host, json_extract(data, '$.runtimeId') AS runtimeId,
-            json_extract(data, '$.sourceId') AS sourceId
+            json_extract(data, '$.sourceId') AS sourceId,
+            json_array_length(data, '$.turn.backgroundTasks') AS backgroundCount
           FROM chat_threads WHERE json_valid(data) AND (
             json_extract(data, '$.sourceId') IN (SELECT value FROM json_each(?))
             OR json_extract(data, '$.runtimeId') IN (SELECT value FROM json_each(?)))
@@ -686,6 +688,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
       pid: r.pid ?? null,
       status: thread && r.status === "stopped" ? "idle" : r.status,
       ...liveRunFields(r.backend, r.execution_host ?? null, r.runtime_session_id ?? null),
+      ...(thread?.backgroundCount ? { background_work: true } : {}),
       working_children: childWork.get(r.id)?.working ?? 0,
       waiting_children: childWork.get(r.id)?.waiting ?? 0,
       automatic: r.automatic,

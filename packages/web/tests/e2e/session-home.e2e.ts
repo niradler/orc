@@ -654,6 +654,88 @@ for (const width of [1440, 390])
   }
 
 for (const width of [1440, 390]) {
+  test(`outside chat file opens read-only without desktop at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const { chats } = await mockSessionHome(page);
+    const target = "/home/demo/reports/summary.html";
+    chats[0].messages[1].content = `Review the report at \`${target}${width === 390 ? "#L42" : ":42"}\`.`;
+    await page.route(/\/api\/terminals\/[^/]+\/files\/resolve\?/, (route) =>
+      route.fulfill({ status: 400, json: { error: `${target} is outside this checkout` } }),
+    );
+    await page.route(/\/api\/desktop-preview\/file\?/, (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("session_id")).toBe(HOME.chatA);
+      expect(params.get("target")).toBe(target);
+      return route.fulfill({
+        json: {
+          kind: "text",
+          path: target,
+          root: "/home/demo/reports",
+          host: null,
+          editable: false,
+          content: `${"<!-- Daily report -->\n".repeat(41)}<h1>Order summary</h1>`,
+        },
+      });
+    });
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+    await page.getByTestId("chat-file-link").first().click();
+    const viewer = page.getByTestId("outside-file");
+
+    await expect(viewer).toContainText("Read-only");
+    await expect(page).toHaveURL(/line=42/);
+    await expect(viewer).toContainText("<h1>Order summary</h1>");
+    await expect(viewer.locator(".cm-activeLine")).toContainText("Order summary");
+    await expect(viewer.getByTestId("code-editor")).toHaveAttribute("data-read-only", "true");
+    await page.screenshot({ path: test.info().outputPath(`outside-${width}.png`) });
+    if (width === 1440) {
+      await page.evaluate(() =>
+        window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "light" })),
+      );
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await page.screenshot({
+        animations: "disabled",
+        path: test.info().outputPath("outside-light.png"),
+      });
+    }
+    await expect(viewer.locator('[contenteditable="true"],iframe')).toHaveCount(0);
+  });
+
+  test(`outside chat file shows images and access errors at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const { chats } = await mockSessionHome(page);
+    const path = "/home/demo/reports/chart.png";
+    chats[0].messages[1].content = `See \`${path}\`.`;
+    await page.route(/\/api\/terminals\/[^/]+\/files\/resolve\?/, (route) =>
+      route.fulfill({ status: 400, json: { error: `${path} is outside this checkout` } }),
+    );
+    let denied = false;
+    await page.route(/\/api\/desktop-preview\/file\?/, (route) =>
+      denied
+        ? route.fulfill({ status: 400, json: { error: "File exceeds preview size limit" } })
+        : route.fulfill({
+            json: {
+              kind: "image",
+              path,
+              content:
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+              editable: false,
+            },
+          }),
+    );
+    const open = async () => {
+      await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+      await page.getByTestId("chat-file-link").first().click();
+    };
+    await open();
+    const viewer = page.getByTestId("outside-file");
+    await expect(viewer.getByRole("img")).toHaveJSProperty("naturalWidth", 1);
+    await viewer.getByRole("button", { name: "Close preview" }).click();
+    await expect(viewer).toBeHidden();
+    denied = true;
+    await open();
+    await expect(viewer.getByRole("alert")).toHaveText("File exceeds preview size limit");
+  });
+
   test(`@sanity a plain chat file path opens the Inspector Files tab at ${width}px`, async ({
     page,
   }) => {

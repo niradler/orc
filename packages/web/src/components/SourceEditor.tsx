@@ -28,6 +28,7 @@ export function SourceEditor({
   hidePreview = false,
   defaultWrap = false,
   line,
+  actions,
 }: CodeEditorProps) {
   const { theme } = useTheme();
   const parent = useRef<HTMLDivElement>(null);
@@ -221,8 +222,8 @@ export function SourceEditor({
       <div className="flex shrink-0 items-center gap-2 border-b border-surface-highest px-2 py-1 text-xs">
         <span className="min-w-0 flex-1 truncate text-outline" title={path}>
           {path}
-          {readOnly ? " · Read-only" : ""}
         </span>
+        {readOnly && <span className="shrink-0 text-on-surface-variant">Read-only</span>}
         {!hidePreview && isMarkdownFile(path) && (
           <button
             type="button"
@@ -262,6 +263,7 @@ export function SourceEditor({
         >
           <WrapText size={14} />
         </button>
+        {actions}
       </div>
       <div ref={parent} className={`min-h-0 flex-1 overflow-hidden ${preview ? "hidden" : ""}`} />
       {preview && (
