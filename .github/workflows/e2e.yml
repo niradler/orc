@@ -1,8 +1,7 @@
 name: E2E
 
-# Pre-release sweep. Pull requests run the relevant package tests plus the
-# @sanity browser flows through CI; this workflow runs every browser spec, and is
-# dispatched by the owner before a release or when a full pass is needed.
+# Pre-release sweep. The local pre-push gate runs the relevant package tests
+# and @sanity browser flows. The owner can dispatch this full suite separately.
 on:
   workflow_dispatch:
 

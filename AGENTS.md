@@ -38,7 +38,7 @@ extra agents, production changes, publication, or imply hook enforcement.
   session tests. Select it explicitly so checks do not inherit an expensive default.
   Use fixtures or catalog reads for model discovery and picker tests.
 - Tests are scoped to the change; never run the whole suite while iterating.
-  `bun run ci:pr` (pre-push hook and the PR CI job) diffs against `origin/master` and runs:
+  `bun run ci:pr` (pre-push hook and manual CI workflow) diffs against `origin/master` and runs:
   the full suite of each changed package, only the dependent-package test files whose
   imports reach a changed file, typecheck of those packages one at a time, and the `@sanity`
   browser flows (the critical paths in `packages/web/tests/e2e/sanity.e2e.ts`). Use

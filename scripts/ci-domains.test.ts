@@ -226,12 +226,11 @@ test("should test both sides of a cross-package rename and preserve unusual path
   }
 });
 
-test("should keep fork pull requests off the homelab runner until isolation is implemented", () => {
+test("should keep homelab workflows manual and restricted to the owner", () => {
   const sdkRequire = createRequire(join(root, "packages/sdk/package.json"));
   const openapiRequire = createRequire(sdkRequire.resolve("openapi-typescript"));
   const redoclyRequire = createRequire(openapiRequire.resolve("@redocly/openapi-core"));
   const yaml = redoclyRequire("js-yaml") as { load: (source: string) => unknown };
-  const sameRepoGuard = "github.event.pull_request.head.repo.full_name == github.repository";
   for (const name of ["ci.yml", "e2e.yml"]) {
     const source = readFileSync(join(root, ".github/workflows", name), "utf8");
     const workflow = yaml.load(source) as {
@@ -239,9 +238,7 @@ test("should keep fork pull requests off the homelab runner until isolation is i
       permissions: Record<string, string>;
       jobs: Record<string, { if?: string }>;
     };
-    expect(Object.keys(workflow.on)).toEqual(
-      name === "ci.yml" ? ["pull_request", "workflow_dispatch"] : ["workflow_dispatch"],
-    );
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(source).not.toContain("secrets.");
     expect(source).not.toContain("pull_request_target");
@@ -249,8 +246,7 @@ test("should keep fork pull requests off the homelab runner until isolation is i
       expect(job.if).toContain("github.actor == 'niradler'");
       expect(job.if).toContain("github.triggering_actor == 'niradler'");
       expect(job.if).toContain("github.repository == 'niradler/orc'");
-      if (Object.keys(workflow.on).includes("pull_request"))
-        expect(job.if).toContain(sameRepoGuard);
+      expect(job.if).not.toContain("github.event.pull_request");
     }
   }
   const source = readFileSync(join(root, ".github/homelab-runner/compose.yml"), "utf8");
@@ -268,7 +264,6 @@ test("should restrict every workflow job and rerun to Nir", () => {
   const redoclyRequire = createRequire(openapiRequire.resolve("@redocly/openapi-core"));
   const yaml = redoclyRequire("js-yaml") as { load: (source: string) => unknown };
   const allowedTriggers: Record<string, string[]> = {
-    "ci.yml": ["pull_request", "workflow_dispatch"],
     "codeql.yml": ["push", "pull_request", "schedule", "workflow_dispatch"],
     "release-desktop.yml": ["push"],
   };
@@ -286,9 +281,11 @@ test("should restrict every workflow job and rerun to Nir", () => {
       expect(conditions).toContain("github.actor == 'niradler'");
       expect(conditions).toContain("github.triggering_actor == 'niradler'");
       expect(conditions).toContain("github.repository == 'niradler/orc'");
-      // Only the pull request gate may branch on the event name, and only
-      // together with the same-repository head guard asserted above.
-      if (!Object.keys(workflow.on).includes("pull_request")) expect(job.if).not.toContain("||");
+      if (Object.keys(workflow.on).includes("pull_request"))
+        expect(job.if).toContain(
+          "github.event.pull_request.head.repo.full_name == github.repository",
+        );
+      else expect(job.if).not.toContain("||");
     }
   }
 });
