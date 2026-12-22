@@ -48,7 +48,7 @@ For a user-facing workflow, operate the changed ORC build through the normal UI 
 - **Clean teardown**: every test must remove its owned temporary directories and compiled binaries in `finally` / teardown hooks, including failure paths, after child processes exit.
 - **Parallel by default**: package `test` scripts run `bun test --parallel` (one worker process per file). A file that cannot share the machine (real login shell, OS file-watcher timing) joins that package's serial group: `--path-ignore-patterns='<file>' && bun test <file>`.
 - **Never the real instance**: resolve paths with `orcHome()` / `userHome()` from `@orcai/core/home`, never `os.homedir()` (Bun ignores `HOME` there); `scripts/test-home-isolation.test.ts` fails on any new call. Concurrent `run-e2e.ts` runs each build into their own temp dist and `test-results/<run>/`.
-- **Pinned Bun**: run tests with the repo's Bun (1.4.4); an older global Bun on `PATH` changes SQLite `changes` counts and fails runner tests.
+- **Pinned Bun**: run tests with the repo's Bun (1.4.5); an older global Bun on `PATH` changes SQLite `changes` counts and fails runner tests.
 - **Known bug, fix pending**: mark its test `test.failing` (bun) or `test.fail` (Playwright) so CI stays green and flips red once fixed; remove the marker in the fix PR.
 - **No retries or skips for flakes**: fix flaky tests at the race; never add retries or `.skip` to hide nondeterminism.
 

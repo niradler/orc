@@ -65,7 +65,7 @@ See [Configuration](./configuration.md#run-as-a-background-service).
 
 ## npm
 
-Needs [Bun](https://bun.sh) >= 1.4.4 on `PATH`.
+Needs [Bun](https://bun.sh) >= 1.4.5 on `PATH`.
 
 ```bash
 npm install -g orc-ai

@@ -329,7 +329,7 @@ test("should pin action commits, avoid persisted credentials and scope deploymen
         if (step.uses.startsWith("actions/checkout@"))
           expect(step.with?.["persist-credentials"]).toBe(false);
         if (step.uses.startsWith("oven-sh/setup-bun@"))
-          expect(String(step.with?.["bun-version"])).toBe("1.4.4");
+          expect(String(step.with?.["bun-version"])).toBe("1.4.5");
       }
     }
   }
