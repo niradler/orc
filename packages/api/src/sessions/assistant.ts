@@ -12,6 +12,7 @@ import {
   type AssistantSettings,
   type ChatMessage,
   type ChatThread,
+  ORC_CAPABILITIES,
 } from "@orcai/core/chat";
 import { withChatEffort } from "@orcai/core/chat-options";
 import { loadConfig, updateGlobalConfig } from "@orcai/core/config";
@@ -283,6 +284,7 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
         : profile,
     ),
     memoryGuidance,
+    ORC_CAPABILITIES,
     own && own !== ASSISTANT_PROJECT
       ? `Your own project is \`${own}\`. Where the orc-assistant skill says the \`${ASSISTANT_PROJECT}\` project, use \`${own}\`.`
       : "",

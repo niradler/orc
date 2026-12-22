@@ -472,6 +472,7 @@ function setupDb(sqlite: Database): void {
     "ALTER TABLE gateway_sessions ADD COLUMN a2a_url TEXT",
     "ALTER TABLE tasks ADD COLUMN skill_name TEXT",
     "ALTER TABLE jobs ADD COLUMN skill_name TEXT",
+    "ALTER TABLE jobs ADD COLUMN system_routine TEXT",
     "ALTER TABLE jobs ADD COLUMN action TEXT",
     "ALTER TABLE jobs ADD COLUMN settings TEXT",
     "ALTER TABLE jobs ADD COLUMN environment TEXT",

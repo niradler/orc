@@ -8,6 +8,7 @@ import { type ExecHost, hostRuntime } from "@orcai/core/exec-host";
 import { saveCheckoutFile } from "../git/files.js";
 import { gitStatus } from "../git/panel.js";
 
+const ATTACHMENT_LIMIT = 800_000;
 const IMAGE_LIMIT = 8 * 1024 * 1024;
 const TEXT_LIMIT = 1024 * 1024;
 const EDIT_LIMIT = 200_000;
@@ -20,7 +21,7 @@ try:
  fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
  try:
   info=os.fstat(fd)
-  if not stat.S_ISREG(info.st_mode) or info.st_size>m['limit']: raise ValueError('Only regular files up to 8 MiB can be previewed')
+  if not stat.S_ISREG(info.st_mode) or info.st_size>m['limit']: raise ValueError()
   with os.fdopen(fd,'rb',closefd=False) as f: data=f.read(m['limit']+1)
   if len(data)>m['limit']: raise ValueError('File exceeds the preview limit')
   print(json.dumps({'root':root,'path':target,'data':base64.b64encode(data).decode()}))
@@ -86,14 +87,22 @@ export async function readPreviewImage(
   host: ExecHost,
   cwd: string,
   target: string,
-  limit = 800_000,
+  limit = ATTACHMENT_LIMIT,
   exactPath = false,
 ) {
   const { bytes } = await readPreviewData(host, cwd, target, limit, exactPath);
-  const mimeType = imageMime(bytes);
+  return inlineImage(bytes);
+}
+
+function inlineImage(bytes: Uint8Array, mimeType = imageMime(bytes)) {
   if (!mimeType || mimeType === "image/x-icon")
     throw new ValidationError("Choose a PNG, JPEG, GIF, WebP or BMP image");
   return { type: "image" as const, mimeType, data: Buffer.from(bytes).toString("base64") };
+}
+
+function previewLimitError(limit: number) {
+  const size = limit % 1_048_576 === 0 ? `${limit / 1_048_576} MiB` : `${limit / 1000} KB`;
+  return new ValidationError(`Choose a file no larger than ${size}`);
 }
 
 export async function readPreviewData(
@@ -130,8 +139,8 @@ export async function readPreviewData(
     );
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > limit)
-        throw new ValidationError("Only regular files up to 8 MiB can be previewed");
+      if (!info.isFile()) throw new ValidationError("Only regular files can be previewed");
+      if (info.size > limit) throw previewLimitError(limit);
       const buffer = Buffer.alloc(limit + 1);
       let length = 0;
       while (length < buffer.length) {
@@ -139,7 +148,7 @@ export async function readPreviewData(
         if (!read.bytesRead) break;
         length += read.bytesRead;
       }
-      if (length > limit) throw new ValidationError("File exceeds the preview limit");
+      if (length > limit) throw previewLimitError(limit);
       bytes = buffer.subarray(0, length);
     } finally {
       await file.close();
@@ -167,6 +176,34 @@ export async function readPreviewData(
   return { root, path, bytes };
 }
 
+function decodePreviewText(bytes: Uint8Array): string {
+  if (
+    bytes.length > TEXT_LIMIT ||
+    bytes.some((byte) => byte === 0 || (byte < 32 && ![9, 10, 12, 13, 27].includes(byte)))
+  )
+    throw new ValidationError("Preview supports images or UTF-8 text up to 1 MiB");
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new ValidationError("Only UTF-8 text files can be previewed");
+  }
+}
+
+export async function readSessionAttachment(host: ExecHost, cwd: string, target: string) {
+  // Never use the editor's fallback for named paths outside the workspace.
+  const { root, path, bytes } = await readPreviewData(host, cwd, target, ATTACHMENT_LIMIT);
+  const mime = imageMime(bytes);
+  if (mime) return inlineImage(bytes, mime);
+  decodePreviewText(bytes);
+  const name =
+    host.kind === "ssh" ? posix.relative(root, path) : relative(root, path).replaceAll("\\", "/");
+  const href = name
+    .split("/")
+    .map((part) => encodeURIComponent(part).replaceAll("(", "%28").replaceAll(")", "%29"))
+    .join("/");
+  return { type: "file" as const, markdown: `[Open file](./${href})` };
+}
+
 export async function readPreviewFile(
   host: ExecHost,
   cwd: string,
@@ -183,17 +220,7 @@ export async function readPreviewFile(
       content: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`,
       editable: false,
     };
-  if (
-    bytes.length > TEXT_LIMIT ||
-    bytes.some((byte) => byte === 0 || (byte < 32 && ![9, 10, 12, 13, 27].includes(byte)))
-  )
-    throw new ValidationError("Preview supports images or UTF-8 text up to 1 MiB");
-  let content: string;
-  try {
-    content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    throw new ValidationError("Only UTF-8 text files can be previewed");
-  }
+  const content = decodePreviewText(bytes);
   return {
     kind: "text",
     path,

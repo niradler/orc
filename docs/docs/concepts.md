@@ -28,6 +28,8 @@ A scratchpad is a shared, revisioned working document, diagram or standalone HTM
 
 A job defines an action and when it runs: manually, on a schedule, after file changes, from a webhook or once. A webhook is a signed event source that can trigger configured jobs. Review a manual run before depending on automatic execution.
 
+In **Jobs**, the **System** label identifies routines managed by ORC, including automatic task pickup, agent routines and active knowledge base digests. Choose **Disable** to pause one and **Enable** to resume it. To remove a knowledge base digest, use its knowledge base settings.
+
 ## Channels and human requests
 
 Channels connect ORC with supported services such as Slack or Telegram. Inbound rules route messages to agents; notification settings control selected outbound events. A human request pauses an agent for an answer or approval. See [Notifications](./notifications.md) and [Agent questions and approvals](./human-requests.md).

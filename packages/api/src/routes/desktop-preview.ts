@@ -16,6 +16,7 @@ import {
   readPreviewData,
   readPreviewFile,
   readPreviewImage,
+  readSessionAttachment,
   savePreviewFile,
 } from "../desktop-preview/files.js";
 import { previewSession } from "../desktop-preview/session.js";
@@ -422,6 +423,26 @@ function namesPath(value: unknown, path: string): boolean {
   }
   return false;
 }
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/desktop-preview/attachment",
+    tags: ["Desktop preview"],
+    summary: "Attach a bounded workspace image or prepare a text file link for a chat reply",
+    request: { query: fileQuery },
+    responses: {
+      200: json(
+        z.union([imageResult, z.object({ type: z.literal("file"), markdown: z.string() })]),
+      ),
+    },
+  }),
+  async (c) => {
+    const input = c.req.valid("query");
+    const session = await previewSession(input.session_id);
+    return c.json(await readSessionAttachment(session.host, session.cwd, input.target));
+  },
+);
 
 app.openapi(
   createRoute({

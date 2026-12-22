@@ -44,7 +44,7 @@ Allowed worktree roots: `.orc/worktrees/<name>`, `.claude/worktrees/<name>`, or 
 
 ### 3. Implement cleanly
 
-Follow [code-craft.md](code-craft.md) for package boundaries, Zod/DB/SDK contracts, docs-over-comments, and code quality. If your change touches `packages/web/`, also follow the `orc-ui` skill from the start so desktop, phone, and `DESIGN.md` rules are built in rather than retrofitted.
+Use typed factories to register new handlers and shared enums for closed sets of values. Follow [code-craft.md](code-craft.md) for package boundaries, Zod/DB/SDK contracts, docs-over-comments, and code quality. If your change touches `packages/web/`, also follow the `orc-ui` skill from the start so desktop, phone, and `DESIGN.md` rules are built in rather than retrofitted.
 
 ### 4. Verify before push
 

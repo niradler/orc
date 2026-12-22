@@ -5,6 +5,17 @@ import { HeartbeatSchema } from "./standing-goal.js";
 
 export const PICKUP_COMMAND = "__internal:flow-pickup__";
 
+export const RoutineSchema = z.enum(["morning-brief", "memory-digest", "heartbeat"]);
+export type Routine = z.infer<typeof RoutineSchema>;
+
+export function memoryDigestPrompt(projectName: string, staleDays: number) {
+  return [
+    "Read the memory-digest skill with skill_read and follow it exactly.",
+    `project: ${projectName}`,
+    `stale_days: ${staleDays}`,
+  ].join("\n");
+}
+
 export const LearningChangeSchema = z.strictObject({
   source: z.string().min(1).max(250),
   passage: z.string().trim().min(3).max(900),

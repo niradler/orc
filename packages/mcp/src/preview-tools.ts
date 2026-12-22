@@ -5,6 +5,7 @@ import {
 } from "@orcai/core/desktop-preview";
 import { ValidationError } from "@orcai/core/errors";
 import { createLogger } from "@orcai/core/logger";
+import { SessionTool } from "@orcai/core/session-messages";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import type { ToolResult } from "./meta-tools.js";
@@ -16,7 +17,7 @@ export function previewToolContent(name: string, value: string): ToolResult["con
     name !== "preview_browser_screenshot" &&
     name !== "preview_browser_act" &&
     name !== "preview_request_get" &&
-    name !== "session_attach_image"
+    name !== SessionTool.session_attach
   )
     return [{ type: "text", text: value }];
   let parsed: unknown;

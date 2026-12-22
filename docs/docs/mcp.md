@@ -403,11 +403,11 @@ See [Reusable agent packages](./agent-packages.md).
 
 | Tool | Description |
 | --- | --- |
-| `job_list` | List jobs with enabled state, trigger, run count and ID |
+| `job_list` | List jobs with the `system` flag, enabled state, trigger, run count and ID |
 | `job_run` | Trigger a job by name |
 | `job_create` | Create a job: `POST /jobs` fields plus `project` |
 | `job_update` | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields |
-| `job_delete` | Delete a job by `job` (id or name) with its runs |
+| `job_delete` | Delete a user job by `job` (id or name) with its runs. Disable system jobs with `job_update` instead |
 | `job_status` | Run status, exit code and error; `logs: true` adds output |
 
 An agent job runs a prompt on a schedule with its own agent, model and profile:
@@ -471,7 +471,7 @@ Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each 
 | `session_list` | List chats and native sessions. Filter by project, parent, status or host. |
 | `session_update` | Update title, visibility, project, chat settings, or `notify` (effective at the next turn end). |
 | `session_associate` | Link or unlink a task, GitHub issue or pull request. |
-| `session_attach_image` | Attach a workspace image up to 800 KB. |
+| `session_attach` | Pass `path` in the calling session’s workspace (up to 800 KB). Images appear inline. For a UTF-8 file, include the returned Markdown link in your reply. The link opens the current file. The old `session_attach_image` name remains a compatibility alias. |
 | `session_delete` | Hide a stopped, failed or finished session you started. |
 | `session_options` | Inspect effective session defaults, configured hosts, provider accounts, composer profiles, and (with `agent` or `include_models`) discovered models, efforts, and capabilities |
 | `session_stop` | Stop a started session's turn and, by default, the sessions it started |

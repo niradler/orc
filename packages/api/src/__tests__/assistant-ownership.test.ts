@@ -64,9 +64,31 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   expect(own).toEqual({ id: thread.projectId, name: "orc-assistant", scope: thread.cwd });
   expect(assistantInstructions(own.scope)).toContain("Your own project is `orc-assistant`");
 
+  expect(assistantInstructions(own.scope)).toContain("manage KBs");
+  expect(assistantInstructions(own.scope)).toContain("guardrail rules");
+  expect(assistantInstructions(own.scope)).toContain("render webchat components");
   await seedAssistant(own);
   expect(jobs(own.id)).toEqual(["heartbeat", "memory-digest", "morning-brief"]);
   expect(jobs("usr001")).toEqual([]);
+  const listing = await req(app, "GET", `/jobs?project_id=${own.id}`);
+  const { jobs: routines } = await listing.json<{
+    jobs: { id: string; system: boolean; name: string }[];
+  }>();
+  expect(routines).toHaveLength(3);
+  for (const job of routines) {
+    expect(job.system).toBe(true);
+    const url = `/jobs/${job.id}`;
+    const patch = await req(app, "PATCH", url, { enabled: false });
+    expect(await patch.json()).toMatchObject({ enabled: false, system: true });
+    expect((await req(app, "DELETE", url)).status).toBe(400);
+  }
+  getSqlite().query("UPDATE jobs SET system_routine=NULL WHERE project_id=?").run(own.id);
+  await seedAssistant(own);
+  expect(
+    getSqlite()
+      .query("SELECT count(*) n FROM jobs WHERE project_id=? AND system_routine IS NOT NULL")
+      .get(own.id),
+  ).toEqual({ n: 3 });
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ? AND name = 'morning-brief'").run(own.id);
   await seedAssistant(own);
@@ -97,6 +119,13 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   await seedAssistant(own);
   expect(jobs(own.id)).toEqual(["heartbeat", `memory-digest-${own.id}`, "morning-brief"]);
   expect(jobs("usr001")).toEqual(["memory-digest"]);
+  expect(await (await req(app, "GET", "/jobs/oth001")).json()).toMatchObject({ system: false });
+  const fallback = getSqlite()
+    .query<{ id: string }, [string]>("SELECT id FROM jobs WHERE name=?")
+    .get(`memory-digest-${own.id}`);
+  expect(await (await req(app, "GET", `/jobs/${fallback?.id}`)).json()).toMatchObject({
+    system: true,
+  });
   updateGlobalConfig((config) => {
     config.assistant_state = { project_id: own.id, seeded_jobs: [] };
   });

@@ -1,7 +1,8 @@
+import { memoryDigestPrompt, type Routine, RoutineSchema } from "@orcai/core/job-actions";
 import type { JobCreateFieldsSchema } from "@orcai/core/job-input";
 import type { z } from "zod";
 
-type JobTemplate = z.input<typeof JobCreateFieldsSchema>;
+type JobTemplate = z.input<typeof JobCreateFieldsSchema> & { name: Routine };
 
 export function memoryDigestJob(
   projectId: string,
@@ -10,7 +11,7 @@ export function memoryDigestJob(
   staleDays = 30,
 ): JobTemplate {
   return {
-    name: "memory-digest",
+    name: RoutineSchema.enum["memory-digest"],
     description: "Merge, correct and promote this project's memories to its KB topic doc.",
     project_id: projectId,
     trigger_type: "cron",
@@ -23,11 +24,7 @@ export function memoryDigestJob(
       agent,
       permissions: "read_only",
       mcp: "meta",
-      prompt: [
-        "Read the memory-digest skill with skill_read and follow it exactly.",
-        `project: ${projectName}`,
-        `stale_days: ${staleDays}`,
-      ].join("\n"),
+      prompt: memoryDigestPrompt(projectName, staleDays),
     },
   };
 }
@@ -40,7 +37,7 @@ export function morningBriefJob(
 ): JobTemplate {
   const builtin = instanceId === "assistant";
   return {
-    name: "morning-brief",
+    name: RoutineSchema.enum["morning-brief"],
     description: builtin
       ? "Weekday 9am brief of open tasks and sessions across projects."
       : "Weekday 9am brief of this agent's open tasks and sessions.",
@@ -71,7 +68,7 @@ export function morningBriefJob(
 
 export function heartbeatJob(projectId: string, agent: string, owner: string): JobTemplate {
   return {
-    name: "heartbeat",
+    name: RoutineSchema.enum.heartbeat,
     description: "Review standing goals and send due follow-ups to the owning conversation.",
     project_id: projectId,
     trigger_type: "cron",
