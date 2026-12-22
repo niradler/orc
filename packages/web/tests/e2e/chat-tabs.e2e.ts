@@ -125,6 +125,7 @@ test("stopping a reply before its run is named and closing the tab still stops t
   const tabs = panel.getByTestId("chat-session-list").getByTestId("chat-tab");
   await expect(tabs).toHaveCount(1);
   await expect(tabs.first()).toHaveAttribute("data-active", "false");
+  await expect(page).not.toHaveURL(/chatThread=/);
   await panel.getByTestId("chat-input").fill("Respond after 5000ms. Reply with exactly: LATE.");
   await expect(tabs).toHaveCount(2);
   await panel.getByTestId("chat-send-button").click();
