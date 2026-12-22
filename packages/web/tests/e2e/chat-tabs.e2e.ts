@@ -28,7 +28,7 @@ test("a run keeps going in its own tab while another conversation runs, and the 
   await showSessionSection(page, "recents");
   await panel
     .getByTestId("chat-input")
-    .fill(`Respond after 2500ms. Reply with exactly: ${background}.`);
+    .fill(`${background}. Respond after 2500ms. Reply with exactly: ${background}.`);
   await panel.getByTestId("chat-send-button").click();
   const tabs = panel.getByTestId("chat-session-list").getByTestId("chat-tab");
   const backgroundTab = tabs.filter({ hasText: background });

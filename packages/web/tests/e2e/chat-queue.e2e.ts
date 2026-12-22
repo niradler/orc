@@ -258,7 +258,7 @@ test("Stop holds pending messages until explicitly forced", async ({ page }) => 
 test("queued messages stay with their background conversation across refresh", async ({ page }) => {
   const sent = posts(page);
   const panel = page.getByTestId("chat-panel");
-  await send(panel, "Respond after 2500ms. Reply with exactly: BACKGROUND.");
+  await send(panel, "BACKGROUND. Respond after 2500ms. Reply with exactly: BACKGROUND.");
   await expect(page).toHaveURL(/chatThread=/);
   await send(panel, "Reply with exactly: QUEUED.");
   await openChatActions(page);
