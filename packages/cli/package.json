@@ -88,6 +88,6 @@
   },
   "optionalDependencies": {
     "acpx": "^0.21.1",
-    "skills": "1.7.4"
+    "skills": "1.12.1"
   }
 }
