@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { type AgentEvent, registerBackend } from "@orcai/agent-runtime";
+import { memoryDigestPrompt } from "@orcai/core/job-actions";
 import { createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { MemoryStore } from "@orcai/db/memories";
 import { jobs } from "@orcai/db/schema";
 import { acquireAgentSlot } from "../agent-slots.js";
 import { executeJob } from "../executor.js";
@@ -168,4 +170,54 @@ test("a restart fails agent runs still queued for a slot and leaves other pendin
       .query<{ status: string }, []>("SELECT status FROM job_runs WHERE id='queued-after-start'")
       .get()?.status,
   ).toBe("pending");
+}, 30000);
+
+test("scheduled memory digests acquire a worker only when review is due", async () => {
+  const db = getSqlite();
+  const jobId = addJob("custom-memory-digest", 30);
+  const prompt = memoryDigestPrompt("assistant", 30);
+  db.query("INSERT INTO projects(id,name,scope) VALUES ('own','assistant',?)").run(process.cwd());
+  db.query(
+    "UPDATE jobs SET project_id='own', system_routine='memory-digest', action=json_set(action,'$.prompt',?) WHERE id=?",
+  ).run(prompt, jobId);
+  const run = async (triggerBy = "cron") => {
+    const id = await executeJob({ jobId, triggerBy });
+    return db.query("SELECT status,session_id,stdout,started_at FROM job_runs WHERE id=?").get(id);
+  };
+  const before = started.length;
+  expect(await run()).toMatchObject({
+    status: "skipped",
+    session_id: null,
+    started_at: null,
+    stdout: expect.stringContaining("No new"),
+  });
+  expect(started).toHaveLength(before);
+  new MemoryStore(db).create({
+    project_id: "own",
+    name: "note",
+    description: "test",
+    content: "review",
+  });
+  expect(await run()).toMatchObject({ status: "success" });
+  expect(started.at(-1)).toBe(prompt);
+  const age = (seconds: number) =>
+    db.query("UPDATE memories SET updated_at=unixepoch()-? WHERE project_id='own'").run(seconds);
+  age(86400);
+  expect(await run()).toMatchObject({ status: "skipped" });
+  db.query(
+    "UPDATE job_runs SET started_at=unixepoch()-3600 WHERE job_id=? AND status='success'",
+  ).run(jobId);
+  age(30 * 86400 + 60);
+  expect(await run()).toMatchObject({ status: "success" });
+  expect(await run()).toMatchObject({ status: "skipped" });
+  age(0);
+  expect(await run()).toMatchObject({ status: "success" });
+  age(86400);
+  expect(await run("manual")).toMatchObject({ status: "success" });
+  db.query("UPDATE jobs SET action=json_set(action,'$.prompt',?) WHERE id=?").run(
+    "Custom review",
+    jobId,
+  );
+  expect(await run()).toMatchObject({ status: "success" });
+  expect(started.at(-1)).toBe("Custom review");
 }, 30000);

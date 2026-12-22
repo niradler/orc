@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AgentInstanceIdSchema, AssistantSettingsSchema } from "./chat.js";
 
+import { RoutineSchema } from "./job-actions.js";
 import { InventoryProfileSchema } from "./session-messages.js";
 export const AgentDefinitionSchema = z
   .object({
@@ -21,10 +22,7 @@ export const AgentDefinitionSchema = z
       )
       .max(5)
       .default([]),
-    routines: z
-      .array(z.enum(["morning-brief", "memory-digest", "heartbeat"]))
-      .max(3)
-      .default([]),
+    routines: z.array(RoutineSchema).max(3).default([]),
   })
   .strict();
 export type AgentDefinition = z.infer<typeof AgentDefinitionSchema>;

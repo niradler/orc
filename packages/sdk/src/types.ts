@@ -195,6 +195,7 @@ export type MemoryExportPlan = components["schemas"]["MemoryExportPlan"];
 export type MemoryExportResult = components["schemas"]["MemoryExportResult"];
 
 export type Job = {
+  system?: boolean;
   schedule_timezone?: string;
   settings?: JobSettings | null;
   environment?: JobEnvironment;

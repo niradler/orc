@@ -534,6 +534,12 @@ describe("Jobs CRUD", () => {
       insertJob("job-orphan-digest", "kb-gone");
       insertJob("job-live-digest", "kb-live");
 
+      expect(await (await req(app, "GET", "/jobs/job-orphan-digest")).json()).toMatchObject({
+        system: false,
+      });
+      expect(await (await req(app, "GET", "/jobs/job-live-digest")).json()).toMatchObject({
+        system: true,
+      });
       expect((await req(app, "DELETE", "/jobs/job-orphan-digest")).status).toBe(204);
       expect((await req(app, "GET", "/jobs/job-orphan-digest")).status).toBe(404);
       const live = await req(app, "DELETE", "/jobs/job-live-digest");

@@ -81,7 +81,6 @@ import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orcai/core/session
 import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orcai/core/session-handoff";
 import {
   SESSION_MESSAGE_MAX_BODY,
-  SessionAssociationSchema,
   SessionListResponseSchema,
   SessionListScopeSchema,
   SessionMessageCreateSchema,
@@ -91,7 +90,6 @@ import {
   SessionSpawnSchema,
   type SessionStatus,
   SessionStatusSchema,
-  SessionUpdateSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
 } from "@orcai/core/session-messages";
@@ -150,6 +148,7 @@ import {
   type PendingQuestion,
   pendingQuestionSummary,
 } from "./session-questions.js";
+import { sessionTools } from "./session-tools.js";
 
 const logger = createLogger("mcp:tools");
 const SKILL_LIST_LIMIT = 30;
@@ -296,17 +295,6 @@ const sessionListToolSchema = z
     offset: z.number().int().min(0).optional().default(0),
   })
   .strict();
-const sessionUpdateToolSchema = SessionUpdateSchema.omit({ association: true }).extend({
-  session_id: z
-    .string()
-    .min(1)
-    .max(200)
-    .describe("Session id from session_start, session_list or session_status."),
-});
-const sessionAssociateToolSchema = SessionAssociationSchema.extend({
-  session_id: z.string().min(1).max(200).optional().describe("Defaults to the calling session."),
-});
-const sessionAttachmentToolSchema = z.object({ path: z.string().min(1).max(4096) }).strict();
 const sessionOptionsToolSchema = z
   .object({
     agent: harnessParam,
@@ -709,25 +697,7 @@ export const toolDefinitions = [
       "Find a current or past ORC chat or native coding session by title, project or status. Returns canonical session_id, source, pagination and live status. Use session_read for the transcript. Pass project all for every project or scope children for sessions this session started.",
     inputSchema: sessionListToolSchema,
   },
-  {
-    name: "session_update",
-    projectDefault: false,
-    description:
-      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks, GitHub issues or pull requests.",
-    inputSchema: sessionUpdateToolSchema,
-  },
-  {
-    name: "session_associate",
-    description:
-      "Attach or detach a task, GitHub issue or GitHub pull request. GitHub items can be attached directly by URL.",
-    inputSchema: sessionAssociateToolSchema,
-  },
-  {
-    name: "session_attach_image",
-    description:
-      "Attach an image up to 800 KB from this conversation's workspace to the current chat reply. The thumbnail opens the image viewer and also appears in the Inspector gallery.",
-    inputSchema: sessionAttachmentToolSchema,
-  },
+  ...sessionTools,
   {
     name: "session_options",
     description:
@@ -1747,6 +1717,12 @@ export const toolDefinitions = [
   projectDefault?: ProjectDefaultPolicy;
 }[];
 
+const registeredTools = new Map<string, (typeof toolDefinitions)[number]>();
+for (const tool of toolDefinitions) {
+  if (registeredTools.has(tool.name)) throw new Error(`Duplicate MCP tool: ${tool.name}`);
+  registeredTools.set(tool.name, tool);
+}
+
 export type ToolName = (typeof toolDefinitions)[number]["name"];
 
 export type ToolOptions = {
@@ -2242,6 +2218,8 @@ async function runTool(
   if (home && !isKbTool(name)) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
+  const registered = registeredTools.get(name);
+  if (registered && "execute" in registered) return registered.execute(args, options);
   if (name.startsWith("flow_")) {
     const result = await callFactoryTool(
       name,
@@ -2319,8 +2297,7 @@ async function runTool(
   if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
     if (options.projectScopes && options.projectScopes.length === 0)
       throw new ForbiddenError("No projects are selected in this MCP connection");
-    const definition = toolDefinitions.find((tool) => tool.name === name);
-    const input = definition?.inputSchema.parse(args) as {
+    const input = registered?.inputSchema.parse(args) as {
       session_id?: string;
       id?: string;
       port?: number;
@@ -2795,38 +2772,6 @@ async function runTool(
     return JSON.stringify(
       coordinator ? { ...result, coordinator_session_id: coordinator } : result,
     );
-  }
-  if (name === "session_update") {
-    const { session_id, ...patch } = sessionUpdateToolSchema.parse(args);
-    return JSON.stringify(
-      await orcApi("PATCH", `/sessions/live/${encodeURIComponent(session_id)}`, {
-        body: patch,
-        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
-      }),
-    );
-  }
-  if (name === "session_associate") {
-    const { session_id, ...association } = sessionAssociateToolSchema.parse(args);
-    const session = session_id ?? (options.coordinatorSessionId ? null : options.agentSessionId);
-    if (!session) throw new ValidationError("Specify the session for this association");
-    const linked = await orcApi<{ id: string }>(
-      "PATCH",
-      `/sessions/live/${encodeURIComponent(session)}`,
-      {
-        body: { association },
-        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
-      },
-    );
-    return JSON.stringify({ session_id: linked.id, ...association });
-  }
-  if (name === "session_attach_image") {
-    const session = options.agentSessionId;
-    if (!session || options.coordinatorSessionId)
-      throw new ForbiddenError("Attach images from a session-bound MCP connection");
-    const { path } = sessionAttachmentToolSchema.parse(args);
-    const query = new URLSearchParams({ session_id: session, target: path });
-    const result = await orcApi("GET", `/desktop-preview/image?${query}`);
-    return JSON.stringify({ session_id: session, status: "completed", result });
   }
   if (name === "session_answer") {
     const input = z

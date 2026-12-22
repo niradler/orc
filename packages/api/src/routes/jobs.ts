@@ -8,6 +8,7 @@ import {
   type JobAction,
   JobActionSchema,
   PICKUP_COMMAND,
+  type Routine,
   WebhookSubscriptionSchema,
 } from "@orcai/core/job-actions";
 import { publicJobEnvironment, storeJobEnvironment } from "@orcai/core/job-environment";
@@ -31,6 +32,7 @@ import { assertFactoryJobTarget } from "@orcai/runner/factory-jobs";
 import { syncJob, unscheduleJob } from "@orcai/runner/scheduler";
 import { Cron } from "croner";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import type { Context } from "hono";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";
 import { readJobWebhooks, saveJobWebhooks, validateJobWebhooks } from "../lib/job-webhooks.js";
 import { createRouter } from "../lib/router.js";
@@ -109,6 +111,7 @@ function assertDigestJobUpdate(command: string, body: Record<string, unknown>): 
 
 const JobSchema = z
   .object({
+    system: z.boolean(),
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),
@@ -465,9 +468,21 @@ function prepareEnvironment(input: JobEnvironment | undefined, previous: JobEnvi
   }
 }
 
+function systemJobReason(job: typeof jobs.$inferSelect): string | null {
+  if (job.system_routine) return "Disable this agent routine instead of deleting its system job";
+  if (job.command === PICKUP_COMMAND)
+    return "Disable automatic pickup instead of deleting its system job";
+  const kbId = kbDigestKbId(job.command);
+  if (kbId && getSqlite().query("SELECT 1 FROM knowledge_bases WHERE id = ?").get(kbId))
+    return "This job runs a knowledge base digest; remove the digest from the knowledge base instead";
+  return null;
+}
+
 function toDto(j: typeof jobs.$inferSelect) {
+  const { system_routine: _, ...fields } = j;
   return {
-    ...j,
+    ...fields,
+    system: systemJobReason(j) !== null,
     action: j.action ?? { type: "command" as const, command: j.command },
     webhooks: readJobWebhooks(j.id),
     env_vars: undefined,
@@ -540,8 +555,19 @@ app.openapi(getRoute, async (c) => {
 });
 
 app.openapi(createRoute_, async (c) => {
+  return c.json(toDto(await createJob(c.req.valid("json"), c)), 201);
+});
+
+export function createRoutineJob(input: z.input<typeof CreateJobSchema>, routine: Routine) {
+  return createJob(CreateJobSchema.parse(input), null, routine);
+}
+
+async function createJob(
+  body: z.output<typeof CreateJobSchema>,
+  c: Context | null,
+  routine?: Routine,
+) {
   const db = getDb();
-  const body = c.req.valid("json");
   assertValidCron(body.trigger_type, body.cron_expr);
   const action =
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
@@ -563,7 +589,7 @@ app.openapi(createRoute_, async (c) => {
   if (bindings.length && body.trigger_type !== "webhook")
     throw new ValidationError("Webhook connections require the webhook trigger");
   validateJobWebhooks(bindings, body.project_id ?? null);
-  assertJobNameFree(c.req.header("X-ORC-Session"), body.name);
+  assertJobNameFree(c?.req.header("X-ORC-Session"), body.name);
   const now = new Date();
   const id = ulid();
 
@@ -572,6 +598,7 @@ app.openapi(createRoute_, async (c) => {
       .values({
         id,
         name: body.name,
+        system_routine: routine ?? null,
         description: body.description,
         command: action.type === "command" ? action.command : "",
         action,
@@ -610,8 +637,8 @@ app.openapi(createRoute_, async (c) => {
       action_type: action.type,
     },
   });
-  return c.json(toDto(job), 201);
-});
+  return job;
+}
 
 app.openapi(updateRoute, async (c) => {
   const db = getDb();
@@ -737,13 +764,8 @@ app.openapi(deleteRoute, async (c) => {
   const { id } = c.req.valid("param");
   const existing = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!existing) throw new NotFoundError("Job", id);
-  if (existing.command === PICKUP_COMMAND)
-    throw new ValidationError("Disable automatic pickup instead of deleting its system job");
-  const digestKbId = kbDigestKbId(existing.command);
-  if (digestKbId && getSqlite().query("SELECT 1 FROM knowledge_bases WHERE id = ?").get(digestKbId))
-    throw new ValidationError(
-      "This job runs a knowledge base digest; remove the digest from the knowledge base instead",
-    );
+  const reason = systemJobReason(existing);
+  if (reason) throw new ValidationError(reason);
   deleteJob(id);
   unscheduleJob(id);
   recordAudit(c, {

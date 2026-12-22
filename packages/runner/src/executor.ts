@@ -24,6 +24,7 @@ import { eq } from "drizzle-orm";
 import { dispatchFlowTarget } from "./factory-jobs.js";
 import { runJobAction } from "./job-actions.js";
 import { runKbDigest } from "./kb-digest.js";
+import { skipMemoryDigest } from "./memory-digest.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:executor");
@@ -201,6 +202,21 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       .update(jobs)
       .set({ last_run_at: now, run_count: job.run_count + 1, updated_at: now })
       .where(eq(jobs.id, job.id));
+
+    if (opts.triggerBy === "cron" && skipMemoryDigest(job, Math.floor(Date.now() / 1000))) {
+      mutateRun(() =>
+        db
+          .update(job_runs)
+          .set({
+            status: "skipped",
+            ended_at: new Date(),
+            stdout: "No new, changed or newly stale memories to review.",
+          })
+          .where(eq(job_runs.id, runId))
+          .run(),
+      );
+      return runId;
+    }
 
     logger.info(`Starting job: ${job.name} [${runId}]`);
 

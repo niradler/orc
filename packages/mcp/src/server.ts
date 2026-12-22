@@ -10,6 +10,7 @@ import { loadConfig } from "@orcai/core/config";
 import { OrcError } from "@orcai/core/errors";
 import { createLogger } from "@orcai/core/logger";
 import { MCP_PROMPT_REQUEST_ARG, renderMcpPrompt } from "@orcai/core/mcp-prompts";
+import { SessionTool } from "@orcai/core/session-messages";
 import { getSqlite } from "@orcai/db/client";
 import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { z } from "zod";
@@ -189,7 +190,7 @@ export function createMcpServer({
     return exposedTools.filter(
       (tool) =>
         (!tool.name.startsWith("preview_") || available.has(tool.name)) &&
-        (tool.name !== "session_attach_image" ||
+        (tool.name !== SessionTool.session_attach ||
           (options.agentSessionId && !options.coordinatorSessionId)) &&
         (tool.name !== "speak" || (options.agentSessionId && !options.coordinatorSessionId)),
     );
@@ -224,6 +225,7 @@ export function createMcpServer({
     signal: AbortSignal,
     askCaller?: ElicitFn,
   ): Promise<CallToolOutcome> {
+    if (name === SessionTool.session_attach_image) name = SessionTool.session_attach;
     logger.debug(
       `Tool call: ${name}`,
       scripted ||
