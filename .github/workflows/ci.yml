@@ -1,9 +1,7 @@
 name: CI
 
 on:
-  # Same-repository pull requests run here; fork pull requests are skipped
-  # because this image is not verified to isolate untrusted code.
-  pull_request:
+  # Manual only while the homelab runner is offline. Keep the local pre-push gate.
   workflow_dispatch:
 
 permissions:
@@ -15,12 +13,10 @@ concurrency:
 
 jobs:
   changed:
-    if: >
+    if: >-
       github.repository == 'niradler/orc' &&
       github.actor == 'niradler' &&
-      github.triggering_actor == 'niradler' &&
-      (github.event_name == 'workflow_dispatch' ||
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.triggering_actor == 'niradler'
     runs-on: homelab
     timeout-minutes: 60
     steps:
