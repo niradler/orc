@@ -89,6 +89,40 @@ export function createSessionMessagesHook(sessionId: string | undefined): HookCa
   };
 }
 
+// A batch appears in both payload and input. Budget serialized response characters
+// across calls, leaving room for the original tool inputs and hook metadata.
+function boundedResult(value: unknown, budget: number) {
+  const serialized = JSON.stringify(value);
+  if (!serialized || serialized.length <= budget) return value;
+  if (typeof value === "string") return `${value.slice(0, Math.floor(budget / 6))}… [truncated]`;
+  return {
+    truncated: true,
+    serialized_chars: serialized.length,
+    type:
+      value && typeof value === "object" && "type" in value && typeof value.type === "string"
+        ? value.type.slice(0, 64)
+        : "tool response",
+  };
+}
+
+function boundPostToolOutput(input: Parameters<HookCallback>[0]) {
+  if (input.hook_event_name === "PostToolUse") {
+    const tool_response = boundedResult(input.tool_response, 900_000);
+    if (tool_response !== input.tool_response)
+      return { ...input, tool_response, output_truncated: true };
+  }
+  if (input.hook_event_name === "PostToolBatch") {
+    const budget = Math.floor(450_000 / Math.max(1, input.tool_calls.length));
+    const tool_calls = input.tool_calls.map((call) => {
+      const tool_response = boundedResult(call.tool_response, budget);
+      return tool_response === call.tool_response ? call : { ...call, tool_response };
+    });
+    if (tool_calls.some((call, i) => call !== input.tool_calls[i]))
+      return { ...input, tool_calls, output_truncated: true };
+  }
+  return input;
+}
+
 export function createRulesHook(
   guard: SessionRuleGuard,
   cwd: string,
@@ -97,6 +131,7 @@ export function createRulesHook(
   onHumanResponse?: (toolUseId: string, receipts: { id: string; version: number }[]) => void,
 ): HookCallback {
   return async (input, toolUseId, options) => {
+    let evaluating = true;
     let waiting = false;
     const finishWaiting = () => {
       if (waiting) {
@@ -105,8 +140,11 @@ export function createRulesHook(
       }
     };
     try {
+      const bounded = boundPostToolOutput(input);
+      if (bounded !== input)
+        emit({ type: "system_status", data: "ORC rules evaluated with truncated tool output." });
       const event = normalizeRuleHook("claude", input.hook_event_name, {
-        ...input,
+        ...bounded,
         cwd,
         ...(toolUseId ? { tool_use_id: toolUseId } : {}),
       });
@@ -115,6 +153,7 @@ export function createRulesHook(
         : processRuleCommand(event, guard.evaluate(event), (replacement) =>
             guard.evaluate(replacement, true),
           );
+      evaluating = false;
       if (decision.decision !== "deny" && decision.human_requests?.length) {
         waiting = true;
         onHumanWait?.(true);
@@ -162,6 +201,13 @@ export function createRulesHook(
             permissionDecisionReason: reason,
           },
         };
+      if (
+        evaluating &&
+        (input.hook_event_name === "PostToolUse" ||
+          input.hook_event_name === "PostToolUseFailure" ||
+          input.hook_event_name === "PostToolBatch")
+      )
+        return {};
       return { continue: false, stopReason: reason };
     }
   };

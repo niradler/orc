@@ -27,7 +27,7 @@ While an agent responds, check the hint above the composer. **Sends steer this t
 
 Expand **pending** above the composer to review queued messages. After a reload, ORC restores unsent messages and attachments for a saved chat in the same browser. The restored queue is paused. **Send now** stops any active response and sends the selected message first. Sending a new message also resumes the queue. Clearing site data clears unsent messages.
 
-Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. If the file is missing, a folder or outside the checkout, an error appears next to the link.
+Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. In the browser, an absolute path outside the checkout opens read-only if the conversation names that exact file. Images display inline and HTML opens as source. Missing files, folders, `.git` paths and files over the preview limit show an error.
 
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 

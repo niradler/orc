@@ -28,6 +28,7 @@ export function SourceEditor({
   hidePreview = false,
   defaultWrap = false,
   line,
+  actions,
 }: CodeEditorProps) {
   const { theme } = useTheme();
   const parent = useRef<HTMLDivElement>(null);
@@ -262,6 +263,7 @@ export function SourceEditor({
         >
           <WrapText size={14} />
         </button>
+        {actions}
       </div>
       <div ref={parent} className={`min-h-0 flex-1 overflow-hidden ${preview ? "hidden" : ""}`} />
       {preview && (

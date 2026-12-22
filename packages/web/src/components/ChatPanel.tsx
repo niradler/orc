@@ -694,14 +694,23 @@ export function ChatPanel({
           retry: false,
         })
         .catch((error: unknown) => {
-          if (preview.current && error instanceof ApiError && error.status === 400) return null;
+          if (
+            error instanceof ApiError &&
+            error.status === 400 &&
+            (preview.current || error.message === `${target} is outside this checkout`)
+          )
+            return null;
           throw error;
         });
-      if (!resolved) return preview.current?.openFile(target, line);
-      if (resolved.directory) throw new Error(`${target} is a folder.`);
+      if (!resolved && preview.current) return preview.current.openFile(target, line);
+      if (resolved?.directory) throw new Error(`${target} is a folder.`);
       if (window.location.href === location)
         setSearchParams((current) =>
-          inspectorFileParams(current, { terminalId: checkoutId, path: resolved.path, line }),
+          inspectorFileParams(current, {
+            terminalId: checkoutId,
+            path: resolved?.path ?? target,
+            line,
+          }),
         );
     },
     [checkoutId, queryClient, setSearchParams],
