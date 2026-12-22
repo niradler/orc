@@ -88,7 +88,7 @@ const outputHints: Partial<Record<ToolName, string>> = {
   flow_read:
     "Structured data: { name, source, version, description, path, definition }; text has header + JSON.",
   job_list:
-    "Structured data: { jobs: [{ id, name, enabled, trigger_type, run_count, project_id }] }; text has one job per line.",
+    "Structured data: { jobs: [{ id, name, system, enabled, trigger_type, run_count, project_id }] }; text has one job per line.",
   memory_list:
     "Structured data: { memories, total }; text has one memory per line. Use memory_read with its name to fetch content.",
   memory_read:

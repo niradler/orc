@@ -219,19 +219,43 @@ describe("MCP coordinator identity", () => {
     expect(issue.isError).toBe(false);
     expect(issue.data).toMatchObject({ session_id: id, action: "attach" });
 
-    const attached = await bound.callTool({
-      name: "session_attach_image",
-      arguments: { path: "cart.png" },
+    const names = (await bound.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("session_attach");
+    expect(names).not.toContain("session_attach_image");
+    writeFileSync(join(repo, "report (1).md"), "private report body");
+    const file = await call(bound, "session_attach", { path: "report (1).md" });
+    expect(file.data).toMatchObject({
+      session_id: id,
+      result: { type: "file", markdown: "[Open file](./report%20%281%29.md)" },
     });
-    expect(attached.isError).toBeFalsy();
-    expect(attached.content).toContainEqual({
-      type: "image",
-      mimeType: "image/png",
-      data: expect.any(String),
-    });
+    expect(file.text).not.toContain("private report body");
+    writeFileSync(join(repo, "too-big.txt"), Buffer.alloc(800001, 65));
+    writeFileSync(join(repo, "binary.bin"), Buffer.from([0, 1, 2]));
+    const oversized = await call(bound, "session_attach", { path: "too-big.txt" });
+    expect(oversized.isError).toBe(true);
+    expect(oversized.text).toContain("800 KB");
+    for (const path of ["../outside.txt", ".git/config", "binary.bin"]) {
+      expect((await call(bound, "session_attach", { path })).isError).toBe(true);
+    }
+    expect(
+      (await call(bound, "session_attach", { path: "cart.png", session_id: "another" })).isError,
+    ).toBe(true);
+    for (const name of ["session_attach", "session_attach_image"]) {
+      const attached = await bound.callTool({
+        name,
+        arguments: { path: "cart.png" },
+      });
+      expect(attached.isError).toBeFalsy();
+      expect(attached.content).toContainEqual({
+        type: "image",
+        mimeType: "image/png",
+        data: expect.any(String),
+      });
+    }
     const coordinator = await connect({ client: "attachment-check" });
+    expect((await call(coordinator, "session_attach", { path: "cart.png" })).isError).toBe(true);
     expect((await coordinator.listTools()).tools.map((tool) => tool.name)).not.toContain(
-      "session_attach_image",
+      "session_attach",
     );
   });
 

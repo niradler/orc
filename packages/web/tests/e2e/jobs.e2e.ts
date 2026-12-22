@@ -62,3 +62,31 @@ test.describe("Jobs CRUD", () => {
     }
   });
 });
+
+test("system jobs stay visible and can be paused without a delete action", async ({
+  page,
+  request,
+}) => {
+  await apiPost(request, "/chat/assistant/thread", {});
+  await gotoView(page, "jobs");
+  await page.goto("/jobs?project=all&jobQuery=memory-digest");
+  const row = page.locator('[data-testid="job-row"][data-job-name="memory-digest"]');
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(row.getByTestId("job-system")).toHaveText("System");
+    await expect(row.getByTestId("job-delete")).toHaveCount(0);
+    const toggle = row.getByTestId("job-toggle-enabled");
+    await expect(toggle).toBeVisible();
+    const before = await toggle.getAttribute("aria-pressed");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", String(before !== "true"));
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", String(before));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  }
+});

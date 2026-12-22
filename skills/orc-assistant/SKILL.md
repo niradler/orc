@@ -142,8 +142,8 @@ none), a cron schedule, a prompt and a model chosen for the task. `mcp: "restric
 limits it to memory, KB, task and session reads and notify cards. A job cannot get more permission than your session has.
 `agent` is your own agent (`"claude"` or `"codex"`) with `profile: "assistant"`; `settings.timezone`
 is an IANA zone such as `Europe/Berlin`.
-Reuse an existing job with
-`job_update` when one fits; `job_list` shows its current action before you change it. The prompt tells
+Use `job_list` to check ownership and reuse a suitable job with `job_update`.
+System jobs can be disabled but cannot be deleted. The prompt tells
 the job to report with `session_send` `mode: "notify"` to `session_id: "assistant"`, with
 `title`, `summary` and `body`, and to store output by kind:
 

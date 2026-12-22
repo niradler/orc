@@ -102,6 +102,7 @@ import {
 } from "@orcai/core/exec-host";
 import { GithubIssueUrlSchema, githubIssueReference } from "@orcai/core/github-sync";
 import { orcHome, userHome } from "@orcai/core/home";
+import { RoutineSchema } from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import { notificationTitle } from "@orcai/core/notifications";
 import { AgentSetupSchema } from "@orcai/core/package-launch";
@@ -242,7 +243,7 @@ import { selectedTerminalHost } from "../terminals/host.js";
 import { launchDeps, sessionDirDeps } from "../terminals/service.js";
 import { voiceNotice } from "../voice.js";
 import { projectFolderOn, workspaceLaunch } from "../workspaces/service.js";
-import { jobsRouter } from "./jobs.js";
+import { createRoutineJob } from "./jobs.js";
 
 const logger = createLogger("api:chat");
 
@@ -1357,11 +1358,25 @@ async function seedAssistantJobs(
     const definition = assistantDefinition(instanceId);
     const seeded = new Set(assistantState(instanceId)?.seeded_jobs ?? []);
     const builtin = instanceId === ASSISTANT_ID;
-    const routines = new Set(definition?.routines ?? ["memory-digest", "morning-brief"]);
+    const routines = new Set(
+      definition?.routines ?? [
+        RoutineSchema.enum["memory-digest"],
+        RoutineSchema.enum["morning-brief"],
+      ],
+    );
     // Existing installations predate the disabled preset.
-    if (builtin) routines.add("heartbeat");
+    if (builtin) routines.add(RoutineSchema.enum.heartbeat);
     const jobName = (key: string) => (builtin ? key : `${instanceId}-${key}`);
-    if ([...routines].every((key) => seeded.has(jobName(key)))) return;
+    const needsSeed = [...routines].some((key) => !seeded.has(jobName(key)));
+    if (
+      !needsSeed &&
+      !sqlite
+        .query(
+          "SELECT 1 FROM jobs WHERE project_id=? AND system_routine IS NULL AND action IS NOT NULL LIMIT 1",
+        )
+        .get(project.id)
+    )
+      return;
     const assistantAgent =
       assistantProvider(assistantSettings(instanceId).settings, chatMockEnabled())?.agent ??
       "claude";
@@ -1380,7 +1395,8 @@ async function seedAssistantJobs(
     // container-local project scope / orcHome do not exist there, so run in the
     // host home instead.
     const routineHost = resolveExecHost();
-    const remoteFolder = routineHost.kind === "ssh" ? await hostHome(routineHost) : null;
+    const remoteFolder =
+      needsSeed && routineHost.kind === "ssh" ? await hostHome(routineHost) : null;
     for (const template of [
       {
         ...heartbeatJob(project.id, agent, instanceId),
@@ -1402,7 +1418,24 @@ async function seedAssistantJobs(
     ]) {
       if (!routines.has(template.name)) continue;
       const key = jobName(template.name);
-      if (seeded.has(key)) continue;
+      if (seeded.has(key)) {
+        // Legacy receipts contain a name only. Require the owning project and
+        // original action as well, so a user job with the same name stays theirs.
+        if (template.action?.type === "agent")
+          sqlite
+            .query(`UPDATE jobs SET system_routine=? WHERE project_id=? AND name IN (?,?)
+            AND system_routine IS NULL AND json_extract(action,'$.type')='agent'
+            AND json_extract(action,'$.prompt')=? AND description=?`)
+            .run(
+              template.name,
+              project.id,
+              key,
+              `${key}-${project.id}`,
+              template.action.prompt,
+              template.description ?? null,
+            );
+        continue;
+      }
       // Job names are globally unique. Only a job in the bound project
       // can satisfy a preset after a crash between creation and its receipt.
       const fallback = `${key}-${project.id}`;
@@ -1414,15 +1447,12 @@ async function seedAssistantJobs(
           logger.warn("Assistant job names already in use", { instanceId, key });
           continue;
         }
-        const res = await jobsRouter.request("/jobs", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(job),
-        });
-        if (!res.ok) {
+        try {
+          await createRoutineJob(job, template.name);
+        } catch (error) {
           logger.warn("Assistant job seed failed", {
             job: job.name,
-            status: res.status,
+            error: error instanceof Error ? error.message : String(error),
           });
           continue;
         }

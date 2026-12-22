@@ -1,5 +1,5 @@
 import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
-import { type JobAction, upgradeJobAction } from "@orcai/core/job-actions";
+import { type JobAction, type Routine, upgradeJobAction } from "@orcai/core/job-actions";
 import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
 import type { SessionHandoffRequest } from "@orcai/core/session-handoff";
 import type { WorkspaceEnvironment } from "@orcai/core/workspace-settings";
@@ -204,6 +204,7 @@ export const jobs = sqliteTable(
     description: text("description"),
     command: text("command").notNull(),
     action: jobAction("action"),
+    system_routine: text("system_routine").$type<Routine>(),
     skill_name: text("skill_name"),
     prompt_vars: text("prompt_vars", { mode: "json" }).$type<Record<string, string>>(),
     inject_context: integer("inject_context", { mode: "boolean" }).default(true).notNull(),

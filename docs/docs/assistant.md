@@ -2,6 +2,16 @@
 
 Open **Assistant** in the workspace header to manage work across projects. Use **Chat** when you want to work directly with a coding agent in a checkout.
 
+Ask “What can you do?” for examples. You can ask Assistant to save a preference, manage a knowledge base, create a shared pad, render a chart, coordinate workers, design a flow or draft guardrail rules with you. For human decisions, ask it to send a request to Notifications and, when configured, alert you through Slack or Telegram.
+
+## Scheduled routines
+
+Open **Jobs** and select **All projects** to see Assistant’s routines. **System** jobs can be disabled and re-enabled. ORC keeps their history and blocks deletion from Jobs.
+
+- **memory-digest** checks Assistant’s project every six hours. It skips the agent when there are no new, changed or newly stale memories. **Run** requests a review immediately.
+- **morning-brief** starts disabled. Enable it for a weekday summary of open work at 09:00. You can ask Assistant to schedule a separate evening brief.
+- **heartbeat** starts disabled. Enable it for follow-ups on standing goals.
+
 ## Find work that needs you
 
 Name the project and the decision you need to make. Try this with your project name in place of `shop`.

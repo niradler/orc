@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CHAT_SYSTEM_PROMPT, chatSystemPrompt } from "./chat.js";
+import { CHAT_SYSTEM_PROMPT, chatSystemPrompt, ORC_CAPABILITIES } from "./chat.js";
 
 test("existing chats saved with the old built-in receive the compact prompt", () => {
   const oldDefault = `You are the ORC platform chat assistant.
@@ -9,6 +9,14 @@ Use scratchpads to collaborate on plans, diagrams, and HTML artifacts; share the
 Manage longer work through ORC tasks, progress updates, and handoffs.`;
   expect(chatSystemPrompt(oldDefault)).toBe(chatSystemPrompt());
   expect(chatSystemPrompt().startsWith(CHAT_SYSTEM_PROMPT)).toBe(true);
+  expect(
+    chatSystemPrompt(
+      `ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private.`,
+    ),
+  ).toBe(chatSystemPrompt());
+  expect(chatSystemPrompt()).toContain(ORC_CAPABILITIES);
+  expect(chatSystemPrompt()).toContain("Notifications or configured channels");
+  expect(chatSystemPrompt()).not.toContain("session_attach_image");
   expect(chatSystemPrompt().length).toBeLessThan(1050);
 });
 

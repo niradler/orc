@@ -20,6 +20,8 @@ ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependen
 ## Structural rules
 
 - **Reuse first**: trace existing modules, hooks, routes, and shared Zod schemas before adding new abstractions. Prefer generic, extensible flows over one-off branches.
+- **Register handlers** in the existing catalog with a typed factory. Keep each name, input schema, defaults and handler together. Dispatch by registered key after shared authorization and validation. Reject duplicate keys and unknown operations. For MCP, use `packages/mcp/src/define-tool.ts` as in `session-tools.ts` and spread the new definitions into `toolDefinitions`. Do not extend a chain of tool-name comparisons.
+- **Use enums for closed sets** such as operation names, states and modes. Reuse the shared Zod enum and its `.enum` members for wire values, infer the type, and keep serialized values stable. Use a named enum for internal discriminators. Keep free-form user values as strings.
 - **Contracts live in `@orcai/core`**: define request/response/domain shapes once with Zod, infer TypeScript types from them, and import those types across `db`, `api`, `mcp`, and `web`.
 - **Database changes**: add idempotent migrations (`PRAGMA table_info` + `ALTER TABLE` or schema migration) so existing local `~/.orc/orc.db` files upgrade cleanly without data loss.
 - **API contract sync**: after adding or modifying any OpenAPI route or schema, run `bun run sdk:generate` and commit `packages/sdk/src/openapi.gen.ts`.

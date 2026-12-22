@@ -186,7 +186,7 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` `POST` | `/jobs` | List (`enabled`, `project_id`, `limit`, `offset`) / create |
-| `GET` `PATCH` `DELETE` | `/jobs/{id}` | Read, update or delete a job. |
+| `GET` `PATCH` `DELETE` | `/jobs/{id}` | Read, update or delete a job. A read-only `system: true` flag means deletion is blocked. Send `{ "enabled": false }` to pause it. |
 | `POST` | `/jobs/{id}/trigger` | Run now; `?sync=true` waits and returns output |
 | `GET` | `/jobs/{id}/runs` | Run history |
 | `GET` | `/jobs/{id}/runs/{runId}/logs` | Run logs |
@@ -397,6 +397,7 @@ Use the authenticated `/api/desktop-preview` prefix. For agent calls, see [previ
 | Route | Action |
 | --- | --- |
 | `GET /session` | Resolve a session by `session_id`. |
+| `GET /attachment` | Pass `session_id` and `target` for an inline image or UTF-8 workspace file link, up to 800 KB. |
 | `GET /file` | Read a workspace file by `session_id` and `target`. |
 | `PUT /file` | Send `session_id`, `target`, `content` and `original`. On 409, reread before saving. |
 | `GET /clients` | Find desktops viewing a session. Check `agent_access` and `browser_ready`. |

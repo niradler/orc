@@ -1113,7 +1113,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1853,7 +1853,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2400,7 +2400,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2881,7 +2881,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3414,7 +3414,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3954,7 +3954,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -4441,7 +4441,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5243,7 +5243,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5796,7 +5796,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -6486,7 +6486,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -7022,7 +7022,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -10082,6 +10082,54 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desktop-preview/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attach a bounded workspace image or prepare a text file link for a chat reply */
+        get: {
+            parameters: {
+                query: {
+                    session_id: string;
+                    target: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Desktop preview result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            type: "image";
+                            mimeType: string;
+                            data: string;
+                        } | {
+                            /** @enum {string} */
+                            type: "file";
+                            markdown: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -14099,7 +14147,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -14268,7 +14316,7 @@ export interface paths {
                                 agent: string;
                                 id: string;
                             }[];
-                            /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                            /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                             system?: string;
                             /** @default false */
                             autoApprove?: boolean;
@@ -14427,7 +14475,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -21299,7 +21347,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -21817,7 +21865,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -37210,6 +37258,7 @@ export interface components {
             next_offset: number | null;
         };
         Job: {
+            system: boolean;
             id: string;
             name: string;
             description: string | null;
