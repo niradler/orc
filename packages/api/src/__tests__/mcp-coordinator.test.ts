@@ -231,7 +231,10 @@ describe("MCP coordinator identity", () => {
     expect(file.text).not.toContain("private report body");
     writeFileSync(join(repo, "too-big.txt"), Buffer.alloc(800001, 65));
     writeFileSync(join(repo, "binary.bin"), Buffer.from([0, 1, 2]));
-    for (const path of ["../outside.txt", ".git/config", "too-big.txt", "binary.bin"]) {
+    const oversized = await call(bound, "session_attach", { path: "too-big.txt" });
+    expect(oversized.isError).toBe(true);
+    expect(oversized.text).toContain("800 KB");
+    for (const path of ["../outside.txt", ".git/config", "binary.bin"]) {
       expect((await call(bound, "session_attach", { path })).isError).toBe(true);
     }
     expect(

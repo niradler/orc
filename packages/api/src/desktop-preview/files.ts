@@ -21,7 +21,7 @@ try:
  fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
  try:
   info=os.fstat(fd)
-  if not stat.S_ISREG(info.st_mode) or info.st_size>m['limit']: raise ValueError('Only regular files up to 8 MiB can be previewed')
+  if not stat.S_ISREG(info.st_mode) or info.st_size>m['limit']: raise ValueError()
   with os.fdopen(fd,'rb',closefd=False) as f: data=f.read(m['limit']+1)
   if len(data)>m['limit']: raise ValueError('File exceeds the preview limit')
   print(json.dumps({'root':root,'path':target,'data':base64.b64encode(data).decode()}))
@@ -100,6 +100,11 @@ function inlineImage(bytes: Uint8Array, mimeType = imageMime(bytes)) {
   return { type: "image" as const, mimeType, data: Buffer.from(bytes).toString("base64") };
 }
 
+function previewLimitError(limit: number) {
+  const size = limit % 1_048_576 === 0 ? `${limit / 1_048_576} MiB` : `${limit / 1000} KB`;
+  return new ValidationError(`Choose a file no larger than ${size}`);
+}
+
 export async function readPreviewData(
   host: ExecHost,
   cwd: string,
@@ -134,8 +139,8 @@ export async function readPreviewData(
     );
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > limit)
-        throw new ValidationError("Only regular files up to 8 MiB can be previewed");
+      if (!info.isFile()) throw new ValidationError("Only regular files can be previewed");
+      if (info.size > limit) throw previewLimitError(limit);
       const buffer = Buffer.alloc(limit + 1);
       let length = 0;
       while (length < buffer.length) {
@@ -143,7 +148,7 @@ export async function readPreviewData(
         if (!read.bytesRead) break;
         length += read.bytesRead;
       }
-      if (length > limit) throw new ValidationError("File exceeds the preview limit");
+      if (length > limit) throw previewLimitError(limit);
       bytes = buffer.subarray(0, length);
     } finally {
       await file.close();
