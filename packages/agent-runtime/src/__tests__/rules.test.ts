@@ -384,7 +384,7 @@ test("fitting hooks preserve output and oversized errors remain failures", async
   const base = { session_id: "s", cwd: root, transcript_path: "" };
   const options = { signal: new AbortController().signal };
   const call = { tool_name: "Read", tool_use_id: "one", tool_input: {} };
-  const stdout = "x".repeat(230000) + "marker";
+  const stdout = `${"x".repeat(230000)}marker`;
   await hook(
     {
       ...base,
@@ -404,7 +404,7 @@ test("fitting hooks preserve output and oversized errors remain failures", async
         ...base,
         ...call,
         hook_event_name: "PostToolUse",
-        tool_response: { error: true, stdout: "x".repeat(size) + "marker" },
+        tool_response: { error: true, stdout: `${"x".repeat(size)}marker` },
       },
       "one",
       options,
