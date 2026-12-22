@@ -18,7 +18,7 @@ export async function toggleThemeInPlace(page: Page): Promise<void> {
 /** Theme is saved from Settings → Appearance. Switch to a specific theme through the
  *  real UI and wait for the server save so a reload keeps it. */
 export async function setThemeViaSettings(page: Page, theme: "dark" | "light"): Promise<void> {
-  await page.goto("/settings?settingsSection=appearance");
+  await page.goto("/settings?settingsSection=general");
   await expect(page.getByTestId(`settings-theme-${theme}`)).toBeVisible();
   if ((await page.locator("html").getAttribute("data-theme")) === theme) return;
   const saved = page.waitForResponse(

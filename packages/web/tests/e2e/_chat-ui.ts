@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { AgentTab, ConnectionTab, SettingsGroupId } from "../../src/lib/settings-navigation";
 
 /** Open chat on the current page through the chat=open deep link, without a
  * reload so in-memory drafts, queued edits and workspace panes survive. */
@@ -179,38 +180,20 @@ export async function closeChatHistory(page: Page): Promise<void> {
     await page.keyboard.press("Escape");
 }
 
-/** Old section ids still used by tests and bookmarks, mapped onto the grouped settings panels. */
-const settingsTargets: Record<
-  string,
-  { group: string; agentsTab?: string; connectionsTab?: string }
-> = {
-  connection: { group: "hosts" },
-  appearance: { group: "general" },
-  terminals: { group: "general" },
-  voice: { group: "general" },
-  browser: { group: "general" },
-  execution: { group: "hosts" },
-  agents: { group: "agents" },
-  chat: { group: "agents", agentsTab: "chat" },
-  mcp: { group: "agents", agentsTab: "mcp" },
-  channels: { group: "connections", connectionsTab: "channels" },
-  integrations: { group: "connections", connectionsTab: "integrations" },
-  server: { group: "about" },
-  storage: { group: "about" },
-  attention: { group: "notifications" },
-};
-
-export async function settingsSection(page: Page, section: string): Promise<void> {
-  const target = settingsTargets[section] ?? { group: section };
+export async function settingsSection(
+  page: Page,
+  group: SettingsGroupId,
+  tabs: { agentsTab?: AgentTab; connectionsTab?: ConnectionTab } = {},
+): Promise<void> {
   const back = page.getByTestId("settings-back");
-  const phoneItem = page.getByTestId(`settings-list-${target.group}`);
-  const navItem = page.getByTestId(`settings-section-${target.group}`);
+  const phoneItem = page.getByTestId(`settings-list-${group}`);
+  const navItem = page.getByTestId(`settings-section-${group}`);
   // Wait through the sign-in check. A phone shows either the section list or an open panel.
   await expect(phoneItem.or(navItem).or(back).filter({ visible: true }).first()).toBeVisible();
   if (await back.isVisible()) {
     // A panel may already be open; return to the list only to reach a different group.
     const openGroup = await page.getByTestId("settings-detail").getAttribute("data-group");
-    if (openGroup !== target.group) {
+    if (openGroup !== group) {
       await back.click();
       await expect(phoneItem).toBeVisible();
     }
@@ -221,13 +204,13 @@ export async function settingsSection(page: Page, section: string): Promise<void
   } else if (await navItem.isVisible()) {
     await navItem.click();
   }
-  if (target.agentsTab) {
-    const tab = page.getByTestId(`agents-tab-${target.agentsTab}`);
+  if (tabs.agentsTab) {
+    const tab = page.getByTestId(`agents-tab-${tabs.agentsTab}`);
     await expect(tab).toBeVisible();
     await tab.click();
   }
-  if (target.connectionsTab) {
-    const tab = page.getByTestId(`connections-tab-${target.connectionsTab}`);
+  if (tabs.connectionsTab) {
+    const tab = page.getByTestId(`connections-tab-${tabs.connectionsTab}`);
     await expect(tab).toBeVisible();
     await tab.click();
   }

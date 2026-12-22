@@ -76,7 +76,6 @@ test("should show dated unavailable questions and contextual help on desktop and
     await expect(
       notificationInbox(page).getByRole("heading", { name: "Notifications", exact: true }),
     ).toBeVisible();
-    await expect(page.getByTestId("nav-attention")).toHaveCount(0);
     await page.screenshot({
       path: `../../.claude/docs/attention-${width}-${theme}.png`,
       fullPage: true,

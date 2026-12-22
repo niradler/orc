@@ -108,5 +108,11 @@ export function waitingLabel(waiting: Waiting): string {
 }
 
 export function pendingLabel(waiting: Waiting): string {
-  return `${waiting.tool ? `${shortTool(waiting.tool)} ` : ""}${waiting.reason} pending · sends queue`;
+  const waitingText =
+    waiting.reason === "permission"
+      ? "Waiting for permission"
+      : waiting.reason === "question"
+        ? "Waiting for answer"
+        : `Waiting for ${waiting.reason}`;
+  return `${waitingText}${waiting.tool ? ` · ${shortTool(waiting.tool)}` : ""} · messages queue`;
 }

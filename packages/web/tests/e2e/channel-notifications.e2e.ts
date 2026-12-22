@@ -27,7 +27,7 @@ for (const width of [1440, 390])
       });
       expect(saved.ok()).toBe(true);
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       const row = page.getByTestId(`channel-row-${id}`);
       await expect(row).toBeVisible();
       const edit = row.getByRole("button", { name: `Edit ${name}`, exact: true });
@@ -92,7 +92,7 @@ for (const width of [1440, 390])
       await editor.getByTestId("channel-save").click();
       await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
       await page.reload();
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit ${name}`, exact: true }).click();
       const reopened = page.getByTestId("channel-editor").filter({ visible: true });
       await reopened.getByTestId("channel-recipients").click();
@@ -147,7 +147,7 @@ for (const width of [1440, 390]) {
     });
     try {
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       const policy = page.getByTestId("channel-notification-settings");
       await policy.locator("summary").first().click();
       const input = policy.getByTestId("notification-base-url");
@@ -197,7 +197,7 @@ for (const width of [1440, 390]) {
       route.fulfill({ status: 503, json: { error: "Fixture policy unavailable." } }),
     );
     await gotoView(page, "settings");
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     const policy = page.getByTestId("channel-notification-settings");
     await policy.locator("summary").first().click();
     await expect(policy.getByRole("alert")).toContainText("Fixture policy unavailable.");

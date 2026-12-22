@@ -37,7 +37,7 @@ test("an OAuth connection signs in through the provider redirect and signs out",
   });
 
   await gotoView(page, "settings");
-  await settingsSection(page, "integrations");
+  await settingsSection(page, "connections", { connectionsTab: "integrations" });
   await page.getByTestId("integrations-tab-connections").click();
   await page.getByRole("button", { name: "Edit remote" }).click();
   await expect(page.getByTestId("connection-auth")).toContainText("OAuth");

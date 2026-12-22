@@ -190,15 +190,14 @@ for (const width of [390, 1440]) {
     await expect(queue).toBeVisible();
     await expect(queue).toBeDisabled();
     await expect(page.getByTestId("chat-steer-button")).toHaveCount(0);
-    await expect(page.getByTestId("chat-send-outcome")).toHaveText("Sends steer this turn");
     if (width === 1440) {
       await openChatSettings(page, "customize");
       const mode = page.getByTestId("chat-send-mode");
       for (const choice of ["queue", "steer"]) {
         await mode.selectOption(choice);
-        await expect(page.getByTestId("chat-send-outcome")).toHaveText(
-          choice === "queue" ? "Sends queue until the turn ends" : "Sends steer this turn",
-        );
+        await expect(
+          page.getByTestId("chat-send-button").filter({ visible: true }),
+        ).toHaveAttribute("aria-label", choice === "queue" ? "Queue message" : "Send now");
       }
       await page.keyboard.press("Escape");
       await expect(queue).toBeVisible();

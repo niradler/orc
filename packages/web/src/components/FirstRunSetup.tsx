@@ -390,7 +390,7 @@ export function FirstRunSetup({ onHoldChange }: { onHoldChange?: (hold: boolean)
           Away from this machine? Connect a channel to reach ORC from your phone.
         </span>
         <Link
-          to="/settings?settingsSection=channels"
+          to="/settings?settingsSection=connections&connectionsTab=channels"
           className="underline"
           data-testid="first-run-phone-link"
         >

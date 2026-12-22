@@ -16,7 +16,7 @@ test("theme is saved from Settings → Appearance, persists, and the header swit
   await gotoView(page, "settings");
   // The old header theme toggle no longer exists on any page.
   await expect(page.getByTestId("theme-toggle")).toHaveCount(0);
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByTestId("settings-theme-dark")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-theme-light")).toHaveAttribute("aria-pressed", "false");
@@ -32,7 +32,7 @@ test("theme is saved from Settings → Appearance, persists, and the header swit
   // A reload reads the server preference back, not a stale local value.
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   await expect(page.getByTestId("settings-theme-light")).toHaveAttribute("aria-pressed", "true");
 
   // Restore the shared default so later specs start from a known theme.
@@ -50,7 +50,7 @@ test("text size scales this browser per device, survives reload, and is not shar
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await gotoView(page, "settings");
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   const rootSize = () =>
     page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
   const base = await rootSize();
@@ -67,7 +67,7 @@ test("text size scales this browser per device, survives reload, and is not shar
 
   // Per-browser preference: a reload keeps it.
   await page.reload();
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   await expect(page.locator("html")).toHaveAttribute("data-font-size", "large");
   await expect(page.getByTestId("settings-desktop-large")).toHaveAttribute("aria-pressed", "true");
 
@@ -87,7 +87,7 @@ test("text size scales this browser per device, survives reload, and is not shar
     await expect(fresh.locator("html")).not.toHaveAttribute("data-font-size", /.+/);
     await fresh.getByTestId("api-login-secret").fill(API_SECRET);
     await fresh.getByTestId("api-login-submit").click();
-    await settingsSection(fresh, "appearance");
+    await settingsSection(fresh, "general");
     await expect(fresh.locator("html")).not.toHaveAttribute("data-font-size", /.+/);
     await expect(fresh.getByTestId("settings-desktop-default")).toHaveAttribute(
       "aria-pressed",
@@ -108,7 +108,7 @@ test("chat defaults to the system font, wide and large on desktop, and each chat
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await gotoView(page, "settings");
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   const html = page.locator("html");
   await expect(html).toHaveAttribute("data-font", "system");
   await expect(html).toHaveAttribute("data-chat-font", "interface");
@@ -147,7 +147,7 @@ test("chat defaults to the system font, wide and large on desktop, and each chat
   await expect(html).toHaveAttribute("data-font", "geist");
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   for (const id of [
     "settings-chatFont-interface",
     "settings-chatDesktop-large",
@@ -164,7 +164,7 @@ test("another open tab follows an appearance change, and a phone keeps an older 
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await gotoView(page, "settings");
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   const other = await context.newPage();
   await other.setViewportSize({ width: 1280, height: 800 });
   await gotoView(other, "tasks");
@@ -191,7 +191,7 @@ test("appearance is reachable and usable on a phone", async ({ page }) => {
     data: { theme: "dark" },
   });
   await gotoView(page, "settings");
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   await expect(page.getByTestId("settings-theme-dark")).toBeVisible();
   await expect(page.getByTestId("settings-phone-default")).toBeVisible();
   // Touch-sized controls: every appearance button meets the 44px minimum.

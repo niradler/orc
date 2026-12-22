@@ -475,15 +475,6 @@ export default function Settings() {
                 <div className="mt-8 border-t border-border pt-8">
                   <ServerSettings />
                 </div>
-                <section aria-label="Settings storage" className="mt-8 border-t border-border pt-8">
-                  <div className="flex items-center gap-1">
-                    <h2 className="text-base font-medium">Data locations</h2>
-                    <HelpPopover label="data locations" testId="settings-data-locations-help">
-                      Manage workspace preferences and SSH selection in Settings. Saved servers and
-                      tokens stay in this browser or the desktop app's data folder.
-                    </HelpPopover>
-                  </div>
-                </section>
               </div>
             )}
 

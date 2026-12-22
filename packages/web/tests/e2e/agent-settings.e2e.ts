@@ -191,7 +191,7 @@ for (const width of [1440, 390]) {
         await page.getByTestId("provider-binary").fill("C:\\Agent Tools\\codex.exe");
         await page.getByTestId("provider-select-claude").click();
         await page.getByTestId("provider-binary").fill("~/bin/claude");
-        await settingsSection(page, "appearance");
+        await settingsSection(page, "general");
         await settingsSection(page, "agents");
         await expect(page.getByTestId("provider-binary")).toHaveValue("~/bin/claude");
         await page.getByTestId("provider-select-codex").click();
