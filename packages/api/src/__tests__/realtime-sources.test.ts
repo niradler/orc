@@ -303,6 +303,8 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     const beforeScan = files;
     await observeCheckout(LOCAL_HOST, repo);
     await waitForChange(() => files, beforeScan);
+    // Let notifications queued while the watcher attached drain before taking the baseline.
+    await Bun.sleep(300);
     const shallow = files;
     await observeCheckout(LOCAL_HOST, `${repo.replaceAll("\\", "/")}/.`);
     writeFileSync(join(nested, "ignored.txt"), "x");

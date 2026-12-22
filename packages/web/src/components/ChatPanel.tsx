@@ -1325,7 +1325,7 @@ export function ChatPanel({
                   if (assistantSessions) return assistantSessions.choose({ action: "new" });
                   leaveAssistant();
                   newTab();
-                  if (ownsSessionHome) home.go({ terminalId: null });
+                  if (ownsSessionHome) home.go({ terminalId: null }, { chatThread: null });
                 }}
               >
                 <SquarePen size={17} />

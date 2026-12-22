@@ -406,6 +406,28 @@ describe("release completion", () => {
     expect(releaseIsComplete(release)).toBe(true);
   });
 
+  test("should require a non-empty install waiver or completed installation", () => {
+    const release = state();
+    release.completed = RELEASE_STAGES.filter((stage) => stage !== "install");
+    expect(releaseIsComplete(release)).toBe(false);
+    release.install_waiver = "   ";
+    expect(releaseIsComplete(release)).toBe(false);
+    release.install_waiver = "Nir: skip the local installation update";
+    expect(releaseIsComplete(release)).toBe(true);
+    release.verification_required = true;
+    expect(releaseIsComplete(release)).toBe(false);
+    release.completed.push("verify");
+    expect(releaseIsComplete(release)).toBe(true);
+  });
+
+  test("should report a skipped local installation honestly in release notes", () => {
+    const notes = verifiedReleaseNotes("Authored notes.", "1.2.3", digest, {
+      installSkipped: true,
+    });
+    expect(notes).toContain("Local desktop installation and daemon update were skipped");
+    expect(notes).not.toContain("local desktop and daemon version verified");
+  });
+
   test("should preserve authored release notes and update the managed summary without duplication", () => {
     const original = "# Release notes\n\nA feature description written by the maintainer.\n";
     const first = verifiedReleaseNotes(original, "1.2.3", digest);

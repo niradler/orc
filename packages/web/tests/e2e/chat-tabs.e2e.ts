@@ -28,7 +28,7 @@ test("a run keeps going in its own tab while another conversation runs, and the 
   await showSessionSection(page, "recents");
   await panel
     .getByTestId("chat-input")
-    .fill(`Respond after 2500ms. Reply with exactly: ${background}.`);
+    .fill(`${background}. Respond after 2500ms. Reply with exactly: ${background}.`);
   await panel.getByTestId("chat-send-button").click();
   const tabs = panel.getByTestId("chat-session-list").getByTestId("chat-tab");
   const backgroundTab = tabs.filter({ hasText: background });
@@ -124,6 +124,8 @@ test("stopping a reply before its run is named and closing the tab still stops t
   await panel.getByTestId("chat-clear-button").click();
   const tabs = panel.getByTestId("chat-session-list").getByTestId("chat-tab");
   await expect(tabs).toHaveCount(1);
+  await expect(tabs.first()).toHaveAttribute("data-active", "false");
+  await expect(page).not.toHaveURL(/chatThread=/);
   await panel.getByTestId("chat-input").fill("Respond after 5000ms. Reply with exactly: LATE.");
   await expect(tabs).toHaveCount(2);
   await panel.getByTestId("chat-send-button").click();

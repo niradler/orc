@@ -1,6 +1,6 @@
 {
   "name": "@orcai/sdk",
-  "version": "0.1.87",
+  "version": "0.1.89",
   "description": "TypeScript client for the ORC HTTP API",
   "license": "MIT",
   "repository": {

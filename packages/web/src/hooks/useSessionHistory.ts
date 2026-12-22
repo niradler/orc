@@ -649,7 +649,7 @@ export function useSessionHistory({
         ? { workspace: { cwd: project.scope, host: ssh?.host ?? null, worktree: false } }
         : {}),
     });
-    home?.go({ terminalId: null });
+    home?.go({ terminalId: null }, { chatThread: null });
     setOpen(false);
   };
   const projectFromFolder = (cwd: string) => {
@@ -674,7 +674,7 @@ export function useSessionHistory({
     if (assistant) return assistant.choose({ action: "new" }, () => setOpen(false));
     leaveAssistant();
     chat.newTab();
-    home?.go({ terminalId: null });
+    home?.go({ terminalId: null }, { chatThread: null });
     setOpen(false);
   };
   const stateOf = (entry: ChatHistoryEntry): AgentState => states.get(entry.id) ?? "idle";

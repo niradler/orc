@@ -24,7 +24,9 @@ test("themes persist, grouped navigation works, and the mobile project shortcut 
   });
   await gotoView(page, "tasks");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByTestId("workspace-sidebar").locator("nav > button")).toHaveCount(7);
+  await expect(page.getByTestId("workspace-sidebar").locator("nav > button")).toHaveCount(5);
+  await expect(page.getByTestId("nav-terminals")).toBeVisible();
+  await expect(page.getByTestId("nav-settings")).toBeVisible();
   // Theme lives in Settings → Appearance; saving there persists across a reload.
   await setThemeViaSettings(page, "light");
   await page.reload();

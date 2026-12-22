@@ -12,6 +12,8 @@ bun run release --verify        # verify the existing release; no publish/instal
 bun run release --prepare --yes # checks, patch bump and local builds; no publication
 bun run release --yes           # execute the release, then update this desktop
 bun run release --resume --yes  # continue a failed release without another bump
+bun run release --yes --version 0.1.89 # release an explicit newer version instead of the next patch
+bun run release --yes --skip-install "<reason>" # record an install waiver; publish and verify without updating this desktop
 ```
 
 Start with a clean, committed working tree. The command runs checks before changing
@@ -72,9 +74,19 @@ latest pointers. Docker must contain both architectures, and the installed
 desktop, CLI and daemon must report the release version. A managed verification
 summary is added to the release notes while preserving the authored notes.
 
+`--version` releases an explicit stable version newer than the workspace
+version, allowing a release after an unpublished branch or superseded version.
+`--skip-install "<reason>"` records the reason in the checkpoint's
+`install_waiver`, skips only the local desktop update stage, and still runs
+public verification. Release notes then state that the local desktop update was
+skipped under the waiver instead of claiming an installed-version check. It
+cannot be combined with `--verify`, `--check`, `--prepare` or `--ci-matrix`.
+Resuming an unfinished checkpoint accepts only the same recorded waiver.
+
 `--verify` repeats public-artifact, image runtime and installed-version checks
-for the checkpointed release. It does not publish, bump versions, install or
-change the checkpoint. Keep the prepared npm archive with the checkpoint.
+for the checkpointed release (or public checks when the checkpoint records an
+install waiver). It does not publish, bump versions, install or change the
+checkpoint. Keep the prepared npm archive with the checkpoint.
 
 Credentials come from each tool's normal local configuration and environment;
 npm uses its standard user configuration (normally `~/.npmrc`). The release
