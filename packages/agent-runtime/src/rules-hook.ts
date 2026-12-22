@@ -89,38 +89,49 @@ export function createSessionMessagesHook(sessionId: string | undefined): HookCa
   };
 }
 
-// A batch appears in both payload and input. Budget serialized response characters
-// across calls, leaving room for the original tool inputs and hook metadata.
-function boundedResult(value: unknown, budget: number) {
-  const serialized = JSON.stringify(value);
-  if (!serialized || serialized.length <= budget) return value;
-  if (typeof value === "string") return `${value.slice(0, Math.floor(budget / 6))}… [truncated]`;
-  return {
-    truncated: true,
-    serialized_chars: serialized.length,
-    type:
-      value && typeof value === "object" && "type" in value && typeof value.type === "string"
-        ? value.type.slice(0, 64)
-        : "tool response",
+// Preserve every predicate (including failed) on events that already fit.
+// Batch responses occur twice, in both payload and input.
+function boundPostToolOutput(
+  event: ReturnType<typeof normalizeRuleHook>,
+  input: Parameters<HookCallback>[0],
+) {
+  if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolBatch")
+    return event;
+  if (JSON.stringify(event).length <= 1_100_000) return event;
+  const summarize = (value: unknown) => {
+    const serialized = JSON.stringify(value);
+    if (!serialized || serialized.length < 256) return value;
+    if (typeof value === "string")
+      return `${value.slice(0, 128)}… [truncated, ${value.length} characters]`;
+    return {
+      truncated: true,
+      serialized_chars: serialized.length,
+      ...(value && typeof value === "object" && "error" in value
+        ? { error: Boolean(value.error) }
+        : {}),
+      type:
+        value && typeof value === "object" && "type" in value && typeof value.type === "string"
+          ? value.type.slice(0, 64)
+          : "tool response",
+    };
   };
-}
-
-function boundPostToolOutput(input: Parameters<HookCallback>[0]) {
   if (input.hook_event_name === "PostToolUse") {
-    const tool_response = boundedResult(input.tool_response, 900_000);
-    if (tool_response !== input.tool_response)
-      return { ...input, tool_response, output_truncated: true };
+    return {
+      ...event,
+      payload: {
+        ...event.payload,
+        output_truncated: true,
+        tool_response: summarize(input.tool_response),
+      },
+    };
   }
-  if (input.hook_event_name === "PostToolBatch") {
-    const budget = Math.floor(450_000 / Math.max(1, input.tool_calls.length));
-    const tool_calls = input.tool_calls.map((call) => {
-      const tool_response = boundedResult(call.tool_response, budget);
-      return tool_response === call.tool_response ? call : { ...call, tool_response };
-    });
-    if (tool_calls.some((call, i) => call !== input.tool_calls[i]))
-      return { ...input, tool_calls, output_truncated: true };
-  }
-  return input;
+  const tool_calls = input.tool_calls.map((call) =>
+    call.tool_response === undefined
+      ? call
+      : { ...call, tool_response: summarize(call.tool_response) },
+  );
+  const payload = { ...event.payload, tool_calls, output_truncated: true };
+  return { ...event, payload, input: payload };
 }
 
 export function createRulesHook(
@@ -140,14 +151,17 @@ export function createRulesHook(
       }
     };
     try {
-      const bounded = boundPostToolOutput(input);
-      if (bounded !== input)
-        emit({ type: "system_status", data: "ORC rules evaluated with truncated tool output." });
-      const event = normalizeRuleHook("claude", input.hook_event_name, {
-        ...bounded,
+      const original = normalizeRuleHook("claude", input.hook_event_name, {
+        ...input,
         cwd,
         ...(toolUseId ? { tool_use_id: toolUseId } : {}),
       });
+      const event = boundPostToolOutput(original, input);
+      if (event !== original)
+        emit({
+          type: "system_status",
+          data: "ORC rule input exceeded the limit. Tool output was truncated.",
+        });
       const decision = guard.evaluateCommand
         ? guard.evaluateCommand(event)
         : processRuleCommand(event, guard.evaluate(event), (replacement) =>

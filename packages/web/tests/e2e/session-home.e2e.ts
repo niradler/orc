@@ -692,7 +692,10 @@ for (const width of [1440, 390]) {
         window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "light" })),
       );
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-      await page.screenshot({ path: test.info().outputPath("outside-light.png") });
+      await page.screenshot({
+        animations: "disabled",
+        path: test.info().outputPath("outside-light.png"),
+      });
     }
     await expect(viewer.locator('[contenteditable="true"],iframe')).toHaveCount(0);
   });

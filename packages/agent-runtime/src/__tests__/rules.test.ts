@@ -368,6 +368,55 @@ test("large Claude batches retain call metadata and report bounded output", asyn
   expect(result).not.toMatchObject({ continue: false });
 });
 
+test("fitting hooks preserve output and oversized errors remain failures", async () => {
+  const events: unknown[] = [];
+  const hook = createRulesHook(
+    {
+      context: "",
+      evaluate(event) {
+        events.push(event);
+        return { decision: "abstain", reasons: [], jobs: [], context: [] };
+      },
+    },
+    root,
+    () => {},
+  );
+  const base = { session_id: "s", cwd: root, transcript_path: "" };
+  const options = { signal: new AbortController().signal };
+  const call = { tool_name: "Read", tool_use_id: "one", tool_input: {} };
+  const stdout = "x".repeat(230000) + "marker";
+  await hook(
+    {
+      ...base,
+      hook_event_name: "PostToolBatch",
+      tool_calls: [
+        { ...call, tool_response: { stdout } },
+        { ...call, tool_use_id: "two", tool_response: "ok" },
+      ],
+    },
+    undefined,
+    options,
+  );
+  expect(JSON.stringify(events[0])).toContain("marker");
+  for (const size of [910000, 1200000]) {
+    await hook(
+      {
+        ...base,
+        ...call,
+        hook_event_name: "PostToolUse",
+        tool_response: { error: true, stdout: "x".repeat(size) + "marker" },
+      },
+      "one",
+      options,
+    );
+    expect(events.at(-1)).toMatchObject({
+      failed: true,
+      payload: { tool_response: { error: true } },
+    });
+    expect(JSON.stringify(events.at(-1)).includes("marker")).toBe(size === 910000);
+  }
+});
+
 test("post-tool evaluation errors notify without stopping continuation", async () => {
   const statuses: unknown[] = [];
   const hook = createRulesHook(

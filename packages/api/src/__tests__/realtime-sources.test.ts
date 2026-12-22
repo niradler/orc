@@ -303,10 +303,19 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     const beforeScan = files;
     await observeCheckout(LOCAL_HOST, repo);
     await waitForChange(() => files, beforeScan);
-    // Let notifications queued while the watcher attached drain before taking the baseline.
-    await Bun.sleep(300);
-    const shallow = files;
     await observeCheckout(LOCAL_HOST, `${repo.replaceAll("\\", "/")}/.`);
+    // The initial refresh can precede native registration and queued .git changes.
+    // Require a real nested write, then a quiet window before testing ignored paths.
+    const registered = files;
+    writeFileSync(join(repo, "deep", "nested", "ready.txt"), "ready");
+    await waitForChange(() => files, registered);
+    const deadline = Date.now() + 3000;
+    let shallow: number;
+    do {
+      shallow = files;
+      await Bun.sleep(400);
+    } while (files !== shallow && Date.now() < deadline);
+    expect(files).toBe(shallow);
     writeFileSync(join(nested, "ignored.txt"), "x");
     writeFileSync(join(repo, ".git", "objects", "ignored"), "x");
     writeFileSync(join(refs, "main.lock"), "x");
