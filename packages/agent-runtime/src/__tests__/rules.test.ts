@@ -335,6 +335,121 @@ test("opencode sessions get ORC's session config and fail loudly when enforcemen
   }
 });
 
+test("large Claude batches retain call metadata and report bounded output", async () => {
+  const events: unknown[] = [];
+  const statuses: unknown[] = [];
+  const hook = createRulesHook(
+    {
+      context: "",
+      evaluate(event) {
+        events.push(event);
+        return { decision: "abstain", reasons: [], jobs: [], context: [] };
+      },
+    },
+    root,
+    (e) => statuses.push(e),
+  );
+  const input = {
+    hook_event_name: "PostToolBatch" as const,
+    session_id: "s",
+    cwd: root,
+    transcript_path: "",
+    tool_calls: ["a", "b"].map((id) => ({
+      tool_name: "Read",
+      tool_use_id: id,
+      tool_input: { file_path: `${id}.png` },
+      tool_response: { type: "image", data: "x".repeat(600000) },
+    })),
+  };
+  const result = await hook(input, undefined, { signal: new AbortController().signal });
+  expect(JSON.stringify(events).length).toBeLessThan(1100000);
+  expect(JSON.stringify(events)).toContain("b.png");
+  expect(JSON.stringify(statuses)).toContain("truncated");
+  expect(result).not.toMatchObject({ continue: false });
+});
+
+test("fitting hooks preserve output and oversized errors remain failures", async () => {
+  const events: unknown[] = [];
+  const hook = createRulesHook(
+    {
+      context: "",
+      evaluate(event) {
+        events.push(event);
+        return { decision: "abstain", reasons: [], jobs: [], context: [] };
+      },
+    },
+    root,
+    () => {},
+  );
+  const base = { session_id: "s", cwd: root, transcript_path: "" };
+  const options = { signal: new AbortController().signal };
+  const call = { tool_name: "Read", tool_use_id: "one", tool_input: {} };
+  const stdout = `${"x".repeat(230000)}marker`;
+  await hook(
+    {
+      ...base,
+      hook_event_name: "PostToolBatch",
+      tool_calls: [
+        { ...call, tool_response: { stdout } },
+        { ...call, tool_use_id: "two", tool_response: "ok" },
+      ],
+    },
+    undefined,
+    options,
+  );
+  expect(JSON.stringify(events[0])).toContain("marker");
+  for (const size of [910000, 1200000]) {
+    await hook(
+      {
+        ...base,
+        ...call,
+        hook_event_name: "PostToolUse",
+        tool_response: { error: true, stdout: `${"x".repeat(size)}marker` },
+      },
+      "one",
+      options,
+    );
+    expect(events.at(-1)).toMatchObject({
+      failed: true,
+      payload: { tool_response: { error: true } },
+    });
+    expect(JSON.stringify(events.at(-1)).includes("marker")).toBe(size === 910000);
+  }
+});
+
+test("post-tool evaluation errors notify without stopping continuation", async () => {
+  const statuses: unknown[] = [];
+  const hook = createRulesHook(
+    {
+      context: "",
+      evaluate() {
+        throw new Error("Unavailable");
+      },
+    },
+    root,
+    (e) => statuses.push(e),
+  );
+  const result = await hook(
+    {
+      hook_event_name: "PostToolUse",
+      session_id: "s",
+      cwd: root,
+      transcript_path: "",
+      tool_name: "Read",
+      tool_use_id: "a",
+      tool_input: {},
+      tool_response: "ok",
+    },
+    "a",
+    { signal: new AbortController().signal },
+  );
+  expect(statuses).toContainEqual({
+    type: "system_status",
+    data: expect.stringContaining("Unavailable"),
+  });
+  expect(result).toEqual({});
+});
+
 test("SDK pre-tool callback fails closed on evaluator errors and malformed input", async () => {
   const hook = createRulesHook(
     {

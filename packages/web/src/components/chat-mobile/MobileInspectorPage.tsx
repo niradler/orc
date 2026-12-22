@@ -6,8 +6,8 @@ import { InspectorChangesHelp } from "@/components/inspector/InspectorChangesHel
 import { InspectorOverview, useInspectorGit } from "@/components/inspector/InspectorOverview";
 import { LinkedPullReview } from "@/components/inspector/InspectorPullRequests";
 import { InspectorTabs } from "@/components/inspector/InspectorTabs";
+import { InspectorFiles } from "@/components/inspector/OutsideFile";
 import type { SessionContext } from "@/components/SessionHome";
-import { FilePanel } from "@/components/terminals/FilePanel";
 import { GitPanelBody } from "@/components/terminals/GitPanel";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { INSPECTOR_PANE_ID, type InspectorTab, inspectorFileParams } from "@/lib/session-home";
@@ -102,7 +102,7 @@ export function MobileInspectorPage({
         )}
         {shown === "files" && git && (
           <div className="flex h-full min-h-0 flex-col">
-            <FilePanel terminal={git} paneId={INSPECTOR_PANE_ID} active />
+            <InspectorFiles terminal={git} sessionId={sessionId} />
           </div>
         )}
       </div>

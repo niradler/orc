@@ -17,6 +17,7 @@ export type CodeEditorProps = {
   hidePreview?: boolean;
   defaultWrap?: boolean;
   header?: ReactNode;
+  actions?: ReactNode;
   mode?: MarkdownEditorProps["mode"];
   onModeChange?: MarkdownEditorProps["onModeChange"];
   layout?: MarkdownEditorProps["layout"];
