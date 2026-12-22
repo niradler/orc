@@ -18,7 +18,7 @@ for (const width of [1440, 390]) {
       await page.addInitScript((secret) => {
         localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
       }, API_SECRET);
-      await page.goto("/settings?settingsSection=chat");
+      await page.goto("/settings?settingsSection=agents&agentsTab=chat");
       const form = page.getByTestId("idle-compaction-settings");
       const mode = page.getByTestId("idle-compaction-mode");
       await expect(form).toBeVisible();

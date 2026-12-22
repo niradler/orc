@@ -108,7 +108,6 @@ for (const theme of ["dark", "light"] as const)
         )
         .toBe(true);
       await gotoView(page, "tasks");
-      await expect(page.getByTestId("nav-attention")).toHaveCount(0);
       await expect(page.getByTestId("notification-menu")).toHaveCount(0);
       const bell = page.locator('[data-testid="notification-bell"]:visible').last();
       await expect(bell).toHaveAccessibleName("Notifications: 3 unread");

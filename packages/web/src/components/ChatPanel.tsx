@@ -857,7 +857,7 @@ export function ChatPanel({
   const sendLabel = agentInbox
     ? "Queue for its next safe point"
     : agentBlocked
-      ? "Running in its own agent; send when it finishes"
+      ? "Wait for the running agent"
       : !streaming
         ? "Send message"
         : canSteerLive
@@ -2024,10 +2024,10 @@ export function ChatPanel({
                     {agentInbox
                       ? agentInbox.waiting_for
                         ? pendingLabel(agentInbox.waiting_for)
-                        : "Running in its own agent · sends queue"
+                        : "Running in another agent · messages queue"
                       : agentOverride
-                        ? "Sending unlocked. The running status may be stale."
-                        : "Running in its own agent · send unlocks when it finishes"}
+                        ? "Send unlocked"
+                        : "Running in another agent · wait to send"}
                   </p>
                   {agentBlocked && (
                     <button
@@ -2039,7 +2039,7 @@ export function ChatPanel({
                       }}
                       className="mt-0.5 text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
                     >
-                      Still blocked? Send anyway
+                      Send anyway
                     </button>
                   )}
                   {queueToAgent.error && (
@@ -2049,21 +2049,6 @@ export function ChatPanel({
                   )}
                   {agentInbox && <SessionMessageInbox sessionId={agentInbox.id} />}
                 </div>
-              )}
-              {streaming && (
-                <p
-                  role="status"
-                  data-testid="chat-send-outcome"
-                  className="mx-auto mb-1.5 w-full max-w-(--chat-width) px-2 text-xs text-on-surface-variant"
-                >
-                  {canSteerLive
-                    ? "Sends steer this turn"
-                    : permission
-                      ? pendingLabel({ reason: "permission", tool: permission.tool })
-                      : question
-                        ? pendingLabel({ reason: "question", tool: null })
-                        : "Sends queue until the turn ends"}
-                </p>
               )}
               {savedPad && (
                 <p

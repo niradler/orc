@@ -88,7 +88,7 @@ for (const width of [1440, 390]) {
     await shot("chat-reading");
 
     await gotoView(page, "settings");
-    await settingsSection(page, "appearance");
+    await settingsSection(page, "general");
     await expect(page.getByTestId("settings-chatFont-interface")).toBeVisible();
     await shot("settings-appearance");
   });

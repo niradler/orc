@@ -23,7 +23,7 @@ Change theme, text size and chat width under **Settings → General → Appearan
 
 Open the model picker beside **+** to choose an agent, provider, model and supported reasoning effort. Select **+** or drop files into the composer. **Voice mode** appears in a conversation when voice mode is available. The microphone inserts dictated text into your draft when speech transcription is configured and enabled.
 
-While an agent responds, check the hint above the composer. **Sends steer this turn** means your next message can change the current response. Use **Queue message** to wait instead. Attachments always queue. Text also queues if the agent is starting, waiting for an answer or unable to accept a live message. If delivery is unconfirmed, check the reply before sending the same text again.
+While an agent responds, use **Send now** to steer the current response when the agent supports it, or **Queue message** to wait for the next turn. Attachments always queue. Text also queues if the agent is starting, waiting for an answer or unable to accept a live message. If delivery is unconfirmed, check the reply before sending the same text again.
 
 Expand **pending** above the composer to review queued messages. After a reload, ORC restores unsent messages and attachments for a saved chat in the same browser. The restored queue is paused. **Send now** stops any active response and sends the selected message first. Sending a new message also resumes the queue. Clearing site data clears unsent messages.
 

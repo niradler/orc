@@ -114,7 +114,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
     id: "about",
     label: "About",
-    description: "Versions, updates, restart and data locations",
+    description: "Versions, updates and restart",
     domain: "system",
   },
 ];

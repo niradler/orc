@@ -85,9 +85,9 @@ test("login survives reload and preferences survive a fresh browser context", as
   await page.goto("/settings");
   await page.getByTestId("api-login-secret").fill(API_SECRET);
   await page.getByTestId("api-login-submit").click();
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   await page.getByTestId("settings-theme-light").click();
-  await settingsSection(page, "terminals");
+  await settingsSection(page, "general");
   await page.locator("#settings-terminal-font").fill("Test Mono");
   await page.getByTestId("settings-terminal-save").click();
   await expect(page.getByRole("status")).toContainText("Terminal font saved");
@@ -101,7 +101,7 @@ test("login survives reload and preferences survive a fresh browser context", as
     await fresh.getByTestId("api-login-secret").fill(API_SECRET);
     await fresh.getByTestId("api-login-submit").click();
     await expect(fresh.locator("html")).toHaveAttribute("data-theme", "light");
-    await settingsSection(fresh, "terminals");
+    await settingsSection(fresh, "general");
     await expect(fresh.locator("#settings-terminal-font")).toHaveValue("Test Mono");
   } finally {
     await context.close();
@@ -122,7 +122,7 @@ test("a stale secret from an older build prompts again and a runtime 401 reopens
   await page.route("**/api/settings", (route) =>
     route.fulfill({ status: 401, json: { error: "Unauthorized" } }),
   );
-  await settingsSection(page, "appearance");
+  await settingsSection(page, "general");
   await page.getByTestId("settings-theme-light").click();
   await expect(page.getByTestId("api-login")).toBeVisible();
 });

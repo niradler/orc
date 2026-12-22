@@ -547,7 +547,7 @@ test("provider activity is collapsed, readable, safe and retained after completi
 
 test("chat defaults save and reload through Settings", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/settings?settingsSection=chat");
+  await page.goto("/settings?settingsSection=agents&agentsTab=chat");
   const aiTitles = page.getByTestId("chat-ai-titles");
   await expect(aiTitles).toBeChecked();
   await aiTitles.uncheck();
@@ -561,7 +561,7 @@ test("chat defaults save and reload through Settings", async ({ page }) => {
   await page.getByTestId("provider-default").selectOption("codex");
   await page.getByTestId("agent-settings-save").click();
   await expect(page.getByTestId("agent-settings-saved")).toBeVisible();
-  await settingsSection(page, "chat");
+  await settingsSection(page, "agents", { agentsTab: "chat" });
   await expect(page.getByTestId("chat-system-prompt")).toHaveValue(
     "Saved from the mobile settings form",
   );

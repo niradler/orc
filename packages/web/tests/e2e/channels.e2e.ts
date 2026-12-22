@@ -25,7 +25,7 @@ for (const width of [1440, 390]) {
     });
     try {
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByTestId("channel-add").click();
       const addBounds = await page.getByTestId("channel-add").boundingBox();
       expect(addBounds && addBounds.x + addBounds.width <= width).toBe(true);
@@ -78,7 +78,7 @@ for (const width of [1440, 390]) {
       await editor.getByTestId("channel-save").click();
       await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
       await page.reload();
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
       await expect(
         page.getByTestId("channel-credential-token").filter({ visible: true }),
@@ -144,7 +144,7 @@ for (const width of [1440, 390]) {
         action: { agent: "default", model: "test-model", project_id: project.id },
       });
       await page.reload();
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
       await editor.getByTestId("channel-commands").click();
       await expect(
@@ -218,7 +218,7 @@ for (const width of [1440, 390]) {
         all: [condition.all[0], condition.all[1], { not: { all: condition.all[2]?.any } }],
       });
       await page.reload();
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
       await editor.getByTestId("channel-routing").click();
       await editor
@@ -258,7 +258,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await apiPatch(request, "/settings", { theme: "dark" });
     await gotoView(page, "settings");
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByTestId("channel-add").click();
     const id = tid("channel-remove");
     try {
@@ -305,7 +305,7 @@ for (const width of [1440, 390]) {
 
 test("Slack setup shows its own credentials and native onboarding", async ({ page }) => {
   await gotoView(page, "settings");
-  await settingsSection(page, "channels");
+  await settingsSection(page, "connections", { connectionsTab: "channels" });
   await page.getByRole("combobox", { name: "New channel provider" }).selectOption("slack");
   await page.getByTestId("channel-add").click();
   await expect(page.getByTestId("channel-credential-bot_token")).toBeVisible();
@@ -322,7 +322,7 @@ for (const width of [1440, 390]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "settings");
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByRole("combobox", { name: "New channel provider" }).selectOption("slack-user");
     await page.getByTestId("channel-add").click();
     await expect(page.getByTestId("channel-credential-token")).toBeVisible();
@@ -383,7 +383,7 @@ for (const width of [1440, 390]) {
     const id = tid("slack");
     try {
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByLabel("New channel provider").selectOption("slack");
       await page.getByTestId("channel-add").click();
       await page.getByTestId("channel-id").fill(id);
@@ -483,7 +483,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await page.setViewportSize({ width: 1440, height: 900 });
     await apiPatch(request, "/settings", { theme: "dark" });
     await gotoView(page, "settings");
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByTestId("channel-provider").selectOption("github");
     await page.getByTestId("channel-add").click();
     const editor = page.getByTestId("channel-editor");
@@ -586,7 +586,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
     await expect(editor.getByTestId("channel-github-repository")).toHaveValue("demo/workspace");
     await expect(editor.getByTestId("channel-credential-token")).toHaveValue("");
@@ -647,7 +647,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
       { timeout: 5000, windowsHide: true },
     );
     await page.reload();
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
     await editor.getByTestId("channel-routing").click();
     await editor.getByTestId("channel-retry-list").press("Enter");

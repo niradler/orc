@@ -189,7 +189,7 @@ for (const width of [1440, 390]) {
     const send = page.getByTestId("chat-send-button");
     await expect(input).toHaveAttribute("placeholder", "Ask anything. / for commands, @ for files");
     await expect(page.getByTestId("chat-agent-running")).toHaveText(
-      "Running in its own agent · sends queue",
+      "Running in another agent · messages queue",
     );
     const messages = page.getByTestId("session-messages");
     await expect(messages).toHaveCount(0);
@@ -226,7 +226,7 @@ for (const width of [1440, 390]) {
     };
     await chat.pushSessions();
     await expect(page.getByTestId("chat-agent-running")).toHaveText(
-      "Bash permission pending · sends queue",
+      "Waiting for permission · Bash · messages queue",
     );
     const line = page.getByTestId("chat-agent-running");
     expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -283,7 +283,7 @@ test("a Codex turn running in its own agent queues messages for that session", a
   const chat = await openPushedChat(page, "codex", state, reply("Codex finished"));
   const input = page.getByTestId("chat-input");
   const send = page.getByTestId("chat-send-button");
-  await expect(page.getByTestId("chat-agent-running")).toContainText("Running in its own agent");
+  await expect(page.getByTestId("chat-agent-running")).toContainText("Running in another agent");
   await input.fill("Check the queued work");
   await expect(send).toBeEnabled();
   await expect(send).toHaveAccessibleName("Queue for its next safe point");
@@ -309,7 +309,7 @@ test("an agent without a delivery hook blocks sending while it runs", async ({ p
   const input = page.getByTestId("chat-input");
   const send = page.getByTestId("chat-send-button");
   await expect(page.getByTestId("chat-agent-running")).toHaveText(
-    "Running in its own agent · send unlocks when it finishes",
+    "Running in another agent · wait to send",
   );
   await input.fill("Can I interrupt?");
   await expect(send).toBeDisabled();

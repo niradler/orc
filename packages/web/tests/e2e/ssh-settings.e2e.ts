@@ -27,7 +27,7 @@ test("SSH uses automatic port by default and permits a persistent override", asy
     await route.fulfill({ json: state });
   });
   await gotoView(page, "settings");
-  await settingsSection(page, "execution");
+  await settingsSection(page, "hosts");
   await openExecutionHost(page);
   const port = page.getByTestId("ssh-remote-port");
   await expect(port).toHaveValue("");
