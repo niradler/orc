@@ -364,9 +364,7 @@ export function inspectMonitor(monitor: Monitor) {
     monitor,
     elapsed_secs,
     command: {
-      status: job?.status,
-      exit_code: job?.exit_code,
-      log_path: job?.log_path,
+      ...(job ? { status: job.status, exit_code: job.exit_code, log_path: job.log_path } : {}),
       log_tail: redactRegisteredSecrets(log.text),
       log_truncated: log.truncated,
       log_size_bytes: log.size_bytes,

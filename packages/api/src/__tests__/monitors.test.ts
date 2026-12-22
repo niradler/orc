@@ -172,6 +172,27 @@ test("authentication, session scope, PR link and job project boundaries", async 
   expect((await req(app, "GET", path, undefined, { "X-ORC-Session": "other" })).status).toBe(403);
 });
 
+test("command inspection omits unavailable job metadata and retains the log summary", async () => {
+  const monitor = store.create(
+    {
+      session_id: "owner",
+      source: { kind: "command", job_id: "absentjob123" },
+      delivery: "notify",
+      interval_secs: 1,
+      timeout_secs: 30,
+    },
+    "p1",
+    "user",
+  );
+  const response = await req(app, "GET", `/monitors/${monitor.id}`);
+  expect(response.status).toBe(200);
+  expect((await response.json()).command).toEqual({
+    log_tail: "",
+    log_truncated: false,
+    log_size_bytes: 0,
+  });
+});
+
 test("stop cancels only this watch's queued wakes, fences late checks and keeps its source", async () => {
   const m = await create({ delivery: "queue" });
   const path = `/monitors/${m.id}/stop`;

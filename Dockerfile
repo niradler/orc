@@ -1,5 +1,5 @@
 # Stage 1a: Shared workspace manifests for dependency installs.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-slim AS manifests
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim AS manifests
 WORKDIR /app
 
 # Copy manifests first so dependency install is cached when only source changes
@@ -23,7 +23,7 @@ COPY packages/web/package.json            packages/web/
 
 # Stage 1b: Build the web dashboard natively on the build platform. Its output
 # is static and architecture-independent, so arm64 builds avoid QEMU.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-slim AS builder
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim AS builder
 WORKDIR /app
 COPY --from=manifests /app ./
 RUN bun install --frozen-lockfile
@@ -38,7 +38,7 @@ RUN bun run --filter @orcai/web build && \
 # Stage 1c: Install runtime dependencies for the target platform natively.
 # Bun selects target-specific optional packages with --os/--cpu/--libc, so the
 # arm64 runner gets arm64 native modules without executing installs under QEMU.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-slim AS target-deps
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim AS target-deps
 WORKDIR /app
 ARG TARGETOS
 ARG TARGETARCH
@@ -61,7 +61,7 @@ ARG CLAUDE_CODE_VERSION=2.1.311
 RUN npm install --prefix /opt/orc-tools --omit=dev \
     acpx@${ACPX_VERSION} @openai/codex@${CODEX_VERSION} @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
-FROM oven/bun:1.4.4-slim AS runner
+FROM oven/bun:1.4.5-slim AS runner
 WORKDIR /app
 
 # The Bun base image provides the unprivileged `bun` user (UID 1000), which

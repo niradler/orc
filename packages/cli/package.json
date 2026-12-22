@@ -50,7 +50,7 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "peerDependenciesMeta": {
     "bun": {
@@ -80,7 +80,7 @@
     "url": "https://github.com/niradler/orc/issues"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "publishConfig": {
     "access": "public",
@@ -88,6 +88,6 @@
   },
   "optionalDependencies": {
     "acpx": "^0.21.1",
-    "skills": "1.7.4"
+    "skills": "1.12.1"
   }
 }

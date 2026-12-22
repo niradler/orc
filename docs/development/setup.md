@@ -6,7 +6,7 @@ How to run ORC from source with hot reload.
 
 | Tool | Version |
 | --- | --- |
-| [Bun](https://bun.sh) | >= 1.4.4 |
+| [Bun](https://bun.sh) | >= 1.4.5 |
 | Git | any recent |
 | [GitHub CLI](https://cli.github.com) | for issues and PRs |
 
