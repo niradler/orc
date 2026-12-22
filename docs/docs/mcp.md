@@ -403,11 +403,11 @@ See [Reusable agent packages](./agent-packages.md).
 
 | Tool | Description |
 | --- | --- |
-| `job_list` | List jobs with enabled state, trigger, run count and ID |
+| `job_list` | List jobs with the `system` flag, enabled state, trigger, run count and ID |
 | `job_run` | Trigger a job by name |
 | `job_create` | Create a job: `POST /jobs` fields plus `project` |
 | `job_update` | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields |
-| `job_delete` | Delete a job by `job` (id or name) with its runs |
+| `job_delete` | Delete a user job by `job` (id or name) with its runs. Disable system jobs with `job_update` instead |
 | `job_status` | Run status, exit code and error; `logs: true` adds output |
 
 An agent job runs a prompt on a schedule with its own agent, model and profile:

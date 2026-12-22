@@ -694,3 +694,26 @@ test("Assistant reviews a pinned learning schedule separately from the flow", ()
   reviewSchedule("create"));
 test("Assistant refuses a schedule changed during approval", () => reviewSchedule("stale"));
 test("Assistant updates an approved schedule and enforces scope", () => reviewSchedule("update"));
+
+test("should distinguish protected system routines from user jobs in both job_list formats", async () => {
+  getSqlite()
+    .query(
+      `INSERT INTO jobs (id, project_id, name, command, trigger_type, system_routine)
+     VALUES ('owned', 'p1', 'renamed-brief', '', 'manual', 'morning-brief'),
+            ('custom', 'p1', 'morning-brief', '', 'manual', NULL)`,
+    )
+    .run();
+  const result = await client.callTool({ name: "job_list", arguments: { project: "jobs-one" } });
+  expect(result.structuredContent).toMatchObject({
+    jobs: expect.arrayContaining([
+      expect.objectContaining({ id: "owned", system: true }),
+      expect.objectContaining({ id: "custom", system: false }),
+    ]),
+  });
+  const text = (result as ToolText).content[0]?.text ?? "";
+  expect(text).toMatch(/renamed-brief.*system job.*cannot delete/);
+  expect(text).not.toMatch(/morning-brief.*system job/);
+  expect((await ask("job_delete", { job: "owned" })).text).toContain("Disable this agent routine");
+  expect((await ask("job_update", { job: "owned", enabled: false })).isError).toBe(false);
+  expect(jobRow("owned")?.enabled).toBe(0);
+});

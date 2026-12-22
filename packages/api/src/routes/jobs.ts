@@ -25,7 +25,7 @@ import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orcai/db/kb-digest";
 import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orcai/db/schema";
 import { AgentProjectAccess } from "@orcai/db/session-messages";
-import { deleteJob, withTx } from "@orcai/db/tx";
+import { deleteJob, systemJobReason, withTx } from "@orcai/db/tx";
 import { digestBackendWarning } from "@orcai/knowledge";
 import { executeJob } from "@orcai/runner/executor";
 import { assertFactoryJobTarget } from "@orcai/runner/factory-jobs";
@@ -466,16 +466,6 @@ function prepareEnvironment(input: JobEnvironment | undefined, previous: JobEnvi
       "Cannot keep a secret that was not previously saved. Enter its value.",
     );
   }
-}
-
-function systemJobReason(job: typeof jobs.$inferSelect): string | null {
-  if (job.system_routine) return "Disable this agent routine instead of deleting its system job";
-  if (job.command === PICKUP_COMMAND)
-    return "Disable automatic pickup instead of deleting its system job";
-  const kbId = kbDigestKbId(job.command);
-  if (kbId && getSqlite().query("SELECT 1 FROM knowledge_bases WHERE id = ?").get(kbId))
-    return "This job runs a knowledge base digest; remove the digest from the knowledge base instead";
-  return null;
 }
 
 function toDto(j: typeof jobs.$inferSelect) {

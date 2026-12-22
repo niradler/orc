@@ -133,6 +133,7 @@ import { ScratchpadStore } from "@orcai/db/scratchpads";
 import { AgentProjectAccess, SessionMessageStore } from "@orcai/db/session-messages";
 import { SkillHistory, type SkillListSort } from "@orcai/db/skill-history";
 import { withTaskAudit } from "@orcai/db/task-audit";
+import { systemJobReason } from "@orcai/db/tx";
 import { executeJob } from "@orcai/runner/executor";
 import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
@@ -1165,7 +1166,8 @@ export const toolDefinitions = [
   ...kbToolDefinitions,
   {
     name: "job_list",
-    description: "List all jobs with their enabled state, trigger, run count and id.",
+    description:
+      "List jobs with system flag, enabled state, trigger, run count and id. System jobs can be disabled but cannot be deleted.",
     inputSchema: z.object({
       limit: z.number().int().optional().default(20),
       project: projectParam,
@@ -1196,7 +1198,8 @@ export const toolDefinitions = [
   },
   {
     name: "job_delete",
-    description: "Delete a job addressed by id or name within the project, with its run history.",
+    description:
+      "Delete a user job by id or name within the project, including run history. For system jobs use job_update with enabled: false.",
     inputSchema: z.object({
       project: projectParam,
       job: z.string().min(1).describe("Job id or name"),
@@ -3707,21 +3710,22 @@ async function runTool(
         ),
         limit: limit ?? 20,
       });
-      setData?.({
-        jobs: rows.map((j) => ({
-          id: j.id,
-          name: j.name,
-          enabled: j.enabled,
-          trigger_type: j.trigger_type,
-          run_count: j.run_count,
-          project_id: j.project_id,
-        })),
-      });
-      if (rows.length === 0) return "No jobs defined.";
-      return rows
+      const listed = rows.map((j) => ({
+        id: j.id,
+        name: j.name,
+        system: systemJobReason(j) !== null,
+        enabled: j.enabled,
+        trigger_type: j.trigger_type,
+        run_count: j.run_count,
+        project_id: j.project_id,
+      }));
+      setData?.({ jobs: listed });
+      if (listed.length === 0) return "No jobs defined.";
+      return listed
         .map(
           (j) =>
             `${j.enabled ? "●" : "○"} ${j.name.padEnd(24)} ${j.trigger_type.padEnd(12)} runs:${j.run_count} [id: ${j.id}]` +
+            (j.system ? " [system job, can disable, cannot delete]" : "") +
             (options.projectScopes && options.projectScopes.length > 1
               ? ` [project: ${options.projectScopes.find((p) => p.id === j.project_id)?.name}]`
               : ""),
@@ -3808,6 +3812,8 @@ async function runTool(
     case "job_delete": {
       const { project, job } = args as { project?: string; job: string };
       const stored = await findJob(job, project, projectAccess());
+      const protection = systemJobReason(stored);
+      if (protection) throw new ValidationError(protection);
       const { id } = stored;
       const caller = await callerPermission(options);
       const reason = privilegedJob(stored, caller.level);
