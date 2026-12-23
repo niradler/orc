@@ -4,6 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { resetConfig } from "@orcai/core/config";
 import { closeDb, createTestDb } from "@orcai/db/client";
 import { parseMcpMode, searchTools } from "../meta-tools.js";
+import { previewToolDefinitions } from "../preview-tools.js";
 import { createMcpServer } from "../server.js";
 import { specToolDefinitions } from "../spec-tools.js";
 import { toolDefinitions } from "../tools.js";
@@ -99,16 +100,13 @@ describe("meta mode", () => {
     for (const args of [{}, { query: "  " }, { query: "the a" }]) {
       const text = textOf(await client.callTool({ name: "tool_search", arguments: args }));
       const available = [...toolDefinitions, ...specToolDefinitions].filter(
-        (tool) =>
-          !tool.name.startsWith("preview_") &&
-          !["speak", "session_attach", "team_ask"].includes(tool.name),
+        (tool) => !["speak", "session_attach", "team_ask"].includes(tool.name),
       );
       expect(text).toStartWith(`${available.length} tools by toolset:`);
       expect(text).toMatch(/^memory \(\d+\): .*memory_list/m);
       expect(text).toMatch(/^core \(\d+\): .*\bcontext\b/m);
       for (const tool of available) expect(text).toContain(tool.name);
-      for (const tool of toolDefinitions.filter((tool) => tool.name.startsWith("preview_")))
-        expect(text).not.toContain(tool.name);
+      for (const tool of previewToolDefinitions) expect(text).not.toContain(tool.name);
       expect(text).not.toMatch(/\bspeak\b/);
       expect(text).not.toContain("session_attach");
       expect(text).not.toContain("team_ask");
@@ -147,7 +145,7 @@ describe("meta mode", () => {
         .map((s) => s.trim()) ?? [];
     const catalog = new Set<string>(
       [...toolDefinitions, ...specToolDefinitions]
-        .filter((tool) => !tool.name.startsWith("preview_") && tool.name !== "speak")
+        .filter((tool) => tool.name !== "speak")
         .map((tool) => tool.name),
     );
     for (const suggestion of suggested) {

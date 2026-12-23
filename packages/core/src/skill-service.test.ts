@@ -206,7 +206,7 @@ describe("scanSkills", () => {
   test("finds built-in skills", () => {
     const skills = scanSkills();
     const names = skills.filter((s) => s.source === "builtin").map((s) => s.name);
-    expect(names).toEqual(["memory-digest", "orc-assistant", "orc-platform", "orc-sdlc"]);
+    expect(names).toEqual(["memory-digest", "orc-platform", "orc-sdlc"]);
   });
 
   test("built-in skills have source=builtin", () => {

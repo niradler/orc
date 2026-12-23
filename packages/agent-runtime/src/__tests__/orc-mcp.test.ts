@@ -83,7 +83,7 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
       await session.send("fixture");
       await Bun.sleep(20);
       const url = new URL(queries[0]?.options.mcpServers?.orc?.url ?? "");
-      expect(url.searchParams.get("preview_session")).toBe("trusted-chat");
+      expect(url.searchParams.has("preview_session")).toBe(false);
       expect(url.searchParams.get("session")).toBe("trusted-chat");
       expect(url.searchParams.get("mode")).toBe("meta");
     } finally {
@@ -131,7 +131,7 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
       "http://127.0.0.1:7755/mcp?mode=full",
     );
   });
-  test("should pin browser discovery to a stable ORC conversation without putting credentials in the URL", () => {
+  test("should bind the conversation without enabling desktop controls or putting credentials in the URL", () => {
     const server = buildOrcMcpServers(
       undefined,
       false,
@@ -141,7 +141,7 @@ describe("ORC MCP injection for tool-restricted sessions", () => {
     ).orc;
     if (!server) throw new Error("ORC MCP server missing");
     const url = new URL(server.url);
-    expect(url.searchParams.get("preview_session")).toBe("chat-preview-123");
+    expect(url.searchParams.has("preview_session")).toBe(false);
     expect(url.searchParams.get("session")).toBe("chat-preview-123");
     expect(url.searchParams.get("project")).toBe("Channel Project");
     expect(url.searchParams.get("mode")).toBe("meta");

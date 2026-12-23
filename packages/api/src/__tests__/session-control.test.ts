@@ -158,10 +158,18 @@ async function startParent(
 const as = (sessionId: string) => ({ "X-ORC-Session": sessionId });
 
 /** Send a message from the human into an existing chat and stop reading at its thread event. */
-async function humanSend(threadId: string, content: string): Promise<ChatThread> {
+async function humanSend(
+  threadId: string,
+  content: string,
+  desktopClientId?: string,
+): Promise<ChatThread> {
   const response = await app.request("/api/chat/stream", {
     method: "POST",
-    headers: { Authorization: "Bearer test-secret", "Content-Type": "application/json" },
+    headers: {
+      Authorization: "Bearer test-secret",
+      "Content-Type": "application/json",
+      ...(desktopClientId ? { "X-Orc-Desktop-Client": desktopClientId } : {}),
+    },
     body: JSON.stringify({ threadId, messages: [{ role: "user", content }] }),
   });
   const reader = response.body?.getReader();
@@ -266,6 +274,25 @@ afterAll(() => {
 });
 
 describe("agent session control", () => {
+  test("desktop routing belongs to one turn, even when web resumes the same conversation", async () => {
+    const thread = await startParent("routing: start", repo);
+    const first = await turnFor("routing: start");
+    expect(chatControl().desktopClient?.(thread.id)).toBeUndefined();
+    first.release();
+    await until(() => !chatControl().running(thread.id), "initial turn idle");
+    const clientId = crypto.randomUUID();
+    await humanSend(thread.id, "routing: desktop", clientId);
+    const desktop = await turnFor("routing: desktop");
+    expect(chatControl().desktopClient?.(thread.id)).toBe(clientId);
+    expect(desktop.prompt).not.toContain(clientId);
+    desktop.release();
+    await until(() => !chatControl().running(thread.id), "desktop turn idle");
+    await humanSend(thread.id, "routing: web");
+    const web = await turnFor("routing: web");
+    expect(chatControl().desktopClient?.(thread.id)).toBeUndefined();
+    expect(JSON.stringify(new ChatStore(getSqlite()).get(thread.id))).not.toContain(clientId);
+    web.release();
+  });
   test("should launch an inventory specialist as a temporary child without rebinding its parent", async () => {
     const parent = await startParent("inventory-parent: check patch", repo);
     const directory = join(repo, ".apm", "agents");

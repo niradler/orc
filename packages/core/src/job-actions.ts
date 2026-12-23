@@ -8,11 +8,18 @@ export const PICKUP_COMMAND = "__internal:flow-pickup__";
 export const RoutineSchema = z.enum(["morning-brief", "memory-digest", "heartbeat"]);
 export type Routine = z.infer<typeof RoutineSchema>;
 
-export function memoryDigestPrompt(projectName: string, staleDays: number) {
+export const MEMORY_DIGEST_INSTRUCTIONS =
+  "Read the memory-digest skill with skill_read and follow it exactly.";
+export const DEFAULT_DIGEST_DAYS = 30;
+export const MemoryDigestSchema = z.strictObject({
+  stale_days: z.number().int().min(1).max(36500),
+});
+
+export function legacyMemoryDigestPrompt(projectName: string) {
   return [
     "Read the memory-digest skill with skill_read and follow it exactly.",
     `project: ${projectName}`,
-    `stale_days: ${staleDays}`,
+    "stale_days: 30",
   ].join("\n");
 }
 
@@ -93,10 +100,13 @@ export const JobActionSchema = z.discriminatedUnion("type", [
       prompt: z.string().trim().min(1).max(100000),
       ...AgentRunSchema.shape,
       heartbeat: HeartbeatSchema.optional(),
+      memory_digest: MemoryDigestSchema.optional(),
       mcp: z.enum(["none", "meta", "full", "restricted"]).optional(),
     })
     .strict()
     .superRefine((action, context) => {
+      if (action.heartbeat && action.memory_digest)
+        context.addIssue({ code: "custom", message: "A heartbeat cannot run a memory digest" });
       if (action.heartbeat && (action.permissions !== "read_only" || action.mcp !== "none"))
         context.addIssue({ code: "custom", message: "Heartbeat requires read_only and mcp none" });
       const efforts = action.effort

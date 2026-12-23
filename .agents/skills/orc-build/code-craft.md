@@ -19,6 +19,11 @@ ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependen
 
 ## Structural rules
 
+- Put an agent's role and capability examples in its APM agent profile. Reserve skills for reusable procedures. Check the effective prompt on both existing and fresh installations, including a user-edited profile.
+- Use structured job settings and a deterministic check before allocating a worker. Route the result through the flow engine. A prompt rewrite must not change the schedule. Test idle, due, failed and manual runs.
+- Start with the shared tool catalog. Add platform-specific tools only for the originating client. A desktop watching a web conversation grants no control to the web turn. Keep file links and attachments usable on both platforms.
+- Enforce permission changes in the API using the authenticated caller, direct spawn relationship and current permission ceiling. Treat discovery and authorization as separate checks.
+- When retiring a tool, remove its callable name from every dispatch path. Keep legacy transcript rendering isolated from execution. Confirm any requested compatibility exception with the user.
 - **Reuse first**: trace existing modules, hooks, routes, and shared Zod schemas before adding new abstractions. Prefer generic, extensible flows over one-off branches.
 - **Register handlers** in the existing catalog with a typed factory. Keep each name, input schema, defaults and handler together. Dispatch by registered key after shared authorization and validation. Reject duplicate keys and unknown operations. For MCP, use `packages/mcp/src/define-tool.ts` as in `session-tools.ts` and spread the new definitions into `toolDefinitions`. Do not extend a chain of tool-name comparisons.
 - **Use enums for closed sets** such as operation names, states and modes. Reuse the shared Zod enum and its `.enum` members for wire values, infer the type, and keep serialized values stable. Use a named enum for internal discriminators. Keep free-form user values as strings.

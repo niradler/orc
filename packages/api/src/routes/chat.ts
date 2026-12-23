@@ -102,7 +102,7 @@ import {
 } from "@orcai/core/exec-host";
 import { GithubIssueUrlSchema, githubIssueReference } from "@orcai/core/github-sync";
 import { orcHome, userHome } from "@orcai/core/home";
-import { RoutineSchema } from "@orcai/core/job-actions";
+import { legacyMemoryDigestPrompt, RoutineSchema } from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import { notificationTitle } from "@orcai/core/notifications";
 import { AgentSetupSchema } from "@orcai/core/package-launch";
@@ -145,6 +145,7 @@ import { ChatStore } from "@orcai/db/chat";
 import { getDb, getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { McpPromptStore } from "@orcai/db/mcp-prompts";
+import { upgradeMemoryDigests } from "@orcai/db/memories";
 import { notificationProjectLabel } from "@orcai/db/notification-producers";
 import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
 import { RuleStore } from "@orcai/db/rules";
@@ -277,6 +278,7 @@ const store = () => new ChatStore(getSqlite());
 const sessionGrants = new Map<string, Set<string>>();
 type ChatFrame = string | Extract<ChatEvent, { type: "text" }>;
 interface ChatRun {
+  desktopClientId?: string | undefined;
   session: AgentSession | null;
   permissions: Map<string, string>;
   questions: Map<string, ChatQuestion>;
@@ -1403,7 +1405,7 @@ async function seedAssistantJobs(
         working_dir: remoteFolder ?? project.scope,
       },
       {
-        ...memoryDigestJob(project.id, project.name, agent),
+        ...memoryDigestJob(project.id, agent),
         working_dir: remoteFolder ?? (builtin ? orcHome() : project.scope),
       },
       {
@@ -1425,15 +1427,18 @@ async function seedAssistantJobs(
           sqlite
             .query(`UPDATE jobs SET system_routine=? WHERE project_id=? AND name IN (?,?)
             AND system_routine IS NULL AND json_extract(action,'$.type')='agent'
-            AND json_extract(action,'$.prompt')=? AND description=?`)
+            AND json_extract(action,'$.prompt') IN (?,?) AND description=?`)
             .run(
               template.name,
               project.id,
               key,
               `${key}-${project.id}`,
               template.action.prompt,
+              template.action.memory_digest ? legacyMemoryDigestPrompt(project.name) : null,
               template.description ?? null,
             );
+        if (template.action?.type === "agent" && template.action.memory_digest)
+          upgradeMemoryDigests(sqlite);
         continue;
       }
       // Job names are globally unique. Only a job in the bound project
@@ -3875,14 +3880,26 @@ async function startChat(
   body: z.infer<typeof requestSchema>,
   uploads: UploadFile[] = [],
 ) {
-  return follow(c, await openChat(body, uploads));
+  const desktopClientId = z
+    .string()
+    .uuid()
+    .optional()
+    .safeParse(c.req.header("X-Orc-Desktop-Client"));
+  return follow(c, await openChat(body, uploads, { desktopClientId: desktopClientId.data }));
 }
 
 async function openChat(
   body: z.infer<typeof requestSchema>,
   uploads: UploadFile[] = [],
-  spawnedBy?: ChatSpawn,
-  toolAllowlist?: string[],
+  {
+    spawnedBy,
+    toolAllowlist,
+    desktopClientId,
+  }: {
+    spawnedBy?: ChatSpawn;
+    toolAllowlist?: string[] | undefined;
+    desktopClientId?: string | undefined;
+  } = {},
 ): Promise<ChatRun> {
   const instanceId = body.threadId && store().assistantOwner(body.threadId);
   if (body.threadId && instanceId) {
@@ -4126,6 +4143,7 @@ async function openChat(
         })}\n\n${input}`
       : input;
   const started = beginTurn(thread, agentInput, {
+    desktopClientId,
     context: body.context,
     messageId: body.clientMessageId,
     title: input,
@@ -4172,6 +4190,7 @@ async function openChat(
 }
 
 type TurnSetup = {
+  desktopClientId?: string | undefined;
   context?: ChatTurnContext | undefined;
   reserved?: boolean;
   messageId?: string | undefined;
@@ -4338,6 +4357,7 @@ async function beginTurn(
     markFinalized = resolve;
   });
   const run: ChatRun = {
+    desktopClientId: setup.desktopClientId,
     session: null,
     permissions: new Map(),
     questions: new Map(),
@@ -5769,17 +5789,19 @@ async function startChild(
     ...(input.request_id ? { requestId: input.request_id } : {}),
   };
   if (runs.size >= 4) return queueChild(body, input, spawnedBy, childAllowlist);
-  const run = await openChat(body, [], spawnedBy, childAllowlist).catch((error) => {
-    if (error instanceof ConflictError && runs.size >= 4) return null;
-    logger.error("Failed to spawn child session", {
-      parentId,
-      agent: body.agent,
-      providerId: body.providerId,
-      cwd: body.workspace?.cwd,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    throw error;
-  });
+  const run = await openChat(body, [], { spawnedBy, toolAllowlist: childAllowlist }).catch(
+    (error) => {
+      if (error instanceof ConflictError && runs.size >= 4) return null;
+      logger.error("Failed to spawn child session", {
+        parentId,
+        agent: body.agent,
+        providerId: body.providerId,
+        cwd: body.workspace?.cwd,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    },
+  );
   if (!run) return queueChild(body, input, spawnedBy, childAllowlist);
   if (input.title) {
     run.thread.title = input.title;
@@ -6388,6 +6410,7 @@ function nativeRun(target: ChatTarget): [string, ChatRun] | undefined {
 
 registerChatControl({
   currentAssistant,
+  desktopClient: (id) => threadRun(id)?.[1].desktopClientId,
   turn: (target, prompt, options) => {
     const addressed =
       "threadId" in target

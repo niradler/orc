@@ -37414,6 +37414,9 @@ export interface components {
                     /** @default 24 */
                     cooldown_hours: number;
                 };
+                memory_digest?: {
+                    stale_days: number;
+                };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
             } | {
@@ -37607,6 +37610,9 @@ export interface components {
                     daily_limit: number;
                     /** @default 24 */
                     cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
                 };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
@@ -37805,6 +37811,9 @@ export interface components {
                     daily_limit: number;
                     /** @default 24 */
                     cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
                 };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";

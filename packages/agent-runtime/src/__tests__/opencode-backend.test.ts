@@ -252,7 +252,7 @@ test("opencode propagates bound ORC session identity via MCP URL, X-ORC-Session 
       expect(orcMcp).toBeDefined();
       const url = new URL(orcMcp.url);
       expect(url.searchParams.get("session")).toBe("chat-thread-521");
-      expect(url.searchParams.get("preview_session")).toBe("chat-thread-521");
+      expect(url.searchParams.has("preview_session")).toBe(false);
       expect(orcMcp.headers).toContainEqual({
         name: "X-ORC-Session",
         value: "chat-thread-521",

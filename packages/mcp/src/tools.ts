@@ -507,7 +507,6 @@ export const toolDefinitions = [
       .object({ id: PortForwardIdSchema, session_id: z.string().min(1).max(200).optional() })
       .strict(),
   },
-  ...previewToolDefinitions,
   {
     name: "command_request",
     description:
@@ -628,6 +627,7 @@ export const toolDefinitions = [
   },
   {
     name: "speak",
+    requiresSession: true,
     description:
       "Say a short line to the user in this conversation. It is posted to the chat and, when voice mode is on, spoken aloud. Write plain spoken sentences: no code, paths, diffs or markdown.",
     inputSchema: z.object({ text: z.string().trim().min(1).max(4000) }),
@@ -1718,15 +1718,17 @@ export const toolDefinitions = [
   description: string;
   inputSchema: z.ZodObject;
   projectDefault?: ProjectDefaultPolicy;
+  requiresSession?: boolean;
 }[];
 
-const registeredTools = new Map<string, (typeof toolDefinitions)[number]>();
-for (const tool of toolDefinitions) {
+export const desktopToolDefinitions = [...toolDefinitions, ...previewToolDefinitions] as const;
+const registeredTools = new Map<string, (typeof desktopToolDefinitions)[number]>();
+for (const tool of desktopToolDefinitions) {
   if (registeredTools.has(tool.name)) throw new Error(`Duplicate MCP tool: ${tool.name}`);
   registeredTools.set(tool.name, tool);
 }
 
-export type ToolName = (typeof toolDefinitions)[number]["name"];
+export type ToolName = (typeof desktopToolDefinitions)[number]["name"];
 
 export type ToolOptions = {
   memoryPrincipal?: () => MemoryPrincipal | undefined;
@@ -2326,8 +2328,11 @@ async function runTool(
     if (typeof output === "object" && output !== null) setData?.(output as Record<string, unknown>);
     return JSON.stringify(output);
   }
-  if (previewToolDefinitions.some((tool) => tool.name === name))
+  if (registered && "preview" in registered) {
+    if (!options.previewScope)
+      throw new ForbiddenError("Desktop tools require a desktop connection");
     return executePreviewTool(name, args, options.previewScope);
+  }
   if (name.startsWith("channel_")) {
     const schema =
       name === "channel_list"

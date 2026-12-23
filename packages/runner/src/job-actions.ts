@@ -7,13 +7,14 @@ import type { JobAction } from "@orcai/core/job-actions";
 import { createJobOutputRedactor, type JobOutputRedactor } from "@orcai/core/job-environment";
 import type { JobSettings } from "@orcai/core/job-settings";
 import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
-import { job_runs, sessions, tasks } from "@orcai/db/schema";
+import { type Job, job_runs, sessions, tasks } from "@orcai/db/schema";
 import { withTaskAudit } from "@orcai/db/task-audit";
 import { withTx } from "@orcai/db/tx";
 import { eq } from "drizzle-orm";
 import { acquireAgentSlot } from "./agent-slots.js";
 import { drainPendingNodes, startFlowForTask } from "./flow-runner.js";
 import { type JobWorkspace, prepareJobWorkspace } from "./job-workspace.js";
+import { prepareMemoryDigest } from "./memory-digest.js";
 import { runHeartbeat } from "./standing-goals.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
@@ -25,6 +26,16 @@ type ActionJob = {
   timeout_secs: number;
   settings?: JobSettings | null;
 };
+
+export function prepareJobAction(
+  job: Job,
+  scheduled: boolean,
+): { skip: string } | { action: Job["action"]; finish?: () => void } {
+  const { action } = job;
+  if (action?.type === "agent" && action.memory_digest)
+    return prepareMemoryDigest(job, action, scheduled);
+  return { action };
+}
 
 export async function runJobAction(
   job: ActionJob,

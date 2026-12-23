@@ -64,6 +64,7 @@ async function connect(mode: "full" | "meta", bound = true, clientId?: string): 
   const url = new URL(`${process.env.ORC_API_BASE}/mcp`);
   url.searchParams.set("mode", mode);
   if (bound) url.searchParams.set("preview_session", session);
+  else url.searchParams.set("session", session);
   if (clientId) url.searchParams.set("preview_client", clientId);
   await client.connect(
     new StreamableHTTPClientTransport(url, {
@@ -104,6 +105,44 @@ test("should reflect only the caller's session/client capabilities through real 
   previewBroker.register(id, session, lease, true, true);
   expect(await previewNames(full)).toContain("preview_browser_act");
   expect(await previewNames(unbound)).toEqual([]);
+  expect((await unbound.listTools()).tools.map((tool) => tool.name)).toContain("session_attach");
+  const hook = await fetch(`${process.env.ORC_API_BASE}/api/mcp/tool`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer test-secret" },
+    body: JSON.stringify({ name: "preview_clients", args: { session_id: session } }),
+  });
+  expect(hook.status).toBe(400);
+  expect(await hook.text()).toContain("Unknown MCP tool");
+  const webMeta = await connect("meta", false);
+  const desktopTarget = { session_id: session, client_id: id };
+  expect(
+    text(
+      await webMeta.callTool({
+        name: "tool_search",
+        arguments: { query: "preview", ...desktopTarget },
+      }),
+    ),
+  ).not.toContain("preview_browser_snapshot:");
+  expect(
+    (
+      await webMeta.callTool({
+        name: "tool_describe",
+        arguments: { name: "preview_browser_snapshot", ...desktopTarget },
+      })
+    ).isError,
+  ).toBe(true);
+  expect(
+    (
+      await webMeta.callTool({
+        name: "tool_invoke",
+        arguments: { name: "preview_clients", arguments: { session_id: session } },
+      })
+    ).isError,
+  ).toBe(true);
+  expect(
+    (await unbound.callTool({ name: "preview_clients", arguments: { session_id: session } }))
+      .isError,
+  ).toBe(true);
   expect(
     text(await meta.callTool({ name: "tool_search", arguments: { query: "preview_open_url" } })),
   ).toContain("preview_open_url:");

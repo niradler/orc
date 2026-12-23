@@ -17,6 +17,7 @@ import { clientOrigin } from "../lib/client-origin.js";
 import { bearerAuth } from "../middleware/auth.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";
 import { ensureCoordinatorSession } from "../sessions/coordinator.js";
+import { chatControl } from "../sessions/turns.js";
 import { skillDownloads } from "../skill-downloads.js";
 import { teamTool } from "../team/send.js";
 import { reassignSessions } from "./projects.js";
@@ -83,6 +84,14 @@ app.all("/mcp", async (c) => {
         ).id
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
+  // A reused agent transport can serve successive desktop and web turns.
+  const desktopClient = agentSessionId && chatControl().desktopClient?.(agentSessionId);
+  const previewScope =
+    agentSessionId && desktopClient
+      ? { sessionId: agentSessionId, clientId: desktopClient }
+      : preview.sessionId && !querySession && !headerSession
+        ? { sessionId: preview.sessionId, clientId: preview.clientId }
+        : undefined;
   const handler = createMcpHandler(() =>
     createMcpServer({
       publicApiBaseUrl: origin,
@@ -104,9 +113,7 @@ app.all("/mcp", async (c) => {
         : {}),
       ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
       ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
-      ...(preview.sessionId
-        ? { previewScope: { sessionId: preview.sessionId, clientId: preview.clientId } }
-        : {}),
+      ...(previewScope ? { previewScope } : {}),
       ...(projects ? { projects } : {}),
       skillDownload: (name, ref, projectId) => skillDownloads.mint(name, ref, projectId, origin),
       padContentUrl: (id, mode, author, ifRevision) =>

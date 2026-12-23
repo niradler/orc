@@ -240,9 +240,10 @@ describe("MCP coordinator identity", () => {
     expect(
       (await call(bound, "session_attach", { path: "cart.png", session_id: "another" })).isError,
     ).toBe(true);
-    for (const name of ["session_attach", "session_attach_image"]) {
+    expect((await call(bound, "session_attach_image", { path: "cart.png" })).isError).toBe(true);
+    {
       const attached = await bound.callTool({
-        name,
+        name: "session_attach",
         arguments: { path: "cart.png" },
       });
       expect(attached.isError).toBeFalsy();
@@ -816,6 +817,35 @@ describe("MCP coordinator identity", () => {
       rmSync(secondRepo, { recursive: true, force: true });
       invalidateProjectFolderCache();
     }
+  });
+
+  test("only a direct parent can change a child's permissions within its own ceiling", async () => {
+    const owner = await connect({ client: "mode-owner" });
+    const peer = await connect({ client: "mode-peer" });
+    const spawn = async (client: Client) => {
+      const result = await call(client, "session_start", {
+        prompt: "Reply with ok",
+        permission_mode: "default",
+      });
+      expect(result.isError).toBe(false);
+      const id = result.data.session_id as string;
+      await statusUntil(client, id, "idle");
+      return id;
+    };
+    const childId = await spawn(owner);
+    const child = await connect({ session: childId });
+    const grandchildId = await spawn(child);
+    const change = async (client: Client, session_id: string, permission_mode: string) =>
+      (await call(client, "session_update", { session_id, permission_mode })).isError;
+    expect(await change(peer, childId, "plan")).toBe(true);
+    expect(await change(child, childId, "plan")).toBe(true);
+    expect(await change(owner, grandchildId, "plan")).toBe(true);
+    expect(await change(owner, childId, "bypassPermissions")).toBe(true);
+    expect(thread(childId)?.config.permissionMode).toBe("default");
+    expect(await change(owner, childId, "plan")).toBe(false);
+    expect(thread(childId)?.config.permissionMode).toBe("plan");
+    expect(await change(child, grandchildId, "default")).toBe(true);
+    expect(await change(owner, childId, "default")).toBe(false);
   });
 
   test("session_update enforces ownership when hiding and removes hidden sessions from default session_list (#580)", async () => {

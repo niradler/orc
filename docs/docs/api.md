@@ -183,6 +183,8 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 
 ### Jobs, webhooks and channels
 
+For a project agent job, set `action.memory_digest` to `{"stale_days":30}` to check memory activity before scheduled reviews. ORC supplies the current project name and threshold to the worker. Omit this field for an ordinary agent job. A manual run always requests a review.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` `POST` | `/jobs` | List (`enabled`, `project_id`, `limit`, `offset`) / create |

@@ -175,6 +175,13 @@ export interface OrcDesktopBridge {
   updates?: DesktopUpdates;
 }
 
+// The chat sender and preview delivery must identify the same renderer window.
+let rendererId: string | undefined;
+export function desktopClientId() {
+  rendererId ??= crypto.randomUUID();
+  return rendererId;
+}
+
 export function desktopBridge(): OrcDesktopBridge | undefined {
   return (window as Window & { orcDesktop?: OrcDesktopBridge }).orcDesktop;
 }

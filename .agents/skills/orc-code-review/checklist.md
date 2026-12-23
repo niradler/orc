@@ -10,6 +10,11 @@
 
 ## 2. Correctness, contracts, and blast radius
 
+- [ ] Compare existing test expectations with current user decisions. For permission changes, prove a direct child succeeds within the ceiling and self, peer, grandchild, unknown caller and excessive grants fail without mutation.
+- [ ] Check platform-specific tools in discovery and direct, meta, scripted and hook calls. Switch the same conversation between desktop and web. Verify that supplying a target ID cannot grant a missing capability.
+- [ ] For a retired tool, invoke the old name and verify rejection. Open old results separately to check history.
+- [ ] For scheduled agents, change the prompt wording and verify the same deterministic decision, zero worker starts on idle runs and retry after failure.
+- [ ] Check the agent inventory, skills catalog and actual startup instructions. Preserve user edits and verify capability claims through a real conversation.
 - [ ] Traced all connected callers across `@orcai/core`, `@orcai/db`, `@orcai/agent-runtime`, `@orcai/api`, `@orcai/mcp`, `@orcai/sdk`, and `@orcai/web`.
 - [ ] DB schema changes are idempotent on existing `~/.orc/orc.db` databases (safe `PRAGMA table_info` + `ALTER TABLE` or additive migration).
 - [ ] API route or schema changes include regenerated `packages/sdk/src/openapi.gen.ts` (`bun run sdk:generate`).

@@ -3,6 +3,12 @@ import { AgentInstanceIdSchema, ASSISTANT_ID } from "@orcai/core/chat";
 import { loadConfig } from "@orcai/core/config";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { ulid } from "@orcai/core/ids";
+import {
+  DEFAULT_DIGEST_DAYS,
+  legacyMemoryDigestPrompt,
+  MEMORY_DIGEST_INSTRUCTIONS,
+  RoutineSchema,
+} from "@orcai/core/job-actions";
 import { validateSkillName } from "@orcai/core/skill-service";
 import { AuditLog } from "./audit.js";
 import {
@@ -96,6 +102,27 @@ type MemoryChangeRow = Omit<MemoryChange, "previous" | "current"> & {
   previous: string | null;
   current: string | null;
 };
+
+// Only upgrade stock presets. Edited instructions remain ordinary scheduled jobs.
+export function upgradeMemoryDigests(db: Database) {
+  const candidates = db
+    .query<{ id: string; name: string; action: string; prompt: string }, [string]>(
+      `SELECT j.id,p.name,j.action,json_extract(j.action,'$.prompt') AS prompt FROM jobs j
+      JOIN projects p ON p.id=j.project_id WHERE j.system_routine=? AND json_valid(j.action)
+      AND json_extract(j.action,'$.type')='agent' AND json_type(j.action,'$.memory_digest') IS NULL`,
+    )
+    .all(RoutineSchema.enum["memory-digest"]);
+  for (const job of candidates) {
+    if (job.prompt !== legacyMemoryDigestPrompt(job.name)) continue;
+    db.query(`UPDATE jobs SET action=json_set(action,'$.memory_digest.stale_days',?,'$.prompt',?)
+      WHERE id=? AND action=?`).run(
+      DEFAULT_DIGEST_DAYS,
+      MEMORY_DIGEST_INSTRUCTIONS,
+      job.id,
+      job.action,
+    );
+  }
+}
 
 export function installMemories(sqlite: Database): void {
   // The first memories table (typed/scoped notes with FTS and auto-dedup) was replaced outright;

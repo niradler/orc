@@ -12,7 +12,7 @@ import { HumanRequestStore } from "./human-requests.js";
 import { installKnowledgeBases } from "./kb.js";
 import { installMcpPrompts } from "./mcp-prompts.js";
 import { installMcpTasks } from "./mcp-tasks.js";
-import { installMemories } from "./memories.js";
+import { installMemories, upgradeMemoryDigests } from "./memories.js";
 import { installMonitors } from "./monitors.js";
 import { NotificationStore } from "./notifications.js";
 import { installProjectSecrets } from "./project-secrets.js";
@@ -874,6 +874,7 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   installSessionArchive(sqlite);
   installSkillHistory(sqlite);
   installMemories(sqlite);
+  upgradeMemoryDigests(sqlite);
   installRules(sqlite);
   installScratchpads(sqlite);
   installMcpPrompts(sqlite);

@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { AgentDefinitionSchema } from "@orcai/core/agent-instances";
 import { loadConfig } from "@orcai/core/config";
 import { orcHome } from "@orcai/core/home";
+import { legacyMemoryDigestPrompt } from "@orcai/core/job-actions";
 import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
 import { getSqlite } from "@orcai/db/client";
-import { MemoryStore } from "@orcai/db/memories";
+import { MemoryStore, upgradeMemoryDigests } from "@orcai/db/memories";
 import { drainChatTurns, seedAssistant } from "../routes/chat";
 import type { createApp } from "../server";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
@@ -64,9 +65,9 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   expect(own).toEqual({ id: thread.projectId, name: "orc-assistant", scope: thread.cwd });
   expect(assistantInstructions(own.scope)).toContain("Your own project is `orc-assistant`");
 
-  expect(assistantInstructions(own.scope)).toContain("manage KBs");
-  expect(assistantInstructions(own.scope)).toContain("guardrail rules");
-  expect(assistantInstructions(own.scope)).toContain("render webchat components");
+  expect(assistantInstructions(own.scope)).toContain("knowledge base documents");
+  expect(assistantInstructions(own.scope)).toContain("**Set guardrails**");
+  expect(assistantInstructions(own.scope)).toContain("interactive dashboards");
   await seedAssistant(own);
   expect(jobs(own.id)).toEqual(["heartbeat", "memory-digest", "morning-brief"]);
   expect(jobs("usr001")).toEqual([]);
@@ -82,6 +83,20 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
     expect(await patch.json()).toMatchObject({ enabled: false, system: true });
     expect((await req(app, "DELETE", url)).status).toBe(400);
   }
+  const db = getSqlite();
+  const digest = routines.find((job) => job.name === "memory-digest");
+  if (!digest) throw new Error("Missing digest");
+  const readDigest = async () =>
+    (await req(app, "GET", `/jobs/${digest.id}`)).json<{ action: Record<string, unknown> }>();
+  expect(await readDigest()).toMatchObject({ action: { memory_digest: { stale_days: 30 } } });
+  const legacy = db.query(
+    "UPDATE jobs SET action=json_set(json_remove(action,'$.memory_digest'),'$.prompt',?) WHERE id=?",
+  );
+  legacy.run("Custom review", digest.id);
+  upgradeMemoryDigests(db);
+  expect(await readDigest()).toMatchObject({ action: { prompt: "Custom review" } });
+  expect((await readDigest()).action).not.toHaveProperty("memory_digest");
+  legacy.run(legacyMemoryDigestPrompt(own.name), digest.id);
   getSqlite().query("UPDATE jobs SET system_routine=NULL WHERE project_id=?").run(own.id);
   await seedAssistant(own);
   expect(
@@ -89,6 +104,12 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
       .query("SELECT count(*) n FROM jobs WHERE project_id=? AND system_routine IS NOT NULL")
       .get(own.id),
   ).toEqual({ n: 3 });
+  upgradeMemoryDigests(db);
+  expect(await readDigest()).toMatchObject({
+    enabled: false,
+    system: true,
+    action: { memory_digest: { stale_days: 30 } },
+  });
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ? AND name = 'morning-brief'").run(own.id);
   await seedAssistant(own);
