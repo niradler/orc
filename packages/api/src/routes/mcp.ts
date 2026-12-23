@@ -70,7 +70,8 @@ app.all("/mcp", async (c) => {
   const sessionSchema = z.string().trim().min(1).max(200).optional();
   const querySession = sessionSchema.parse(c.req.query("session"));
   const headerSession = sessionSchema.parse(c.req.header("X-ORC-Session") || undefined);
-  const agentSessionId = querySession ?? preview.sessionId ?? headerSession;
+  const chatSession = querySession ?? headerSession;
+  const agentSessionId = chatSession ?? preview.sessionId;
   // An authenticated connection without a session binding acts as a coordinator:
   // a lightweight root session it can start and manage children from. Anonymous
   // installs keep the explicit-identity requirement.
@@ -85,11 +86,11 @@ app.all("/mcp", async (c) => {
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
   // A reused agent transport can serve successive desktop and web turns.
-  const desktopClient = agentSessionId && chatControl().desktopClient?.(agentSessionId);
+  const desktopClient = chatSession && chatControl().desktopClient?.(chatSession);
   const previewScope =
-    agentSessionId && desktopClient
-      ? { sessionId: agentSessionId, clientId: desktopClient }
-      : preview.sessionId && !querySession && !headerSession
+    chatSession && desktopClient
+      ? { sessionId: chatSession, clientId: desktopClient }
+      : preview.sessionId && !chatSession
         ? { sessionId: preview.sessionId, clientId: preview.clientId }
         : undefined;
   const handler = createMcpHandler(() =>

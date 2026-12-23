@@ -11,6 +11,7 @@ import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
 import { setSpecHome } from "api-spec-cli";
 import { previewBroker } from "../desktop-preview/broker.js";
+import { chatControl, registerChatControl } from "../sessions/turns.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 const session = crypto.randomUUID(),
@@ -59,7 +60,12 @@ afterAll(async () => {
   setSpecHome(undefined);
   rmSync(specHome, { recursive: true, force: true });
 });
-async function connect(mode: "full" | "meta", bound = true, clientId?: string): Promise<Client> {
+async function connect(
+  mode: "full" | "meta",
+  bound = true,
+  clientId?: string,
+  headerSession?: string,
+): Promise<Client> {
   const client = new Client({ name: "capability-demo", version: "1" });
   const url = new URL(`${process.env.ORC_API_BASE}/mcp`);
   url.searchParams.set("mode", mode);
@@ -68,7 +74,12 @@ async function connect(mode: "full" | "meta", bound = true, clientId?: string): 
   if (clientId) url.searchParams.set("preview_client", clientId);
   await client.connect(
     new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { Authorization: "Bearer test-secret" } },
+      requestInit: {
+        headers: {
+          Authorization: "Bearer test-secret",
+          ...(headerSession ? { "X-ORC-Session": headerSession } : {}),
+        },
+      },
     }),
   );
   connections.push(client);
@@ -79,6 +90,25 @@ async function previewNames(client: Client): Promise<string[]> {
   return (await client.listTools()).tools
     .map((tool) => tool.name)
     .filter((name) => name.startsWith("preview_"));
+}
+
+async function expectDelivery(client: Client, id: string, lease: string, target?: string) {
+  const queued = new Promise<void>((resolve) => {
+    const unsubscribe = changes.subscribe(({ resources }) => {
+      if (!resources.includes("desktop-preview")) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+  const targeted = client.callTool({
+    name: "preview_open_url",
+    arguments: { client_id: target, url: "https://example.test" },
+  });
+  await queued;
+  const pending = previewBroker.pending(id, lease);
+  expect(pending).toHaveLength(1);
+  previewBroker.acknowledge(id, lease, pending[0]?.id as string, "opened", null);
+  expect((await targeted).isError).not.toBe(true);
 }
 
 test("should reflect only the caller's session/client capabilities through real full and meta MCP, including reconnect and stale names", async () => {
@@ -173,6 +203,23 @@ test("should reflect only the caller's session/client capabilities through real 
   const second = crypto.randomUUID(),
     secondLease = previewBroker.register(second, session, undefined, true);
   desktops.push({ id: second, lease: secondLease.lease });
+  const control = chatControl();
+  registerChatControl({
+    ...control,
+    desktopClient: (thread) => (thread === session ? id : undefined),
+  });
+  try {
+    const external = await connect("full", true, second);
+    const differentCaller = await connect("full", true, second, other);
+    expect(await previewNames(unbound)).toContain("preview_browser_act");
+    expect(await previewNames(external)).toContain("preview_open_file");
+    expect(await previewNames(external)).not.toContain("preview_browser_act");
+    expect(await previewNames(differentCaller)).toEqual([]);
+    await expectDelivery(external, second, secondLease.lease);
+    expect(previewBroker.pending(id, lease)).toEqual([]);
+  } finally {
+    registerChatControl(control);
+  }
   expect(await previewNames(full)).toEqual(["preview_clients", "preview_request_get"]);
   expect(
     (
@@ -182,22 +229,7 @@ test("should reflect only the caller's session/client capabilities through real 
       })
     ).isError,
   ).not.toBe(true);
-  const queued = new Promise<void>((resolve) => {
-    const unsubscribe = changes.subscribe(({ resources }) => {
-      if (!resources.includes("desktop-preview")) return;
-      unsubscribe();
-      resolve();
-    });
-  });
-  const targeted = full.callTool({
-    name: "preview_open_url",
-    arguments: { client_id: id, url: "https://example.test" },
-  });
-  await queued;
-  const pending = previewBroker.pending(id, lease);
-  expect(pending).toHaveLength(1);
-  previewBroker.acknowledge(id, lease, pending[0]?.id as string, "opened", null);
-  expect((await targeted).isError).not.toBe(true);
+  await expectDelivery(full, id, lease, id);
   const pinned = await connect("full", true, id);
   expect(await previewNames(pinned)).toContain("preview_open_url");
   expect(
