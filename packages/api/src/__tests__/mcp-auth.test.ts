@@ -486,14 +486,22 @@ describe("MCP HTTP session caller identity and code mode integration", () => {
         steeredCode: "FORBIDDEN",
       });
 
-      const previewWins = await callMcp(
+      const unrelatedCaller = await callMcp(
         `?mode=meta&preview_session=${parentId}`,
         "session_list",
         { scope: "children" },
         { "X-ORC-Session": unrelatedId },
       );
-      expect(previewWins.isError).toBeUndefined();
-      expect(JSON.parse(previewWins.content[0]?.text ?? "{}").sessions).toMatchObject([
+      expect(unrelatedCaller.isError).toBeUndefined();
+      expect(JSON.parse(unrelatedCaller.content[0]?.text ?? "{}").sessions).toEqual([]);
+      const parentCaller = await callMcp(
+        `?mode=meta&preview_session=${unrelatedId}`,
+        "session_list",
+        { scope: "children" },
+        { "X-ORC-Session": parentId },
+      );
+      expect(parentCaller.isError).toBeUndefined();
+      expect(JSON.parse(parentCaller.content[0]?.text ?? "{}").sessions).toMatchObject([
         { session_id: childId },
       ]);
     } finally {
