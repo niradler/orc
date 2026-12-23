@@ -49,6 +49,7 @@ import {
 import { groupChatMessages } from "@/lib/chat-message-groups";
 import { type PendingQueue, queueScope, readQueue, saveQueue } from "@/lib/chat-queue";
 import { permissionModes } from "@/lib/composer-chips";
+import { desktopBridge, desktopClientId } from "@/lib/desktop-bridge";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
 import { reconnectDelay, waitToReconnect, watchStream } from "@/lib/reconnect";
 import { getResourceConnection, subscribeResourceConnection } from "@/lib/resource-events";
@@ -1571,6 +1572,7 @@ function useChatStore(desktopViewport: boolean) {
             method: "POST",
             headers: {
               "X-Orc-Source": "ui",
+              ...(desktopBridge()?.preview ? { "X-Orc-Desktop-Client": desktopClientId() } : {}),
               ...activeApiHeaders(),
               ...(!form ? { "Content-Type": "application/json" } : {}),
             },

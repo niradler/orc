@@ -389,7 +389,7 @@ const runLogsRoute = createRoute({
   },
 });
 
-function assertHeartbeat(
+function assertRoutineSettings(
   action: JobAction,
   project: string | null | undefined,
   name: string,
@@ -397,7 +397,10 @@ function assertHeartbeat(
   notify: string,
   id?: string,
 ) {
-  if (action.type !== "agent" || !action.heartbeat) return;
+  if (action.type !== "agent") return;
+  if (action.memory_digest && !project)
+    throw new ValidationError("A memory digest needs a project");
+  if (!action.heartbeat) return;
   const owner = action.heartbeat.owner;
   const key = owner === "assistant" ? "heartbeat" : `${owner}-heartbeat`;
   const home =
@@ -562,7 +565,7 @@ async function createJob(
   const action =
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
   if (!action) throw new ValidationError("Choose a job action");
-  assertHeartbeat(action, body.project_id, body.name, body.trigger_type, body.notify_on);
+  assertRoutineSettings(action, body.project_id, body.name, body.trigger_type, body.notify_on);
   assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
   assertReadOnlyEnforced(action);
   assertAgentDestination(action, body.settings, body.environment);
@@ -679,7 +682,7 @@ app.openapi(updateRoute, async (c) => {
   );
   if (body.name !== undefined) assertJobNameFree(c.req.header("X-ORC-Session"), body.name, id);
   const effectiveTrigger = body.trigger_type ?? existing.trigger_type;
-  assertHeartbeat(
+  assertRoutineSettings(
     action,
     body.project_id === undefined ? existing.project_id : body.project_id,
     body.name ?? existing.name,

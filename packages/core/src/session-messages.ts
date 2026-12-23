@@ -725,12 +725,7 @@ export const SessionListResponseSchema = z.object({
 });
 export type SessionListResponse = z.infer<typeof SessionListResponseSchema>;
 
-export const SessionTool = z.enum([
-  "session_update",
-  "session_associate",
-  "session_attach",
-  "session_attach_image",
-]).enum;
+export const SessionTool = z.enum(["session_update", "session_associate", "session_attach"]).enum;
 
 export const SessionAssociationSchema = z
   .object({

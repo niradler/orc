@@ -22,9 +22,8 @@ import { type Job, job_run_logs, job_runs, jobs, sessions } from "@orcai/db/sche
 import { withSqliteTx } from "@orcai/db/tx";
 import { eq } from "drizzle-orm";
 import { dispatchFlowTarget } from "./factory-jobs.js";
-import { runJobAction } from "./job-actions.js";
+import { prepareJobAction, runJobAction } from "./job-actions.js";
 import { runKbDigest } from "./kb-digest.js";
-import { skipMemoryDigest } from "./memory-digest.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:executor");
@@ -203,14 +202,15 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       .set({ last_run_at: now, run_count: job.run_count + 1, updated_at: now })
       .where(eq(jobs.id, job.id));
 
-    if (opts.triggerBy === "cron" && skipMemoryDigest(job, Math.floor(Date.now() / 1000))) {
+    const plan = prepareJobAction(job, opts.triggerBy === "cron");
+    if ("skip" in plan) {
       mutateRun(() =>
         db
           .update(job_runs)
           .set({
             status: "skipped",
             ended_at: new Date(),
-            stdout: "No new, changed or newly stale memories to review.",
+            stdout: plan.skip,
           })
           .where(eq(job_runs.id, runId))
           .run(),
@@ -258,10 +258,10 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       ORC_JOB_RUN_ID: runId,
     };
 
-    if (job.action && job.action.type !== "command") {
+    if (plan.action && plan.action.type !== "command" && plan.action.type !== "flow") {
       const output = await runJobAction(
         job,
-        job.action,
+        plan.action,
         runId,
         opts.input?.stdin,
         jobEnv,
@@ -270,6 +270,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         markStarted,
         signal,
       );
+      plan.finish?.();
       await db
         .insert(job_run_logs)
         .values({ run_id: runId, ts: new Date(), stream: "stdout", line: output });

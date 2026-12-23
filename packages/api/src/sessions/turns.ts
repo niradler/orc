@@ -23,6 +23,7 @@ export type ChatTurnOptions = {
 };
 
 export type ChatControl = {
+  desktopClient?: (threadId: string) => string | undefined;
   currentAssistant?: (instanceId: string) => ChatThread;
   turn(target: ChatTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;
   steer(target: ChatTarget, text: string, options?: ChatTurnOptions): Promise<boolean>;

@@ -10,7 +10,7 @@ let history: SkillHistory;
 beforeAll(() => {
   app = setupTestApp();
   updateGlobalConfig((raw) => {
-    raw.skills = { hidden_builtins: ["memory-digest", "orc-assistant"] };
+    raw.skills = { hidden_builtins: ["memory-digest"] };
   });
   getSqlite().exec(
     "INSERT INTO projects(id,name) VALUES ('skills-one','skills-one'),('skills-two','skills-two'),('skills-three','skills-three')",

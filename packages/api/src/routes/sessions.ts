@@ -1700,7 +1700,18 @@ app.openapi(liveUpdateRoute, async (c) => {
     throw new NotFoundError("Session", id);
   }
   if (callerId && body.permission_mode) {
-    const caller = sessionPermission(callerId);
+    const actor = resolveSessionRef(callerId);
+    const parentId = thread?.spawnedBy?.sessionId ?? row?.spawned_from_session_id;
+    if (
+      !actor ||
+      actor.canonicalId === resolved.canonicalId ||
+      !parentId ||
+      resolveSessionRef(parentId)?.canonicalId !== actor.canonicalId
+    )
+      throw new ForbiddenError(
+        "Only the session that directly started this child can change its permissions",
+      );
+    const caller = sessionPermission(actor.canonicalId);
     if (permissionModeRank(body.permission_mode) > caller.rank)
       throw new ForbiddenError(
         `This session runs in ${caller.mode} and cannot set ${body.permission_mode}; a person raises it in the session view`,

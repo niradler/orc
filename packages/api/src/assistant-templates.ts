@@ -1,4 +1,9 @@
-import { memoryDigestPrompt, type Routine, RoutineSchema } from "@orcai/core/job-actions";
+import {
+  DEFAULT_DIGEST_DAYS,
+  MEMORY_DIGEST_INSTRUCTIONS,
+  type Routine,
+  RoutineSchema,
+} from "@orcai/core/job-actions";
 import type { JobCreateFieldsSchema } from "@orcai/core/job-input";
 import type { z } from "zod";
 
@@ -6,9 +11,8 @@ type JobTemplate = z.input<typeof JobCreateFieldsSchema> & { name: Routine };
 
 export function memoryDigestJob(
   projectId: string,
-  projectName: string,
   agent: string,
-  staleDays = 30,
+  staleDays = DEFAULT_DIGEST_DAYS,
 ): JobTemplate {
   return {
     name: RoutineSchema.enum["memory-digest"],
@@ -24,7 +28,8 @@ export function memoryDigestJob(
       agent,
       permissions: "read_only",
       mcp: "meta",
-      prompt: memoryDigestPrompt(projectName, staleDays),
+      prompt: MEMORY_DIGEST_INSTRUCTIONS,
+      memory_digest: { stale_days: staleDays },
     },
   };
 }

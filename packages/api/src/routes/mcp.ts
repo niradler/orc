@@ -17,6 +17,7 @@ import { clientOrigin } from "../lib/client-origin.js";
 import { bearerAuth } from "../middleware/auth.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";
 import { ensureCoordinatorSession } from "../sessions/coordinator.js";
+import { chatControl } from "../sessions/turns.js";
 import { skillDownloads } from "../skill-downloads.js";
 import { teamTool } from "../team/send.js";
 import { reassignSessions } from "./projects.js";
@@ -69,7 +70,8 @@ app.all("/mcp", async (c) => {
   const sessionSchema = z.string().trim().min(1).max(200).optional();
   const querySession = sessionSchema.parse(c.req.query("session"));
   const headerSession = sessionSchema.parse(c.req.header("X-ORC-Session") || undefined);
-  const agentSessionId = querySession ?? preview.sessionId ?? headerSession;
+  const chatSession = querySession ?? headerSession;
+  const agentSessionId = chatSession ?? preview.sessionId;
   // An authenticated connection without a session binding acts as a coordinator:
   // a lightweight root session it can start and manage children from. Anonymous
   // installs keep the explicit-identity requirement.
@@ -83,6 +85,14 @@ app.all("/mcp", async (c) => {
         ).id
       : undefined;
   const callingSessionId = agentSessionId ?? coordinatorSessionId;
+  // A reused agent transport can serve successive desktop and web turns.
+  const desktopClient = chatSession && chatControl().desktopClient?.(chatSession);
+  const previewScope =
+    chatSession && desktopClient
+      ? { sessionId: chatSession, clientId: desktopClient }
+      : preview.sessionId && !chatSession
+        ? { sessionId: preview.sessionId, clientId: preview.clientId }
+        : undefined;
   const handler = createMcpHandler(() =>
     createMcpServer({
       publicApiBaseUrl: origin,
@@ -104,9 +114,7 @@ app.all("/mcp", async (c) => {
         : {}),
       ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),
       ...(coordinatorSessionId ? { coordinatorSessionId } : {}),
-      ...(preview.sessionId
-        ? { previewScope: { sessionId: preview.sessionId, clientId: preview.clientId } }
-        : {}),
+      ...(previewScope ? { previewScope } : {}),
       ...(projects ? { projects } : {}),
       skillDownload: (name, ref, projectId) => skillDownloads.mint(name, ref, projectId, origin),
       padContentUrl: (id, mode, author, ifRevision) =>

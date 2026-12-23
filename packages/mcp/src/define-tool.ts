@@ -7,6 +7,7 @@ export function defineTool<const Name extends string, Schema extends z.ZodObject
     description: string;
     inputSchema: Schema;
     projectDefault?: ProjectDefaultPolicy;
+    requiresSession?: boolean;
   },
   handle: (input: z.output<Schema>, options: ToolOptions) => Promise<unknown>,
 ) {

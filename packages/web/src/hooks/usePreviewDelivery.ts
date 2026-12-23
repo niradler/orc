@@ -1,6 +1,7 @@
 import type { PreviewRequest } from "@orcai/core/desktop-preview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, apiFetch } from "@/api/client";
+import { desktopClientId } from "@/lib/desktop-bridge";
 import { type PreviewCompletion, PreviewExecutionLedger } from "@/lib/preview-delivery";
 import {
   getResourceConnection,
@@ -15,7 +16,7 @@ export function usePreviewDelivery(
   browserReady: boolean,
   execute: (request: PreviewRequest) => Promise<PreviewCompletion>,
 ): string | null {
-  const client = useRef(crypto.randomUUID()),
+  const client = useRef(desktopClientId()),
     lease = useRef<string | undefined>(undefined);
   const ledger = useRef(new PreviewExecutionLedger());
   const registrationQueue = useRef(Promise.resolve());

@@ -34,10 +34,14 @@ export const sessionTools = [
       name: SessionTool.session_update,
       projectDefault: false,
       description:
-        "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks, GitHub issues or pull requests.",
+        "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Only change permissions for a direct child, up to your own level. Use session_associate to attach tasks, GitHub issues or pull requests.",
       inputSchema: sessionUpdateToolSchema,
     },
-    ({ session_id, ...patch }, options) => patchSession(session_id, patch, options),
+    async ({ session_id, ...patch }, options) => {
+      if (patch.permission_mode && !options.agentSessionId?.trim())
+        throw new ForbiddenError("Changing permissions requires an identified parent session");
+      return patchSession(session_id, patch, options);
+    },
   ),
   defineTool(
     {
@@ -56,6 +60,7 @@ export const sessionTools = [
   defineTool(
     {
       name: SessionTool.session_attach,
+      requiresSession: true,
       description:
         "Attach a workspace image or UTF-8 file up to 800 KB to this reply. Images appear inline and in the Inspector. For text, include the returned Markdown link in your reply.",
       inputSchema: sessionAttachmentToolSchema,

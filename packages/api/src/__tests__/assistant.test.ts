@@ -48,7 +48,11 @@ import {
   handoffMissing,
   handoffTrigger,
 } from "../sessions/assistant";
-import { ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE } from "../sessions/builtin-assistant";
+import {
+  ASSISTANT_TOOL_GUIDANCE,
+  LEGACY_TOOL_GUIDANCE,
+  PREVIOUS_ASSISTANT_PROFILE,
+} from "../sessions/builtin-assistant";
 import { sendToSession } from "../sessions/control";
 import { ensureCoordinatorSession } from "../sessions/coordinator";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -353,6 +357,14 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(launch?.orcMcpMode).toBe("meta");
   expect(launch?.model).toBe("assistant-model");
   expect(launch?.systemPromptAppend).toContain("## Agent profile: assistant");
+  expect(launch?.systemPromptAppend).toContain("## Track standing goals");
+  expect(launch?.systemPromptAppend).toContain("Notifications or configured channels");
+  expect(launch?.systemPromptAppend).toContain("**Set guardrails**");
+  expect(launch?.systemPromptAppend).toContain(
+    "**Connect services** through your integrations, external tools and messaging channels",
+  );
+  expect(launch?.systemPromptAppend).not.toContain("—");
+  expect(launch?.systemPromptAppend).not.toContain("orc-assistant skill");
 
   await turn(a.id, "And the second step");
   expect(prompts.at(-1)).toBe("And the second step");
@@ -487,8 +499,11 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(await raise(next.id, next.id, "acceptEdits")).toBe(403);
   expect(await raise(a.id, next.id, "bypassPermissions")).toBe(403);
   expect(await raise(next.id, "some-worker", "bypassPermissions")).toBe(403);
-  expect(await raise(next.id, a.id, "bypassPermissions")).toBe(200);
-  expect(await raise(next.id, next.id, "default")).toBe(200);
+  expect(await raise(next.id, a.id, "bypassPermissions")).toBe(403);
+  setMode(next.id, "bypassPermissions");
+  expect(await raise(next.id, next.id, "default")).toBe(403);
+  expect(chats.get(next.id)?.config.permissionMode).toBe("bypassPermissions");
+  setMode(next.id, "default");
   const stranger = { kind: "session" as const, session_id: "stranger-session", label: "stranger" };
   await expect(
     sendToSession({ session_id: "assistant", mode: "queue", body: "rm -rf" }, stranger),
@@ -952,10 +967,13 @@ test("Assistant native tools persist, change on the next turn and can all be blo
     expect((await save(["Read"])).status).toBe(200);
     const profile = join(thread.cwd, ".apm", "agents", "assistant.agent.md");
     const savedProfile = readFileSync(profile, "utf8");
-    const legacy = savedProfile
-      .replace(ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE)
-      .replaceAll("\n", "\r\n");
+    const legacy = PREVIOUS_ASSISTANT_PROFILE.replace(
+      ASSISTANT_TOOL_GUIDANCE,
+      LEGACY_TOOL_GUIDANCE,
+    ).replaceAll("\n", "\r\n");
     try {
+      writeFileSync(profile, PREVIOUS_ASSISTANT_PROFILE);
+      expect(assistantLaunch(true, thread.cwd).instructions).toContain("## Track standing goals");
       writeFileSync(profile, legacy);
       expect(assistantLaunch(true, thread.cwd).instructions).not.toContain(LEGACY_TOOL_GUIDANCE);
       expect(readFileSync(profile, "utf8")).toBe(legacy);
