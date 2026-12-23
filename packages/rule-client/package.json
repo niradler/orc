@@ -1,6 +1,6 @@
 {
   "name": "@orcai/rule-client",
-  "version": "0.1.89",
+  "version": "0.1.90",
   "description": "Shared ORC rule-hook client for coding agents: one generic adapter factory, per-agent native event maps",
   "type": "module",
   "license": "MIT",

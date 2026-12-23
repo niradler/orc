@@ -1,6 +1,6 @@
 {
   "name": "@orcai/agent-runtime",
-  "version": "0.1.89",
+  "version": "0.1.90",
   "type": "module",
   "main": "src/index.ts",
   "exports": {

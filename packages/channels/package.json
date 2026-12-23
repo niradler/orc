@@ -1,6 +1,6 @@
 {
   "name": "@orcai/channels",
-  "version": "0.1.89",
+  "version": "0.1.90",
   "type": "module",
   "exports": {
     "./notifications": "./src/notifications.ts",
