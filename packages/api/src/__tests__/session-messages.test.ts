@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import type { SessionMessage, SessionMessageResult } from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -28,6 +31,7 @@ test("requires auth for the session message inbox", async () => {
   for (const [method, path] of [
     ["GET", "/sessions/live/session-a/messages"],
     ["POST", "/sessions/live/session-a/messages"],
+    ["POST", "/sessions/live/session-a/ui-actions"],
     ["POST", "/session-messages/missing/cancel"],
     ["POST", "/session-messages/missing/move"],
     ["POST", "/session-messages/missing/deliver"],
@@ -105,4 +109,94 @@ test("rejects a live backend without a hook safe point", async () => {
 
 test("reports a missing session", async () => {
   expect((await req(app, "GET", "/sessions/live/missing/messages")).status).toBe(404);
+});
+
+function chatThread(): string {
+  const id = crypto.randomUUID();
+  new ChatStore(getSqlite()).save({
+    id,
+    title: "Button chat",
+    config: ChatSettingsSchema.parse({ agent: "codex" }),
+    cwd: "/tmp",
+    host: null,
+    runtimeId: null,
+    backend: "codex-cli",
+    sourceId: null,
+    updatedAt: Date.now(),
+    messages: [],
+  });
+  return id;
+}
+
+const press = (overrides: Record<string, unknown> = {}) => ({
+  press_id: crypto.randomUUID(),
+  action: "job.setEnabled",
+  params: { id: "job1", enabled: true },
+  outcome: "success",
+  ...overrides,
+});
+
+test("records one waking event per button press", async () => {
+  const id = chatThread();
+  const report = press();
+  const first = await req(app, "POST", `/sessions/live/${id}/ui-actions`, report);
+  expect(first.status).toBe(200);
+  const { message } = await first.json<SessionMessageResult>();
+  expect(message).toMatchObject({
+    target_session_id: id,
+    sender_kind: "human",
+    delivery: { kind: "ui_action", title: "Button: Job enabled" },
+  });
+  expect(message.body).toContain("Action: job.setEnabled");
+  expect(message.body).toContain("not a new instruction or an approval");
+  expect(new SessionMessageStore(getSqlite()).pendingTargets()).toContain(id);
+
+  const retried = await req(app, "POST", `/sessions/live/${id}/ui-actions`, report);
+  expect((await retried.json<SessionMessageResult>()).message.id).toBe(message.id);
+  const listed = await (await req(app, "GET", `/sessions/live/${id}/messages`)).json<{
+    messages: SessionMessage[];
+  }>();
+  expect(listed.messages).toHaveLength(1);
+});
+
+test("a failed press carries the error and a cancelled press never wakes the agent", async () => {
+  const failed = chatThread();
+  const error = await req(
+    app,
+    "POST",
+    `/sessions/live/${failed}/ui-actions`,
+    press({ outcome: "error", error: "Job not found" }),
+  );
+  const failure = (await error.json<SessionMessageResult>()).message;
+  expect(failure.delivery).toMatchObject({ outcome: "failed", summary: "Job not found" });
+  expect(failure.body).toContain("Result: Change job failed: Job not found");
+
+  const cancelled = chatThread();
+  const cancel = await req(
+    app,
+    "POST",
+    `/sessions/live/${cancelled}/ui-actions`,
+    press({ action: "job.run", params: { id: "job1" }, outcome: "cancelled" }),
+  );
+  expect((await cancel.json<SessionMessageResult>()).message.delivery).toMatchObject({
+    kind: "notify",
+    title: "Button: Run job cancelled",
+  });
+  expect(new SessionMessageStore(getSqlite()).pendingTargets()).not.toContain(cancelled);
+});
+
+test("rejects unknown actions, bad parameters, agent callers and sessions that are not chats", async () => {
+  const id = chatThread();
+  const path = `/sessions/live/${id}/ui-actions`;
+  for (const invalid of [
+    press({ action: "settings.update" }),
+    press({ params: { id: "job1" } }),
+    press({ outcome: "error" }),
+    press({ press_id: "not-a-uuid" }),
+  ])
+    expect((await req(app, "POST", path, invalid)).status).toBe(400);
+  expect((await req(app, "POST", path, press(), { "X-ORC-Session": "session-a" })).status).toBe(
+    403,
+  );
+  expect((await req(app, "POST", "/sessions/live/session-a/ui-actions", press())).status).toBe(404);
 });

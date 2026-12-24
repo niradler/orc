@@ -221,6 +221,57 @@ export const CHAT_UI_CONFIRMED_ACTIONS: ReadonlySet<ChatUiActionName> = new Set(
   "job.run",
 ]);
 
+export const ChatUiActionOutcomeSchema = z.enum(["success", "error", "cancelled"]);
+export type ChatUiActionOutcome = z.infer<typeof ChatUiActionOutcomeSchema>;
+
+/** What a pressed Button did, reported by the browser that ran it. */
+export const ChatUiActionReportSchema = z
+  .object({
+    /** One id per press, so a retried report is recorded once. */
+    press_id: z.string().uuid(),
+    action: z.enum(
+      Object.keys(chatUiCatalog.data.actions) as [ChatUiActionName, ...ChatUiActionName[]],
+    ),
+    params: z.record(z.string(), z.unknown()),
+    outcome: ChatUiActionOutcomeSchema,
+    error: z.string().trim().min(1).max(1000).optional(),
+  })
+  .strict()
+  .superRefine((report, context) => {
+    const params = chatUiCatalog.data.actions[report.action]?.params.safeParse(report.params);
+    if (params && !params.success)
+      context.addIssue({
+        code: "custom",
+        path: ["params"],
+        message: `Invalid ${report.action} parameters`,
+      });
+    if ((report.outcome === "error") !== (report.error !== undefined))
+      context.addIssue({
+        code: "custom",
+        path: ["error"],
+        message: "Send error exactly when the outcome is error",
+      });
+  });
+export type ChatUiActionReport = z.infer<typeof ChatUiActionReportSchema>;
+
+export function chatUiActionSuccessText(
+  name: ChatUiActionName,
+  params: Record<string, unknown>,
+): string {
+  switch (name) {
+    case "task.update":
+      return "Task updated";
+    case "task.comment":
+      return "Comment added";
+    case "task.delete":
+      return "Task deleted";
+    case "job.run":
+      return "Job run started";
+    case "job.setEnabled":
+      return params.enabled ? "Job enabled" : "Job disabled";
+  }
+}
+
 export type ChatUiParseResult =
   | { ok: true; spec: Spec }
   | { ok: false; error: string; padId?: string };

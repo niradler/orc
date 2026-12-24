@@ -104,6 +104,16 @@ describe("dark background", () => {
   });
 });
 
+describe("custom background", () => {
+  test("should override the kit tokens in either theme and default to black", () => {
+    const doc = withOrcKit("<p>x</p>", "light", "#f5efe0");
+    expect(doc).toContain(":root:root{--background:245 239 224;");
+    expect(withOrcKit("<p>x</p>", "dark", "#0b1a2f")).toContain('dataset.darkBackground="custom"');
+    expect(withOrcKit("<p>x</p>", "dark")).toContain('dataset.darkBackground="black"');
+    expect(withOrcKit("<p>x</p>", "light", "default")).not.toContain(":root:root{");
+  });
+});
+
 describe("kit version pinning", () => {
   test("should use the current version when the pad pins nothing", () => {
     expect(requestedKitVersion("<!doctype html><title>x</title>")).toEqual({

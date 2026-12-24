@@ -49,7 +49,7 @@ test("agent dropdown is readable on a phone and the chosen agent survives reload
     const style = getComputedStyle(element);
     return { background: style.backgroundColor, text: style.color };
   });
-  expect(colours).toEqual({ background: "rgb(48, 48, 46)", text: "rgb(236, 234, 228)" });
+  expect(colours).toEqual({ background: "rgb(28, 28, 28)", text: "rgb(229, 229, 229)" });
   const bounds = await list.boundingBox();
   expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width).toBe(true);
   await page.screenshot({ path: testInfo.outputPath(`agents-${width}.png`) });

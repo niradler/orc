@@ -1,6 +1,8 @@
 import {
   CHAT_UI_CONFIRMED_ACTIONS,
   type ChatUiActionName,
+  type ChatUiActionReport,
+  chatUiActionSuccessText,
   chatUiCatalog,
 } from "@orcai/core/chat-ui";
 import type { UpdateTaskInput } from "@orcai/sdk/types";
@@ -14,13 +16,36 @@ import {
   useRef,
   useState,
 } from "react";
+import { api } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useTriggerJob, useUpdateJob } from "@/hooks/useJobs";
 import { useAddTaskComment, useDeleteTask, useUpdateTask } from "@/hooks/useTasks";
+import { ChatToolSourceContext } from "@/lib/chat-tool-source";
 
 type Params = Record<string, unknown>;
 type Outcome = { tone: "success" | "error"; text: string };
-type RunAction = (name: string, params: Params | undefined) => Promise<void>;
+type RunOptions = {
+  /** Tell the agent the result. Only for a Button the agent offered, not for live entity cards. */
+  report?: boolean;
+};
+type RunAction = (name: string, params: Params | undefined, options?: RunOptions) => Promise<void>;
+
+const REPORT_ATTEMPTS = 3;
+const REPORT_RETRY_MS = 500;
+
+/** The press id makes a retry safe: ORC records each press once. */
+async function reportPress(threadId: string, report: ChatUiActionReport): Promise<boolean> {
+  for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt += 1) {
+    try {
+      await api.sessions.reportUiAction(threadId, report);
+      return true;
+    } catch {
+      if (attempt < REPORT_ATTEMPTS)
+        await new Promise((resolve) => setTimeout(resolve, REPORT_RETRY_MS * attempt));
+    }
+  }
+  return false;
+}
 
 type ConfirmCopy = { title: string; description: string; label: string; destructive: boolean };
 const CONFIRM_COPY: Partial<Record<ChatUiActionName, ConfirmCopy>> = {
@@ -67,6 +92,7 @@ export function ChatUiActionFeedback() {
 
 export function ChatUiActionProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
+  const threadId = useContext(ChatToolSourceContext);
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
   const addComment = useAddTaskComment();
@@ -93,35 +119,35 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
   };
 
   const execute = useCallback(
-    async (name: ChatUiActionName, params: Params): Promise<string> => {
+    async (name: ChatUiActionName, params: Params): Promise<void> => {
       const id = params.id as string;
       switch (name) {
         case "task.update": {
           const { id: _id, ...data } = params;
           await updateTask.mutateAsync({ id, ...(data as UpdateTaskInput) });
-          return "Task updated";
+          return;
         }
         case "task.comment":
           await addComment.mutateAsync({ id, content: params.content as string });
-          return "Comment added";
+          return;
         case "task.delete":
           await deleteTask.mutateAsync(id);
           await qc.invalidateQueries({ queryKey: ["task", id] });
-          return "Task deleted";
+          return;
         case "job.run":
           await triggerJob.mutateAsync(id);
           await qc.invalidateQueries({ queryKey: ["job", id] });
-          return "Job run started";
+          return;
         case "job.setEnabled":
           await updateJob.mutateAsync({ id, enabled: params.enabled as boolean });
-          return params.enabled ? "Job enabled" : "Job disabled";
+          return;
       }
     },
     [qc, updateTask, addComment, deleteTask, triggerJob, updateJob],
   );
 
   const run = useCallback<RunAction>(
-    async (rawName, rawParams) => {
+    async (rawName, rawParams, options) => {
       const definition = chatUiCatalog.data.actions[rawName as ChatUiActionName];
       if (!definition) {
         setOutcome({ tone: "error", text: `Unknown action: ${rawName}` });
@@ -135,15 +161,35 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
         return;
       }
       const params = parsed.data as Params;
-      if (CHAT_UI_CONFIRMED_ACTIONS.has(name) && !(await confirm(name, params.id as string)))
+      const report = async (
+        result: Pick<ChatUiActionReport, "outcome" | "error">,
+        shown: Outcome | null,
+      ) => {
+        if (!options?.report || !threadId) return;
+        const press = { press_id: crypto.randomUUID(), action: name, params, ...result };
+        if (await reportPress(threadId, press)) return;
+        setOutcome({
+          tone: shown?.tone ?? "error",
+          text: `${shown?.text ?? "Cancelled"}. The agent could not be told; send it a message.`,
+        });
+      };
+      if (CHAT_UI_CONFIRMED_ACTIONS.has(name) && !(await confirm(name, params.id as string))) {
+        await report({ outcome: "cancelled" }, null);
         return;
+      }
       const key = `${name}:${params.id as string}`;
       setPending((current) => new Set(current).add(key));
       setOutcome(null);
       try {
-        setOutcome({ tone: "success", text: await execute(name, params) });
-      } catch (error) {
-        setOutcome({ tone: "error", text: error instanceof Error ? error.message : String(error) });
+        await execute(name, params);
+        const shown: Outcome = { tone: "success", text: chatUiActionSuccessText(name, params) };
+        setOutcome(shown);
+        void report({ outcome: "success" }, shown);
+      } catch (cause) {
+        const text = (cause instanceof Error ? cause.message : String(cause)).trim();
+        const shown: Outcome = { tone: "error", text: text || "The action failed" };
+        setOutcome(shown);
+        void report({ outcome: "error", error: shown.text.slice(0, 1000) }, shown);
       } finally {
         setPending((current) => {
           const next = new Set(current);
@@ -152,7 +198,7 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [confirm, execute],
+    [confirm, execute, threadId],
   );
 
   const value = useMemo(() => ({ run, pending, outcome }), [run, pending, outcome]);
@@ -186,7 +232,7 @@ export function useChatUiHandlers(): Record<string, (params: Params) => Promise<
       Object.fromEntries(
         Object.keys(chatUiCatalog.data.actions).map((name) => [
           name,
-          (params: Params) => run(name, params),
+          (params: Params) => run(name, params, { report: true }),
         ]),
       ),
     [run],

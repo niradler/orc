@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
@@ -114,13 +114,6 @@ test("chat defaults to the system font, wide and large on desktop, and each chat
   await expect(html).toHaveAttribute("data-chat-font", "interface");
   await expect(html).toHaveAttribute("data-chat-text", "large");
   await expect(html).toHaveAttribute("data-chat-width", "wide");
-  await expect(html).toHaveAttribute("data-dark-background", "charcoal");
-  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(await background()).toBe("rgb(31, 31, 30)");
-  await page.getByTestId("settings-darkBackground-black").click();
-  expect(await background()).toBe("rgb(0, 0, 0)");
-  await page.getByTestId("settings-darkBackground-charcoal").click();
-  expect(await background()).toBe("rgb(31, 31, 30)");
   const chatVar = (name: string) =>
     page.evaluate(
       (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(),
@@ -204,4 +197,144 @@ test("appearance is reachable and usable on a phone", async ({ page }) => {
   await page.getByTestId("settings-phone-default").click();
   await expect(page.locator("html")).not.toHaveAttribute("data-font-size", /.+/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+const canvas = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+/** Lowest contrast of the app's text tokens against every surface text sits on. */
+const lowestTextContrast = (page: Page) =>
+  page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    const luminance = (name: string) => {
+      const [r = 0, g = 0, b = 0] = style
+        .getPropertyValue(`--${name}`)
+        .trim()
+        .split(" ")
+        .map((value) => {
+          const channel = Number(value) / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const text = ["foreground", "muted-foreground", "success", "warning", "error", "progress"];
+    const surfaces = ["background", "surface", "surface-high", "surface-highest"];
+    return Math.min(
+      ...text.flatMap((name) =>
+        surfaces.map((surface) => {
+          const pair = [luminance(name), luminance(surface)];
+          return (Math.max(...pair) + 0.05) / (Math.min(...pair) + 0.05);
+        }),
+      ),
+    );
+  });
+
+async function useDarkTheme(page: Page) {
+  await page.request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: { theme: "dark" },
+  });
+}
+
+test("background defaults to black, keeps a saved charcoal choice and follows the theme", async ({
+  page,
+}, info) => {
+  await useDarkTheme(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoView(page, "settings");
+  await settingsSection(page, "general");
+  expect(await canvas(page)).toBe("rgb(0, 0, 0)");
+  const black = page.getByTestId("settings-background-black");
+  await expect(black).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#000000");
+  await page.screenshot({ path: info.outputPath("background-black.png") });
+
+  await page.getByTestId("settings-background-charcoal").click();
+  expect(await canvas(page)).toBe("rgb(31, 31, 30)");
+  await page.reload();
+  await settingsSection(page, "general");
+  expect(await canvas(page)).toBe("rgb(31, 31, 30)");
+  await expect(black).toHaveAttribute("aria-pressed", "false");
+
+  await page.getByTestId("settings-theme-light").click();
+  await expect(page.getByTestId("settings-background-default")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await canvas(page)).toBe("rgb(250, 250, 250)");
+  await page.getByTestId("settings-theme-dark").click();
+  await expect(page.getByTestId("settings-background-charcoal")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("a custom background picks its theme, stays readable and is painted before the app loads", async ({
+  page,
+}, info) => {
+  await useDarkTheme(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoView(page, "settings");
+  await settingsSection(page, "general");
+  const html = page.locator("html");
+  const custom = page.getByTestId("settings-background-custom");
+
+  await custom.fill("#0b1a2f");
+  expect(await canvas(page)).toBe("rgb(11, 26, 47)");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByTestId("settings-background-custom-label")).toHaveAttribute(
+    "data-selected",
+    "true",
+  );
+  expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
+  await page.screenshot({ path: info.outputPath("background-custom-dark.png") });
+
+  const saved = page.waitForResponse(
+    (response) => response.url().endsWith("/settings") && response.request().method() === "PATCH",
+  );
+  await custom.fill("#f5efe0");
+  expect((await saved).request().postDataJSON()).toEqual({ theme: "light" });
+  await expect(html).toHaveAttribute("data-theme", "light");
+  expect(await canvas(page)).toBe("rgb(245, 239, 224)");
+  expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
+  await page.screenshot({ path: info.outputPath("background-custom-light.png") });
+
+  // A mid-tone cannot carry readable text, so it is shifted instead of used as is.
+  await custom.fill("#808080");
+  expect(await canvas(page)).not.toBe("rgb(128, 128, 128)");
+  expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
+  await custom.fill("#f5efe0");
+
+  // With the app bundle blocked, only the inline script in index.html can paint.
+  await page.route("**/assets/*.js", (route) => route.abort());
+  await page.reload({ waitUntil: "domcontentloaded" });
+  expect(
+    await page.evaluate(() => document.documentElement.style.getPropertyValue("--background")),
+  ).toBe("245 239 224");
+  await page.unroute("**/assets/*.js");
+  await page.reload();
+  await settingsSection(page, "general");
+  expect(await canvas(page)).toBe("rgb(245, 239, 224)");
+
+  await page.getByTestId("settings-background-default").click();
+  expect(await canvas(page)).toBe("rgb(250, 250, 250)");
+  await page.getByTestId("settings-theme-dark").click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  expect(await canvas(page)).toBe("rgb(11, 26, 47)");
+  await page.getByTestId("settings-background-black").click();
+  expect(await canvas(page)).toBe("rgb(0, 0, 0)");
+});
+
+test("background controls are touch-sized and fit a phone", async ({ page }, info) => {
+  await useDarkTheme(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoView(page, "settings");
+  await settingsSection(page, "general");
+  for (const id of ["black", "charcoal", "custom-label"]) {
+    const box = await page.getByTestId(`settings-background-${id}`).boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+  await page.getByTestId("settings-background-custom").fill("#2d1b3d");
+  expect(await canvas(page)).toBe("rgb(45, 27, 61)");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("background-phone.png") });
 });
