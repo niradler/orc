@@ -216,6 +216,45 @@ for (const width of [1440, 390])
     ]);
   });
 
+test("a run that fails to update on a grouped row shows the error and keeps that run", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const job = await apiPost<{ id: string; name: string }>(request, "/jobs", {
+    name: tid("partial"),
+    command: "exit 1",
+    trigger_type: "manual",
+    notify_on: "failure",
+    enabled: false,
+  });
+  const runs = async () =>
+    (await apiGet<NotificationPage>(request, "/notifications")).notifications.filter((item) =>
+      item.title.includes(job.name),
+    );
+  for (let run = 1; run <= 3; run++) {
+    await apiPost(request, `/jobs/${job.id}/trigger`, {});
+    await expect.poll(async () => (await runs()).length).toBe(run);
+  }
+  let failures = 1;
+  await page.route("**/api/notifications/*", (route) => {
+    if (route.request().method() === "PATCH" && failures-- > 0)
+      return route.fulfill({ status: 500, json: { error: "Update failed" } });
+    return route.fallback();
+  });
+  await gotoView(page, "tasks");
+  await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  const menu = notificationInbox(page);
+  await menu
+    .getByTestId("notification-group")
+    .filter({ hasText: job.name })
+    .getByRole("button", { name: "Dismiss 3 notifications" })
+    .click();
+  await expect(menu.getByRole("alert")).toBeVisible();
+  await expect(menu.getByTestId("notification-item")).toHaveCount(1);
+  expect(await runs()).toHaveLength(1);
+});
+
 test("a dismissed notification's old link still opens its source request", async ({
   page,
   request,

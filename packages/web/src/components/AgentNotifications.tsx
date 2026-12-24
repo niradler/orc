@@ -91,8 +91,8 @@ type Center = {
   onDraft: (id: string, update: Partial<RequestDraft>) => void;
   busy: boolean;
   mutationError: string | null;
-  setRead: (id: string, read: boolean) => void;
-  dismiss: (id: string) => void;
+  setRead: (ids: string[], read: boolean) => void;
+  dismiss: (ids: string[]) => void;
   snoozeRequest: (
     id: string,
     version: number,
@@ -239,10 +239,27 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     void client.invalidateQueries({ queryKey: ["human-requests"] });
   };
   const update = useMutation({
-    mutationFn: ({ id, ...change }: { id: string; read?: boolean; dismissed?: boolean }) =>
-      api.notifications.update(id, change),
+    // One mutation per row, so its pending state and error cover every update in it.
+    mutationFn: async ({
+      ids,
+      ...change
+    }: {
+      ids: string[];
+      read?: boolean;
+      dismissed?: boolean;
+    }) => {
+      const results = await Promise.allSettled(
+        ids.map((id) => api.notifications.update(id, change)),
+      );
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
+    },
     onSuccess: () => {
       void refresh();
+    },
+    onError: (_error, { ids }) => {
+      // Part of a grouped row may have been saved.
+      if (ids.length > 1) void refresh();
     },
   });
   const markAll = useMutation({
@@ -277,7 +294,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     for (const item of settled)
       update.mutate(
         {
-          id: item.id,
+          ids: [item.id],
           read: true,
           ...(item.level === "done" && !item.requires_action ? { dismissed: true } : {}),
         },
@@ -469,7 +486,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   // A desktop OS notification click reports its ORC notification id; acknowledge it
   // (same as clicking in-app) so it stops counting as outstanding, then navigate.
   const acknowledgeRef = useRef<(id: string) => void>(() => {});
-  acknowledgeRef.current = (id: string) => update.mutate({ id, read: true });
+  acknowledgeRef.current = (id: string) => update.mutate({ ids: [id], read: true });
   useEffect(
     () =>
       desktopBridge()?.onOpen((path, id) => {
@@ -505,7 +522,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
   }, [notificationLink, linkedRequest, phone, navigate]);
 
   const openItem = (item: OrcNotification) => {
-    if (!item.read_at) update.mutate({ id: item.id, read: true });
+    if (!item.read_at) update.mutate({ ids: [item.id], read: true });
     if (item.type === "human.request") {
       setSelected(item.source_id);
       if (phone) {
@@ -555,8 +572,8 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
       snoozeRequestMutation.error?.message ??
       unsnoozeRequestMutation.error?.message ??
       null,
-    setRead: (id, read) => update.mutate({ id, read }),
-    dismiss: (id) => update.mutate({ id, dismissed: true }),
+    setRead: (ids, read) => update.mutate({ ids, read }),
+    dismiss: (ids) => update.mutate({ ids, dismissed: true }),
     snoozeRequest: (id, version, choice) => snoozeRequestMutation.mutate({ id, version, choice }),
     unsnoozeRequest: (id, version) => unsnoozeRequestMutation.mutate({ id, version }),
     markAllRead: () => {
@@ -1177,12 +1194,12 @@ function NotificationRowActions({ items }: { items: OrcNotification[] }) {
   const center = useNotificationCenter();
   const item = items[0];
   const read = items.every((entry) => entry.read_at);
-  const setRead = () => {
-    for (const entry of items) if (!!entry.read_at === read) center.setRead(entry.id, !read);
-  };
-  const dismiss = () => {
-    for (const entry of items) center.dismiss(entry.id);
-  };
+  const setRead = () =>
+    center.setRead(
+      items.filter((entry) => !!entry.read_at === read).map((entry) => entry.id),
+      !read,
+    );
+  const dismiss = () => center.dismiss(items.map((entry) => entry.id));
   const [open, setOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const pendingRequest =
@@ -1231,7 +1248,9 @@ function NotificationRowActions({ items }: { items: OrcNotification[] }) {
           size="icon"
           variant="ghost"
           data-testid="notification-dismiss"
-          aria-label="Dismiss notification"
+          aria-label={
+            items.length > 1 ? `Dismiss ${items.length} notifications` : "Dismiss notification"
+          }
           disabled={center.busy}
           onClick={() => act(dismiss)}
         >
