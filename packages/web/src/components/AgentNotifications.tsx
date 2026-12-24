@@ -1,5 +1,5 @@
 import type { HumanRequest, HumanRequestSnoozeInput } from "@orcai/core/human-requests";
-import type { OrcNotification } from "@orcai/core/notifications";
+import { isJobRun, notificationGroup, type OrcNotification } from "@orcai/core/notifications";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
@@ -301,9 +301,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
     const latest = query.data?.pages[0]?.notifications;
     if (!latest) return;
     const pending = new Set(
-      latest
-        .filter((item) => !item.read_at && item.requires_action)
-        .map((item) => item.session_id ?? item.source_id),
+      latest.filter((item) => !item.read_at && item.requires_action).map(notificationGroup),
     );
     for (const key of soundedGroups.current)
       if (!pending.has(key)) soundedGroups.current.delete(key);
@@ -391,7 +389,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
       if (!batch.length) return;
       const groups = new Map<string, OrcNotification>();
       for (const item of batch) {
-        const key = item.session_id ?? item.source_id;
+        const key = notificationGroup(item);
         if (!groups.has(key) || item.requires_action) groups.set(key, item);
       }
       const incoming = [...groups.values()];
@@ -407,19 +405,18 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
           (item) =>
             item.level === "needs-you" &&
             (!item.project_id || !settings.mutedProjects.includes(item.project_id)) &&
-            (item.type === "human.request" || !sounded.has(item.session_id ?? item.source_id)),
+            (item.type === "human.request" || !sounded.has(notificationGroup(item))),
         )
       ) {
         lastSound = Date.now();
         playNeedsYouSound(settings.volume);
       }
-      for (const item of batch)
-        if (item.requires_action) sounded.add(item.session_id ?? item.source_id);
+      for (const item of batch) if (item.requires_action) sounded.add(notificationGroup(item));
       for (const item of incoming)
         desktopBridge()?.notify?.({
           title: item.title,
           body: item.body || labels[item.type] || "Update",
-          group: item.session_id ?? item.source_id,
+          group: notificationGroup(item),
           level: item.level,
           path: item.path,
           id: item.id,
@@ -654,13 +651,14 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
     ? center.items.filter((item) => item.requires_action)
     : center.items;
   const snoozedItems = center.needsYou ? [] : center.snoozed;
-  // Updates from one session/request collapse into a quiet summary row.
+  // Updates from one session, request or job collapse into a quiet summary row.
   const groups = useMemo(() => {
     const map = new Map<string, OrcNotification[]>();
     for (const item of shown) {
-      const list = map.get(item.session_id ?? item.source_id);
+      const key = notificationGroup(item);
+      const list = map.get(key);
       if (list) list.push(item);
-      else map.set(item.session_id ?? item.source_id, [item]);
+      else map.set(key, [item]);
     }
     const next = [...map.values()];
     const index = next.findIndex((group) =>
@@ -817,7 +815,7 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
             )}
             {section.groups.map((group) => (
               <NotificationGroup
-                key={group[0].session_id ?? group[0].source_id}
+                key={notificationGroup(group[0])}
                 items={group}
                 onOpenRequest={onOpenRequest}
               />
@@ -886,7 +884,7 @@ export function NotificationListBody({ onOpenRequest }: { onOpenRequest?: (id: s
   );
 }
 
-/** A session/source with several updates collapses to one quiet summary row. */
+/** A session, source or job with several updates collapses to one quiet summary row. */
 function NotificationGroup({
   items,
   onOpenRequest,
@@ -912,56 +910,75 @@ function NotificationGroup({
   const expanded = open || selectedHere;
   const unread = items.filter((item) => !item.read_at).length;
   const urgent = items.some((item) => item.requires_action);
+  const job = isJobRun(latest);
+  const summary = !job
+    ? `${items.length} updates`
+    : items.every((item) => item.type === latest.type)
+      ? `${labels[latest.type]} · ${items.length} times`
+      : `${items.length} job runs`;
+  const toggle = (
+    <button
+      type="button"
+      data-testid="notification-group-toggle"
+      aria-expanded={expanded}
+      onClick={() => setOpen((current) => !current)}
+      className="flex min-h-11 w-full min-w-0 flex-1 items-start gap-1 rounded px-1 py-1 text-left focus-visible:outline-2 focus-visible:outline-focus"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2 text-xs text-outline">
+          {unread > 0 && (
+            <span
+              role="img"
+              aria-label={`${unread} unread`}
+              className="size-1.5 shrink-0 rounded-full bg-primary"
+            />
+          )}
+          <span className="truncate">{summary}</span>
+          {urgent && <span className="shrink-0 text-warning">Needs you</span>}
+          <time
+            className="ml-auto shrink-0"
+            dateTime={new Date(latest.created_at).toISOString()}
+            title={new Date(latest.created_at).toLocaleString()}
+          >
+            {formatRelative(latest.created_at)}
+          </time>
+        </span>
+        <span
+          className={cn(
+            "mt-0.5 block line-clamp-2 text-sm leading-5 wrap-break-word",
+            unread > 0 && "font-medium",
+          )}
+        >
+          {latest.title}
+        </span>
+        {job && latest.body && (
+          <span className="mt-0.5 block line-clamp-1 text-xs text-outline">{latest.body}</span>
+        )}
+      </span>
+      <ChevronRight
+        aria-hidden="true"
+        size={14}
+        className={cn(
+          "mt-1 shrink-0 text-outline motion-safe:transition-transform",
+          expanded && "rotate-90",
+        )}
+      />
+    </button>
+  );
   return (
     <div
       data-testid="notification-group"
       data-source-id={latest.source_id}
       className="border-b border-border py-2 last:border-b-0"
     >
-      <button
-        type="button"
-        data-testid="notification-group-toggle"
-        aria-expanded={expanded}
-        onClick={() => setOpen((current) => !current)}
-        className="flex min-h-11 w-full min-w-0 items-start gap-1 rounded px-1 py-1 text-left focus-visible:outline-2 focus-visible:outline-focus"
-      >
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2 text-xs text-outline">
-            {unread > 0 && (
-              <span
-                role="img"
-                aria-label={`${unread} unread`}
-                className="size-1.5 shrink-0 rounded-full bg-primary"
-              />
-            )}
-            <span className="truncate">{items.length} updates</span>
-            {urgent && <span className="shrink-0 text-warning">Needs you</span>}
-            <time
-              className="ml-auto shrink-0"
-              dateTime={new Date(latest.created_at).toISOString()}
-              title={new Date(latest.created_at).toLocaleString()}
-            >
-              {formatRelative(latest.created_at)}
-            </time>
-          </span>
-          <span
-            className={cn(
-              "mt-0.5 block line-clamp-2 text-sm leading-5 wrap-break-word",
-              unread > 0 && "font-medium",
-            )}
-          >
-            {latest.title}
-          </span>
-        </span>
-        <ChevronRight
-          aria-hidden="true"
-          size={14}
-          className={cn(
-            "mt-1 shrink-0 text-outline motion-safe:transition-transform",
-            expanded && "rotate-90",
-          )}
-        />
-      </button>
+      {job ? (
+        <div className="flex items-start gap-1">
+          {toggle}
+          <NotificationRowActions items={items} />
+        </div>
+      ) : (
+        toggle
+      )}
       {expanded && (
         <div className="ml-1.5 border-l border-border pl-2">
           {items.map((item) => (
@@ -1049,7 +1066,7 @@ function NotificationRow({
             )}
           </button>
         )}
-        <NotificationRowActions item={item} />
+        <NotificationRowActions items={[item]} />
       </div>
       {expandedHere && (
         <div className="px-1 pt-1">
@@ -1156,8 +1173,16 @@ function SnoozedNotificationRow({
 }
 
 /** Desktop keeps direct icon actions; phones get one named row menu (44px target). */
-function NotificationRowActions({ item }: { item: OrcNotification }) {
+function NotificationRowActions({ items }: { items: OrcNotification[] }) {
   const center = useNotificationCenter();
+  const item = items[0];
+  const read = items.every((entry) => entry.read_at);
+  const setRead = () => {
+    for (const entry of items) if (!!entry.read_at === read) center.setRead(entry.id, !read);
+  };
+  const dismiss = () => {
+    for (const entry of items) center.dismiss(entry.id);
+  };
   const [open, setOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const pendingRequest =
@@ -1196,9 +1221,9 @@ function NotificationRowActions({ item }: { item: OrcNotification }) {
           size="icon"
           variant="ghost"
           data-testid="notification-mark-read"
-          aria-label={item.read_at ? "Mark unread" : "Mark read"}
+          aria-label={read ? "Mark unread" : "Mark read"}
           disabled={center.busy}
-          onClick={() => act(() => center.setRead(item.id, !item.read_at))}
+          onClick={() => act(setRead)}
         >
           <Check className="size-4" />
         </Button>
@@ -1208,7 +1233,7 @@ function NotificationRowActions({ item }: { item: OrcNotification }) {
           data-testid="notification-dismiss"
           aria-label="Dismiss notification"
           disabled={center.busy}
-          onClick={() => act(() => center.dismiss(item.id))}
+          onClick={() => act(dismiss)}
         >
           <X className="size-4" />
         </Button>
@@ -1249,11 +1274,11 @@ function NotificationRowActions({ item }: { item: OrcNotification }) {
             className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface"
             onClick={() => {
               setOpen(false);
-              act(() => center.setRead(item.id, !item.read_at));
+              act(setRead);
             }}
           >
             <Check className="size-4" />
-            {item.read_at ? "Mark unread" : "Mark read"}
+            {read ? "Mark unread" : "Mark read"}
           </button>
           <button
             type="button"
@@ -1261,7 +1286,7 @@ function NotificationRowActions({ item }: { item: OrcNotification }) {
             className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface hover:text-on-surface"
             onClick={() => {
               setOpen(false);
-              act(() => center.dismiss(item.id));
+              act(dismiss);
             }}
           >
             <X className="size-4" />

@@ -150,6 +150,72 @@ for (const theme of ["dark", "light"] as const)
     });
   }
 
+for (const width of [1440, 390])
+  test(`repeated runs of one job share a row ${width}`, async ({ page, request }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const jobs: { id: string; name: string }[] = [];
+    for (const name of ["noisy", "other"]) {
+      const job = await apiPost<{ id: string; name: string }>(request, "/jobs", {
+        name: tid(name),
+        command: "exit 1",
+        trigger_type: "manual",
+        notify_on: "failure",
+        enabled: false,
+      });
+      jobs.push(job);
+      for (let run = 1; run <= (name === "noisy" ? 3 : 2); run++) {
+        await apiPost(request, `/jobs/${job.id}/trigger`, {});
+        await expect
+          .poll(
+            async () =>
+              (await apiGet<NotificationPage>(request, "/notifications")).notifications.filter(
+                (item) => item.type === "job.failed" && item.title.includes(job.name),
+              ).length,
+          )
+          .toBe(run);
+      }
+    }
+    const [noisy, other] = jobs;
+    await gotoView(page, "tasks");
+    const bell = page.locator('[data-testid="notification-bell"]:visible').last();
+    await expect(bell).toHaveAccessibleName("Notifications: 2 unread");
+    await bell.click();
+    const menu = notificationInbox(page);
+    const groups = menu.getByTestId("notification-group");
+    await expect(groups).toHaveCount(2);
+    await expect(menu.getByTestId("notification-item")).toHaveCount(0);
+    const group = groups.filter({ hasText: noisy.name });
+    await expect(group).toContainText("Job failed · 3 times");
+    await expect(group).toContainText("exit 1");
+    await page.screenshot({
+      path: testInfo.outputPath(`job-groups-${width}.png`),
+      animations: "disabled",
+    });
+    await group.getByTestId("notification-group-toggle").click();
+    await expect(group.getByTestId("notification-item")).toHaveCount(3);
+    await page.screenshot({
+      path: testInfo.outputPath(`job-groups-expanded-${width}.png`),
+      animations: "disabled",
+    });
+    await group.getByTestId("notification-group-toggle").click();
+    const act = async (row: typeof group, action: string) => {
+      if (width === 390) await row.getByTestId("notification-actions").click();
+      await (width === 390 ? page : row).getByTestId(action).click();
+    };
+    await act(group, "notification-mark-read");
+    await expect(group).toHaveCount(0);
+    await expect(groups).toHaveCount(1);
+    await act(groups.filter({ hasText: other.name }), "notification-dismiss");
+    await expect(groups).toHaveCount(0);
+    const left = await apiGet<NotificationPage>(request, "/notifications");
+    expect(left.unread).toBe(0);
+    expect(left.notifications.map((item) => item.title.includes(noisy.name))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+  });
+
 test("a dismissed notification's old link still opens its source request", async ({
   page,
   request,

@@ -26,6 +26,10 @@ const COLUMNS =
   "id,type,source_id,session_id,title,body,level,project_id,project_label,path,requires_action,created_at,expires_at,read_at,dismissed_at";
 const QUALIFIED_COLUMNS =
   "n.id,n.type,n.source_id,n.session_id,n.title,n.body,n.level,n.project_id,n.project_label,n.path,n.requires_action,n.created_at,n.expires_at,n.read_at,n.dismissed_at";
+/** SQL form of `notificationGroup`. */
+const GROUP = `CASE WHEN session_id IS NOT NULL THEN 'session:'||session_id
+  WHEN type LIKE 'job.%' AND path LIKE '/jobs/_%?%' THEN 'job:'||substr(path,1,instr(path,'?')-1)
+  ELSE 'source:'||source_id END`;
 const NOT_SNOOZED = `NOT (type='human.request' AND EXISTS (
   SELECT 1 FROM human_requests hr
   WHERE hr.id=notifications.source_id AND hr.status='pending'
@@ -304,7 +308,7 @@ export class NotificationStore {
     const unread =
       this.db
         .query<{ count: number }, (number | string)[]>(
-          `SELECT count(DISTINCT coalesce('session:'||session_id,'source:'||source_id)) AS count FROM notifications WHERE expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND read_at IS NULL AND (${LATEST_FINISHED})`,
+          `SELECT count(DISTINCT ${GROUP}) AS count FROM notifications WHERE expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND read_at IS NULL AND (${LATEST_FINISHED})`,
         )
         .get(now, cutoff, ...projectBindings, ...snoozeBindings)?.count ?? 0;
     const snoozedRows =

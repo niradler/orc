@@ -2,7 +2,7 @@
 
 Open **Notifications → Needs you** for pending decisions. Select an item to see the request or open its linked task or session.
 
-The bell counts unread groups. Replies, questions and watched pull requests for one session share a group. Opening the session in a focused chat marks its updates read, including those beyond the first page. A background tab leaves them unread. **Needs you** keeps pending requests available even after you read them.
+The bell counts unread groups. Replies, questions and watched pull requests for one session share a group, and so do repeated runs of one job. Opening the session in a focused chat marks its updates read, including those beyond the first page. A background tab leaves them unread. **Needs you** keeps pending requests available even after you read them.
 
 Delegated and automated turns report through their parent or trigger. They do not send a second completion alert. Explicit requests for a person still reach the inbox. To include sessions discovered outside ORC, enable **Settings → Notifications → Also notify for sessions started outside ORC**.
 
