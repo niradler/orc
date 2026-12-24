@@ -21,7 +21,7 @@ Change theme, background, text size and chat width under **Settings → General 
 2. Check the agent, model and working folder. Enter your request.
 3. Open **Inspector → Changes** to review the patch or **Files** to browse the checkout.
 
-An agent can offer a button in its reply, for example to turn on a job. Press it to run the action with your access. The agent then gets the result and replies, which uses one turn. If you cancel the confirmation, nothing runs and the agent is not woken.
+An agent can offer a button in its reply, for example to turn on a job. Press it to run the action with your access. The agent then gets the result and replies, which uses one turn. If you cancel the confirmation, that action does not run. The agent is not woken when nothing ran.
 
 Open the model picker beside **+** to choose an agent, provider, model and supported reasoning effort. Select **+** or drop files into the composer. **Voice mode** appears in a conversation when voice mode is available. The microphone inserts dictated text into your draft when speech transcription is configured and enabled.
 

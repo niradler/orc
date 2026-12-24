@@ -35,7 +35,9 @@ function resultText(report: ChatUiActionResult): string {
 }
 
 function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  // Half an emoji would be stored as another character, and a retry would no longer match.
+  const kept = text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+  return text.length > max ? `${kept}…` : kept;
 }
 
 function resultLines(result: ChatUiActionResult, max: number): string[] {

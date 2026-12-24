@@ -13,6 +13,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -115,6 +116,8 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
       }),
     [],
   );
+  // Leaving the chat with the dialog open is a cancel; what already ran is still reported.
+  useEffect(() => () => resolveConfirm.current?.(false), []);
   const settleConfirm = (ok: boolean) => {
     resolveConfirm.current?.(ok);
     resolveConfirm.current = null;

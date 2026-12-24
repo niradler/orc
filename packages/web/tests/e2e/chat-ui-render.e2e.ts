@@ -1026,6 +1026,22 @@ test("one press with two actions waits for both and reports once, even on a doub
       },
     ]);
   expect(updates()).toHaveLength(1);
+
+  await page.getByTestId("chat-ui-button").click();
+  await expect(page.getByRole("dialog", { name: "Run this job now?" })).toBeVisible();
+  await page.evaluate(() => {
+    history.pushState({}, "", "/settings");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page.getByTestId("chat-ui-button")).toHaveCount(0);
+  await expect
+    .poll(() => reports().at(-1)?.postDataJSON())
+    .toMatchObject({
+      results: [
+        { action: "task.update", outcome: "success" },
+        { action: "job.run", outcome: "cancelled" },
+      ],
+    });
 });
 
 test("a failed or cancelled press is reported, and a lost report is retried with the same press id", async ({
