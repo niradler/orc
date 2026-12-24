@@ -615,6 +615,8 @@ export interface paths {
                 query?: {
                     path?: string;
                     host?: "" | string;
+                    offset?: number | null;
+                    filter?: string;
                 };
                 header?: never;
                 path: {
@@ -33563,6 +33565,8 @@ export interface paths {
                 query?: {
                     path?: string;
                     host?: "" | string;
+                    offset?: number | null;
+                    filter?: string;
                 };
                 header?: never;
                 path?: never;
@@ -33581,6 +33585,7 @@ export interface paths {
                             path: string;
                             parent: string | null;
                             directories: string[];
+                            total?: number;
                         };
                     };
                 };
@@ -35819,6 +35824,7 @@ export interface components {
             path: string;
             parent: string | null;
             directories: string[];
+            total?: number;
         };
         HealthResponse: {
             /** @enum {string} */

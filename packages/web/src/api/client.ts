@@ -377,6 +377,7 @@ export type HostDirectoryListing = {
   path: string;
   parent: string | null;
   directories: string[];
+  total?: number;
 };
 
 export type SshState = {
@@ -2252,17 +2253,24 @@ export const api = {
         "POST",
         `/terminals/${encodeURIComponent(id)}/ticket`,
       ),
-    browse: (path?: string, host?: string | null) => {
+    browse: (
+      path?: string,
+      host?: string | null,
+      options?: { filter?: string; offset?: number; signal?: AbortSignal },
+    ) => {
       const remote = remoteTarget(host);
-      if (remote)
-        return req<HostDirectoryListing>("GET", `/remote-hosts/${remote.id}/browse`, undefined, {
+      return req<HostDirectoryListing>(
+        "GET",
+        remote ? `/remote-hosts/${remote.id}/browse` : "/terminals/browse",
+        undefined,
+        {
           path,
-          host: remote.host ?? "",
-        });
-      return req<HostDirectoryListing>("GET", "/terminals/browse", undefined, {
-        path,
-        host: host === null ? "" : host,
-      });
+          host: remote ? (remote.host ?? "") : host === null ? "" : host,
+          filter: options?.filter || undefined,
+          offset: options?.offset || undefined,
+        },
+        { signal: options?.signal },
+      );
     },
     createFolder: (host: string | null, parent: string, name: string) => {
       const remote = remoteTarget(host);

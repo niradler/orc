@@ -173,14 +173,16 @@ test("the chosen folder decides a new chat's project, not the header selection",
 });
 
 test("an unset workspace shows and copies the resolved default folder", async ({ page }) => {
+  let requests = 0;
   await page.route("**/api/ssh", (route) =>
     route.fulfill({ json: { host: null, hosts: [], supported: true } }),
   );
-  await page.route("**/api/terminals/browse?**", (route) =>
-    route.fulfill({
+  await page.route("**/api/terminals/browse?**", (route) => {
+    requests++;
+    return route.fulfill({
       json: { host: null, path: "C:\\Users\\Nir", parent: "C:\\Users", directories: [] },
-    }),
-  );
+    });
+  });
   await page.addInitScript(() => localStorage.removeItem("orc_folder_history"));
   await openChat(page);
   await expect(page.getByTestId("chat-workspace-folder")).toHaveText("Nir");
@@ -191,6 +193,11 @@ test("an unset workspace shows and copies the resolved default folder", async ({
   await page.getByTestId("chat-workspace-folder").click();
   await expect(page.getByTestId("chat-workspace-full-path")).toHaveText("C:\\Users\\Nir");
   await expect(page.getByTestId("chat-workspace-copy-path")).toBeEnabled();
+  await browseWorkspace(page);
+  await expect(page.getByTestId("remote-folder-pick")).toBeEnabled();
+  expect(requests).toBe(1);
+  await page.getByTestId("remote-folder-refresh").click();
+  await expect.poll(() => requests).toBe(2);
 });
 
 test("workspace chips stay inside the composer and preserve draft and host-scoped selections", async ({

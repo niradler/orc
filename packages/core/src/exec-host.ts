@@ -13,6 +13,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { CODING_AGENTS } from "./coding-agents.js";
 import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
@@ -1552,45 +1553,60 @@ export interface DirectoryListing {
   path: string;
   parent: string | null;
   directories: string[];
+  total: number;
 }
 
-export async function listHostDirectories(host: ExecHost, path: string): Promise<DirectoryListing> {
-  const target = await expandHostPath(host, path || "~");
-  if (!isAbsolute(target)) throw new ValidationError("Choose an absolute folder path");
+export async function listHostDirectories(
+  host: ExecHost,
+  path: string,
+  { offset = 0, filter = "" }: { offset?: number; filter?: string } = {},
+): Promise<DirectoryListing> {
   let canonical: string;
   let directories: string[];
   if (host.kind === "local") {
+    const target = await expandHostPath(host, path || "~");
+    if (!isAbsolute(target)) throw new ValidationError("Choose an absolute folder path");
     canonical = target;
     try {
-      directories = readdirSync(target, { withFileTypes: true })
+      directories = (await readdir(target, { withFileTypes: true }))
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
         .map((entry) => entry.name);
     } catch {
       throw new ValidationError(`Not a readable folder: ${target}`);
     }
   } else {
+    const target = path || "~";
+    const home = target === "~" || target.startsWith("~/");
+    if (!home && !posix.isAbsolute(target))
+      throw new ValidationError("Choose an absolute folder path");
+    // Resolve home in the listing command so a cold browse does not need a separate SSH probe.
+    const script = [
+      home ? 'dir="$HOME/$1"' : 'dir="$1"',
+      'cd -P -- "$dir" 2>/dev/null || exit 3',
+      'printf "%s\\0" "$PWD"',
+      `for f in */; do f=\${f%/}; if [ -d "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; fi; done`,
+    ].join("; ");
     const result = await hostExec(
       host,
-      [
-        "/bin/sh",
-        "-c",
-        'cd -P -- "$1" 2>/dev/null || exit 3; pwd -P; for f in *; do if [ -d "$f" ] && [ ! -L "$f" ]; then printf "%s\\n" "$f"; fi; done',
-        "sh",
-        target,
-      ],
+      ["/bin/sh", "-c", script, "sh", home ? target.slice(2) : target],
       { login: false },
     );
     if (result.code !== 0) throw new ValidationError(`Not a readable folder: ${target}`);
-    const [first = target, ...rest] = result.stdout.split("\n");
+    const [first, ...rest] = result.stdout.split("\0");
+    if (!first || !posix.isAbsolute(first))
+      throw new ValidationError(`Not a readable folder: ${target}`);
     canonical = first;
     directories = rest.filter(Boolean);
   }
-  directories.sort((a, b) => a.localeCompare(b));
-  const parent = dirname(canonical);
+  const needle = filter.toLowerCase();
+  if (needle) directories = directories.filter((name) => name.toLowerCase().includes(needle));
+  directories.sort((a, b) => a.localeCompare(b) || (a < b ? -1 : a > b ? 1 : 0));
+  const parent = host.kind === "local" ? dirname(canonical) : posix.dirname(canonical);
   return {
     path: canonical,
     parent: parent === canonical ? null : parent,
-    directories: directories.slice(0, 1000),
+    directories: directories.slice(offset, offset + 1000),
+    total: directories.length,
   };
 }
 

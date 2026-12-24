@@ -19,7 +19,7 @@ function listing(path: string, host: string | null) {
   };
 }
 
-async function installFixture(page: Page) {
+async function installFixture(page: Page, directories?: string[]) {
   const seen: BrowseRequest[] = [];
   await page.addInitScript(
     ({ secret, root }) => {
@@ -66,7 +66,20 @@ async function installFixture(page: Page) {
     const params = new URL(route.request().url()).searchParams;
     const request = { host: params.get("host"), path: params.get("path") || ROOT };
     seen.push(request);
-    return route.fulfill({ json: listing(request.path, request.host) });
+    const result = listing(request.path, request.host);
+    if (directories && request.path === ROOT) {
+      const filter = params.get("filter")?.toLowerCase() ?? "";
+      const offset = Number(params.get("offset"));
+      const matches = directories.filter((name) => name.toLowerCase().includes(filter));
+      return route.fulfill({
+        json: {
+          ...result,
+          total: matches.length,
+          directories: matches.slice(offset, offset + 1000),
+        },
+      });
+    }
+    return route.fulfill({ json: result });
   });
   return seen;
 }
@@ -107,6 +120,154 @@ async function expectSelection(page: Page, entry: Entry, path: string, host = "b
     await expect(page.getByTestId("terminal-host-select")).toHaveValue(host);
   }
 }
+
+test("large folder listings stay responsive on first open and reopen", async ({ page }) => {
+  const names = Array.from({ length: 1000 }, (_, i) => `project-${String(i).padStart(4, "0")}`);
+  const seen = await installFixture(page, names);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openEntry(page, "chat");
+  for (const pass of ["cold", "warm"]) {
+    await page.getByTestId("chat-workspace-folder").click();
+    const trigger = page.getByTestId("chat-workspace-browse");
+    await trigger.evaluate((button) => {
+      button.addEventListener("click", () => performance.mark("browse-start"), { once: true });
+    });
+    await trigger.click();
+    const entries = page.getByTestId("remote-folder-entry");
+    await expect(entries.first()).toBeEnabled();
+    const elapsed = await page.evaluate(
+      () => performance.measure("browse", "browse-start").duration,
+    );
+    console.log(`Folder ${pass}: ${elapsed.toFixed(1)} ms, ${await entries.count()} rendered`);
+    expect(await entries.count()).toBeLessThan(30);
+    if (process.env.ORC_SCREENSHOT_DIR && pass === "warm") {
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+      ]) {
+        await page.setViewportSize({ width, height });
+        for (const theme of ["dark", "light"]) {
+          await page.evaluate((theme) => {
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.classList.toggle("dark", theme === "dark");
+            document.documentElement.style.colorScheme = theme;
+          }, theme);
+          const dialog = page.getByTestId("folder-picker-dialog");
+          await expect(dialog).toHaveCSS(
+            "color",
+            theme === "dark" ? "rgb(236, 234, 228)" : "rgb(37, 38, 42)",
+          );
+          await dialog.screenshot({
+            path: `${process.env.ORC_SCREENSHOT_DIR}/picker-${width}-${theme}.png`,
+            animations: "disabled",
+          });
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    const list = page.getByTestId("remote-folder-list");
+    await list.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(entries.last()).toHaveText("project-0999");
+    await entries.last().click();
+    const filter = page.getByTestId("remote-folder-filter");
+    await filter.fill("missing");
+    await expect(list).toHaveText("No matching folders");
+    await expect(page.getByTestId("remote-folder-selection")).toHaveValue(ROOT);
+    await filter.fill("JECT-0456");
+    await expect(entries).toHaveText(["project-0456"]);
+    await filter.press("ArrowDown");
+    await expect(entries.first()).toBeFocused();
+    await filter.press("Escape");
+    await expect(entries.first()).toHaveText("project-0000");
+    await page.getByTestId("remote-folder-cancel").click();
+    await expect(page.getByTestId("folder-picker-dialog")).toBeHidden();
+  }
+  expect(seen.filter((request) => request.path === ROOT)).toHaveLength(1);
+});
+
+test("a phone can page and filter beyond 1,000 folders without confirming a stale selection", async ({
+  page,
+}) => {
+  const names = Array.from({ length: 2001 }, (_, i) => `project-${String(i).padStart(4, "0")}`);
+  await installFixture(page, names);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openEntry(page, "terminal");
+  await browse(page, "terminal");
+  const entries = page.getByTestId("remote-folder-entry");
+  const next = page.getByTestId("remote-folder-next");
+  await expect(entries.first()).toHaveText("project-0000");
+  if (process.env.ORC_SCREENSHOT_DIR) {
+    await page.getByTestId("folder-picker-dialog").screenshot({
+      path: `${process.env.ORC_SCREENSHOT_DIR}/paged-phone.png`,
+      animations: "disabled",
+    });
+  }
+  await expect
+    .poll(() =>
+      page
+        .getByTestId("remote-folder-crumb")
+        .last()
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().right <=
+            (el.closest("nav")?.getBoundingClientRect().right ?? 0),
+        ),
+    )
+    .toBe(true);
+  await next.click();
+  await expect(entries.first()).toHaveText("project-1000");
+  await next.click();
+  await expect(entries).toHaveText(["project-2000"]);
+  await expect(next).toBeDisabled();
+  await page.getByTestId("remote-folder-previous").click();
+  await expect(entries.first()).toHaveText("project-1000");
+  await entries.first().click();
+  const filter = page.getByTestId("remote-folder-filter");
+  await filter.fill("PROJECT-2000");
+  const pick = page.getByTestId("remote-folder-pick");
+  await expect(pick).toBeDisabled();
+  await expect(entries).toHaveText(["project-2000"]);
+  await expect(page.getByTestId("remote-folder-selection")).toHaveValue(ROOT);
+  await entries.first().click();
+  await pick.click();
+  await expectSelection(page, "terminal", `${ROOT}/project-2000`);
+});
+
+test("refresh recovers from a missing page and creating from a search keeps the new target", async ({
+  page,
+}) => {
+  const names = Array.from({ length: 2001 }, (_, i) => `project-${String(i).padStart(4, "0")}`);
+  await installFixture(page, names);
+  await page.route("**/api/terminals/browse/folders", (route) => {
+    const { name } = route.request().postDataJSON();
+    names.push(name);
+    return route.fulfill({ status: 201, json: { path: `${ROOT}/${name}` } });
+  });
+  await openEntry(page, "terminal");
+  await browse(page, "terminal");
+  const next = page.getByTestId("remote-folder-next");
+  const entries = page.getByTestId("remote-folder-entry");
+  await next.click();
+  await expect(entries.first()).toHaveText("project-1000");
+  await next.click();
+  await expect(entries).toHaveText(["project-2000"]);
+  names.pop();
+  await page.getByTestId("remote-folder-refresh").click();
+  await expect(entries.first()).toHaveText("project-0000");
+  await expect(page.getByTestId("remote-folder-browser")).toContainText("1–1000 of 2000");
+  await page.getByTestId("remote-folder-filter").fill("project-1234");
+  await expect(entries).toHaveText(["project-1234"]);
+  await page.getByTestId("remote-folder-new").click();
+  const name = page.getByTestId("remote-folder-new-name");
+  await name.fill("z-reports");
+  await name.press("Enter");
+  await expect(page.getByTestId("remote-folder-pick")).toBeEnabled();
+  await expect(page.getByTestId("remote-folder-selection")).toHaveValue(`${ROOT}/z-reports`);
+  await page.getByTestId("remote-folder-pick").click();
+  await expectSelection(page, "terminal", `${ROOT}/z-reports`);
+});
 
 for (const entry of ["chat", "terminal"] as const) {
   test(`${entry} uses the shared folder dialog for navigation, selection and cancellation`, async ({
