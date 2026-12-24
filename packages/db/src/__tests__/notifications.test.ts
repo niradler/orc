@@ -152,7 +152,7 @@ test("should count repeated runs of one job as a single unread group", () => {
     ["r1", "a"],
     ["r2", "a"],
     ["r3", "b"],
-  ])
+  ] as const)
     store.publish({
       ...input,
       type: "job.failed",
