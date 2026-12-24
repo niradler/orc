@@ -235,6 +235,40 @@ test("a phone can page and filter beyond 1,000 folders without confirming a stal
   await expectSelection(page, "terminal", `${ROOT}/project-2000`);
 });
 
+test("refresh recovers from a missing page and creating from a search keeps the new target", async ({
+  page,
+}) => {
+  const names = Array.from({ length: 2001 }, (_, i) => `project-${String(i).padStart(4, "0")}`);
+  await installFixture(page, names);
+  await page.route("**/api/terminals/browse/folders", (route) => {
+    const { name } = route.request().postDataJSON();
+    names.push(name);
+    return route.fulfill({ status: 201, json: { path: `${ROOT}/${name}` } });
+  });
+  await openEntry(page, "terminal");
+  await browse(page, "terminal");
+  const next = page.getByTestId("remote-folder-next");
+  const entries = page.getByTestId("remote-folder-entry");
+  await next.click();
+  await expect(entries.first()).toHaveText("project-1000");
+  await next.click();
+  await expect(entries).toHaveText(["project-2000"]);
+  names.pop();
+  await page.getByTestId("remote-folder-refresh").click();
+  await expect(entries.first()).toHaveText("project-0000");
+  await expect(page.getByTestId("remote-folder-browser")).toContainText("1–1000 of 2000");
+  await page.getByTestId("remote-folder-filter").fill("project-1234");
+  await expect(entries).toHaveText(["project-1234"]);
+  await page.getByTestId("remote-folder-new").click();
+  const name = page.getByTestId("remote-folder-new-name");
+  await name.fill("z-reports");
+  await name.press("Enter");
+  await expect(page.getByTestId("remote-folder-pick")).toBeEnabled();
+  await expect(page.getByTestId("remote-folder-selection")).toHaveValue(`${ROOT}/z-reports`);
+  await page.getByTestId("remote-folder-pick").click();
+  await expectSelection(page, "terminal", `${ROOT}/z-reports`);
+});
+
 for (const entry of ["chat", "terminal"] as const) {
   test(`${entry} uses the shared folder dialog for navigation, selection and cancellation`, async ({
     page,

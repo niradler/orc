@@ -80,25 +80,29 @@ function FolderBrowserSession({
     setState((previous) => ({ ...previous, filter, offset, selected: null }));
   };
   const queryClient = useQueryClient();
+  const base = useQuery(folderQuery(host, request.path));
+  const count = base.data?.total ?? base.data?.directories.length ?? 0;
+  const paged = count > PAGE_SIZE;
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const createFolder = useMutation({
     mutationFn: ({ parent, name }: { parent: string; name: string }) =>
       api.terminals.createFolder(host, parent, name),
-    onSuccess: async (_created, { name, parent }) => {
+    onSuccess: async (created, { name, parent }) => {
       setNewFolder(null);
-      setState((previous) =>
-        previous.lastGood?.path !== parent
-          ? previous
-          : {
-              ...previous,
-              selected: name,
-              offset: 0,
-              filter:
-                (previous.lastGood.total ?? previous.lastGood.directories.length) >= PAGE_SIZE
-                  ? name
-                  : "",
-            },
-      );
+      setState((previous) => {
+        if (previous.lastGood?.path !== parent || previous.request !== request) return previous;
+        const next = { ...previous, offset: 0, filter: "" };
+        // A new folder can be outside the first page or hidden from listings.
+        if (count >= PAGE_SIZE || name.startsWith("."))
+          return {
+            ...next,
+            request: { path: created.path },
+            address: created.path,
+            selected: null,
+            editingAddress: false,
+          };
+        return { ...next, selected: name };
+      });
       await queryClient.invalidateQueries({ queryKey: ["terminals", "browse", host] });
     },
   });
@@ -118,8 +122,6 @@ function FolderBrowserSession({
       addressRef.current?.select();
     }
   }, [editingAddress]);
-  const base = useQuery(folderQuery(host, request.path));
-  const paged = (base.data?.total ?? 0) > PAGE_SIZE;
   const search = paged ? filter.trim() : "";
   const [debounced, setDebounced] = useState(search);
   useEffect(() => {
@@ -140,6 +142,12 @@ function FolderBrowserSession({
   const busy = waiting || isFetching || base.isFetching;
   useEffect(() => {
     if (!data || error || busy) return;
+    if (offset > 0 && (!paged || !data.directories.length)) {
+      setFirstRow(0);
+      if (listRef.current) listRef.current.scrollTop = 0;
+      setState((previous) => ({ ...previous, offset: 0, selected: null }));
+      return;
+    }
     setState((previous) => {
       let history = previous.history;
       if (request.historyIndex !== undefined)
@@ -162,7 +170,7 @@ function FolderBrowserSession({
         history,
       };
     });
-  }, [data, error, busy, request, setState]);
+  }, [data, error, busy, request, setState, offset, paged]);
   const listing = data && !error ? data : lastGood;
   const blocked = busy || !!error || !data || createFolder.isPending;
   const names = useMemo(() => {
@@ -171,7 +179,7 @@ function FolderBrowserSession({
     return !paged && needle ? names.filter((name) => name.toLowerCase().includes(needle)) : names;
   }, [listing, filter, paged]);
   const total = paged ? (listing?.total ?? names.length) : names.length;
-  const start = Math.max(0, firstRow - OVERSCAN);
+  const start = Math.max(0, Math.min(firstRow, names.length - 1) - OVERSCAN);
   const end = Math.min(names.length, firstRow + 10 + OVERSCAN);
   const selectedPath = listing
     ? selected
@@ -237,11 +245,13 @@ function FolderBrowserSession({
             aria-label="Refresh folders"
             className={iconButton}
             disabled={blocked || newFolder !== null}
-            onClick={() =>
+            onClick={() => {
+              scrollToStart();
+              if (offset) changeFilter(filter);
               void queryClient.invalidateQueries({
                 queryKey: ["terminals", "browse", host, request.path],
-              })
-            }
+              });
+            }}
           >
             <RotateCw size={16} />
           </button>
