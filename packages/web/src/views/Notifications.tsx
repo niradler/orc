@@ -32,7 +32,7 @@ export default function Notifications() {
     const item = center.items.find(
       (entry) => entry.type === "human.request" && entry.source_id === id,
     );
-    if (item && !item.read_at) center.setRead(item.id, true);
+    if (item && !item.read_at) center.setRead([item.id], true);
   };
   return (
     <div

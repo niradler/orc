@@ -146,6 +146,24 @@ test("should dismiss every alert for a continuing session and its aliases", () =
   expect(store.list(50, 0, true).unread).toBe(2);
 });
 
+test("should count repeated runs of one job as a single unread group", () => {
+  const { store, input } = fixture();
+  for (const [run, job] of [
+    ["r1", "a"],
+    ["r2", "a"],
+    ["r3", "b"],
+  ] as const)
+    store.publish({
+      ...input,
+      type: "job.failed",
+      source_key: `job:${run}`,
+      source_id: run,
+      path: `/jobs/${job}?run=${run}&project=all`,
+    });
+  expect(store.list().notifications).toHaveLength(3);
+  expect(store.list().unread).toBe(2);
+});
+
 test("should physically replace older finishes and ignore replay without restoring read or dismissed alerts", () => {
   const { db, store, input } = fixture();
   const first = store.publish({ ...input, type: "agent.finished" });

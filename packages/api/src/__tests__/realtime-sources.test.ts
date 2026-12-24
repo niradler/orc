@@ -21,6 +21,17 @@ async function waitForChange(count: () => number, previous: number): Promise<voi
   expect(count()).toBeGreaterThan(previous);
 }
 
+async function waitForQuiet(count: () => number): Promise<number> {
+  const deadline = Date.now() + 3000;
+  let settled: number;
+  do {
+    settled = count();
+    await Bun.sleep(400);
+  } while (count() !== settled && Date.now() < deadline);
+  expect(count()).toBe(settled);
+  return settled;
+}
+
 test("should watch a missing resource directory and its later file changes", async () => {
   const root = mkdtempSync(join(tmpdir(), "orc-resource-watch-"));
   const target = join(root, "skills");
@@ -289,7 +300,8 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
   let release = retainChangeSources();
   try {
     await observeCheckout(LOCAL_HOST, plain);
-    const before = files;
+    // Checkouts observed by earlier suites reopen here and report ready asynchronously.
+    const before = await waitForQuiet(() => files);
     writeFileSync(join(plain, "deep", "nested", "ignored.txt"), "x");
     await Bun.sleep(400);
     expect(files).toBe(before);
@@ -309,13 +321,7 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     const registered = files;
     writeFileSync(join(repo, "deep", "nested", "ready.txt"), "ready");
     await waitForChange(() => files, registered);
-    const deadline = Date.now() + 3000;
-    let shallow: number;
-    do {
-      shallow = files;
-      await Bun.sleep(400);
-    } while (files !== shallow && Date.now() < deadline);
-    expect(files).toBe(shallow);
+    const shallow = await waitForQuiet(() => files);
     writeFileSync(join(nested, "ignored.txt"), "x");
     writeFileSync(join(repo, ".git", "objects", "ignored"), "x");
     writeFileSync(join(refs, "main.lock"), "x");

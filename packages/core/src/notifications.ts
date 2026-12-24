@@ -90,6 +90,17 @@ export const NotificationUpdateSchema = z
   );
 
 export type OrcNotification = z.infer<typeof NotificationSchema>;
+/** Runs of one job group under the job; other updates group by session, then source. */
+export function notificationGroup(
+  item: Pick<OrcNotification, "type" | "source_id" | "session_id" | "path">,
+): string {
+  if (item.session_id) return item.session_id;
+  return isJobRun(item) ? item.path.slice(0, item.path.indexOf("?")) : item.source_id;
+}
+
+export function isJobRun(item: Pick<OrcNotification, "type" | "path">): boolean {
+  return item.type.startsWith("job.") && /^\/jobs\/[^?]+\?/.test(item.path);
+}
 export type NotificationInput = z.input<typeof NotificationInputSchema>;
 export type NotificationPage = z.infer<typeof NotificationPageSchema>;
 export type NotificationUpdate = z.infer<typeof NotificationUpdateSchema>;
