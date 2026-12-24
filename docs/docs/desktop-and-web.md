@@ -13,13 +13,15 @@ Select a project in the header to scope your work. Choose **All projects** for a
 
 Open **Terminals** or **Settings** at the bottom of the sidebar. The dot beside them is green when connected and red when offline. Hover, focus or tap it to check the connection and execution host.
 
-Change theme, text size and chat width under **Settings → General → Appearance**.
+Change theme, background, text size and chat width under **Settings → General → Appearance**. The dark theme starts with a black background. Choose **Charcoal** or **Custom** for another color. A light color switches ORC to the light theme.
 
 ## Chat with an agent
 
 1. Open **Chat** and choose a session or start a new one.
 2. Check the agent, model and working folder. Enter your request.
 3. Open **Inspector → Changes** to review the patch or **Files** to browse the checkout.
+
+An agent can offer a button in its reply, for example to turn on a job. Press it to run the action with your access. The agent then gets the result and replies, which uses one turn. If you cancel the confirmation, that action does not run. The agent is not woken when nothing ran.
 
 Open the model picker beside **+** to choose an agent, provider, model and supported reasoning effort. Select **+** or drop files into the composer. **Voice mode** appears in a conversation when voice mode is available. The microphone inserts dictated text into your draft when speech transcription is configured and enabled.
 

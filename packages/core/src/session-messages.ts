@@ -40,7 +40,7 @@ export const DEFAULT_SESSION_NOTIFY: SessionNotify = "auto";
 export const SessionTurnOriginSchema = z.enum(["human", "session", "spawn", "system"]);
 export type SessionTurnOrigin = z.infer<typeof SessionTurnOriginSchema>;
 
-export const SessionDeliveryKindSchema = z.enum(["child_outcome", "relay", "notify"]);
+export const SessionDeliveryKindSchema = z.enum(["child_outcome", "relay", "notify", "ui_action"]);
 export type SessionDeliveryKind = z.infer<typeof SessionDeliveryKindSchema>;
 
 export const SessionDeliveryOutcomeSchema = z.enum([

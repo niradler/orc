@@ -92,6 +92,9 @@ Here is the task and what else is in progress:
   and approving a proposed skill diff is a separate workflow, not this component.
 - Buttons run catalog actions (`task.update`, ...) through the ORC API as the
   human. Destructive actions ask the human to confirm. Never run an action on load.
+- In web chat, a Button press reports its result to you: success or failure starts a
+  turn, a cancelled confirmation waits for your next one. Say what you will do after
+  the press instead of asking the human to tell you. A press approves nothing else.
 - Links use dashboard paths such as `/tasks/<id>` (see [Web navigation](web.md)).
 - An invalid spec is shown to the human as raw JSON with the error, so keep
   `root` and `children` keys consistent and props within the catalog.

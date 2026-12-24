@@ -1,7 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { changes } from "@orcai/core/changes";
 import { ChatQuestionSchema } from "@orcai/core/chat";
-import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ChatUiActionReportSchema } from "@orcai/core/chat-ui";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   SessionLineageSchema,
   SessionMessageCreateSchema,
@@ -29,11 +30,13 @@ import {
 } from "../sessions/control.js";
 import { resolveSessionRef } from "../sessions/resolve.js";
 import { chatControl } from "../sessions/turns.js";
+import { reportUiAction } from "../sessions/ui-actions.js";
 import { chatStatus, spawnChat, stopSession } from "./chat.js";
 
 const app = createRouter();
 app.use("/session-messages/*", bodyLimit({ maxSize: 20000 }));
 app.use("/session-messages", bodyLimit({ maxSize: 20000 }));
+app.use("/sessions/live/:id/ui-actions", bodyLimit({ maxSize: 512_000 }));
 
 const params = z.object({ id: z.string().min(1).max(200) });
 const message = {
@@ -115,6 +118,33 @@ app.openapi(
       ),
       200,
     ),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/sessions/live/{id}/ui-actions",
+    tags: ["Sessions"],
+    summary: "Report the result of a pressed chat button to the chat that offered it",
+    request: {
+      params,
+      body: { content: { "application/json": { schema: ChatUiActionReportSchema } } },
+    },
+    responses: {
+      200: {
+        description: "Recorded event and its target; a repeated press_id returns the first one",
+        content: { "application/json": { schema: SessionMessageResultSchema } },
+      },
+      403: { description: "Agent sessions cannot report button presses" },
+      404: { description: "Chat not found" },
+      409: { description: "The press_id was already used for a different result" },
+    },
+  }),
+  async (c) => {
+    if (c.req.header("X-ORC-Session"))
+      throw new ForbiddenError("Only the web chat can report a button press");
+    return c.json(await reportUiAction(c.req.valid("param").id, c.req.valid("json")), 200);
+  },
 );
 
 app.openapi(

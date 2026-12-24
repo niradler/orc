@@ -513,6 +513,26 @@ export function ChatPanel({
     streaming,
     thread,
   ]);
+  // A turn that ends at once, such as a failed launch, is over before this tab sees it running.
+  const missedPress = useMemo(() => {
+    const first = messages[0]?.timestamp ?? 0;
+    const shown = new Set(
+      messages.flatMap((message) => (message.deliveries ?? []).map((delivery) => delivery.id)),
+    );
+    return threadSessionMessages.data?.find(
+      (entry) =>
+        entry.delivery?.kind === "ui_action" &&
+        entry.state === "delivered" &&
+        entry.created_at >= first &&
+        !shown.has(entry.id),
+    )?.id;
+  }, [messages, threadSessionMessages.data]);
+  const followedPress = useRef<string | null>(null);
+  useEffect(() => {
+    if (!missedPress || streaming || refreshing || followedPress.current === missedPress) return;
+    followedPress.current = missedPress;
+    void refresh(false, true);
+  }, [missedPress, streaming, refreshing, refresh]);
   const reload = async () => {
     await refresh(sessionChanged);
     void session.refetch();
@@ -1402,11 +1422,14 @@ export function ChatPanel({
                 drawerExpanded && "hidden",
               )}
             >
-              <SessionView
-                key={viewId}
-                sessionId={viewId}
-                onAnalytics={() => setAnalyticsOpen(true)}
-              />
+              {/* Another session's transcript must not report button presses to this chat. */}
+              <ChatToolSourceContext.Provider value={null}>
+                <SessionView
+                  key={viewId}
+                  sessionId={viewId}
+                  onAnalytics={() => setAnalyticsOpen(true)}
+                />
+              </ChatToolSourceContext.Provider>
             </div>
           )}
           <div
