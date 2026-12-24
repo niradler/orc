@@ -216,6 +216,53 @@ for (const width of [1440, 390])
     ]);
   });
 
+test("a later success hides neither the failed run nor its popup", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const popups: unknown[] = [];
+    Object.assign(window, {
+      popups,
+      orcDesktop: { notify: (popup: unknown) => popups.push(popup), onOpen: () => () => {} },
+    });
+  });
+  // Only notifications newer than the first load raise a popup.
+  const loaded = page.waitForResponse((response) => response.url().includes("/api/notifications?"));
+  await gotoView(page, "tasks");
+  await (await loaded).finished();
+  const job = await apiPost<{ id: string; name: string }>(request, "/jobs", {
+    name: tid("mixed"),
+    command: "exit 1",
+    trigger_type: "manual",
+    notify_on: "always",
+    enabled: false,
+  });
+  const popups = () =>
+    page.evaluate(
+      () => (window as unknown as { popups: { group: string; level: string }[] }).popups,
+    );
+  for (const [index, command] of ["exit 1", "exit 0", "exit 0"].entries()) {
+    const updated = await request.patch(`${API_BASE}/jobs/${job.id}`, {
+      headers: AUTH_HEADERS,
+      data: { command },
+    });
+    expect(updated.ok(), await updated.text()).toBe(true);
+    await apiPost(request, `/jobs/${job.id}/trigger`, {});
+    await expect
+      .poll(
+        async () =>
+          (await apiGet<NotificationPage>(request, "/notifications")).notifications.filter((item) =>
+            item.title.includes(job.name),
+          ).length,
+      )
+      .toBe(index + 1);
+  }
+  await expect.poll(async () => new Set((await popups()).map((popup) => popup.group)).size).toBe(2);
+  expect((await popups()).filter((popup) => popup.level === "needs-you")).toHaveLength(1);
+  await page.locator('[data-testid="notification-bell"]:visible').last().click();
+  await expect(
+    notificationInbox(page).getByTestId("notification-group").filter({ hasText: job.name }),
+  ).toContainText("3 job runs · 1 failed");
+});
+
 test("a run that fails to update on a grouped row shows the error and keeps that run", async ({
   page,
   request,
@@ -248,7 +295,7 @@ test("a run that fails to update on a grouped row shows the error and keeps that
   await menu
     .getByTestId("notification-group")
     .filter({ hasText: job.name })
-    .getByRole("button", { name: "Dismiss 3 notifications" })
+    .getByRole("button", { name: "Dismiss (3 runs)" })
     .click();
   await expect(menu.getByRole("alert")).toBeVisible();
   await expect(menu.getByTestId("notification-item")).toHaveCount(1);

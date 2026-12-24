@@ -66,6 +66,11 @@ const labels: Record<string, string> = {
   "job.failed": "Job failed",
 };
 
+/** Job successes and failures keep separate popups, so a success never replaces a failure. */
+function popupGroup(item: OrcNotification): string {
+  return isJobRun(item) ? `${notificationGroup(item)}#${item.type}` : notificationGroup(item);
+}
+
 type Center = {
   unread: number;
   /** Increments once per delivered notification burst; the bell jumps on each. */
@@ -406,7 +411,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
       if (!batch.length) return;
       const groups = new Map<string, OrcNotification>();
       for (const item of batch) {
-        const key = notificationGroup(item);
+        const key = popupGroup(item);
         if (!groups.has(key) || item.requires_action) groups.set(key, item);
       }
       const incoming = [...groups.values()];
@@ -433,7 +438,7 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
         desktopBridge()?.notify?.({
           title: item.title,
           body: item.body || labels[item.type] || "Update",
-          group: notificationGroup(item),
+          group: popupGroup(item),
           level: item.level,
           path: item.path,
           id: item.id,
@@ -928,11 +933,12 @@ function NotificationGroup({
   const unread = items.filter((item) => !item.read_at).length;
   const urgent = items.some((item) => item.requires_action);
   const job = isJobRun(latest);
+  const failed = items.filter((item) => item.type === "job.failed").length;
   const summary = !job
     ? `${items.length} updates`
     : items.every((item) => item.type === latest.type)
       ? `${labels[latest.type]} · ${items.length} times`
-      : `${items.length} job runs`;
+      : `${items.length} job runs · ${failed} failed`;
   const toggle = (
     <button
       type="button"
@@ -1200,6 +1206,7 @@ function NotificationRowActions({ items }: { items: OrcNotification[] }) {
       !read,
     );
   const dismiss = () => center.dismiss(items.map((entry) => entry.id));
+  const scope = items.length > 1 ? ` (${items.length} runs)` : "";
   const [open, setOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const pendingRequest =
@@ -1238,7 +1245,7 @@ function NotificationRowActions({ items }: { items: OrcNotification[] }) {
           size="icon"
           variant="ghost"
           data-testid="notification-mark-read"
-          aria-label={read ? "Mark unread" : "Mark read"}
+          aria-label={`${read ? "Mark unread" : "Mark read"}${scope}`}
           disabled={center.busy}
           onClick={() => act(setRead)}
         >
@@ -1248,9 +1255,7 @@ function NotificationRowActions({ items }: { items: OrcNotification[] }) {
           size="icon"
           variant="ghost"
           data-testid="notification-dismiss"
-          aria-label={
-            items.length > 1 ? `Dismiss ${items.length} notifications` : "Dismiss notification"
-          }
+          aria-label={`Dismiss ${scope ? scope.trim() : "notification"}`}
           disabled={center.busy}
           onClick={() => act(dismiss)}
         >
@@ -1298,6 +1303,7 @@ function NotificationRowActions({ items }: { items: OrcNotification[] }) {
           >
             <Check className="size-4" />
             {read ? "Mark unread" : "Mark read"}
+            {scope}
           </button>
           <button
             type="button"
@@ -1310,6 +1316,7 @@ function NotificationRowActions({ items }: { items: OrcNotification[] }) {
           >
             <X className="size-4" />
             Dismiss
+            {scope}
           </button>
         </PopoverContent>
       </Popover>
