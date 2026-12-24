@@ -45,6 +45,7 @@ const RECIPES: Record<Theme, Recipe> = {
       warning: [214, 182, 117],
       error: [226, 145, 154],
       progress: [138, 180, 248],
+      primary: [222, 222, 222],
     },
     controls: { focus: [196, 196, 196], "control-border": [113, 113, 113] },
   },

@@ -47,7 +47,11 @@ export function BackgroundSetting({
     const commit = () => {
       const before = themeBeforePick.current;
       themeBeforePick.current = null;
-      const next = backgroundTheme(element.value as CustomBackground);
+      const hex = element.value as CustomBackground;
+      const next = backgroundTheme(hex);
+      // Save the readable color, which index.html can paint as is on the next load.
+      const readable = backgroundColor(hex, next) as CustomBackground;
+      setAppearance(next === "dark" ? { darkBackground: readable } : { lightBackground: readable });
       if (before && before !== next) onThemeCommit(next);
     };
     element.addEventListener("change", commit);
@@ -93,7 +97,7 @@ export function BackgroundSetting({
               ref={input}
               type="color"
               data-testid="settings-background-custom"
-              aria-label="Custom background color"
+              aria-label={custom ? "Custom background color, selected" : "Custom background color"}
               disabled={disabled}
               value={custom ? background : backgroundColor(background, theme)}
               onChange={(event) => preview(event.target.value)}

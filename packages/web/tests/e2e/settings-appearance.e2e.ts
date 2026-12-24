@@ -302,18 +302,18 @@ test("a custom background picks its theme, stays readable and is painted before 
   await custom.fill("#808080");
   expect(await canvas(page)).not.toBe("rgb(128, 128, 128)");
   expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
-  await custom.fill("#f5efe0");
+  const shifted = await canvas(page);
 
   // With the app bundle blocked, only the inline script in index.html can paint.
   await page.route("**/assets/*.js", (route) => route.abort());
   await page.reload({ waitUntil: "domcontentloaded" });
   expect(
     await page.evaluate(() => document.documentElement.style.getPropertyValue("--background")),
-  ).toBe("245 239 224");
+  ).toBe(shifted.replace(/rgb\(|,|\)/g, ""));
   await page.unroute("**/assets/*.js");
   await page.reload();
   await settingsSection(page, "general");
-  expect(await canvas(page)).toBe("rgb(245, 239, 224)");
+  expect(await canvas(page)).toBe(shifted);
 
   await page.getByTestId("settings-background-default").click();
   expect(await canvas(page)).toBe("rgb(250, 250, 250)");

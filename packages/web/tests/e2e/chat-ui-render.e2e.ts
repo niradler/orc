@@ -954,9 +954,9 @@ test("orc-ui actions call the API and confirm destructive runs", async ({ page }
     .toEqual([
       {
         press_id: expect.any(String),
-        action: "task.update",
-        params: { id: "t1", status: "done" },
-        outcome: "success",
+        results: [
+          { action: "task.update", params: { id: "t1", status: "done" }, outcome: "success" },
+        ],
       },
     ]);
   expect(
@@ -987,6 +987,47 @@ const buttonMessage = (label: string, action: string, params: Record<string, unk
     },
   })}\n\`\`\``;
 
+test("one press with two actions waits for both and reports once, even on a double click", async ({
+  page,
+}) => {
+  const requests: Request[] = [];
+  const block = {
+    root: "b",
+    elements: {
+      b: {
+        type: "Button",
+        props: { label: "Finish and run" },
+        on: {
+          press: [
+            { action: "task.update", params: { id: "t1", status: "done" } },
+            { action: "job.run", params: { id: "j1" } },
+          ],
+        },
+      },
+    },
+  };
+  await mockApi(page, requests, `\`\`\`orc-ui\n${JSON.stringify(block)}\n\`\`\``);
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const reports = () => requests.filter((request) => request.url().endsWith("/ui-actions"));
+  const updates = () => requests.filter((request) => request.method() === "PATCH");
+  await page.getByTestId("chat-ui-button").dblclick();
+  await expect(page.getByRole("dialog", { name: "Run this job now?" })).toBeVisible();
+  await expect(page.getByTestId("chat-ui-button")).toHaveAttribute("aria-disabled", "true");
+  expect(reports()).toHaveLength(0);
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect
+    .poll(() => reports().map((request) => request.postDataJSON()))
+    .toMatchObject([
+      {
+        results: [
+          { action: "task.update", outcome: "success" },
+          { action: "job.run", outcome: "success" },
+        ],
+      },
+    ]);
+  expect(updates()).toHaveLength(1);
+});
+
 test("a failed or cancelled press is reported, and a lost report is retried with the same press id", async ({
   page,
 }) => {
@@ -1006,14 +1047,16 @@ test("a failed or cancelled press is reported, and a lost report is retried with
   await page.getByTestId("chat-ui-button").click();
   await page.getByTestId("confirm-dialog-cancel").click();
   await expect.poll(() => reports).toHaveLength(2);
-  expect(reports[0]).toMatchObject({ action: "job.run", outcome: "cancelled" });
+  expect(reports[0]).toMatchObject({ results: [{ action: "job.run", outcome: "cancelled" }] });
   expect(reports[1]).toEqual(reports[0]);
 
   await page.getByTestId("chat-ui-button").click();
   await page.getByTestId("confirm-dialog-confirm").click();
   await expect(page.getByTestId("chat-ui-action-result")).toContainText("Job is already running");
   await expect.poll(() => reports).toHaveLength(3);
-  expect(reports[2]).toMatchObject({ outcome: "error", error: "Job is already running" });
+  expect(reports[2]).toMatchObject({
+    results: [{ outcome: "error", error: "Job is already running" }],
+  });
 
   failures = 3;
   await page.getByTestId("chat-ui-button").click();

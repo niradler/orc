@@ -2,6 +2,7 @@ import {
   CHAT_UI_CONFIRMED_ACTIONS,
   type ChatUiActionName,
   type ChatUiActionReport,
+  type ChatUiActionResult,
   chatUiActionSuccessText,
   chatUiCatalog,
 } from "@orcai/core/chat-ui";
@@ -24,11 +25,7 @@ import { ChatToolSourceContext } from "@/lib/chat-tool-source";
 
 type Params = Record<string, unknown>;
 type Outcome = { tone: "success" | "error"; text: string };
-type RunOptions = {
-  /** Tell the agent the result. Only for a Button the agent offered, not for live entity cards. */
-  report?: boolean;
-};
-type RunAction = (name: string, params: Params | undefined, options?: RunOptions) => Promise<void>;
+type RunAction = (name: string, params: Params | undefined) => Promise<ChatUiActionResult | null>;
 
 const REPORT_ATTEMPTS = 3;
 const REPORT_RETRY_MS = 500;
@@ -65,6 +62,10 @@ const CONFIRM_COPY: Partial<Record<ChatUiActionName, ConfirmCopy>> = {
 
 const ActionContext = createContext<{
   run: RunAction;
+  /** Runs every action of one Button press, then tells the agent once. */
+  press: (runActions: () => unknown) => Promise<void>;
+  collect: (result: ChatUiActionResult | null) => void;
+  pressing: boolean;
   pending: ReadonlySet<string>;
   outcome: Outcome | null;
 } | null>(null);
@@ -101,6 +102,8 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [confirming, setConfirming] = useState<{ name: ChatUiActionName; id: string } | null>(null);
+  const [pressing, setPressing] = useState(false);
+  const pressResults = useRef<ChatUiActionResult[] | null>(null);
   const resolveConfirm = useRef<((ok: boolean) => void) | null>(null);
 
   const confirm = useCallback(
@@ -147,49 +150,35 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
   );
 
   const run = useCallback<RunAction>(
-    async (rawName, rawParams, options) => {
+    async (rawName, rawParams) => {
       const definition = chatUiCatalog.data.actions[rawName as ChatUiActionName];
       if (!definition) {
         setOutcome({ tone: "error", text: `Unknown action: ${rawName}` });
-        return;
+        return null;
       }
       const name = rawName as ChatUiActionName;
       // Dynamic params are resolved by json-render before this point; check the final values.
       const parsed = definition.params.safeParse(rawParams ?? {});
       if (!parsed.success) {
         setOutcome({ tone: "error", text: `Invalid ${name} parameters` });
-        return;
+        return null;
       }
       const params = parsed.data as Params;
-      const report = async (
-        result: Pick<ChatUiActionReport, "outcome" | "error">,
-        shown: Outcome | null,
-      ) => {
-        if (!options?.report || !threadId) return;
-        const press = { press_id: crypto.randomUUID(), action: name, params, ...result };
-        if (await reportPress(threadId, press)) return;
-        setOutcome({
-          tone: shown?.tone ?? "error",
-          text: `${shown?.text ?? "Cancelled"}. The agent could not be told; send it a message.`,
-        });
-      };
       if (CHAT_UI_CONFIRMED_ACTIONS.has(name) && !(await confirm(name, params.id as string))) {
-        await report({ outcome: "cancelled" }, null);
-        return;
+        return { action: name, params, outcome: "cancelled" };
       }
       const key = `${name}:${params.id as string}`;
       setPending((current) => new Set(current).add(key));
       setOutcome(null);
       try {
         await execute(name, params);
-        const shown: Outcome = { tone: "success", text: chatUiActionSuccessText(name, params) };
-        setOutcome(shown);
-        void report({ outcome: "success" }, shown);
+        setOutcome({ tone: "success", text: chatUiActionSuccessText(name, params) });
+        return { action: name, params, outcome: "success" };
       } catch (cause) {
-        const text = (cause instanceof Error ? cause.message : String(cause)).trim();
-        const shown: Outcome = { tone: "error", text: text || "The action failed" };
-        setOutcome(shown);
-        void report({ outcome: "error", error: shown.text.slice(0, 1000) }, shown);
+        const message = (cause instanceof Error ? cause.message : String(cause)).trim();
+        const text = message || "The action failed";
+        setOutcome({ tone: "error", text });
+        return { action: name, params, outcome: "error", error: text.slice(0, 1000) };
       } finally {
         setPending((current) => {
           const next = new Set(current);
@@ -198,10 +187,39 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [confirm, execute, threadId],
+    [confirm, execute],
   );
 
-  const value = useMemo(() => ({ run, pending, outcome }), [run, pending, outcome]);
+  const collect = useCallback((result: ChatUiActionResult | null) => {
+    if (result) pressResults.current?.push(result);
+  }, []);
+  const press = useCallback(
+    async (runActions: () => unknown) => {
+      if (pressResults.current) return;
+      const results: ChatUiActionResult[] = [];
+      pressResults.current = results;
+      setPressing(true);
+      try {
+        await runActions();
+      } finally {
+        pressResults.current = null;
+        setPressing(false);
+      }
+      if (!threadId || results.length === 0) return;
+      if (await reportPress(threadId, { press_id: crypto.randomUUID(), results })) return;
+      const done = results.some((result) => result.outcome !== "cancelled");
+      setOutcome((shown) => ({
+        tone: shown?.tone ?? "error",
+        text: `${(done && shown?.text) || "Cancelled"}. The agent could not be told; send it a message.`,
+      }));
+    },
+    [threadId],
+  );
+
+  const value = useMemo(
+    () => ({ run, press, collect, pressing, pending, outcome }),
+    [run, press, collect, pressing, pending, outcome],
+  );
   const copy = confirming ? CONFIRM_COPY[confirming.name] : undefined;
   return (
     <ActionContext.Provider value={value}>
@@ -226,15 +244,15 @@ export function ChatUiActionProvider({ children }: { children: ReactNode }) {
 
 /** json-render handlers keyed by catalog action name, delegating to the shared runner. */
 export function useChatUiHandlers(): Record<string, (params: Params) => Promise<void>> {
-  const { run } = useChatUiAction();
+  const { run, collect } = useChatUiAction();
   return useMemo(
     () =>
       Object.fromEntries(
         Object.keys(chatUiCatalog.data.actions).map((name) => [
           name,
-          (params: Params) => run(name, params, { report: true }),
+          async (params: Params) => collect(await run(name, params)),
         ]),
       ),
-    [run],
+    [run, collect],
   );
 }

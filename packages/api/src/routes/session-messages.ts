@@ -36,7 +36,7 @@ import { chatStatus, spawnChat, stopSession } from "./chat.js";
 const app = createRouter();
 app.use("/session-messages/*", bodyLimit({ maxSize: 20000 }));
 app.use("/session-messages", bodyLimit({ maxSize: 20000 }));
-app.use("/sessions/live/:id/ui-actions", bodyLimit({ maxSize: 64000 }));
+app.use("/sessions/live/:id/ui-actions", bodyLimit({ maxSize: 512_000 }));
 
 const params = z.object({ id: z.string().min(1).max(200) });
 const message = {

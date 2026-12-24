@@ -31274,14 +31274,16 @@ export interface paths {
                     "application/json": {
                         /** Format: uuid */
                         press_id: string;
-                        /** @enum {string} */
-                        action: "task.update" | "task.comment" | "task.delete" | "job.run" | "job.setEnabled";
-                        params: {
-                            [key: string]: unknown;
-                        };
-                        /** @enum {string} */
-                        outcome: "success" | "error" | "cancelled";
-                        error?: string;
+                        results: {
+                            /** @enum {string} */
+                            action: "task.update" | "task.comment" | "task.delete" | "job.run" | "job.setEnabled";
+                            params: {
+                                [key: string]: unknown;
+                            };
+                            /** @enum {string} */
+                            outcome: "success" | "error" | "cancelled";
+                            error?: string;
+                        }[];
                     };
                 };
             };

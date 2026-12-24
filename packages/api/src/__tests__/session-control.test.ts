@@ -2102,9 +2102,9 @@ describe("session notify policy (#767)", () => {
     const current = await turnFor("button chat: offer a job");
     const press = {
       press_id: crypto.randomUUID(),
-      action: "job.setEnabled",
-      params: { id: "job1", enabled: true },
-      outcome: "success",
+      results: [
+        { action: "job.setEnabled", params: { id: "job1", enabled: true }, outcome: "success" },
+      ],
     };
     const report = (body: Record<string, unknown>) =>
       req(app, "POST", `/sessions/live/${chat.id}/ui-actions`, body);
@@ -2124,9 +2124,7 @@ describe("session notify policy (#767)", () => {
     await report(press);
     await report({
       press_id: crypto.randomUUID(),
-      action: "job.run",
-      params: { id: "job1" },
-      outcome: "cancelled",
+      results: [{ action: "job.run", params: { id: "job1" }, outcome: "cancelled" }],
     });
     const before = turns.length;
     await deliverIdleSessionMessages();
