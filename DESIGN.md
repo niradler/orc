@@ -317,6 +317,9 @@ Dark chrome uses equal RGB channels. Sidebar, header and main canvas share the
 same #000000 background: one continuous workspace, not contrasting panels. Avoid
 even a subtle blue cast. This reflects Nir’s preference after
 the Activity comparison. Fonts remain; control sizing follows the compact platform rules above.
+Black is the default dark background and off-white the default light one. Charcoal and
+a custom color are per-browser choices. A custom color derives its surfaces, borders and
+text in `packages/web/src/lib/background.ts`, which keeps text at 4.5:1 or better.
 Appearance offers System, Dark and Light, plus a high-contrast variant of each
 theme. Dark remains the initial default; System follows `prefers-color-scheme`
 live; an explicit choice persists. Terminal ANSI, diff and syntax colors derive

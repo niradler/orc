@@ -1399,7 +1399,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -2139,7 +2139,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -2686,7 +2686,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -3167,7 +3167,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -3700,7 +3700,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -4240,7 +4240,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -4727,7 +4727,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -5529,7 +5529,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -6082,7 +6082,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -6387,7 +6387,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -6772,7 +6772,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -7308,7 +7308,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -7625,7 +7625,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -21633,7 +21633,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -22151,7 +22151,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -31021,7 +31021,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -31155,7 +31155,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -31250,6 +31250,162 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/live/{id}/ui-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report the result of a pressed chat button to the chat that offered it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        press_id: string;
+                        results: {
+                            /** @enum {string} */
+                            action: "task.update" | "task.comment" | "task.delete" | "job.run" | "job.setEnabled";
+                            params: {
+                                [key: string]: unknown;
+                            };
+                            /** @enum {string} */
+                            outcome: "success" | "error" | "cancelled";
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Recorded event and its target; a repeated press_id returns the first one */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: {
+                                id: string;
+                                project_id: string | null;
+                                target_session_id: string;
+                                target_native_id: string | null;
+                                target_backend: string;
+                                /** @enum {string} */
+                                sender_kind: "session" | "human" | "channel" | "system";
+                                sender_session_id: string | null;
+                                sender_native_id: string | null;
+                                sender_backend: string | null;
+                                sender_label: string;
+                                body: string;
+                                delivery?: {
+                                    id?: string;
+                                    /** @enum {string} */
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
+                                    session_id?: string | null;
+                                    title: string;
+                                    /** @enum {string} */
+                                    outcome?: "finished" | "failed" | "stopped" | "waiting" | "interrupted";
+                                    /** @enum {string} */
+                                    waiting_for?: "question" | "approval";
+                                    summary: string;
+                                    body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
+                                    /** @enum {string} */
+                                    sender_kind?: "session" | "human" | "channel" | "system";
+                                    hop?: number;
+                                    timestamp?: number;
+                                } | null;
+                                position: number;
+                                hop: number;
+                                /** @enum {string} */
+                                state: "queued" | "delivering" | "delivered" | "cancelled" | "interrupted" | "failed";
+                                /** @enum {string|null} */
+                                delivered_via: "hook" | "chat" | "resume" | "steer" | null;
+                                delivery_error: string | null;
+                                request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
+                                created_at: number;
+                                updated_at: number;
+                                delivered_at: number | null;
+                            };
+                            target: {
+                                session_id: string;
+                                backend: string;
+                                status: string;
+                                /** @enum {string} */
+                                delivery: "hook" | "resume" | "unsupported" | "chat" | "steer";
+                            };
+                            receipt?: {
+                                /** @enum {string} */
+                                status: "queued" | "steered" | "resumed" | "unsupported" | "failed";
+                                note: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Agent sessions cannot report button presses */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The press_id was already used for a different result */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session-messages": {
         parameters: {
             query?: never;
@@ -31328,7 +31484,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -31466,7 +31622,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay" | "notify";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -31591,7 +31747,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay" | "notify";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -31709,7 +31865,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay" | "notify";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */

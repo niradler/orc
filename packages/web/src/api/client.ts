@@ -18,6 +18,7 @@ import type {
 } from "@orcai/core/chat";
 import type { ChatAnalytics } from "@orcai/core/chat-analytics";
 import type { TerminalLaunchOptions } from "@orcai/core/chat-options";
+import type { ChatUiActionReport } from "@orcai/core/chat-ui";
 import type { PreviewFile, PreviewRequest } from "@orcai/core/desktop-preview";
 import type { FactoryDraft, FactoryFlow, FactoryRun } from "@orcai/core/factory";
 import type { GithubSyncState } from "@orcai/core/github-sync";
@@ -1862,6 +1863,12 @@ export const api = {
       req<SessionMessageResult>("POST", `/sessions/live/${encodeURIComponent(id)}/messages`, {
         body,
       }),
+    reportUiAction: (id: string, report: ChatUiActionReport) =>
+      req<SessionMessageResult>(
+        "POST",
+        `/sessions/live/${encodeURIComponent(id)}/ui-actions`,
+        report,
+      ),
     cancelMessage: (messageId: string) =>
       req<SessionMessage>("POST", `/session-messages/${encodeURIComponent(messageId)}/cancel`),
     moveMessage: (messageId: string, direction: "up" | "down") =>

@@ -15,6 +15,7 @@ import {
   CircleDashed,
   CircleX,
   CornerDownRight,
+  MousePointerClick,
 } from "lucide-react";
 import { type MouseEvent, memo, useId, useState } from "react";
 import { Markdown } from "@/components/Markdown";
@@ -30,7 +31,7 @@ function outcomeDisplay(delivery: SessionDelivery): {
   label: string;
   tone: string;
   borderAccent: string;
-  key: SessionDeliveryOutcome | "relay" | "notify";
+  key: SessionDeliveryOutcome | "relay" | "notify" | "ui_action";
 } {
   if (delivery.kind === "notify") {
     return {
@@ -38,6 +39,14 @@ function outcomeDisplay(delivery: SessionDelivery): {
       tone: "text-on-surface-variant",
       borderAccent: "",
       key: "notify",
+    };
+  }
+  if (delivery.kind === "ui_action" && !delivery.outcome) {
+    return {
+      label: "Done",
+      tone: "text-on-surface-variant",
+      borderAccent: "",
+      key: "ui_action",
     };
   }
   if (delivery.kind === "relay" || !delivery.outcome) {
@@ -96,10 +105,18 @@ function outcomeDisplay(delivery: SessionDelivery): {
 function DeliveryOutcomeIcon({
   outcome,
 }: {
-  outcome: SessionDeliveryOutcome | "relay" | "notify";
+  outcome: SessionDeliveryOutcome | "relay" | "notify" | "ui_action";
 }) {
   if (outcome === "notify")
     return <Bell aria-hidden="true" size={14} className="shrink-0 text-on-surface-variant" />;
+  if (outcome === "ui_action")
+    return (
+      <MousePointerClick
+        aria-hidden="true"
+        size={14}
+        className="shrink-0 text-on-surface-variant"
+      />
+    );
   if (outcome === "failed")
     return <CircleX aria-hidden="true" size={14} className="shrink-0 text-error" />;
   if (outcome === "waiting" || outcome === "interrupted")

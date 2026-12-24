@@ -487,6 +487,7 @@ async function mockApi(
     const path = url.pathname.replace(/^.*\/api/, "");
     const method = request.method();
     if (method !== "GET") requests.push(request);
+    if (path === `/sessions/live/${THREAD}/ui-actions`) return route.fulfill({ json: {} });
     if (path === "/tasks/t1" && method === "GET") return route.fulfill({ json: task });
     if (path === "/tasks/t1" && method === "PATCH")
       return route.fulfill({ json: { ...task, ...request.postDataJSON() } });
@@ -944,8 +945,26 @@ test("orc-ui actions call the API and confirm destructive runs", async ({ page }
   await expect(block.getByTestId("chat-ui-action-result")).toHaveText("Task updated");
   expect(requests.at(-1)?.postDataJSON()).toEqual({ status: "review" });
 
+  // Live entity cards are the user's own controls, so using one tells the agent nothing.
+  const reports = () => requests.filter((request) => request.url().endsWith("/ui-actions"));
+  expect(reports()).toHaveLength(0);
   await block.getByTestId("chat-ui-button").click();
-  await expect.poll(() => requests.at(-1)?.postDataJSON()).toEqual({ status: "done" });
+  await expect
+    .poll(() => reports().map((request) => request.postDataJSON()))
+    .toEqual([
+      {
+        press_id: expect.any(String),
+        results: [
+          { action: "task.update", params: { id: "t1", status: "done" }, outcome: "success" },
+        ],
+      },
+    ]);
+  expect(
+    requests
+      .filter((request) => request.method() === "PATCH")
+      .at(-1)
+      ?.postDataJSON(),
+  ).toEqual({ status: "done" });
 
   const triggers = () => requests.filter((request) => request.url().endsWith("/jobs/j1/trigger"));
   await block.getByTestId("chat-ui-job-run").click();
@@ -958,6 +977,109 @@ test("orc-ui actions call the API and confirm destructive runs", async ({ page }
   await page.getByTestId("confirm-dialog-confirm").click();
   await expect(block.getByTestId("chat-ui-action-result")).toHaveText("Job run started");
   expect(triggers()).toHaveLength(1);
+});
+
+const buttonMessage = (label: string, action: string, params: Record<string, unknown>) =>
+  `\`\`\`orc-ui\n${JSON.stringify({
+    root: "b",
+    elements: {
+      b: { type: "Button", props: { label }, on: { press: { action, params } } },
+    },
+  })}\n\`\`\``;
+
+test("one press with two actions waits for both and reports once, even on a double click", async ({
+  page,
+}) => {
+  const requests: Request[] = [];
+  const block = {
+    root: "b",
+    elements: {
+      b: {
+        type: "Button",
+        props: { label: "Finish and run" },
+        on: {
+          press: [
+            { action: "task.update", params: { id: "t1", status: "done" } },
+            { action: "job.run", params: { id: "j1" } },
+          ],
+        },
+      },
+    },
+  };
+  await mockApi(page, requests, `\`\`\`orc-ui\n${JSON.stringify(block)}\n\`\`\``);
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const reports = () => requests.filter((request) => request.url().endsWith("/ui-actions"));
+  const updates = () => requests.filter((request) => request.method() === "PATCH");
+  await page.getByTestId("chat-ui-button").dblclick();
+  await expect(page.getByRole("dialog", { name: "Run this job now?" })).toBeVisible();
+  await expect(page.getByTestId("chat-ui-button")).toHaveAttribute("aria-disabled", "true");
+  expect(reports()).toHaveLength(0);
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect
+    .poll(() => reports().map((request) => request.postDataJSON()))
+    .toMatchObject([
+      {
+        results: [
+          { action: "task.update", outcome: "success" },
+          { action: "job.run", outcome: "success" },
+        ],
+      },
+    ]);
+  expect(updates()).toHaveLength(1);
+
+  await page.getByTestId("chat-ui-button").click();
+  await expect(page.getByRole("dialog", { name: "Run this job now?" })).toBeVisible();
+  await page.evaluate(() => {
+    history.pushState({}, "", "/settings");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page.getByTestId("chat-ui-button")).toHaveCount(0);
+  await expect
+    .poll(() => reports().at(-1)?.postDataJSON())
+    .toMatchObject({
+      results: [
+        { action: "task.update", outcome: "success" },
+        { action: "job.run", outcome: "cancelled" },
+      ],
+    });
+});
+
+test("a failed or cancelled press is reported, and a lost report is retried with the same press id", async ({
+  page,
+}) => {
+  const requests: Request[] = [];
+  await mockApi(page, requests, buttonMessage("Run it", "job.run", { id: "j1" }));
+  await page.route("**/api/jobs/j1/trigger", (route) =>
+    route.fulfill({ status: 409, json: { error: "Job is already running" } }),
+  );
+  const reports: Record<string, unknown>[] = [];
+  let failures = 1;
+  await page.route(`**/api/sessions/live/${THREAD}/ui-actions`, (route) => {
+    reports.push(route.request().postDataJSON());
+    if (failures-- > 0) return route.fulfill({ status: 503, json: { error: "Restarting" } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  await page.getByTestId("chat-ui-button").click();
+  await page.getByTestId("confirm-dialog-cancel").click();
+  await expect.poll(() => reports).toHaveLength(2);
+  expect(reports[0]).toMatchObject({ results: [{ action: "job.run", outcome: "cancelled" }] });
+  expect(reports[1]).toEqual(reports[0]);
+
+  await page.getByTestId("chat-ui-button").click();
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect(page.getByTestId("chat-ui-action-result")).toContainText("Job is already running");
+  await expect.poll(() => reports).toHaveLength(3);
+  expect(reports[2]).toMatchObject({
+    results: [{ outcome: "error", error: "Job is already running" }],
+  });
+
+  failures = 3;
+  await page.getByTestId("chat-ui-button").click();
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect(page.getByTestId("chat-ui-action-result")).toContainText(
+    "The agent could not be told",
+  );
 });
 
 test("component examples in hidden context and outer code fences remain inert", async ({

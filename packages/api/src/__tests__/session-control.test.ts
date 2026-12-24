@@ -2097,6 +2097,46 @@ describe("session notify policy (#767)", () => {
     await until(() => !chatControl().running(parent.id), "parent idle");
   });
 
+  test("a button press waits for the busy chat, wakes it once and a cancel wakes nothing", async () => {
+    const chat = await startParent("button chat: offer a job", repo);
+    const current = await turnFor("button chat: offer a job");
+    const press = {
+      press_id: crypto.randomUUID(),
+      results: [
+        { action: "job.setEnabled", params: { id: "job1", enabled: true }, outcome: "success" },
+      ],
+    };
+    const report = (body: Record<string, unknown>) =>
+      req(app, "POST", `/sessions/live/${chat.id}/ui-actions`, body);
+    const pressed = () => turns.filter((turn) => turn.prompt.includes("Result: Job enabled"));
+
+    const sent = (await (await report(press)).json<SessionMessageResult>()).message;
+    await deliverIdleSessionMessages();
+    expect(current.steers).toHaveLength(0);
+    expect(pressed()).toHaveLength(0);
+    expect((await inbox(chat.id)).find((row) => row.id === sent.id)?.state).toBe("queued");
+
+    current.release();
+    await until(() => !chatControl().running(chat.id), "chat idle");
+    const wake = await wakeUntil(() => pressed()[0], "button press wake");
+    wake.release();
+    await until(() => !chatControl().running(chat.id), "chat idle again");
+    await report(press);
+    await report({
+      press_id: crypto.randomUUID(),
+      results: [{ action: "job.run", params: { id: "job1" }, outcome: "cancelled" }],
+    });
+    const before = turns.length;
+    await deliverIdleSessionMessages();
+    await Bun.sleep(150);
+    expect(turns).toHaveLength(before);
+    expect(pressed()).toHaveLength(1);
+    const stored = new ChatStore(getSqlite()).get(chat.id);
+    expect(stored?.messages.flatMap((message) => message.deliveries ?? [])).toMatchObject([
+      { kind: "ui_action", title: "Button: Job enabled" },
+    ]);
+  });
+
   test("notify never wakes a child and never enters its turn", async () => {
     const parent = await startParent("notify-card parent: dispatch", repo);
     const parentTurn = await turnFor("notify-card parent: dispatch");

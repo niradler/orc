@@ -234,6 +234,7 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 | `GET` | `/sessions/live/{id}/subagents` | List subagents and their current activity. |
 | `GET` | `/sessions/live/{id}/children` | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup |
 | `GET` `POST` | `/sessions/live/{id}/messages` | Read or queue a message for a live session (`mode`, `reply_to`) |
+| `POST` | `/sessions/live/{id}/ui-actions` | Report the result of a pressed chat button (`press_id` and `results`, one entry per action with `action`, `params`, `outcome` and `error`); web chat only |
 | `POST` | `/session-messages` | Queue a message from an agent session (`X-ORC-Session`) |
 | `POST` | `/session-messages/{id}/cancel` | Cancel a queued message |
 | `POST` | `/session-messages/{id}/move` | Reorder a queued message |

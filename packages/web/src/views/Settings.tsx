@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle, Save } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { AboutSettings } from "@/components/AboutSettings";
 import { AgentSettings } from "@/components/AgentSettings";
 import { AssistantSettingsForm } from "@/components/AssistantSettingsForm";
 import { AttentionSettings } from "@/components/AttentionSettings";
+import { BackgroundSetting } from "@/components/BackgroundSetting";
 import { BrowserSettings } from "@/components/BrowserSettings";
 import { ChannelSettings } from "@/components/ChannelSettings";
 import { ChatSettingsForm } from "@/components/ChatSettingsForm";
@@ -46,7 +47,6 @@ import { TERMINAL_FONT_KEY } from "@/lib/terminal-runtime";
 import {
   CHAT_FONTS,
   CHAT_WIDTHS,
-  DARK_BACKGROUNDS,
   FONT_SIZES,
   setAppearance,
   setTheme,
@@ -186,6 +186,9 @@ export default function Settings() {
     }
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: changeTheme only uses state setters
+  const commitTheme = useCallback((value: "dark" | "light") => void changeTheme(value), []);
+
   return (
     <div ref={rootRef} data-testid="settings-shell">
       {!(phone && activeGroup) && <ViewHeader title="Settings" />}
@@ -249,13 +252,9 @@ export default function Settings() {
                         ))}
                       </fieldset>
                     </div>
+                    <BackgroundSetting disabled={pending} onThemeCommit={commitTheme} />
                     {(
                       [
-                        {
-                          key: "darkBackground",
-                          title: "Dark background",
-                          options: DARK_BACKGROUNDS,
-                        },
                         { key: "font", title: "Interface font", options: UI_FONTS },
                         { key: "desktop", title: "Interface text on desktop", options: FONT_SIZES },
                         { key: "phone", title: "Interface text on phone", options: FONT_SIZES },

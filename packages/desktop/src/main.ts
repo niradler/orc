@@ -280,7 +280,7 @@ function openWindow(url: string): void {
     minWidth: 900,
     minHeight: 600,
     title: "orc",
-    backgroundColor: "#1f1f1e",
+    backgroundColor: "#000000",
     show: false,
     ...(app.isPackaged ? {} : { icon: iconPath }),
     webPreferences: {
