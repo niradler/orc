@@ -1,5 +1,21 @@
+import { queryOptions } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
-import type { HostDirectoryListing } from "@/api/client";
+import { api, type HostDirectoryListing } from "@/api/client";
+
+export const FOLDER_FRESH_MS = 30_000;
+
+export function folderQuery(host: string | null, path = "", filter = "", offset = 0) {
+  return queryOptions({
+    queryKey: ["terminals", "browse", host, path, filter, offset],
+    queryFn: ({ signal }) =>
+      api.terminals.browse(path || undefined, host, { filter, offset, signal }),
+    staleTime: FOLDER_FRESH_MS,
+    gcTime: 60_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
 
 function initialSession(initial: string) {
   return {
@@ -7,6 +23,8 @@ function initialSession(initial: string) {
     history: { paths: [] as string[], index: -1 },
     lastGood: undefined as HostDirectoryListing | undefined,
     selected: null as string | null,
+    filter: "",
+    offset: 0,
     editingAddress: false,
     address: initial,
   };

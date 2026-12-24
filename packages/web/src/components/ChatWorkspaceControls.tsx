@@ -28,6 +28,7 @@ import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useChat } from "@/hooks/useChat";
+import { folderQuery } from "@/hooks/useFolderPickerSession";
 import { useProjects } from "@/hooks/useProjects";
 import { useSsh } from "@/hooks/useSsh";
 import {
@@ -96,11 +97,8 @@ export function ChatWorkspaceControls() {
   const history = useFolderHistory(host);
   const cwd = workspace?.cwd ?? history.last;
   const defaultFolder = useQuery({
-    queryKey: ["chat-default-folder", host],
-    queryFn: () => api.terminals.browse(undefined, host),
+    ...folderQuery(host),
     enabled: !!ssh && !cwd && !thread && !remote,
-    staleTime: 60_000,
-    retry: false,
   });
   const displayPath = cwd || defaultFolder.data?.path || "~";
   const gitPath = cwd || defaultFolder.data?.path || "";

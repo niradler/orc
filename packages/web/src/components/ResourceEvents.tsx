@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { getApiUrl } from "@/api/client";
+import { FOLDER_FRESH_MS } from "@/hooks/useFolderPickerSession";
 import { API_ACCESS_CHANGED } from "@/lib/api-credentials";
 import { activeApiHeaders } from "@/lib/api-hosts";
 import { watchStream } from "@/lib/reconnect";
@@ -25,7 +26,15 @@ function apply(client: QueryClient, message: StreamMessage): void {
   if (message.type === "status") setResourceConnection(message.status);
   else if (message.type === "ready") {
     setResourceConnection("connected");
-    void refreshQueries(client);
+    // Directory snapshots have no event stream. Replaying a just-started SSH scan
+    // on the initial handshake doubles the work before the picker even opens.
+    void refreshQueries(
+      client,
+      (key, query) =>
+        key[0] !== "terminals" ||
+        key[1] !== "browse" ||
+        (query.state.fetchStatus !== "fetching" && query.isStaleByTime(FOLDER_FRESH_MS)),
+    );
   } else if (message.type === "change") {
     const change = parseResources(message.data);
     void invalidateResources(client, change.resources, change.sessions);

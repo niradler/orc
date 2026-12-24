@@ -13,6 +13,7 @@ import { SEND_BLOCKED_HEADERS } from "@orcai/core/session-send";
 import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 import { findRemoteHost, remoteFetch, remoteJson } from "../remote-hosts.js";
+import { BrowseListingSchema, BrowseQuerySchema } from "../terminals/host.js";
 
 const app = createRouter();
 
@@ -331,17 +332,7 @@ app.openapi(
 );
 
 const BrowseHostSchema = z.string().max(255).regex(ALIAS_PATTERN).nullable();
-const BrowseHostQuerySchema = z
-  .union([z.literal(""), z.string().max(255).regex(ALIAS_PATTERN)])
-  .optional();
-const BrowseListingSchema = z
-  .object({
-    host: z.string().nullable(),
-    path: z.string(),
-    parent: z.string().nullable(),
-    directories: z.array(z.string()),
-  })
-  .openapi("RemoteHostBrowse");
+const RemoteBrowseListingSchema = BrowseListingSchema.openapi("RemoteHostBrowse");
 
 app.openapi(
   createRoute({
@@ -351,19 +342,21 @@ app.openapi(
     summary: "List folders on a remote ORC's machine or one of its SSH hosts",
     request: {
       params: idParam,
-      query: z.object({ path: z.string().max(4096).default(""), host: BrowseHostQuerySchema }),
+      query: BrowseQuerySchema,
     },
     responses: {
       200: {
         description: "Folders",
-        content: { "application/json": { schema: BrowseListingSchema } },
+        content: { "application/json": { schema: RemoteBrowseListingSchema } },
       },
     },
   }),
   async (c) => {
     const host = findRemoteHost(c.req.valid("param").id);
-    const { path, host: alias } = c.req.valid("query");
+    const { path, host: alias, filter, offset } = c.req.valid("query");
     const query = new URLSearchParams({ path });
+    if (filter) query.set("filter", filter);
+    if (offset !== undefined) query.set("offset", String(offset));
     // An empty string means the remote's own machine, so forward it rather than
     // letting the remote fall back to its configured execution host.
     if (alias !== undefined) query.set("host", alias);

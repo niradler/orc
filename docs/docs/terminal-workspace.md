@@ -8,6 +8,12 @@ The terminal workspace gives you a shell and file tools in an ORC execution fold
 
 Use the terminal list to select a running terminal. Open its actions to close or inspect it. Closing the view does not necessarily stop the process; check the displayed state before assuming a command ended. A chat session can also open a terminal drawer in its working folder.
 
+## Choose a working folder
+
+Open **Browse folders** in Chat or use **Browse** when starting a terminal. Type part of a name in **Filter folders** to narrow the current folder. Select a row to choose it, or use its arrow to open it. Check the path and press **Select folder** to confirm. The pencil lets you enter a path directly.
+
+Reopening a folder within 30 seconds reuses its listing. Use **Refresh folders** to see changes from another app. For folders with more than 1,000 entries, the arrows beside the count move between groups of results. Filtering searches across all groups on updated servers. Older remote servers can return only their first 1,000 folders. Use the pencil to open a known path there.
+
 ## Files and Git
 
 When a terminal is associated with a checkout, use the file browser to inspect and edit files. The changes view shows working-tree changes and offers available Git actions. Review diffs before staging or committing. A detached checkout may not have a branch or pull request association.

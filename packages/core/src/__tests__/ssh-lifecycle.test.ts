@@ -100,7 +100,7 @@ import { expect } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { codexAdapter } from ${JSON.stringify(resolve(import.meta.dir, "../../../api/src/sessions/codex.ts"))};
-import { hostExec, hostRuntime, retireSshMaster, trackHostProcess } from ${JSON.stringify(modulePath)};
+import { hostExec, hostRuntime, listHostDirectories, retireSshMaster, trackHostProcess } from ${JSON.stringify(modulePath)};
 const host = { kind: "ssh", alias: "fixture", remotePort: 7700,
   apiTarget: "127.0.0.1:7700", secret: undefined, connectTimeoutSecs: 1 };
 const logPath = process.env.HOME + "/events";
@@ -141,6 +141,26 @@ ${body}
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test(
+  "SSH browse resolves home in one command and preserves unusual names",
+  () =>
+    sshScenario(`
+const { mkdirSync, realpathSync, symlinkSync } = await import("node:fs");
+const home = realpathSync(process.env.HOME);
+const name = "one's folder\\nsecond line";
+mkdirSync(home + "/" + name);
+symlinkSync(home + "/" + name, home + "/link");
+const result = await listHostDirectories(host, "");
+expect(events().trim().split("\\n").filter(e => e === "start")).toHaveLength(1);
+expect(result.path).toBe(home);
+expect(result.directories).toContain(name);
+expect(result.directories).not.toContain("link");
+expect((await listHostDirectories(host, "~/" + name)).parent).toBe(home);
+await retireSshMaster(host.alias);
+`),
+  20_000,
+);
 
 test(
   "should recover a stale socket before establishing a shared master",
