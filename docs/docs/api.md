@@ -185,6 +185,21 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 
 For a project agent job, set `action.memory_digest` to `{"stale_days":30}` to check memory activity before scheduled reviews. ORC supplies the current project name and threshold to the worker. Omit this field for an ordinary agent job. A manual run always requests a review.
 
+For example, use this action on a local Git project with a configured Pi model. Select a model explicitly if the provider has no default.
+
+```json
+{
+  "type": "agent",
+  "agent": "pi",
+  "permissions": "read_only",
+  "mcp": "meta",
+  "prompt": "Read the memory-digest skill with skill_read and follow it exactly.",
+  "memory_digest": { "stale_days": 30, "native_mode": "learn" }
+}
+```
+
+`native_mode` accepts `off` (also the default when omitted), `learn` and `maintain`. The last two require a read-only worker and Meta tools. Use a trusted operator to opt in. The [native project memory guide](./assistant.md#review-native-project-memory) explains which files can change. The sources are Claude project Markdown under the default project folder and explicitly scoped Codex notes or single-project task groups in `MEMORY.md` under `memories` or `memories_v2`. Codex notes need a `cwd:` or `cwd=` entry matching the primary checkout. The job ignores arbitrary import directories and custom Claude memory locations.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` `POST` | `/jobs` | List (`enabled`, `project_id`, `limit`, `offset`) / create |

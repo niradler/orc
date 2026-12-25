@@ -11,8 +11,12 @@ export type Routine = z.infer<typeof RoutineSchema>;
 export const MEMORY_DIGEST_INSTRUCTIONS =
   "Read the memory-digest skill with skill_read and follow it exactly.";
 export const DEFAULT_DIGEST_DAYS = 30;
+export const NativeMemoryMode = z.enum(["off", "learn", "maintain"]);
 export const MemoryDigestSchema = z.strictObject({
   stale_days: z.number().int().min(1).max(36500),
+  native_mode: NativeMemoryMode.optional().describe(
+    "Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.",
+  ),
 });
 
 export function legacyMemoryDigestPrompt(projectName: string) {
@@ -107,6 +111,15 @@ export const JobActionSchema = z.discriminatedUnion("type", [
     .superRefine((action, context) => {
       if (action.heartbeat && action.memory_digest)
         context.addIssue({ code: "custom", message: "A heartbeat cannot run a memory digest" });
+      if (
+        action.memory_digest?.native_mode &&
+        action.memory_digest.native_mode !== "off" &&
+        (action.permissions !== "read_only" || action.mcp !== "meta")
+      )
+        context.addIssue({
+          code: "custom",
+          message: "Native memory review requires Read-only tools and Meta ORC tools",
+        });
       if (action.heartbeat && (action.permissions !== "read_only" || action.mcp !== "none"))
         context.addIssue({ code: "custom", message: "Heartbeat requires read_only and mcp none" });
       const efforts = action.effort

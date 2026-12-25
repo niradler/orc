@@ -4,6 +4,7 @@ import { type JobAction, MemoryDigestSchema, RoutineSchema } from "@orcai/core/j
 import { getSqlite } from "@orcai/db/client";
 import { MemoryStore } from "@orcai/db/memories";
 import type { Job } from "@orcai/db/schema";
+import { prepareNativeReview } from "./native-review.js";
 
 const digestFlow = FlowDefinitionSchema.parse({
   name: RoutineSchema.enum["memory-digest"],
@@ -21,7 +22,13 @@ const digestFlow = FlowDefinitionSchema.parse({
   ],
 });
 
-function reviewDue(jobId: string, project: string, days: number, now: number): boolean {
+function reviewDue(
+  jobId: string,
+  project: string,
+  days: number,
+  now: number,
+  native = false,
+): boolean {
   const db = getSqlite();
   // Changes during a successful review still need a subsequent pass.
   const last = db
@@ -30,7 +37,11 @@ function reviewDue(jobId: string, project: string, days: number, now: number): b
     )
     .get(jobId)?.started_at;
   return new MemoryStore(db).list(project).some((memory) => {
-    if (last == null || memory.updated_at >= last) return true;
+    if (
+      last == null ||
+      (memory.updated_at >= last && !(native && memory.author === `native-digest:${jobId}`))
+    )
+      return true;
     if (memory.name === "user-profile" || memory.name === "agent-notes") return false;
     const staleAt = memory.activity_at + days * 86400;
     return staleAt >= last && staleAt < now;
@@ -44,15 +55,18 @@ export function prepareMemoryDigest(
 ) {
   const project = job.project_id;
   if (!project) throw new Error("Memory digest requires a project");
-  const { stale_days } = MemoryDigestSchema.parse(action.memory_digest);
+  const { stale_days, native_mode = "off" } = MemoryDigestSchema.parse(action.memory_digest);
   const owner = getSqlite()
     .query<{ name: string }, [string]>("SELECT name FROM projects WHERE id=?")
     .get(project);
   if (!owner) throw new Error("Memory digest project no longer exists");
+  const native = native_mode === "off" ? undefined : prepareNativeReview(job, project, native_mode);
   const now = Math.floor(Date.now() / 1000);
   const step = startFlow(digestFlow, {
     now,
-    vars: { due: !scheduled || reviewDue(job.id, project, stale_days, now) },
+    vars: {
+      due: !scheduled || native?.due || reviewDue(job.id, project, stale_days, now, !!native),
+    },
   });
   const next = step.actions[0];
   if (next?.kind === "complete" && next.nodeId === "idle")
@@ -62,9 +76,25 @@ export function prepareMemoryDigest(
   return {
     action: {
       ...action,
-      prompt: [action.prompt, `project: ${owner.name}`, `stale_days: ${stale_days}`].join("\n"),
+      prompt: [
+        action.prompt,
+        `project: ${owner.name}`,
+        `stale_days: ${stale_days}`,
+        native?.instructions,
+      ]
+        .filter(Boolean)
+        .join("\n"),
     },
-    finish() {
+    finish(runId: string, output: string) {
+      if (
+        native &&
+        !/memory-digest: merged \d+, corrected \d+, promoted \d+ to KB, \d+ skill proposals\b/i.test(
+          output,
+        )
+      )
+        throw new Error(
+          "Native review incomplete. The worker did not return the memory digest report.",
+        );
       const result = advanceFlow(
         digestFlow,
         step.state,
@@ -73,6 +103,7 @@ export function prepareMemoryDigest(
       );
       if (result.state.status !== "completed")
         throw new Error("Memory digest review did not complete");
+      return native?.finish(runId);
     },
   };
 }

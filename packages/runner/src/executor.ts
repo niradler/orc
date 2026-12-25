@@ -259,7 +259,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     };
 
     if (plan.action && plan.action.type !== "command" && plan.action.type !== "flow") {
-      const output = await runJobAction(
+      const agentOutput = await runJobAction(
         job,
         plan.action,
         runId,
@@ -270,7 +270,9 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         markStarted,
         signal,
       );
-      plan.finish?.();
+      signal?.throwIfAborted();
+      const summary = plan.finish?.(runId, agentOutput);
+      const output = summary ? [agentOutput, summary].filter(Boolean).join("\n") : agentOutput;
       await db
         .insert(job_run_logs)
         .values({ run_id: runId, ts: new Date(), stream: "stdout", line: output });

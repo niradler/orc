@@ -8,6 +8,12 @@ A memory is a short project or explicitly shared global fact (ports, conventions
 
 At work-unit completion, `orc-sdlc` directs the agent to the delivery section of `references/review-and-delivery.md`. It reviews actual memory changes, corrects contradictions within scope, and records verified reusable lessons in the relevant KB or maintained documentation. No durable learning means no new write. `orc-platform` supplies memory operations in `references/memory.md` and knowledge, embedding and document operations in `references/knowledge.md`. This is agent workflow guidance, not guaranteed review of every session from an external client.
 
+## Native project evidence
+
+The optional job setting `memory_digest.native_mode` is independent of manual transfers and the Claude sharing rule. Scheduled reviews compare a fingerprint of scoped source revisions and verified claims against the last successful review. The worker receives only canonical topic names. Its read-only review must finish before the runner rechecks the project, job, notes and committed evidence. Pi also needs successful scoped skill and memory reads. No raw notes enter the memory ledger or prompts.
+
+The native verifier accepts bounded typed facts. A job can update its own records. Conflicts with other writers stay in the run report. Maintain records a minimal recovery entry in Audit before same-width edits to Claude port values. If interrupted, compare the old and new digits and source revision before restoring anything. A failed run leaves review due. No native file deletion, broad synchronization or change to native recall is part of this process.
+
 ## Ordinary retrieval
 
 - `search` searches KB documents first, then memories and tasks. A KB failure is reported without discarding memory and task results.

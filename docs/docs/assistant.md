@@ -8,9 +8,23 @@ Ask “What can you do?” for examples based on your configured integrations, m
 
 Open **Jobs** and select **All projects** to see Assistant’s routines. **System** jobs can be disabled and re-enabled. ORC keeps their history and blocks deletion from Jobs.
 
-- **memory-digest** checks Assistant’s project every six hours. Its flow starts a worker only when at least one memory is new, changed or has crossed the 30-day inactivity threshold since the last successful review. Failed reviews leave the work due. **Run** requests a review immediately.
+- **memory-digest** checks Assistant’s project every six hours. Its flow starts a worker for new, changed or newly inactive memories (30 days by default), or changed evidence when [native review](#review-native-project-memory) is on. Failed reviews leave the work due. **Run** requests a review immediately.
 - **morning-brief** starts disabled. Enable it for a weekday summary of open work at 09:00. You can ask Assistant to schedule a separate evening brief.
 - **heartbeat** starts disabled. Enable it for follow-ups on standing goals.
+
+### Review native project memory
+
+Open **Jobs**, edit the local project's memory digest and choose **Destination → Native project memory**. Check the selected project. The built-in Assistant routine belongs to Assistant's own project. For another repository, ask Assistant to create a [project memory digest](./api.md#jobs-webhooks-and-channels) with native review off, then edit that job. Select **Read-only tools** and **Meta** ORC tools.
+
+| Mode | What happens on the next review |
+| --- | --- |
+| Off (default) | The digest uses ORC memory only. Independent Claude sharing rules and manual transfers keep working. |
+| Learn | ORC checks project notes against committed files and saves verified facts in project memory. Native files stay unchanged. |
+| Learn & Maintain | ORC can also correct an unambiguous port number in an editable Claude project note. Codex stays read-only. |
+
+Select **Run** and check the job output for learned facts, corrected notes and items that need review. For example, a note saying `API port: 8146` with `API_PORT=8147` in the committed `.env.example` yields a project fact for port 8147. Maintain can change those four digits. Different-length replacements, conflicting human records and unsupported guidance need review. ORC never deletes a native note. Check **Audit** for the source identifier and the old and new values before reversing a correction in the original note.
+
+Use a local Git checkout or registered worktree. The digest uses the primary checkout's committed `.env.example` and `package.json`. It recognizes explicit API, web and development ports, package managers, Node.js requirements and common package scripts. It skips unrelated or unscoped Codex groups and does not read session transcripts. A source identifier in the report is the provider and the first 16 hexadecimal characters of the SHA-256 of the absolute note path. Private note text stays out of reports.
 
 ## Find work that needs you
 
