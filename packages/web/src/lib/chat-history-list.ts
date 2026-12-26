@@ -100,8 +100,9 @@ function timestamp(value: number | string | null | undefined): number {
   const result = typeof value === "number" ? value : value ? Date.parse(value) : 0;
   return Number.isFinite(result) ? result : 0;
 }
+const nativeAgent = (agent: string) => (agent === "cursor" ? "cursor-agent" : agent);
 const nativeKey = (agent: string, id: string, host?: string | null) =>
-  JSON.stringify([host || null, agent === "cursor" ? "cursor-agent" : agent, id]);
+  JSON.stringify([host || null, nativeAgent(agent), id]);
 const runtimeKey = (agent: string, id: string) => JSON.stringify([agent, id]);
 
 export function nativeHistoryEntry(session: LiveSession): ChatHistoryEntry {
@@ -138,7 +139,7 @@ export function chatHistoryList(
   const contentMatches = new Set<string>();
   const liveEntries = new Map<string, ChatHistoryEntry>();
   const chatEntries = new Map<string, ChatHistoryEntry>();
-  const savedDates = new Map(saved.map((thread) => [thread.id, thread.updatedAt]));
+  const savedById = new Map(saved.map((thread) => [thread.id, thread]));
   for (const tab of tabs) {
     if (
       !tab.thread &&
@@ -153,6 +154,7 @@ export function chatHistoryList(
     )
       continue;
     const title = tab.thread?.title || "New session";
+    const stored = tab.thread && savedById.get(tab.thread.id);
     const id = tab.thread ? `chat:${tab.thread.id}` : `draft:${tab.key}`;
     const entry: ChatHistoryEntry = {
       kind: "local",
@@ -163,7 +165,7 @@ export function chatHistoryList(
       title,
       updatedAt: Math.max(
         timestamp(tab.thread?.updatedAt),
-        timestamp(tab.thread && savedDates.get(tab.thread.id)),
+        timestamp(stored?.updatedAt),
         tab.messages.reduce((latest, message) => Math.max(latest, timestamp(message.timestamp)), 0),
         tab.thread ? 0 : timestamp(tab.createdAt),
       ),
@@ -181,11 +183,22 @@ export function chatHistoryList(
     )
       observe(entry, "needs-you");
     entries.push(entry);
-    if (tab.thread) chatEntries.set(tab.thread.id, entry);
     keywords.set(entry.id, `${title} ${tab.config.agent} ${tab.thread?.cwd ?? ""}`);
-    if (tab.thread?.runtimeId)
-      identities.set(nativeKey(tab.config.agent, tab.thread.runtimeId, tab.thread.host), entry);
-    if (tab.thread?.sourceId) sources.set(tab.thread.sourceId, entry);
+    const thread = tab.thread;
+    if (!thread) continue;
+    chatEntries.set(thread.id, entry);
+    // A newer alias may sort ahead of the saved copy of a partially loaded tab.
+    const compatible =
+      stored &&
+      (!stored.agent || nativeAgent(stored.agent) === nativeAgent(tab.config.agent)) &&
+      (thread.host === undefined || stored.host === undefined || thread.host === stored.host) &&
+      (!thread.sourceId || !stored.sourceId || thread.sourceId === stored.sourceId) &&
+      (!thread.runtimeId || !stored.runtimeId || thread.runtimeId === stored.runtimeId);
+    const source = thread.sourceId || (compatible && stored.sourceId);
+    const runtime = thread.runtimeId || (compatible && stored.runtimeId);
+    const host = thread.host === undefined && compatible ? stored.host : thread.host;
+    if (runtime) identities.set(nativeKey(tab.config.agent, runtime, host), entry);
+    if (source) sources.set(source, entry);
   }
   for (const thread of [...saved].sort(
     (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
@@ -199,8 +212,6 @@ export function chatHistoryList(
       if (thread.running) observe(tab, "working");
       if (thread.title) tab.title = thread.title;
       keywords.set(tab.id, `${keywords.get(tab.id) ?? ""} ${thread.title}`);
-      if (thread.sourceId && !sources.has(thread.sourceId)) sources.set(thread.sourceId, tab);
-      if (key && !identities.has(key)) identities.set(key, tab);
       continue;
     }
     const existing =

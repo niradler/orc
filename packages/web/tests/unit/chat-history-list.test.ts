@@ -533,7 +533,10 @@ for (const alias of [parentAlias, workerAlias]) {
   });
 }
 
-function opened(thread: typeof saved, identity = {}) {
+function opened(
+  thread: typeof saved,
+  identity: { host?: string; sourceId?: string; runtimeId?: string } = {},
+) {
   return {
     key: "open",
     config: { agent: thread.agent },
@@ -571,6 +574,9 @@ test("a partial tab never adopts a conflicting saved identity", () => {
     const rows = chatHistoryList([opened(saved, identity)], [saved, parentAlias], [live], []);
     expect(rows.map((row) => row.kind).sort()).toEqual(["local", "saved"]);
   }
+  const differentAgent = opened({ ...saved, agent: "pi" });
+  const rows = chatHistoryList([differentAgent], [saved, parentAlias], [live], []);
+  expect(rows.map((row) => row.kind).sort()).toEqual(["local", "saved"]);
 });
 
 test("opening a worker without launch metadata keeps its saved link and unread activity", () => {
