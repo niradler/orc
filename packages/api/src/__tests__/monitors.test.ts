@@ -328,7 +328,21 @@ test("pending and missing rollups stay quiet, aggregate failures still alert and
   expect(visibleAlerts()).toMatchObject([{ requires_action: 0 }]);
 });
 
-test("legacy check IDs seed their unknown class once without hiding new IDs", async () => {
+test("swapping the same failing and held IDs is one bounded update", async () => {
+  await create();
+  const extra = run("STARTUP_FAILURE", "x", "setup");
+  const other = run("FAILURE", "y", "extra");
+  rollup = checks("FAILURE", hold, run("FAILURE", "b", "unit"), extra, other);
+  await tick();
+  rollup = checks("FAILURE", run("FAILURE"), run("ACTION_REQUIRED", "b", "unit"), extra, other);
+  await renew();
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([
+    summary("failed checks: test [REDACTED], setup; action required: unit"),
+  ]);
+});
+
+test("legacy check IDs seed their unknown class once without hiding new IDs or heads", async () => {
   const m = await create({ source: { ...source, events: ["checks_failed"] } });
   seedLegacy(m.id);
   rollup = checks("FAILURE", hold);
@@ -343,6 +357,11 @@ test("legacy check IDs seed their unknown class once without hiding new IDs", as
   expect(events()[1]?.summary).toBe(
     summary("failed checks: build; action required: deploy [REDACTED]"),
   );
+  seedLegacy(m.id);
+  head = "b".repeat(40);
+  rollup = checks("FAILURE", hold);
+  await renew();
+  expect(events()[2]?.summary).toBe(summary("action required: deploy [REDACTED]"));
 });
 
 test("review threads resolve and reopen once across restart without clearing check attention", async () => {
@@ -390,6 +409,22 @@ test("sample order and disappearance are quiet, a comment and resolution wake th
     summary("new review or comment; review thread resolved"),
   );
   expect(events()).toHaveLength(1);
+});
+
+test("a returning thread is visible without claiming a new comment or a resolution", async () => {
+  await create();
+  const other = thread("t2", false, "c2");
+  threads = [thread("t1", false, "c1"), other];
+  await tick();
+  threads = [other];
+  await renew();
+  threads = [thread("t1", true, "c1"), other];
+  await renew();
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([summary("review thread now visible")]);
+  expect(visibleAlerts()).toEqual([
+    { session_id: "owner", body: "review thread now visible", requires_action: 0 },
+  ]);
 });
 
 test("legacy review hashes seed silently unless a comment changed during upgrade", async () => {

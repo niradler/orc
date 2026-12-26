@@ -32,4 +32,10 @@ Choose a connection, recipient and event type. Trigger a matching event and chec
 
 ## GitHub comments
 
-Each PR watch keeps one current update in the inbox. Comments and ordinary reviews are quiet. New failed checks, conflicts and requests for changes appear under **Needs you** until all blockers clear or the PR closes. Open the notification to return to the session. GitHub access and repository permissions determine whether ORC can show or act on the comment.
+Each PR watch keeps one current update in the inbox. Open it to return to the session. Comments, ordinary reviews and threads that resolve or reopen are quiet. New failed checks, checks requiring action, conflicts and requests for changes appear under **Needs you** until all blockers clear or the PR closes.
+
+**Action required** means GitHub is waiting for action. Open the check to see why. If GitHub reports an unsuccessful overall result and the only visible blocker requires action, ORC reports that hold. It lists any visible failures separately.
+
+The watch samples up to 100 checks and the last 100 review threads. A thread has to appear in consecutive polls for ORC to report a change in its resolution. **Review thread now visible** can mean an older thread returned to the sample.
+
+After an upgrade, older watches need one poll to distinguish holds from failures on existing check IDs and to record thread state. A change between those states during that first poll can go unreported. GitHub access and repository permissions determine whether ORC can show or act on a comment.

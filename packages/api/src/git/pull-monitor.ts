@@ -13,7 +13,7 @@ const query = `query OrcMonitor($owner:String!,$name:String!,$number:Int!) {
       state headRefOid mergeable reviewDecision
       reviews(last:1) { nodes { id state } }
       comments(last:1) { nodes { id } }
-      reviewThreads(last:100) { nodes { comments(last:1) { nodes { id } } } }
+      reviewThreads(last:100) { nodes { id isResolved comments(last:1) { nodes { id } } } }
       commits(last:1) {
         nodes { commit { oid statusCheckRollup {
           state contexts(first:100) { nodes {
@@ -39,7 +39,9 @@ const pullResponse = z.object({
         reviewDecision: z.string().nullable(),
         reviews: z.object({ nodes: z.array(z.object({ id: z.string(), state: z.string() })) }),
         comments,
-        reviewThreads: z.object({ nodes: z.array(z.object({ comments })) }),
+        reviewThreads: z.object({
+          nodes: z.array(z.object({ id: z.string(), isResolved: z.boolean(), comments })).max(100),
+        }),
         commits: z.object({
           nodes: z
             .array(
@@ -78,10 +80,59 @@ const baselineSchema = z.object({
   conflict: z.boolean(),
   failed: z.boolean(),
   failureIds: z.array(z.string()),
+  holdIds: z.array(z.string()).optional(),
   review: z.string(),
+  threads: z
+    .array(z.object({ id: z.string(), resolved: z.boolean(), comment: z.string().nullable() }))
+    .max(100)
+    .optional(),
   decision: z.string().nullable(),
   pending: z.array(z.string()).optional(),
 });
+
+function reviewHash(...parts: unknown[]): string {
+  return new Bun.CryptoHasher("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+type Pull = z.infer<typeof pullResponse>["data"]["repository"]["pullRequest"];
+type Baseline = z.infer<typeof baselineSchema>;
+
+function reviewChanges(
+  data: Pull,
+  previous: Baseline,
+  review: string,
+  threads: NonNullable<Baseline["threads"]>,
+  token: string,
+): string[] {
+  // Older watches hashed ordered thread comments without IDs or resolution state.
+  const comparable = previous.threads
+    ? review
+    : reviewHash(data.reviews, data.comments, {
+        nodes: data.reviewThreads.nodes.map(({ comments }) => ({ comments })),
+      });
+  const decision = data.reviewDecision;
+  let updated = previous.review !== comparable || decision !== previous.decision;
+  const transitions = new Set<string>();
+  if (previous.threads) {
+    const prior = new Map(previous.threads.map((t) => [t.id, t]));
+    for (const thread of threads) {
+      const old = prior.get(thread.id);
+      if (!old) {
+        transitions.add("review thread now visible");
+        continue;
+      }
+      if (thread.comment && thread.comment !== old.comment) updated = true;
+      if (old.resolved !== thread.resolved)
+        transitions.add(thread.resolved ? "review thread resolved" : "review thread reopened");
+    }
+  }
+  const details = [...transitions];
+  if (updated)
+    details.unshift(
+      decision ? `review updated (${bounded(decision, token)})` : "new review or comment",
+    );
+  return details;
+}
 
 function bounded(value: string, token: string) {
   return redactRegisteredSecrets(value, [token])
@@ -113,69 +164,86 @@ export async function observePull(
   const commit = data.commits.nodes[0]?.commit;
   if (commit?.oid !== data.headRefOid) throw new Error("PR head is updating");
   const rollup = commit.statusCheckRollup;
-  const failing = (rollup?.contexts.nodes ?? []).filter((item) =>
+  const contexts = rollup?.contexts.nodes ?? [];
+  const holds = contexts.filter(
+    (item) => "conclusion" in item && item.conclusion === "ACTION_REQUIRED",
+  );
+  const failing = contexts.filter((item) =>
     "conclusion" in item
-      ? ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"].includes(
-          item.conclusion ?? "",
-        )
+      ? ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE"].includes(item.conclusion ?? "")
       : ["ERROR", "FAILURE"].includes(item.state),
   );
-  const failed = failing.length > 0 || rollup?.state === "FAILURE" || rollup?.state === "ERROR";
+  // A hold can account for a red rollup on its own.
+  const failed =
+    failing.length > 0 ||
+    (!holds.length && (rollup?.state === "FAILURE" || rollup?.state === "ERROR"));
+  const blocked = failed || holds.length > 0;
   const failureIds = failing.map((c) => c.id).sort();
+  const holdIds = holds.map((c) => c.id).sort();
   const previous = baseline ? baselineSchema.parse(JSON.parse(baseline)) : null;
   const head = data.headRefOid;
   const changed = previous?.head !== head;
   const conflict =
     data.mergeable === "CONFLICTING" ||
     (data.mergeable === "UNKNOWN" && !changed && previous?.conflict === true);
-  const review = new Bun.CryptoHasher("sha256")
-    .update(JSON.stringify([data.reviews, data.comments, data.reviewThreads]))
-    .digest("hex");
+  const review = reviewHash(data.reviews, data.comments);
+  const threads = data.reviewThreads.nodes.map(({ id, isResolved, comments }) => ({
+    id,
+    resolved: isResolved,
+    comment: comments.nodes[0]?.id ?? null,
+  }));
   const decision = data.reviewDecision;
   const terminal = data.state !== "OPEN";
   const details: string[] = [];
   const pending = new Set(previous?.pending ?? []);
-  if (!failed) pending.delete("checks");
+  if (!blocked) pending.delete("checks");
   if (!conflict) pending.delete("conflict");
   if (decision !== "CHANGES_REQUESTED") pending.delete("review");
   let attention = false;
-  const names = failing.slice(0, 3).map((c) => bounded("name" in c ? c.name : c.context, token));
-  const ciSummary = names.length ? `failed checks: ${names.join(", ")}` : "CI failed";
-  if (terminal || previous) {
-    if (terminal) {
-      if (source.events.includes("closed"))
-        details.push(data.state === "MERGED" ? "merged" : "closed");
-    } else if (previous) {
-      if (
-        source.events.includes("checks_failed") &&
-        failed &&
-        (changed || !previous.failed || failureIds.some((id) => !previous.failureIds.includes(id)))
-      ) {
-        details.push(ciSummary);
-        pending.add("checks");
+  const names = (items: typeof contexts) =>
+    items.map((c) => bounded("name" in c ? c.name : c.context, token)).join(", ");
+  const checks: string[] = [];
+  const shownFailures = failing.slice(0, holds.length ? 2 : 3);
+  if (failing.length) checks.push(`failed checks: ${names(shownFailures)}`);
+  else if (failed) checks.push("CI failed");
+  if (holds.length)
+    checks.push(`action required: ${names(holds.slice(0, 3 - shownFailures.length))}`);
+  const ciSummary = checks.join("; ");
+  if (terminal) {
+    if (source.events.includes("closed"))
+      details.push(data.state === "MERGED" ? "merged" : "closed");
+  } else if (previous) {
+    // Legacy failureIds included both classes. Seed known IDs once on the same head.
+    const previousHolds = previous.holdIds ?? previous.failureIds;
+    if (
+      source.events.includes("checks_failed") &&
+      blocked &&
+      (changed ||
+        (failed && !previous.failed) ||
+        failureIds.some((id) => !previous.failureIds.includes(id)) ||
+        holdIds.some((id) => !previousHolds.includes(id)))
+    ) {
+      details.push(ciSummary);
+      pending.add("checks");
+      attention = true;
+    }
+    if (source.events.includes("review")) {
+      details.push(...reviewChanges(data, previous, review, threads, token));
+      if (decision === "CHANGES_REQUESTED" && decision !== previous.decision) {
+        pending.add("review");
         attention = true;
       }
-      if (
-        source.events.includes("review") &&
-        (previous.review !== review || decision !== previous.decision)
-      ) {
-        if (decision === "CHANGES_REQUESTED" && decision !== previous.decision) {
-          pending.add("review");
-          attention = true;
-        }
-        details.push(decision ? `review updated (${decision})` : "new review or comment");
-      }
-      if (source.events.includes("conflict") && conflict && (changed || !previous.conflict)) {
-        details.push("merge conflict");
-        pending.add("conflict");
-        attention = true;
-      }
+    }
+    if (source.events.includes("conflict") && conflict && (changed || !previous.conflict)) {
+      details.push("merge conflict");
+      pending.add("conflict");
+      attention = true;
     }
   }
   return {
     terminal,
     initialStatus:
-      !previous && failed && source.events.includes("checks_failed")
+      !previous && blocked && source.events.includes("checks_failed")
         ? `At start @ ${head}: ${ciSummary}`
         : undefined,
     clearAttention: terminal || (Boolean(previous?.pending?.length) && pending.size === 0),
@@ -184,7 +252,9 @@ export async function observePull(
       conflict,
       failed,
       failureIds,
+      holdIds,
       review,
+      threads,
       decision,
       pending: [...pending],
     }),
