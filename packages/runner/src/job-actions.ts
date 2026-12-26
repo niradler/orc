@@ -15,6 +15,7 @@ import { acquireAgentSlot } from "./agent-slots.js";
 import { drainPendingNodes, startFlowForTask } from "./flow-runner.js";
 import { type JobWorkspace, prepareJobWorkspace } from "./job-workspace.js";
 import { prepareMemoryDigest } from "./memory-digest.js";
+import { allowDigestRead } from "./native-review.js";
 import { runHeartbeat } from "./standing-goals.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
@@ -30,7 +31,9 @@ type ActionJob = {
 export function prepareJobAction(
   job: Job,
   scheduled: boolean,
-): { skip: string } | { action: Job["action"]; finish?: () => void } {
+):
+  | { skip: string }
+  | { action: Job["action"]; finish?: (runId: string, output: string) => string | undefined } {
   const { action } = job;
   if (action?.type === "agent" && action.memory_digest)
     return prepareMemoryDigest(job, action, scheduled);
@@ -87,9 +90,12 @@ export async function runJobAction(
   const sqlite = getSqlite();
   const project = job.project_id
     ? sqlite
-        .query<{ scope: string | null }, [string]>("SELECT scope FROM projects WHERE id=?")
+        .query<{ scope: string | null; name: string }, [string]>(
+          "SELECT scope,name FROM projects WHERE id=?",
+        )
         .get(job.project_id)
     : null;
+  const native = action.memory_digest?.native_mode && action.memory_digest.native_mode !== "off";
   const sessionId = ulid();
   const host =
     job.settings?.host === undefined ? resolveExecHost() : execHostFor(job.settings.host);
@@ -176,6 +182,7 @@ export async function runJobAction(
       permissionMode: run.permissionMode,
       ...(run.toolAllowlist ? { toolAllowlist: run.toolAllowlist } : {}),
       orcMcp: !!action.mcp && action.mcp !== "none",
+      ...(native && project ? { orcMcpProject: project.name } : {}),
       ...(action.mcp && action.mcp !== "none" ? { orcMcpMode: action.mcp } : {}),
       ...(chatAgentOptions ? { chatAgentOptions } : {}),
       systemPromptAppend:
@@ -188,7 +195,20 @@ export async function runJobAction(
     const activeSession = session;
     const events = (async () => {
       let completed = false;
+      const requiredReads = new Set(["skill_read", "memory_list"]);
+      const requests = new Map<string, string>();
       for await (const event of activeSession.events()) {
+        if (native && action.agent === "pi" && project) {
+          if (event.type === "tool_use" && event.data.name.endsWith("__tool_invoke")) {
+            const input = JSON.parse(event.data.input);
+            if (allowDigestRead({ tool: event.data.name, input }, project.name))
+              requests.set(event.data.id, input.name);
+          }
+          if (event.type === "tool_result" && !event.data.isError) {
+            const name = requests.get(event.data.toolUseId);
+            if (name) requiredReads.delete(name);
+          }
+        }
         sqlite
           .query("UPDATE gateway_sessions SET last_activity_at=unixepoch() WHERE id=?")
           .run(sessionId);
@@ -203,12 +223,21 @@ export async function runJobAction(
         if (event.type === "permission_request")
           activeSession.respondPermission(
             event.data.requestId,
-            run.autoApprove ? "approved" : "denied",
+            run.autoApprove ||
+              (native &&
+                project &&
+                action.agent === "pi" &&
+                action.mcp === "meta" &&
+                allowDigestRead(event.data, project.name))
+              ? "approved"
+              : "denied",
           );
         if (event.type === "error") throw new Error(event.data);
         if (event.type === "result") {
           if (event.data.outcome === "failed" || event.data.outcome === "stopped")
             throw new Error("Agent did not complete successfully");
+          if (native && action.agent === "pi" && requiredReads.size)
+            throw new Error("Native review incomplete. Required ORC reads did not succeed.");
           runtimeId = event.data.runtimeSessionId ?? runtimeId;
           completed = true;
           break;

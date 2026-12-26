@@ -37763,6 +37763,11 @@ export interface components {
                 };
                 memory_digest?: {
                     stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
                 };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
@@ -37960,6 +37965,11 @@ export interface components {
                 };
                 memory_digest?: {
                     stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
                 };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
@@ -38161,6 +38171,11 @@ export interface components {
                 };
                 memory_digest?: {
                     stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
                 };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";

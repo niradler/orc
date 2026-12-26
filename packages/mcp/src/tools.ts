@@ -2172,7 +2172,12 @@ function privilegedJob(
   level: number,
 ): string | null {
   const action = job.action as
-    | { type?: unknown; permissions?: AgentPermission; options?: ChatAgentOptions }
+    | {
+        type?: unknown;
+        permissions?: AgentPermission;
+        options?: ChatAgentOptions;
+        memory_digest?: { native_mode?: string };
+      }
     | null
     | undefined;
   if (level >= 4) return null;
@@ -2184,6 +2189,8 @@ function privilegedJob(
   )
     return "sets environment variables";
   if (action?.type !== "agent") return null;
+  if (action.memory_digest?.native_mode && action.memory_digest.native_mode !== "off")
+    return "accesses native project memories";
   const permissions = action.permissions ?? "ask";
   const rank = { read_only: 0, ask: 1, accept_edits: 2, auto: 4 } as const;
   if (rank[permissions] > level) return `runs with permissions ${permissions}`;
