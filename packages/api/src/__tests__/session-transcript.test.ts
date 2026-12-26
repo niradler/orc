@@ -594,7 +594,7 @@ describe("transcript and search routes", () => {
     expect(body.turns[1].blocks[0].text).toContain("needle-abc");
   });
 
-  test("a job session reads the transcript of its discovered twin", async () => {
+  test("a job session reads its discovered transcript only on the same host", async () => {
     const db = getSqlite();
     db.exec("SAVEPOINT job_session");
     try {
@@ -605,6 +605,16 @@ describe("transcript and search routes", () => {
       const res = await req(app, "GET", "/sessions/live/jobtwn/transcript");
       expect(res.status).toBe(200);
       expect((await res.json()).total).toBe(5);
+      const review = db.prepare(`INSERT INTO gateway_sessions
+        (id,backend,mode,chat_id,status,role,runtime_session_id,execution_host)
+        VALUES (?, 'claude-cli','agent:claude-cli','__task-loop__','stopped','reviewer',?,?)`);
+      review.run("local-review", CLAUDE_ID, null);
+      review.run("remote-review", CLAUDE_ID, "remote");
+      const local = await req(app, "GET", "/sessions/live/local-review/transcript");
+      expect(local.status).toBe(200);
+      expect((await local.json()).turns[1].blocks[0].text).toContain("needle-abc");
+      const remote = await req(app, "GET", "/sessions/live/remote-review/transcript");
+      expect(remote.status).toBe(404);
       const search = "/sessions/live/search?q=needle-abc";
       expect((await (await req(app, "GET", search)).json()).hits).toEqual([]);
       const included = await req(app, "GET", `${search}&include_hidden=true`);
