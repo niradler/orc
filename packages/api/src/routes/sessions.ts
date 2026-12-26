@@ -1600,12 +1600,17 @@ app.openapi(liveTranscriptRoute, async (c) => {
   const row =
     own && !own.transcript_path && own.runtime_session_id
       ? (getSqlite()
-          .query<NonNullable<typeof own>, [string, string, string]>(
+          .query<NonNullable<typeof own>, [string, string, string, string]>(
             `SELECT * FROM gateway_sessions
-             WHERE runtime_session_id = ? AND backend = ? AND IFNULL(execution_host, '') = ?
+             WHERE runtime_session_id = ? AND backend IN (?, ?) AND IFNULL(execution_host, '') = ?
                AND transcript_path IS NOT NULL LIMIT 1`,
           )
-          .get(own.runtime_session_id, own.backend, own.execution_host ?? "") ?? own)
+          .get(
+            own.runtime_session_id,
+            own.backend,
+            sessionMessageBackend(own.backend),
+            own.execution_host ?? "",
+          ) ?? own)
       : own;
   access.require(row?.project_id);
   if (row?.transcript_path) {
