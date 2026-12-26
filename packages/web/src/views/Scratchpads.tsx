@@ -26,6 +26,7 @@ import { ResponsiveFilters } from "@/components/ResponsiveFilters";
 import { ScratchpadDownloadMenu } from "@/components/scratchpad/ScratchpadDownloadMenu";
 import { ScratchpadEditor } from "@/components/scratchpad/ScratchpadEditor";
 import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
+import { PadTasks } from "@/components/TaskAttachments";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -620,6 +621,9 @@ function ScratchpadPage({ id }: { id: string }) {
         </p>
       )}
 
+      {pad.project_id && !pad.archived_at && !fullscreen && (
+        <PadTasks id={pad.id} projectId={pad.project_id} />
+      )}
       {/* Dialogs sit at z-50, so the properties and access dialogs still open over full screen. */}
       <div
         data-testid="scratchpad-stage"

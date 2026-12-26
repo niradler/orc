@@ -1,4 +1,5 @@
 import type { SessionDelivery, SessionDeliveryLink } from "@orcai/core/session-messages";
+import { scratchpadPath } from "./scratchpad-routes";
 
 /**
  * Notifications and bookmarks stored before the session list moved into the
@@ -25,7 +26,7 @@ export function sessionPath(path: string): string {
 
 const resources = {
   task: { label: "Task", path: "/tasks/" },
-  pad: { label: "Pad", path: "/knowledge/scratchpads/" },
+  pad: { label: "Pad", path: scratchpadPath },
   thread: { label: "Chat", path: "/chat?chatThread=" },
   session: { label: "Session", path: "/chat?sessionLive=" },
 } as const;
@@ -41,12 +42,10 @@ export function deliverySessionHref(delivery: SessionDelivery): string | null {
 
 export function deliveryLinkHref(link: SessionDeliveryLink): string {
   if (link.kind === "url") return link.url;
+  if (link.kind === "pad") return resources.pad.path(link.id);
   if (link.kind === "kb")
     return `/knowledge/base?kb=${encodeURIComponent(link.kb_id)}&document=${encodeURIComponent(link.document_id)}`;
-  const scope =
-    link.kind === "task" && link.project_id
-      ? `?project=${encodeURIComponent(link.project_id)}`
-      : "";
+  const scope = link.project_id ? `?project=${encodeURIComponent(link.project_id)}` : "";
   return resources[link.kind].path + encodeURIComponent(link.id) + scope;
 }
 

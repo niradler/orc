@@ -1,12 +1,16 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import { ulid } from "@orcai/core/ids";
-import { SessionDeliveryLinkSchema } from "@orcai/core/session-messages";
+import {
+  AttachmentLinkSchema,
+  AttachmentTargetSchema,
+  SessionDeliveryLinkSchema,
+} from "@orcai/core/session-messages";
 import { TaskLinkTypeSchema } from "@orcai/core/types";
 import { getDb, getSqlite } from "@orcai/db/client";
-import { watchedTask } from "@orcai/db/references";
+import { attachments, changeAttachment, taskReferences } from "@orcai/db/references";
 import { task_links, tasks } from "@orcai/db/schema";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();
@@ -41,6 +45,7 @@ const listLinksRoute = createRoute({
         "application/json": {
           schema: z.object({
             links: z.array(TaskLinkSchema),
+            attachments: z.array(AttachmentLinkSchema),
             watched_task: SessionDeliveryLinkSchema.optional(),
           }),
         },
@@ -84,18 +89,10 @@ function linkToDto(l: typeof task_links.$inferSelect) {
   };
 }
 
-app.openapi(listLinksRoute, async (c) => {
-  const db = getDb();
+app.openapi(listLinksRoute, (c) => {
   const { id } = c.req.valid("param");
-
-  const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
-  if (!task) throw new NotFoundError("Task", id);
-
-  const rows = await db.query.task_links.findMany({
-    where: or(eq(task_links.from_task_id, id), eq(task_links.to_task_id, id)),
-  });
-
-  return c.json({ links: rows.map(linkToDto), watched_task: watchedTask(getSqlite(), id) });
+  const { links, ...references } = taskReferences(getDb(), id);
+  return c.json({ links: links.map(linkToDto), ...references });
 });
 
 app.openapi(createLinkRoute, async (c) => {
@@ -146,5 +143,48 @@ app.openapi(deleteLinkRoute, async (c) => {
   await db.delete(task_links).where(eq(task_links.id, linkId));
   return new Response(null, { status: 204 });
 });
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/scratchpads/{id}/links",
+    tags: ["Scratchpads"],
+    summary: "List tasks attached to a pad",
+    request: { params: z.object({ id: z.string().min(1).max(200) }) },
+    responses: {
+      200: {
+        description: "Attached tasks",
+        content: {
+          "application/json": { schema: z.object({ attachments: z.array(AttachmentLinkSchema) }) },
+        },
+      },
+    },
+  }),
+  (c) => {
+    const { id } = c.req.valid("param");
+    return c.json({ attachments: attachments(getSqlite(), { kind: "pad", id }) });
+  },
+);
+
+for (const method of ["put", "delete"] as const) {
+  app.openapi(
+    createRoute({
+      method,
+      path: "/tasks/{taskId}/links/{kind}/{id}",
+      tags: ["Tasks"],
+      summary: method === "put" ? "Attach a resource to a task" : "Detach a resource from a task",
+      request: { params: AttachmentTargetSchema.extend({ taskId: z.string().min(1).max(200) }) },
+      responses: {
+        204: { description: "Attachment updated" },
+        404: { description: "Unavailable endpoint" },
+      },
+    }),
+    (c) => {
+      const { taskId, ...target } = c.req.valid("param");
+      changeAttachment(getSqlite(), taskId, target, method === "put" ? "add" : "remove");
+      return c.body(null, 204);
+    },
+  );
+}
 
 export { app as taskLinksRouter };

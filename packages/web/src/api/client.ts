@@ -1426,7 +1426,17 @@ export const api = {
       req<{
         links: TaskLink[];
         watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+        attachments: import("@orcai/core/session-messages").AttachmentLink[];
       }>("GET", `/tasks/${id}/links`),
+    setAttachment: (
+      taskId: string,
+      target: import("@orcai/core/session-messages").AttachmentTarget,
+      attached: boolean,
+    ) =>
+      req<null>(
+        attached ? "PUT" : "DELETE",
+        `/tasks/${encodeURIComponent(taskId)}/links/${target.kind}/${encodeURIComponent(target.id)}`,
+      ),
     addLink: (id: string, data: CreateTaskLinkInput) =>
       req<TaskLink>("POST", `/tasks/${id}/links`, data),
     deleteLink: (id: string, linkId: string) => req<null>("DELETE", `/tasks/${id}/links/${linkId}`),
@@ -1584,6 +1594,11 @@ export const api = {
   },
 
   scratchpads: {
+    listLinks: (id: string) =>
+      req<{ attachments: import("@orcai/core/session-messages").AttachmentLink[] }>(
+        "GET",
+        `/scratchpads/${encodeURIComponent(id)}/links`,
+      ),
     list: (params: ScratchpadListParams) =>
       req<{ scratchpads: ScratchpadListItem[]; total: number }>(
         "GET",

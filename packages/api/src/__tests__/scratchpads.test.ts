@@ -29,6 +29,78 @@ const create = async (body: Record<string, unknown>) => {
   return res.json();
 };
 
+test("task attachments are scoped, reversible and independent of pad retention", async () => {
+  const projectId = (await (await req(app, "POST", "/projects", { name: "attachments" })).json())
+    .id;
+  const task = async (title: string) =>
+    (await req(app, "POST", "/tasks", { title, project_id: projectId })).json();
+  const a = await task("Dispatch A"),
+    b = await task("Dispatch B");
+  const one = await create({
+    kind: "doc",
+    title: "Handoff",
+    project_id: projectId,
+    content: `See task ${a.id}`,
+  });
+  const two = await create({ kind: "doc", title: "Map", project_id: projectId });
+  const other = await (await req(app, "POST", "/projects", { name: "other-route" })).json();
+  const secret = await create({ kind: "doc", title: "Private notes", project_id: other.id });
+  const dependency = await (
+    await req(app, "POST", `/tasks/${a.id}/links`, { to_task_id: b.id, link_type: "blocks" })
+  ).json();
+  const attach = (task: string, pad: string, method: "PUT" | "DELETE" = "PUT") =>
+    req(app, method, `/tasks/${task}/links/pad/${pad}`);
+  const pads = async (id: string) =>
+    (await (await req(app, "GET", `/tasks/${id}/links`)).json()).attachments;
+  const tasks = async (id: string) =>
+    (await (await req(app, "GET", `/scratchpads/${id}/links`)).json()).attachments;
+  for (const [t, p] of [
+    [a, one],
+    [a, two],
+    [b, one],
+    [a, one],
+  ])
+    expect((await attach(t.id, p.id)).status).toBe(204);
+  expect(await pads(a.id)).toHaveLength(2);
+  expect(await tasks(one.id)).toHaveLength(2);
+  expect((await attach(a.id, secret.id)).status).toBe(404);
+  expect((await attach(a.id, "missing")).status).toBe(404);
+  expect((await attach("missing", one.id)).status).toBe(404);
+  expect((await attach(a.id, one.id, "DELETE")).status).toBe(204);
+  expect((await (await req(app, "GET", `/tasks/${a.id}/links`)).json()).links).toContainEqual(
+    dependency,
+  );
+  expect(await tasks(one.id)).toEqual([
+    { kind: "task", id: b.id, label: b.title, project_id: projectId },
+  ]);
+  expect((await (await req(app, "GET", `/scratchpads/${one.id}`)).json()).content).toBe(
+    one.content,
+  );
+  const db = getSqlite();
+  db.run("UPDATE scratchpads SET expires_at=unixepoch()-1 WHERE id=?", [one.id]);
+  expect(await pads(b.id)).toEqual([]);
+  expect(new ScratchpadStore(db).expireDue().skipped).toContainEqual({
+    id: one.id,
+    reason: "referenced by a task",
+  });
+  expect(await pads(b.id)).toHaveLength(1);
+  db.run("UPDATE scratchpads SET project_id=? WHERE id=?", [other.id, two.id]);
+  expect(await pads(a.id)).toEqual([]);
+  expect(await tasks(two.id)).toEqual([]);
+  db.run("UPDATE scratchpads SET project_id=? WHERE id=?", [projectId, two.id]);
+  expect((await req(app, "DELETE", `/scratchpads/${two.id}`)).status).toBe(202);
+  expect(await pads(a.id)).toEqual([]);
+  expect((await attach(a.id, two.id)).status).toBe(404);
+  expect((await req(app, "POST", `/scratchpads/${two.id}/restore`, {})).ok).toBe(true);
+  expect(await pads(a.id)).toEqual([{ kind: "pad", id: two.id, label: two.title }]);
+  expect((await req(app, "DELETE", `/tasks/${b.id}`)).status).toBe(204);
+  expect(await tasks(one.id)).toEqual([]);
+  expect((await req(app, "DELETE", `/scratchpads/${two.id}?ttl_days=0`)).status).toBe(204);
+  expect(
+    db.query("SELECT count(*) n FROM task_attachments WHERE task_id IN (?,?)").get(a.id, b.id),
+  ).toEqual({ n: 0 });
+});
+
 const contentUrl = async (id: string, mode: "download" | "upload", author?: string) => {
   const res = await req(app, "POST", `/scratchpads/${id}/content-url`, { mode, author });
   expect(res.status).toBe(200);

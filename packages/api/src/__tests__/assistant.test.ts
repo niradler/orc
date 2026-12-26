@@ -695,6 +695,26 @@ test("two instances of one package isolate state and wake authority across a dat
   };
   const a = await open("north");
   const b = await open("south");
+  const privatePad = await (
+    await req(app, "POST", "/scratchpads", {
+      kind: "doc",
+      title: "North-only evidence",
+      project_id: a.project.id,
+    })
+  ).json();
+  const privateLinks = async (session: string, args: Record<string, unknown>) =>
+    (
+      await mcp(session, "tools/call", {
+        name: "tool_invoke",
+        arguments: { name: "task_link", arguments: { id: "t-north", ...args } },
+      })
+    ).result;
+  const attach = { action: "add", target: { kind: "pad", id: privatePad.id } };
+  expect((await privateLinks(a.thread.id, attach)).isError).not.toBe(true);
+  const denied = await privateLinks(b.thread.id, { action: "list" });
+  expect(denied.isError).toBe(true);
+  expect(JSON.stringify(denied)).not.toContain(privatePad.title);
+  expect((await privateLinks(b.thread.id, { ...attach, action: "remove" })).isError).toBe(true);
   const foreign = await req(app, "POST", "/agent-instances/north/conversations", {
     action: "resume",
     threadId: b.thread.id,
@@ -796,6 +816,10 @@ test("two instances of one package isolate state and wake authority across a dat
   expect(launches.length).toBe(startCount);
   const resumed = new ChatStore(getSqlite());
   expect(currentAssistant("north").id).toBe(latest.id);
+  expect((await privateLinks(latest.id, { action: "list" })).content[0].text).toContain(
+    privatePad.title,
+  );
+  expect((await privateLinks(latest.id, { ...attach, action: "remove" })).isError).not.toBe(true);
   expect(currentAssistant("south").id).toBe(b.thread.id);
   const approvals = new HumanRequestStore(getSqlite());
   expect(approvals.get(request.id).status).toBe("pending");
@@ -1337,6 +1361,46 @@ test("standing goals follow evidence without waking a worker or exceeding the ag
   expect(await review()).toMatchObject({ offered: 0 });
   expect((await status(secondGoal.task_id)).offers).toBe(1);
   expect(card(maintenance.task_id).body).toContain("doing (45%)");
+  const observe = await read("goal_create", {
+    ...input,
+    objective: "Observe dispatch",
+    standing: { ...standing, watch_task: source.id, autonomy: "observe" },
+  });
+  expect(await review()).toMatchObject({ offered: 0 });
+  expect((await status(observe.task_id)).offers).toBe(0);
+  for (const scenario of ["missing", "foreign", "self"]) {
+    const goal = await read("goal_create", {
+      ...input,
+      objective: `Confirm ${scenario}`,
+      standing: { ...standing, watch_task: source.id },
+    });
+    const watch =
+      scenario === "self" ? goal.task_id : scenario === "foreign" ? first.task_id : "gone";
+    if (scenario === "foreign") db.run("UPDATE tasks SET project_id=NULL WHERE id=?", [watch]);
+    db.run("UPDATE standing_goals SET spec=json_set(spec,'$.watch_task',?) WHERE task_id=?", [
+      watch,
+      goal.task_id,
+    ]);
+    expect(await review()).toMatchObject({ offered: 1 });
+    expect(card(goal.task_id).links).toEqual([
+      { kind: "task", project_id: project.id, id: goal.task_id, label: "Goal" },
+    ]);
+    if (scenario === "foreign")
+      db.run("UPDATE tasks SET project_id=? WHERE id=?", [project.id, watch]);
+  }
+  const receiptBefore = card(secondGoal.task_id);
+  await closeSessionArchive();
+  closeDb();
+  resetConfig();
+  app = createApp();
+  expect(await review()).toMatchObject({ offered: 0 });
+  expect(
+    getSqlite()
+      .query(
+        "SELECT delivery FROM session_messages JOIN heartbeat_offers ON request_id=heartbeat_offers.id WHERE topic=?",
+      )
+      .all(secondGoal.task_id),
+  ).toEqual([{ delivery: JSON.stringify(receiptBefore) }]);
   await configure(false);
   expect((await decision(first.task_id, "reopen")).state).toBe("active");
   expect((await decision(other.task_id, "abandon")).state).toBe("abandoned");

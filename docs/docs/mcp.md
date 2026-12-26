@@ -302,7 +302,7 @@ Project facts override shared facts with the same name. Use `global: true` witho
 | `task_create` | Create a task |
 | `task_update` | Update status, fields or git links, or add a comment |
 | `task_batch_create` | Create several tasks with dependency links atomically |
-| `task_link` | List, add or remove links between tasks (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`) |
+| `task_link` | List, add or remove links between tasks (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`). To attach a pad, pass `{"action":"add","id":"TASK_ID","target":{"kind":"pad","id":"PAD_ID"}}`. Use `remove` with the same target to detach it. The task and pad must share a project. Listing links includes pads and the watched task when available. |
 
 Use `github_sync` with `project` to import [GitHub issues](./task-flows.md#github-issues-as-tasks). Pass `run: false` for configuration only. Check `error` before relying on imported tasks.
 
