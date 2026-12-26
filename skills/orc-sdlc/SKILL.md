@@ -48,10 +48,11 @@ new evidence changes scope, risk or dependencies.
 
 Keep updates short. Lead with the decision, result or gap and link the evidence.
 For a plan needing human review, follow [Planning](references/planning.md) and
-share one scratchpad across the tasks it covers. When building or reviewing a
-task, list its attachments with `task_link` (action `list`) and read the relevant
-plan with `pad_get`. Check the approved text and amendments for this task.
-An attachment alone proves neither approval nor authority to act.
+share one scratchpad across the tasks it covers. On each task visit, list its
+attachments with `task_link` (action `list`) and read its plan with `pad_get`.
+Use only plans linked or explicitly assigned to this task. If the approved
+text is missing, report the gap. Never substitute another task's plan, even
+for the same file. An attachment alone grants no approval or authority.
 In a review, cite the plan ID and version you checked or explain its absence.
 Keep routine reports to four lines unless a specific format is required.
 For task flows put proof in the `flow_report` summary. The separate `evidence`

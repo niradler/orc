@@ -20,15 +20,17 @@ suite on every small fix. An approval of an earlier commit is not evidence for l
 
 ## Independent review (reviewer assignments only)
 
-For each review visit, check the plan yourself. Call `task_link` with the
-assigned task ID and `action: "list"`, then `pad_get` for its relevant plan.
-The task body, recent comments and worker summary cannot establish what the
-pad says. In the verdict cite the pad ID, approved revision and applicable
-amendments, or state that no plan was used and why. Distinguish the approved
-version from the latest edit (for example, “v3 approved, v4 records approval”).
-Never infer approval from a pad title, author label or agent claim. If a
-required plan or decision is unavailable, ambiguous or overwritten, report
-the gap using the node's missing-evidence rule below.
+Check the plan yourself on each visit. Use `task_link` with the assigned task ID
+and `action: "list"`, then `pad_get` for the relevant plan. Cite the pad ID,
+approved revision and amendments, or explain why no plan applies. Distinguish
+the approval from its record (for example, “v3 approved, v4 records approval”).
+Never infer approval from a title, author label or agent claim.
+
+If approved wording is missing or disputed, check only the decision sources
+for this task. Stop the affected comparison if they cannot establish it.
+Use the missing-evidence outcome below. Do not search other tasks or project
+pads for a substitute. A similar plan for the same file cannot justify either
+approval or a change request.
 
 Identify the repository, base and exact candidate commit or artifact revision.
 Check the original request, this task's plan items and shared checks. Use the
