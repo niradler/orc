@@ -32,7 +32,9 @@ Choose a connection, recipient and event type. Trigger a matching event and chec
 
 ## GitHub comments
 
-Each PR watch keeps one current update in the inbox. Open it to return to the session. Comments, ordinary reviews and threads that resolve or reopen are quiet. New failed checks, checks requiring action, conflicts and requests for changes appear under **Needs you** until all blockers clear or the PR closes.
+For one result on a specific revision, ask your chat to wait for the linked PR’s checks and tell you when they finish or need attention. You can keep chatting. A [one-time wait](./mcp.md#session-monitors) with queue delivery sends its result to that chat, even if checks were already complete. A new head ends the wait. Start another wait to follow the new revision.
+
+Each continuous PR watch keeps one current update in the inbox. Open it to return to the session. Comments, ordinary reviews and threads that resolve or reopen are quiet. New failed checks, checks requiring action, conflicts and requests for changes appear under **Needs you** until all blockers clear or the PR closes.
 
 **Action required** means GitHub is waiting for action. Open the check to see why. If GitHub reports an unsuccessful overall result and the only visible blocker requires action, ORC reports that hold. It lists any visible failures separately.
 

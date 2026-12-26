@@ -1578,7 +1578,7 @@ export const toolDefinitions = [
   {
     name: "monitor_create",
     description:
-      "Start a managed command (cmd.exe on Windows, /bin/sh elsewhere), observe a linked github_pr or a job_run. Always supply timeout_secs. Commands require unattended execution permission and default to session queue, or inbox for Assistant. Optional match strings report progress. Stop or restart ends owned commands. If launch is uncertain inspect monitor_status before retrying.",
+      'Start a managed command (cmd.exe on Windows, /bin/sh elsewhere), observe a linked github_pr or a job_run. Always supply timeout_secs. For one result on the current PR head use wait_for: "checks", omit events and request delivery: "queue" to wake an eligible chat when idle (default notify). Return to chat without polling. label and match are command-only. Commands require unattended execution permission and default to session queue, or inbox for Assistant. Optional match strings report progress. Stop or restart ends owned commands. If launch is uncertain inspect monitor_status before retrying.',
     inputSchema: monitorCreate,
   },
   {

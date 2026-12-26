@@ -24633,6 +24633,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",
@@ -24692,14 +24694,8 @@ export interface paths {
                             /** @enum {string} */
                             kind: "github_pr";
                             url: string;
-                            /**
-                             * @default [
-                             *       "checks_failed",
-                             *       "review",
-                             *       "conflict",
-                             *       "closed"
-                             *     ]
-                             */
+                            /** @enum {string} */
+                            wait_for?: "checks";
                             events?: ("checks_failed" | "review" | "conflict" | "closed")[];
                         } | {
                             /** @enum {string} */
@@ -24735,6 +24731,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",
@@ -24815,6 +24813,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",
@@ -24908,6 +24908,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",

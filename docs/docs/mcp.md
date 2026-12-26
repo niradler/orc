@@ -454,7 +454,17 @@ Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each 
 {"type":"job_run","run_id":"build-id","timeout_secs":600}
 ```
 
-- Command monitors require unrestricted command permission.
+To hear once about the current revision, link the PR with `session_associate` and call `monitor_create` with `wait_for` instead of `events`.
+
+```json
+{"type":"github_pr","url":"https://github.com/example/repo/pull/42","wait_for":"checks","delivery":"queue","timeout_secs":3600}
+```
+
+ORC checks once at registration. Keep chatting or leave the session idle. Queue delivery resumes the owning chat when idle or delivers at its next safe point. Omit `delivery` for inbox updates only. Persistent agents require `notify`.
+
+The wait ends on success, failure, action required, cancellation, a different head or PR closure. Missing checks and incomplete samples (more than 100 contexts) cannot establish success. Verified GitHub webhooks in the same project can bring a check forward. Otherwise the interval doubles from `interval_secs` (60 by default) up to five minutes or your longer starting interval. The wait keeps its original revision and deadline across restarts and stops after 32 reads at most. Check `monitor_status` and the inbox for expiry, exhausted budget or lost access. Stopping a wait cancels an undelivered queue entry.
+
+- Command monitors require unrestricted command permission. Only commands accept `label` and `match`.
 - Link a pull request with `session_associate` before monitoring it. The `checks_failed` event distinguishes failed checks from checks that require action. The `review` event includes threads that resolve or reopen while visible in consecutive samples of the last 100 threads.
 - With `notify` delivery, comments and thread updates are passive. New check failures, checks requiring action, merge conflicts and requests for changes need attention. Successful queue delivery stays in the session.
 - Read the result with `monitor_status({ id })` or stop with `monitor_stop({ id })`.

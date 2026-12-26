@@ -1,3 +1,4 @@
+import { ForbiddenError } from "@orcai/core/errors";
 import { githubPullReference } from "@orcai/core/github-sync";
 import type { MonitorSource } from "@orcai/core/monitors";
 import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
@@ -16,7 +17,7 @@ const query = `query OrcMonitor($owner:String!,$name:String!,$number:Int!) {
       reviewThreads(last:100) { nodes { id isResolved comments(last:1) { nodes { id } } } }
       commits(last:1) {
         nodes { commit { oid statusCheckRollup {
-          state contexts(first:100) { nodes {
+          state contexts(first:100) { totalCount nodes {
             ... on CheckRun { id name conclusion }
             ... on StatusContext { id context state }
           } }
@@ -52,6 +53,7 @@ const pullResponse = z.object({
                     .object({
                       state: z.string(),
                       contexts: z.object({
+                        totalCount: z.number().int().nonnegative().optional(),
                         nodes: z.array(
                           z.union([
                             z.object({
@@ -150,8 +152,9 @@ export async function observePull(
   const pull = githubPullReference(source.url);
   if (!pull) throw new Error("Invalid pull request");
   const { token } = await githubAuth(deps);
-  if (!token) throw new Error("GitHub authentication required");
+  if (!token) throw new ForbiddenError("GitHub authentication required");
   const [owner, name] = pull.repo.split("/");
+  signal.throwIfAborted();
   const response = await deps.fetch("https://api.github.com/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -159,8 +162,19 @@ export async function observePull(
     redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
+  if ([401, 403, 404].includes(response.status))
+    throw new ForbiddenError("GitHub access unavailable");
   if (!response.ok) throw new Error("GitHub status unavailable");
-  const data = pullResponse.parse(await response.json()).data.repository.pullRequest;
+  const payload = await response.json();
+  if (
+    source.wait_for &&
+    z
+      .object({ errors: z.array(z.object({ type: z.string().optional() })) })
+      .safeParse(payload)
+      .data?.errors.some((e) => e.type === "FORBIDDEN" || e.type === "NOT_FOUND")
+  )
+    throw new ForbiddenError("GitHub access unavailable");
+  const data = pullResponse.parse(payload).data.repository.pullRequest;
   const commit = data.commits.nodes[0]?.commit;
   if (commit?.oid !== data.headRefOid) throw new Error("PR head is updating");
   const rollup = commit.statusCheckRollup;
@@ -178,10 +192,50 @@ export async function observePull(
     failing.length > 0 ||
     (!holds.length && (rollup?.state === "FAILURE" || rollup?.state === "ERROR"));
   const blocked = failed || holds.length > 0;
+  const head = data.headRefOid;
+  const names = (items: typeof contexts) =>
+    items.map((c) => bounded("name" in c ? c.name : c.context, token)).join(", ");
+  const checks: string[] = [];
+  const shownFailures = failing.slice(0, holds.length ? 2 : 3);
+  if (failing.length) checks.push(`failed checks: ${names(shownFailures)}`);
+  if (holds.length)
+    checks.push(`action required: ${names(holds.slice(0, 3 - shownFailures.length))}`);
+  if (source.wait_for) {
+    const pinned = baseline ?? head;
+    const finish = (reason: string, attention = true): Observation => ({
+      terminal: true,
+      baseline: pinned,
+      event: { summary: `${pull.url} @ ${pinned} — ${reason}`, attention },
+    });
+    if (pinned !== head) return finish(`head changed to ${head}`);
+    if (data.state !== "OPEN") return finish(data.state === "MERGED" ? "merged" : "closed", false);
+    if (checks.length) return finish(checks.join("; "));
+    const cancelled = contexts.filter(
+      (c) => "conclusion" in c && (c.conclusion === "CANCELLED" || c.conclusion === "STALE"),
+    );
+    if (cancelled.length) return finish(`checks cancelled: ${names(cancelled.slice(0, 3))}`);
+    const complete = contexts.length > 0 && rollup?.contexts.totalCount === contexts.length;
+    if (complete && failed) return finish("CI failed");
+    if (
+      complete &&
+      rollup?.state === "SUCCESS" &&
+      contexts.every((c) =>
+        "conclusion" in c
+          ? ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? "")
+          : c.state === "SUCCESS",
+      )
+    )
+      return finish("checks passed", false);
+    return {
+      terminal: false,
+      baseline: pinned,
+      initialStatus: `${pull.url} @ ${pinned} — ${!contexts.length ? "no checks yet" : complete ? "checks pending" : "incomplete checks"}`,
+    };
+  }
+  const events = source.events;
   const failureIds = failing.map((c) => c.id).sort();
   const holdIds = holds.map((c) => c.id).sort();
   const previous = baseline ? baselineSchema.parse(JSON.parse(baseline)) : null;
-  const head = data.headRefOid;
   const changed = previous?.head !== head;
   const conflict =
     data.mergeable === "CONFLICTING" ||
@@ -200,23 +254,15 @@ export async function observePull(
   if (!conflict) pending.delete("conflict");
   if (decision !== "CHANGES_REQUESTED") pending.delete("review");
   let attention = false;
-  const names = (items: typeof contexts) =>
-    items.map((c) => bounded("name" in c ? c.name : c.context, token)).join(", ");
-  const checks: string[] = [];
-  const shownFailures = failing.slice(0, holds.length ? 2 : 3);
-  if (failing.length) checks.push(`failed checks: ${names(shownFailures)}`);
-  else if (failed) checks.push("CI failed");
-  if (holds.length)
-    checks.push(`action required: ${names(holds.slice(0, 3 - shownFailures.length))}`);
+  if (!failing.length && failed) checks.push("CI failed");
   const ciSummary = checks.join("; ");
   if (terminal) {
-    if (source.events.includes("closed"))
-      details.push(data.state === "MERGED" ? "merged" : "closed");
+    if (events.includes("closed")) details.push(data.state === "MERGED" ? "merged" : "closed");
   } else if (previous) {
     // Legacy failureIds included both classes. Seed known IDs once on the same head.
     const previousHolds = previous.holdIds ?? previous.failureIds;
     if (
-      source.events.includes("checks_failed") &&
+      events.includes("checks_failed") &&
       blocked &&
       (changed ||
         (failed && !previous.failed) ||
@@ -227,14 +273,14 @@ export async function observePull(
       pending.add("checks");
       attention = true;
     }
-    if (source.events.includes("review")) {
+    if (events.includes("review")) {
       details.push(...reviewChanges(data, previous, review, threads, token));
       if (decision === "CHANGES_REQUESTED" && decision !== previous.decision) {
         pending.add("review");
         attention = true;
       }
     }
-    if (source.events.includes("conflict") && conflict && (changed || !previous.conflict)) {
+    if (events.includes("conflict") && conflict && (changed || !previous.conflict)) {
       details.push("merge conflict");
       pending.add("conflict");
       attention = true;
@@ -243,7 +289,7 @@ export async function observePull(
   return {
     terminal,
     initialStatus:
-      !previous && blocked && source.events.includes("checks_failed")
+      !previous && blocked && events.includes("checks_failed")
         ? `At start @ ${head}: ${ciSummary}`
         : undefined,
     clearAttention: terminal || (Boolean(previous?.pending?.length) && pending.size === 0),

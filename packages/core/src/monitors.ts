@@ -14,18 +14,22 @@ export const monitorPreferenceFields = {
 };
 
 const id = z.string().trim().min(1).max(200);
-const events = ["checks_failed", "review", "conflict", "closed"] as const;
+export const pullEvents = ["checks_failed", "review", "conflict", "closed"] as const;
+const subscriptions = z
+  .array(z.enum(pullEvents))
+  .max(pullEvents.length)
+  .refine((values) => new Set(values).size === values.length, "Choose each event once");
+
+export function isCheckWait(source: MonitorSource) {
+  return source.kind === "github_pr" && source.wait_for === "checks";
+}
 
 const external = [
   z.strictObject({
     kind: z.literal("github_pr"),
     url: GithubPullUrlSchema,
-    events: z
-      .array(z.enum(events))
-      .min(1)
-      .max(events.length)
-      .refine((values) => new Set(values).size === values.length, "Choose each event once")
-      .default([...events]),
+    wait_for: z.literal("checks").optional(),
+    events: subscriptions.min(1).optional(),
   }),
   z.strictObject({ kind: z.literal("job_run"), run_id: id }),
 ] as const;
@@ -50,7 +54,14 @@ const command = z.strictObject({ kind: z.literal("command"), ...commandOptions }
 const storedCommand = command
   .omit({ command: true, cwd: true, label: true })
   .extend({ job_id: z.string().regex(/^[0-9a-z]{4,64}$/) });
-export const MonitorSourceSchema = z.discriminatedUnion("kind", [...external, storedCommand]);
+const storedPull = external[0]
+  .extend({ events: subscriptions.default([...pullEvents]) })
+  .refine((source) => (source.wait_for ? source.events.length === 0 : source.events.length > 0));
+export const MonitorSourceSchema = z.discriminatedUnion("kind", [
+  storedPull,
+  external[1],
+  storedCommand,
+]);
 export const MonitorCreateFields = z.strictObject({
   session_id: id,
   timeout_secs: z
@@ -63,10 +74,15 @@ export const MonitorCreateFields = z.strictObject({
 });
 export const MonitorCreateSchema = MonitorCreateFields.extend({
   source: z.discriminatedUnion("kind", [...external, command]),
-}).refine((x) => x.source.kind !== "command" || x.interval_secs === undefined, {
-  message: "Commands are managed automatically",
-  path: ["interval_secs"],
-});
+})
+  .refine(({ source }) => source.kind !== "github_pr" || !source.wait_for || !source.events, {
+    message: "Choose either wait_for or events",
+    path: ["source", "events"],
+  })
+  .refine((x) => x.source.kind !== "command" || x.interval_secs === undefined, {
+    message: "Commands are managed automatically",
+    path: ["interval_secs"],
+  });
 
 export const monitorInputs = {
   command: command.omit({ kind: true }),

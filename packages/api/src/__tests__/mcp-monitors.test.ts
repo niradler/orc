@@ -140,6 +140,29 @@ test("a bound agent discovers watches and links a PR through MCP before managing
   });
 });
 
+test("MCP keeps checks waits separate from command options and persistent agent wakes", async () => {
+  const target = { kind: "github_pr", url: "https://github.com/sample/repo/pull/123" };
+  await run("session_associate", { target });
+  const args = {
+    type: target.kind,
+    url: target.url,
+    wait_for: "checks",
+    timeout_secs: 90,
+    delivery: "queue",
+  };
+  for (const extra of [{ events: ["review"] }, { label: "build" }, { match: ["ready"] }]) {
+    expect((await invoke(owner, "monitor_create", { ...args, ...extra })).isError).toBe(true);
+  }
+  const chats = new ChatStore(getSqlite());
+  const main = chats.get(owner);
+  if (!main) throw new Error("Missing test thread");
+  chats.save({ ...main, assistant: { id: "assistant" } });
+  const result = await invoke(owner, "monitor_create", args);
+  expect(result.isError).toBe(true);
+  expect(result.content[0]?.text).toContain("Use notify");
+  expect(new MonitorStore(getSqlite()).list(owner)).toHaveLength(0);
+});
+
 async function launch(command: string, options: object = {}) {
   const { monitor } = await run<{ monitor: Monitor }>("monitor_create", {
     type: "command",
