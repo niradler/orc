@@ -498,7 +498,7 @@ const parentAlias = { ...saved, id: "new-parent", updatedAt: 2 };
 const workerAlias = { ...worker, id: "new-worker", updatedAt: 3, spawnedFrom: null };
 
 for (const alias of [parentAlias, workerAlias]) {
-  test(`a newer ${alias.id} alias preserves the verified launch path`, () => {
+  test(`${alias.id} preserves the verified launch path across saved and live aliases`, () => {
     const grandchild = {
       ...live,
       id: "grandchild",
@@ -567,6 +567,14 @@ test("conflicting launch records stay independent while distinct hosts and proje
   );
   expect(cycle).toHaveLength(1);
   expect(cycle.flatMap(withDescendants)).toHaveLength(2);
+});
+
+test("a launch ID shared by different live and saved parents cannot identify the starter", () => {
+  const other = { ...live, id: saved.id, session_id: "different-runtime" };
+  const rows = chatHistoryList([], [saved, worker], [other], []);
+  expect(rows.map((row) => row.id).sort()).toEqual(
+    [`chat:${saved.id}`, `native:${other.id}`, "chat:worker"].sort(),
+  );
 });
 
 test("a session started from a chat in another project still lists under its own project", () => {

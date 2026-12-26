@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orcai/core/chat";
+import { ChatThreadSchema } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
 import { openChatHistory, searchSessions, showSessionSection } from "./_chat-ui";
 import { mockDemo } from "./_session-demo";
@@ -39,14 +39,13 @@ async function workers(page: Page) {
   );
   await page.route(`**/api/chat/threads/${worker.id}{,?window=tail}`, (route) =>
     route.fulfill({
-      json: {
-        id: worker.id,
-        title: worker.title,
-        projectId: project.id,
-        runtimeId: worker.runtimeId,
-        config: ChatSettingsSchema.parse({ agent: "pi" }),
+      json: ChatThreadSchema.parse({
+        ...worker,
+        cwd: "/demo/storefront",
+        host: null,
+        sourceId: null,
+        config: { agent: "pi" },
         backend: "pi",
-        updatedAt,
         messages: [
           { id: "q", role: "user", content: "Check standard shipping.", timestamp: updatedAt },
           {
@@ -56,7 +55,7 @@ async function workers(page: Page) {
             timestamp: updatedAt,
           },
         ],
-      },
+      }),
     }),
   );
   await page.goto("/chat?project=all&sessionList=show");
@@ -81,6 +80,12 @@ for (const width of [1440, 390]) {
     await expect(group).toContainText("Review checkout");
     await expect(group).toContainText("Check delivery rates");
     await expect(group).not.toContainText("Audit discounts");
+    if (width === 390) {
+      expect(await toggle.evaluate((button) => button.clientHeight)).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+    }
     await toggle.press("Enter");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.press("Space");
@@ -92,6 +97,18 @@ for (const width of [1440, 390]) {
     await expect(project).toHaveAttribute("aria-expanded", "true");
     const nested = page.getByTestId("chat-session-subagents");
     await expect(nested).toContainText("Check delivery rates");
+    await filters.click();
+    await agent.selectOption("");
+    await page.keyboard.press("Escape");
+    await expect(project).toHaveAttribute("aria-expanded", "false");
+    await filters.click();
+    await agent.selectOption("pi");
+    await page.keyboard.press("Escape");
+    await searchSessions(page, "discounts");
+    await expect(project).toHaveCount(0);
+    await searchSessions(page, "delivery");
+    await expect(nested).toContainText("Check delivery rates");
+    await searchSessions(page, "");
     await nested.getByTestId("chat-resume-thread").click();
     await expect(page.getByText("The delivery rates match.", { exact: true })).toBeVisible();
     await page.reload();

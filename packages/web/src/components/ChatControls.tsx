@@ -185,6 +185,7 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
         multiple && entry.projectId ? history.projectById.get(entry.projectId)?.name : undefined
       }
       query={search}
+      agentFilter={history.agentFilter}
       onSelect={() => selectEntry(entry)}
       onRemove={() => removeEntry(entry)}
       nested={entry.children?.map(renderRow)}
@@ -698,6 +699,7 @@ export function HistoryRow({
   terminal,
   project,
   query = "",
+  agentFilter = "",
   onSelect,
   onRemove,
   nested,
@@ -709,6 +711,7 @@ export function HistoryRow({
   terminal: boolean;
   project?: string;
   query?: string;
+  agentFilter?: string;
   onSelect: () => void;
   onRemove: () => Promise<void>;
   nested?: ReactNode[] | undefined;
@@ -886,7 +889,13 @@ export function HistoryRow({
         </p>
       )}
       {nested?.length && entry.children ? (
-        <SubagentList label={nestedLabel(entry.children)}>{nested}</SubagentList>
+        <SubagentList
+          key={agentFilter}
+          defaultOpen={!!agentFilter}
+          label={nestedLabel(entry.children)}
+        >
+          {nested}
+        </SubagentList>
       ) : null}
     </div>
   );
@@ -896,14 +905,16 @@ export function SubagentList({
   label,
   children,
   testId = "chat-session-subagents",
+  defaultOpen = false,
   className,
 }: {
   label: string;
   children: ReactNode;
   testId?: string;
+  defaultOpen?: boolean;
   className?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <div data-testid={testId} className={cn("pb-1 pl-6", className)}>
       <button

@@ -138,7 +138,7 @@ export function chatHistoryList(
   const archiveMatches = new Set<string>();
   const contentMatches = new Set<string>();
   const liveEntries = new Map<string, ChatHistoryEntry>();
-  const chatIds = new Set(tabs.flatMap((tab) => (tab.thread ? [tab.thread.id] : [])));
+  const chatEntries = new Map<string, ChatHistoryEntry>();
   const savedDates = new Map(saved.map((thread) => [thread.id, thread.updatedAt]));
   for (const tab of tabs) {
     if (
@@ -182,6 +182,7 @@ export function chatHistoryList(
     )
       observe(entry, "needs-you");
     entries.push(entry);
+    if (tab.thread) chatEntries.set(tab.thread.id, entry);
     keywords.set(entry.id, `${title} ${tab.config.agent} ${tab.thread?.cwd ?? ""}`);
     if (tab.thread?.runtimeId)
       identities.set(nativeKey(tab.config.agent, tab.thread.runtimeId, tab.thread.host), entry);
@@ -194,20 +195,20 @@ export function chatHistoryList(
       thread.agent && thread.runtimeId
         ? nativeKey(thread.agent, thread.runtimeId, thread.host)
         : null;
-    if (chatIds.has(thread.id)) {
-      const entry = entries.find((entry) => entry.id === `chat:${thread.id}`);
-      if (!entry) continue;
-      if (thread.running) observe(entry, "working");
-      if (thread.title) entry.title = thread.title;
-      keywords.set(entry.id, `${keywords.get(entry.id) ?? ""} ${thread.title}`);
-      if (thread.sourceId && !sources.has(thread.sourceId)) sources.set(thread.sourceId, entry);
-      if (key && !identities.has(key)) identities.set(key, entry);
+    const tab = chatEntries.get(thread.id);
+    if (tab) {
+      if (thread.running) observe(tab, "working");
+      if (thread.title) tab.title = thread.title;
+      keywords.set(tab.id, `${keywords.get(tab.id) ?? ""} ${thread.title}`);
+      if (thread.sourceId && !sources.has(thread.sourceId)) sources.set(thread.sourceId, tab);
+      if (key && !identities.has(key)) identities.set(key, tab);
       continue;
     }
     const existing =
       (thread.sourceId ? sources.get(thread.sourceId) : undefined) ||
       (key ? identities.get(key) : undefined);
     if (existing) {
+      chatEntries.set(thread.id, existing);
       if (thread.running) observe(existing, "working");
       existing.updatedAt = Math.max(existing.updatedAt, timestamp(thread.updatedAt));
       keywords.set(
@@ -229,6 +230,7 @@ export function chatHistoryList(
       projectId: thread.projectId,
     };
     entries.push(entry);
+    chatEntries.set(thread.id, entry);
     keywords.set(entry.id, `${thread.title} ${thread.agent ?? ""}`);
     if (
       thread.agent &&
@@ -272,9 +274,6 @@ export function chatHistoryList(
   }
   const nested = new Set<ChatHistoryEntry>();
   const parentOf = new Map<ChatHistoryEntry, ChatHistoryEntry>();
-  const chatEntries = new Map(entries.map((entry) => [entry.id, entry]));
-  const spawnParent = (id: string | null | undefined) =>
-    id ? (liveEntries.get(id) ?? chatEntries.get(`chat:${id}`)) : undefined;
   const nest = (child: ChatHistoryEntry | undefined, parent: ChatHistoryEntry | undefined) => {
     if (!child || !parent || nested.has(child)) return false;
     for (let at: ChatHistoryEntry | undefined = parent; at; at = parentOf.get(at))
@@ -288,19 +287,21 @@ export function chatHistoryList(
     const parent = session.parent_id ? liveEntries.get(session.parent_id) : undefined;
     nest(liveEntries.get(session.id), parent);
   }
-  const nestSpawn = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
-    if (child && nest(child, spawnParent(from))) child.spawned = true;
+  // Aliases can agree on a parent under different IDs. Conflicting links stay independent.
+  const launches = new Map<ChatHistoryEntry, ChatHistoryEntry | null>();
+  const recordLaunch = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
+    if (!child || !from) return;
+    for (const parent of [liveEntries.get(from), chatEntries.get(from)]) {
+      if (!parent || parent === child) continue;
+      const previous = launches.get(child);
+      launches.set(child, previous === undefined || previous === parent ? parent : null);
+    }
   };
-  for (const session of native) nestSpawn(liveEntries.get(session.id), session.spawned_from_id);
-  for (const entry of entries)
-    nestSpawn(
-      entry,
-      entry.kind === "local"
-        ? entry.tab.thread?.spawnedBy?.sessionId
-        : entry.kind === "saved"
-          ? entry.thread.spawnedFrom
-          : undefined,
-    );
+  for (const session of native) recordLaunch(liveEntries.get(session.id), session.spawned_from_id);
+  for (const tab of tabs)
+    if (tab.thread) recordLaunch(chatEntries.get(tab.thread.id), tab.thread.spawnedBy?.sessionId);
+  for (const thread of saved) recordLaunch(chatEntries.get(thread.id), thread.spawnedFrom);
+  for (const [child, parent] of launches) if (parent && nest(child, parent)) child.spawned = true;
   const rollup = (entry: ChatHistoryEntry) => {
     entry.durableActivityAt =
       entry.kind === "native" && entry.session.transcript_pending
@@ -398,18 +399,19 @@ export function chatHistoryList(
     if (entry.projectId) continue;
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;
   }
-  for (const entry of entries)
-    if (entry.children?.length && !nested.has(entry))
-      keywords.set(
-        entry.id,
-        withDescendants(entry)
-          .map((item) => keywords.get(item.id) ?? item.title)
-          .join(" "),
-      );
   const keepSpawned = (entry: ChatHistoryEntry) => {
     if (!entry.children) return;
-    const subagents = entry.children.filter((child) => !child.spawned).length;
-    if (subagents) entry.subagents = subagents;
+    const subagents = entry.children.filter((child) => !child.spawned);
+    if (subagents.length) {
+      entry.subagents = subagents.length;
+      if (query.trim())
+        keywords.set(
+          entry.id,
+          [entry, ...subagents.flatMap(withDescendants)]
+            .map((item) => keywords.get(item.id) ?? item.title)
+            .join(" "),
+        );
+    }
     entry.children = entry.children.filter((child) => child.spawned);
     for (const child of entry.children) keepSpawned(child);
     if (!entry.children.length) delete entry.children;
@@ -429,6 +431,14 @@ export function chatHistoryList(
   const inScope = (entry: ChatHistoryEntry) =>
     projectScope === "all" ||
     (projectScope === "unassigned" ? entry.projectId === null : entry.projectId === projectScope);
+  if (query.trim()) {
+    for (const entry of entries)
+      entry.searchHit =
+        archiveMatches.has(entry.id) ||
+        contentMatches.has(entry.id) ||
+        matches(keywords.get(entry.id) ?? entry.title) ||
+        (grouped && matches(entryCwd(entry) ?? ""));
+  }
   return entries
     .filter((entry) =>
       heads
@@ -447,17 +457,9 @@ export function chatHistoryList(
       }
       return true;
     })
-    .filter((entry) => {
-      if (!query.trim()) return true;
-      const hit =
-        withDescendants(entry).some(
-          (item) => archiveMatches.has(item.id) || contentMatches.has(item.id),
-        ) || matches(keywords.get(entry.id) ?? entry.title);
-      if (!grouped) return hit;
-      // Group names can match even when none of their sessions do.
-      entry.searchHit = hit || matches(entryCwd(entry) ?? "");
-      return true;
-    })
+    .filter(
+      (entry) => grouped || !query.trim() || withDescendants(entry).some((item) => item.searchHit),
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
 
