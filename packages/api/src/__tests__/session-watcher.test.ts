@@ -342,6 +342,13 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
     expect((await get(starter + "/status")).working_children).toBe(0);
     db.query("UPDATE gateway_sessions SET project_id='locked-demo' WHERE id=?").run(starter);
     const blocked = { "X-ORC-Session": "other-spawn-root" };
+    for (const path of ["?active=false", "/list", "/search?q=Renamed"]) {
+      const response = await req(app, "GET", "/sessions/live" + path, undefined, blocked);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body.includes(starter) || body.includes(child)).toBe(false);
+    }
+    expect((await req(app, "GET", "/sessions/live/" + child, undefined, blocked)).status).toBe(403);
     for (const path of [
       child + "/lineage",
       starter + "/lineage",
