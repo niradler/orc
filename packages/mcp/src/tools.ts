@@ -184,6 +184,7 @@ const monitorCreate = MonitorCreateFields.extend({
   session_id: monitorSession,
   type: z.enum(["command", "github_pr", "job_run"]),
   ...monitorInputs.command.partial().shape,
+  label: commandOptions.label.describe("Command monitors only. Omit for github_pr and job_run."),
   ...monitorInputs.github_pr.omit({ events: true }).partial().shape,
   ...monitorInputs.job_run.partial().shape,
   events: z
@@ -1578,7 +1579,7 @@ export const toolDefinitions = [
   {
     name: "monitor_create",
     description:
-      "Start a managed command (cmd.exe on Windows, /bin/sh elsewhere), observe a linked github_pr or a job_run. Always supply timeout_secs. Commands require unattended execution permission and default to session queue, or inbox for Assistant. Optional match strings report progress. Stop or restart ends owned commands. If launch is uncertain inspect monitor_status before retrying.",
+      'Start a managed command (cmd.exe on Windows, /bin/sh elsewhere), observe a linked github_pr or a job_run. Always supply timeout_secs. Attaching a PR does not start a watch. When asked to watch CI, call this tool once with type: "github_pr", url, wait_for: "checks", delivery: "queue" and timeout_secs. Omit events, label and match. Return to chat without polling. Check the returned delivery on reuse. Persistent agents require notify. Commands require unattended execution permission and default to session queue, or inbox for Assistant. Optional match strings report progress. Stop or restart ends owned commands. If launch is uncertain inspect monitor_status before retrying.',
     inputSchema: monitorCreate,
   },
   {
