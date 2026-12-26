@@ -16,7 +16,20 @@ let app: ReturnType<typeof setupTestApp>;
 let now: number;
 let store: MonitorStore;
 let head: string;
-let failed: boolean;
+type Check =
+  | { id: string; name: string; conclusion: string | null }
+  | { id: string; context: string; state: string };
+function checks(state: string, ...nodes: Check[]) {
+  return { state, contexts: { nodes } };
+}
+function run(conclusion: string | null, id = "check", name = "test fixture-value") {
+  return { id, name, conclusion };
+}
+function thread(id: string, isResolved: boolean, comment: string) {
+  return { id, isResolved, comments: { nodes: [{ id: comment, body: "private fixture-value" }] } };
+}
+let rollup: ReturnType<typeof checks> | null;
+let threads: ReturnType<typeof thread>[];
 let decision: string | null;
 let mergeable: string;
 let review: string;
@@ -28,7 +41,8 @@ beforeEach(() => {
   now = Math.floor(Date.now() / 1000);
   store = new MonitorStore(db, () => now);
   head = "a".repeat(40);
-  failed = false;
+  rollup = checks("SUCCESS", run("SUCCESS"));
+  threads = [];
   decision = null;
   mergeable = "MERGEABLE";
   state = "OPEN";
@@ -56,6 +70,8 @@ function github(): GithubDeps {
     fetch: (async (input, init) => {
       expect(input).toBe("https://api.github.com/graphql");
       expect(init?.redirect).toBe("error");
+      const { query } = JSON.parse(String(init?.body));
+      const withState = /reviewThreads\(last:100\)\s*\{\s*nodes\s*\{\s*id\s+isResolved/.test(query);
       return Response.json({
         data: {
           repository: {
@@ -66,24 +82,15 @@ function github(): GithubDeps {
               reviewDecision: decision,
               reviews: { nodes: [{ id: review, state: "COMMENTED" }] },
               comments: { nodes: [] },
-              reviewThreads: { nodes: [] },
+              reviewThreads: {
+                nodes: withState ? threads : threads.map(({ comments }) => ({ comments })),
+              },
               commits: {
                 nodes: [
                   {
                     commit: {
                       oid: head,
-                      statusCheckRollup: {
-                        state: failed ? "FAILURE" : "SUCCESS",
-                        contexts: {
-                          nodes: [
-                            {
-                              id: "check",
-                              name: "test fixture-value",
-                              conclusion: failed ? "FAILURE" : "SUCCESS",
-                            },
-                          ],
-                        },
-                      },
+                      statusCheckRollup: rollup,
                     },
                   },
                 ],
@@ -199,7 +206,7 @@ test("stop cancels only this watch's queued wakes, fences late checks and keeps 
   expect((await app.request(`/api${path}`, { method: "POST" })).status).toBe(401);
   expect((await req(app, "POST", path, undefined, { "X-ORC-Session": "other" })).status).toBe(403);
   await tick();
-  failed = true;
+  rollup = checks("FAILURE", run("FAILURE"));
   await renew();
   const messages = new SessionMessageStore(getSqlite());
   expect(messages.queued("owner")).toHaveLength(1);
@@ -231,6 +238,227 @@ test("stopping a job monitor preserves the running job and owner", async () => {
   });
 });
 
+const summary = (detail: string) => `${url} @ ${head} — ${detail}`;
+const hold = run("ACTION_REQUIRED", "check", "deploy\nfixture-value\u200b");
+const visibleAlerts = () =>
+  getSqlite()
+    .query("SELECT session_id,body,requires_action FROM notifications WHERE dismissed_at IS NULL")
+    .all();
+
+function seedLegacy(id: string) {
+  // Pre-upgrade ordered digest for r1, no PR comments and thread comments c1, c2.
+  const baseline = {
+    head,
+    conflict: false,
+    failed: true,
+    failureIds: ["check"],
+    decision: null,
+    review: "fb6e40e0ac9efd240a64df380f719d36b96ef2a2fa77ce28afa2ad058b220dae",
+    pending: ["checks"],
+  };
+  getSqlite().query("UPDATE monitors SET baseline=? WHERE id=?").run(JSON.stringify(baseline), id);
+}
+
+test("a hold and a failure on the same check each alert the owner once across restart", async () => {
+  const m = await create();
+  await tick();
+  rollup = checks("FAILURE", hold);
+  await renew();
+  const action = "action required: deploy [REDACTED]";
+  expect(store.get(m.id).last_event).toBe(summary(action));
+  expect(visibleAlerts()).toEqual([{ session_id: "owner", body: action, requires_action: 1 }]);
+  await renew();
+  store = new MonitorStore(getSqlite(), () => now);
+  await renew();
+  rollup = checks("FAILURE", run("FAILURE"));
+  await renew();
+  const failure = "failed checks: test [REDACTED]";
+  expect(visibleAlerts()).toEqual([{ session_id: "owner", body: failure, requires_action: 1 }]);
+  rollup = checks("SUCCESS", run("SUCCESS"));
+  await renew();
+  expect(visibleAlerts()).toEqual([{ session_id: "owner", body: failure, requires_action: 0 }]);
+  expect(events().map((e) => e.summary)).toEqual([summary(action), summary(failure)]);
+});
+
+test("initial holds stay quiet, a new head wakes only the owner and mixed blockers coalesce", async () => {
+  const m = await create({ delivery: "queue" });
+  rollup = checks("ERROR", hold);
+  await tick();
+  expect(store.get(m.id).last_event).toBe(`At start @ ${head}: action required: deploy [REDACTED]`);
+  await renew();
+  expect(events()).toHaveLength(0);
+  head = "b".repeat(40);
+  await renew();
+  const timed = run("TIMED_OUT", "a", "unit");
+  const legacy = { id: "b", state: "ERROR", context: "legacy" };
+  rollup = checks("FAILURE", hold, timed, legacy);
+  decision = "CHANGES_REQUESTED";
+  await renew();
+  rollup = checks("FAILURE", legacy, hold, timed);
+  await renew();
+  const messages = new SessionMessageStore(getSqlite());
+  expect(messages.queued("other")).toHaveLength(0);
+  expect(messages.queued("owner").map((m) => m.body.split("\n").at(-1))).toEqual([
+    summary("action required: deploy [REDACTED]"),
+    summary(
+      "failed checks: unit, legacy; action required: deploy [REDACTED]; review updated (CHANGES_REQUESTED)",
+    ),
+  ]);
+  expect(events()).toHaveLength(2);
+});
+
+test("pending and missing rollups stay quiet, aggregate failures still alert and recovery respects reviews", async () => {
+  await create();
+  await tick();
+  rollup = checks("PENDING", run(null));
+  await renew();
+  rollup = null;
+  await renew();
+  rollup = checks("FAILURE");
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([summary("CI failed")]);
+  rollup = checks("FAILURE", hold);
+  decision = "CHANGES_REQUESTED";
+  await renew();
+  rollup = null;
+  await renew();
+  expect(visibleAlerts()).toMatchObject([{ requires_action: 1 }]);
+  decision = "APPROVED";
+  await renew();
+  expect(visibleAlerts()).toMatchObject([{ requires_action: 0 }]);
+});
+
+test("swapping the same failing and held IDs is one bounded update", async () => {
+  await create();
+  const extra = run("STARTUP_FAILURE", "x", "setup");
+  const other = run("FAILURE", "y", "extra");
+  rollup = checks("FAILURE", hold, run("FAILURE", "b", "unit"), extra, other);
+  await tick();
+  rollup = checks("FAILURE", run("FAILURE"), run("ACTION_REQUIRED", "b", "unit"), extra, other);
+  await renew();
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([
+    summary("failed checks: test [REDACTED], setup; action required: unit"),
+  ]);
+});
+
+test("legacy check IDs seed their unknown class once without hiding new IDs or heads", async () => {
+  const m = await create({ source: { ...source, events: ["checks_failed"] } });
+  seedLegacy(m.id);
+  rollup = checks("FAILURE", hold);
+  await tick();
+  expect(events()).toHaveLength(0);
+  rollup = checks("FAILURE", run("FAILURE"));
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([summary("failed checks: test [REDACTED]")]);
+  seedLegacy(m.id);
+  rollup = checks("FAILURE", hold, run("FAILURE", "new", "build"));
+  await renew();
+  expect(events()[1]?.summary).toBe(
+    summary("failed checks: build; action required: deploy [REDACTED]"),
+  );
+  seedLegacy(m.id);
+  head = "b".repeat(40);
+  rollup = checks("FAILURE", hold);
+  await renew();
+  expect(events()[2]?.summary).toBe(summary("action required: deploy [REDACTED]"));
+});
+
+test("review threads resolve and reopen once across restart without clearing check attention", async () => {
+  const m = await create();
+  threads = [thread("t1", false, "c1")];
+  await tick();
+  rollup = checks("FAILURE", run("FAILURE"));
+  await renew();
+  threads = [thread("t1", true, "c1")];
+  await renew();
+  expect(store.get(m.id).last_event).toBe(summary("review thread resolved"));
+  await renew();
+  store = new MonitorStore(getSqlite(), () => now);
+  await renew();
+  threads = [thread("t1", false, "c1")];
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([
+    summary("failed checks: test [REDACTED]"),
+    summary("review thread resolved"),
+    summary("review thread reopened"),
+  ]);
+  expect(visibleAlerts()).toEqual([
+    { session_id: "owner", body: "review thread reopened", requires_action: 1 },
+  ]);
+});
+
+test("sample order and disappearance are quiet, a comment and resolution wake the owner once", async () => {
+  await create({ delivery: "queue" });
+  const one = thread("t1", false, "c1");
+  const two = thread("t2", true, "c2");
+  threads = [one, two];
+  await tick();
+  threads = [two, one];
+  await renew();
+  threads = [one];
+  await renew();
+  expect(events()).toHaveLength(0);
+  threads = [thread("t1", true, "c3")];
+  await renew();
+  await renew();
+  const messages = new SessionMessageStore(getSqlite());
+  expect(messages.queued("other")).toHaveLength(0);
+  expect(messages.queued("owner")).toHaveLength(1);
+  expect(messages.queued("owner")[0]?.body).toEndWith(
+    summary("new review or comment; review thread resolved"),
+  );
+  expect(events()).toHaveLength(1);
+});
+
+test("a returning thread is visible without claiming a new comment or a resolution", async () => {
+  await create();
+  const other = thread("t2", false, "c2");
+  threads = [thread("t1", false, "c1"), other];
+  await tick();
+  threads = [other];
+  await renew();
+  threads = [thread("t1", true, "c1"), other];
+  await renew();
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([summary("review thread now visible")]);
+  expect(visibleAlerts()).toEqual([
+    { session_id: "owner", body: "review thread now visible", requires_action: 0 },
+  ]);
+});
+
+test("legacy review hashes seed silently unless a comment changed during upgrade", async () => {
+  const m = await create({ source: { ...source, events: ["review"] } });
+  seedLegacy(m.id);
+  threads = [thread("t1", true, "c1"), thread("t2", false, "c2")];
+  await tick();
+  expect(events()).toHaveLength(0);
+  seedLegacy(m.id);
+  threads = [thread("t1", true, "c3"), thread("t2", false, "c2")];
+  await renew();
+  await renew();
+  decision = "APPROVED";
+  await renew();
+  expect(events().map((e) => e.summary)).toEqual([
+    summary("new review or comment"),
+    summary("review updated (APPROVED)"),
+  ]);
+});
+
+test("disabled check and review events never wake or set an initial check status", async () => {
+  const m = await create({ source: { ...source, events: ["closed"] } });
+  rollup = checks("FAILURE", hold);
+  threads = [thread("t1", false, "c1")];
+  await tick();
+  rollup = checks("FAILURE", run("FAILURE"));
+  threads = [thread("t1", true, "c2")];
+  decision = "CHANGES_REQUESTED";
+  await renew();
+  expect(store.get(m.id).last_event).toBeNull();
+  expect(events()).toHaveLength(0);
+  expect(inbox()).toHaveLength(0);
+});
+
 test("PR comments stay passive and the watch stays actionable until every blocker clears", async () => {
   const m = await create({ delivery: "notify" });
   await tick();
@@ -243,12 +471,12 @@ test("PR comments stay passive and the watch stays actionable until every blocke
   review = "r2";
   await renew();
   expect(visible()).toEqual([{ session_id: "owner", level: "done", requires_action: 0 }]);
-  failed = true;
+  rollup = checks("FAILURE", run("FAILURE"));
   mergeable = "CONFLICTING";
   await renew();
   expect(visible()).toEqual([{ session_id: "owner", level: "needs-you", requires_action: 1 }]);
   review = "r3";
-  failed = false;
+  rollup = checks("SUCCESS", run("SUCCESS"));
   await renew();
   expect(visible()).toEqual([{ session_id: "owner", level: "done", requires_action: 1 }]);
   mergeable = "MERGEABLE";
@@ -263,7 +491,7 @@ test("PR comments stay passive and the watch stays actionable until every blocke
 });
 test("initial failure is visible without waking the owner, distinct PR transitions coalesce, merge stops polling", async () => {
   const m = await create({ delivery: "queue" });
-  failed = true;
+  rollup = checks("FAILURE", run("FAILURE"));
   await tick();
   expect(store.get(m.id).last_event).toContain("failed checks: test [REDACTED]");
   expect(events()).toHaveLength(0);
@@ -387,7 +615,7 @@ test("a failed wake enqueue falls back after three attempts and fails on exhaust
     CREATE TEMP TRIGGER reject_inbox BEFORE INSERT ON notifications
     BEGIN SELECT RAISE(ABORT,'inbox unavailable'); END`);
   now += 600;
-  failed = true;
+  rollup = checks("FAILURE", run("FAILURE"));
   await tick();
   for (const delay of [5, 10]) {
     now += delay;
@@ -453,7 +681,7 @@ test("failed receipt atomically rolls back enqueue, restart delivers both origin
   db.exec(`CREATE TEMP TRIGGER interrupt_receipt BEFORE UPDATE OF receipt ON monitor_events
   WHEN NEW.receipt LIKE 'session:%'
   BEGIN SELECT RAISE(ABORT, 'interrupt acknowledgment'); END`);
-  failed = true;
+  rollup = checks("FAILURE", run("FAILURE"));
   await renew();
   expect(new SessionMessageStore(db).list("owner")).toHaveLength(0);
   expect(events()[0]?.receipt).toBeNull();
@@ -490,7 +718,7 @@ test("unsupported wake target and later failed delivery fall back to the inbox o
   expect(inbox()).toHaveLength(1);
   await create({ delivery: "queue" });
   await tick();
-  failed = true;
+  rollup = checks("FAILURE", run("FAILURE"));
   await renew();
   const messages = new SessionMessageStore(getSqlite());
   const [message] = messages.list("owner");
@@ -502,7 +730,7 @@ test("unsupported wake target and later failed delivery fall back to the inbox o
   expect(inbox().some((item) => item.body.startsWith("Could not confirm session delivery."))).toBe(
     true,
   );
-  failed = false;
+  rollup = checks("SUCCESS", run("SUCCESS"));
   await renew();
   expect(
     getSqlite()

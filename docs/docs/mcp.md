@@ -455,7 +455,8 @@ Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each 
 ```
 
 - Command monitors require unrestricted command permission.
-- Link a pull request with `session_associate` before monitoring it. With `notify` delivery, comments are passive. New check failures, merge conflicts and changes requested need attention. Successful queue delivery stays in the session.
+- Link a pull request with `session_associate` before monitoring it. The `checks_failed` event distinguishes failed checks from checks that require action. The `review` event includes threads that resolve or reopen while visible in consecutive samples of the last 100 threads.
+- With `notify` delivery, comments and thread updates are passive. New check failures, checks requiring action, merge conflicts and requests for changes need attention. Successful queue delivery stays in the session.
 - Read the result with `monitor_status({ id })` or stop with `monitor_stop({ id })`.
 
 ### Sessions
