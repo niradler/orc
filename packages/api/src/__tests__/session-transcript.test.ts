@@ -605,10 +605,14 @@ describe("transcript and search routes", () => {
       const res = await req(app, "GET", "/sessions/live/jobtwn/transcript");
       expect(res.status).toBe(200);
       expect((await res.json()).total).toBe(5);
-      db.run(
-        "INSERT INTO gateway_sessions(id,backend,mode,chat_id,status,role,runtime_session_id,execution_host) VALUES('remote-review','claude','agent:claude','__task-loop__','stopped','reviewer',?,'remote')",
-        [CLAUDE_ID],
-      );
+      const review = db.prepare(`INSERT INTO gateway_sessions
+        (id,backend,mode,chat_id,status,role,runtime_session_id,execution_host)
+        VALUES (?, 'claude-cli','agent:claude-cli','__task-loop__','stopped','reviewer',?,?)`);
+      review.run("local-review", CLAUDE_ID, null);
+      review.run("remote-review", CLAUDE_ID, "remote");
+      const local = await req(app, "GET", "/sessions/live/local-review/transcript");
+      expect(local.status).toBe(200);
+      expect((await local.json()).turns[1].blocks[0].text).toContain("needle-abc");
       const remote = await req(app, "GET", "/sessions/live/remote-review/transcript");
       expect(remote.status).toBe(404);
       const search = "/sessions/live/search?q=needle-abc";

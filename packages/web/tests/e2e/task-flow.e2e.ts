@@ -159,7 +159,7 @@ async function seedReviewHistory(request: APIRequestContext, taskId: string, leg
     );
     const session = db.prepare(`INSERT INTO gateway_sessions
       (id, chat_id, backend, mode, status, task_id, runtime_session_id, transcript_path)
-      VALUES (?, ?, 'codex', 'agent:codex', 'stopped', ?, ?, ?)`);
+      VALUES (?, ?, ?, 'agent:codex', 'stopped', ?, ?, ?)`);
     const node = db.prepare(`INSERT INTO flow_node_runs
       (id, flow_run_id, task_id, node_id, node_kind, attempt, retry, status, outcome, summary, gateway_session_id, created_at)
       VALUES (?, ?, ?, ?, 'agent', ?, ?, ?, ?, ?, ?, unixepoch() - ?)`);
@@ -177,8 +177,8 @@ async function seedReviewHistory(request: APIRequestContext, taskId: string, leg
           },
         }),
       );
-      session.run(gateway, "__task-loop__", taskId, `native-${gateway}`, null);
-      session.run(`live-${gateway}`, "__live-sessions__", null, `native-${gateway}`, path);
+      session.run(gateway, "__task-loop__", "codex-cli", taskId, `native-${gateway}`, null);
+      session.run(`live-${gateway}`, "__live-sessions__", "codex", null, `native-${gateway}`, path);
       node.run(
         `${id}-${index}`,
         id,
