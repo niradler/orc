@@ -75,9 +75,11 @@ function projectBody(raw: string, root: string, provider: Source["provider"]) {
       ? { fields: {} as Record<string, unknown>, body: raw }
       : parseMarkdownFrontmatter(raw);
   if (fields.type && !["project", "reference"].includes(String(fields.type))) return;
-  if (fields.cwd && (typeof fields.cwd !== "string" || !belongsTo(fields.cwd, root))) return;
-  const scopes = [...body.matchAll(/^cwd[ \t]*[:=][ \t]*(.+)$/gim)];
-  if (provider === "codex" && !fields.cwd && !scopes.length) return;
+  // Claude's directory encoding collapses distinct paths such as shop-api and shop_api.
+  // The directory locates candidates, but only an explicit cwd establishes ownership.
+  if ("cwd" in fields && (typeof fields.cwd !== "string" || !belongsTo(fields.cwd, root))) return;
+  const scopes = [...body.matchAll(/^[ \t]*cwd[ \t]*[:=][ \t]*(.*)$/gim)];
+  if (!fields.cwd && !scopes.length) return;
   if (scopes.some((m) => !belongsTo(m[1] ?? "", root))) return;
   return body;
 }

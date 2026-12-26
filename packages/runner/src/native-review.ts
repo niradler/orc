@@ -144,7 +144,7 @@ export function prepareNativeReview(job: Job, project: string, mode: Mode) {
         ([...names].join(", ") || "none") +
         ".",
       "Use tool_invoke directly for skill_read (name memory-digest), memory_list and memory_read. Include the exact project name in arguments on every call. Do not use tool_execute or external tools. This is read-only. Report any other proposed work for human review.",
-      "Only after successfully reviewing project memory, finish with the exact report format: memory-digest: merged N, corrected N, promoted N to KB, N skill proposals (use digits). If blocked report the error without that line.",
+      "Only after successfully reviewing project memory, use this exact standalone final line (replace N with digits, no Markdown):\nmemory-digest: merged N, corrected N, promoted N to KB, N skill proposals\nIf blocked report the error without that line.",
     ].join("\n"),
     finish(runId: string) {
       checkJob(job, project, mode, scope);

@@ -88,8 +88,8 @@ export function prepareMemoryDigest(
     finish(runId: string, output: string) {
       if (
         native &&
-        !/memory-digest: merged \d+, corrected \d+, promoted \d+ to KB, \d+ skill proposals\b/i.test(
-          output,
+        !/(?:^|\n)memory-digest: merged \d+, corrected \d+, promoted \d+ to KB, \d+ skill proposals$/i.test(
+          output.trimEnd(),
         )
       )
         throw new Error(

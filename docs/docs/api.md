@@ -198,7 +198,7 @@ For example, use this action on a local Git project with a configured Pi model. 
 }
 ```
 
-`native_mode` accepts `off` (also the default when omitted), `learn` and `maintain`. The last two require a read-only worker and Meta tools. Use a trusted operator to opt in. The [native project memory guide](./assistant.md#review-native-project-memory) explains which files can change. The sources are Claude project Markdown under the default project folder and explicitly scoped Codex notes or single-project task groups in `MEMORY.md` under `memories` or `memories_v2`. Codex notes need a `cwd:` or `cwd=` entry matching the primary checkout. The job ignores arbitrary import directories and custom Claude memory locations.
+`native_mode` accepts `off` (also the default when omitted), `learn` and `maintain`. The last two require a read-only worker and Meta tools. Use a trusted operator to opt in. The [native project memory guide](./assistant.md#review-native-project-memory) explains which files can change. The sources are Claude project Markdown under the default project folder and explicitly scoped Codex notes or single-project task groups in `MEMORY.md` under `memories` or `memories_v2`. Both providers require an explicit `cwd` matching the primary checkout. Use a YAML `cwd` field or a separate `cwd:` or `cwd=` line in individual notes. The job ignores arbitrary import directories and custom Claude memory locations.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

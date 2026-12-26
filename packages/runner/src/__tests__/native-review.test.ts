@@ -19,8 +19,14 @@ const folder = (path: string) =>
   join(claude, "projects", path.replace(/[^a-zA-Z0-9]/g, "-"), "memory");
 const file = join(folder(root), "local.md");
 const notes = join(codex, "memories", "extensions", "ad_hoc", "notes");
-const original =
-  "---\r\nname: old\r\ndescription: local\r\ntype: project\r\n---\r\nRésumé\r\nAPI port: 7700\r\n";
+function note(body: string, cwd?: string) {
+  const scope = cwd ? `cwd: ${JSON.stringify(cwd)}\r\n` : "";
+  return `---\r\nname: old\r\ndescription: local\r\ntype: project\r\n${scope}---\r\n${body}\r\n`;
+}
+const original = note("# Local development\r\nAPI port: 7700", root).replace(
+  "description: local",
+  "description: Résumé",
+);
 const previous = {
   CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
   CODEX_HOME: process.env.CODEX_HOME,
@@ -28,19 +34,21 @@ const previous = {
 };
 const prompts: string[] = [];
 let during = () => {};
-let blocked = false;
+const report = "memory-digest: merged 0, corrected 0, promoted 0 to KB, 0 skill proposals";
+let response = report;
 const backend = `native-test-${process.pid}`;
-function git(...args: string[]) {
-  execFileSync("git", args, { cwd: root, windowsHide: true, timeout: 5000, stdio: "pipe" });
+function git(cwd: string, ...args: string[]) {
+  execFileSync("git", args, { cwd, windowsHide: true, timeout: 5000, stdio: "pipe" });
 }
-function commit(port: number) {
-  writeFileSync(join(root, ".env.example"), `API_PORT=${port}\nWEB_PORT=5400`);
+function commit(port: number, cwd = root, dev?: string) {
+  writeFileSync(join(cwd, ".env.example"), `API_PORT=${port}\nWEB_PORT=5400`);
   writeFileSync(
-    join(root, "package.json"),
-    JSON.stringify({ packageManager: "bun@1.3.0", scripts: { test: "bun test" } }),
+    join(cwd, "package.json"),
+    JSON.stringify({ packageManager: "bun@1.3.0", scripts: { test: "bun test", dev } }),
   );
-  git("add", "-f", ".env.example", "package.json");
+  git(cwd, "add", "-f", ".env.example", "package.json");
   git(
+    cwd,
     "-c",
     "user.name=Fixture",
     "-c",
@@ -67,8 +75,8 @@ function mode(value: string) {
     .query("UPDATE jobs SET action=? WHERE id='digest'")
     .run(JSON.stringify(action(value)));
 }
-async function run(triggerBy = "cron") {
-  const id = await executeJob({ jobId: "digest", triggerBy });
+async function run(triggerBy = "cron", jobId = "digest") {
+  const id = await executeJob({ jobId, triggerBy });
   return getSqlite()
     .query<{ status: string; stdout: string; error_msg: string }, [string]>(
       "SELECT status,stdout,error_msg FROM job_runs WHERE id=?",
@@ -83,7 +91,7 @@ beforeAll(() => {
   });
   for (const dir of [root, folder(root), folder(join(home, "other", "demo")), notes])
     mkdirSync(dir, { recursive: true });
-  git("init", "-q");
+  git(root, "init", "-q");
   commit(7701);
   createTestDb();
   const db = getSqlite();
@@ -108,9 +116,7 @@ beforeAll(() => {
       events: async function* (): AsyncIterable<AgentEvent> {
         yield {
           type: "text",
-          data: blocked
-            ? "Unable to read memories"
-            : "memory-digest: merged 0, corrected 0, promoted 0 to KB, 0 skill proposals",
+          data: response,
         };
         yield { type: "result", data: { outcome: "completed" } };
       },
@@ -153,7 +159,7 @@ test("legacy configuration stays off and native access requires a read-only work
 
 test("registered worktrees share a root, mixed and unrelated Codex groups stay out", () => {
   const tree = join(home, "checkout");
-  git("worktree", "add", "--detach", tree, "HEAD");
+  git(root, "worktree", "add", "--detach", tree, "HEAD");
   const index = join(codex, "memories", "MEMORY.md");
   writeFileSync(
     index,
@@ -189,10 +195,10 @@ test("scheduled review verifies scoped facts and rechecks before maintaining not
   expect(await run()).toMatchObject({ status: "skipped" });
   expect(prompts).toHaveLength(0);
   mode("learn");
-  blocked = true;
+  response = "Unable to read memories";
   await expect(run()).rejects.toThrow("review incomplete");
   expect(store.list("test")).toHaveLength(0);
-  blocked = false;
+  response = report;
   expect(await run()).toMatchObject({ status: "success" });
   expect(store.get("test", "api-port").content).toContain("7701");
   expect(store.get("test", "package-manager").content).toContain("bun");
@@ -204,7 +210,8 @@ test("scheduled review verifies scoped facts and rechecks before maintaining not
   expect(readFileSync(file, "utf8")).toBe(original);
   expect(await run()).toMatchObject({ status: "skipped" });
   mode("maintain");
-  during = () => writeFileSync(file, `${original}New detail\r\n`);
+  const revised = original.replace("Résumé", "Résumé New detail");
+  during = () => writeFileSync(file, revised);
   await expect(run()).rejects.toThrow("cancelled");
   expect(readFileSync(file, "utf8")).toContain("7700");
   during = () => mode("off");
@@ -213,7 +220,7 @@ test("scheduled review verifies scoped facts and rechecks before maintaining not
   during = () => {};
   mode("maintain");
   expect(await run()).toMatchObject({ status: "success" });
-  expect(readFileSync(file, "utf8")).toBe(`${original.replace("7700", "7701")}New detail\r\n`);
+  expect(readFileSync(file, "utf8")).toBe(revised.replace("7700", "7701"));
   expect(await run()).toMatchObject({ status: "skipped" });
   commit(7702);
   expect(await run()).toMatchObject({ status: "success" });
@@ -229,3 +236,112 @@ test("scheduled review verifies scoped facts and rechecks before maintaining not
     db.query("SELECT count(*) n FROM audit_log WHERE action='memory.corrected'").get(),
   ).toEqual({ n: 2 });
 }, 30000);
+
+function fixture(name: string, dev?: string) {
+  const cwd = join(home, name);
+  mkdirSync(cwd);
+  mkdirSync(folder(cwd), { recursive: true });
+  git(cwd, "init", "-q");
+  commit(7701, cwd, dev);
+  const db = getSqlite();
+  db.query("INSERT INTO projects(id,name,scope) VALUES (?,?,?)").run(name, name, cwd);
+  db.query(
+    "INSERT INTO jobs(id,name,command,project_id,trigger_type,working_dir,action,enabled) VALUES (?,?,'',?,'manual',?,?,1)",
+  ).run(name, name, name, cwd, JSON.stringify(action("maintain")));
+  const path = join(folder(cwd), "service.md");
+  return {
+    cwd,
+    path,
+    write: (body: string) => writeFileSync(path, note(body, cwd)),
+    read: () => readFileSync(path, "utf8"),
+    facts: () => new MemoryStore(db).list(name),
+    run: () => run("cron", name),
+  };
+}
+
+test("colliding Claude folders need an independent matching project scope", async () => {
+  const first = fixture("shop-api");
+  const second = fixture("shop_api");
+  expect(first.path).toBe(second.path);
+  const body = "API port: 7700";
+  writeFileSync(second.path, note(body));
+  for (const project of [first, second]) {
+    expect((await project.run())?.status).toBe("skipped");
+    expect(project.facts()).toHaveLength(0);
+    expect(project.read()).toBe(note(body));
+  }
+  second.write(body);
+  expect((await first.run())?.status).toBe("skipped");
+  expect((await second.run())?.status).toBe("success");
+  expect(second.read()).toBe(note("API port: 7701", second.cwd));
+  expect(first.facts()).toHaveLength(0);
+  expect(second.facts()).toHaveLength(1);
+}, 15000);
+
+test("ambiguous port roles and unrecognized sections are left for review", async () => {
+  const project = fixture("environments");
+  for (const text of [
+    "# QA environment\nAPI port: 6600\n# Local development\nAPI port: 7701",
+    "# Canary cluster\nAPI port: 6600",
+    "# Local development\nQA environment:\nAPI port: 6600",
+    "API port: 6600\nHistorical example only",
+    "API port: 6600\nAPI port: 7701",
+  ]) {
+    project.write(text);
+    const result = await project.run();
+    expect(project.read()).toBe(note(text, project.cwd));
+    expect(project.facts()).toHaveLength(0);
+    expect(result?.stdout).toContain("Review required");
+  }
+  project.write("API port: 6600");
+  writeFileSync(join(folder(project.cwd), "other.md"), note("API port: 7701", project.cwd));
+  expect((await project.run())?.stdout).toContain("Review required");
+  expect(project.facts()).toHaveLength(0);
+  expect(project.read()).toContain("6600");
+}, 15000);
+
+test("a --port flag must belong to a supported, simple dev server command", async () => {
+  const project = fixture("scripts", "echo --port 9999 && vite");
+  project.write("Dev port: 5173");
+  for (const script of [undefined, "vite --port 9999 && echo done", "echo --port 9999"]) {
+    if (script) commit(7701, project.cwd, script);
+    const result = await project.run();
+    expect(project.read()).toContain("5173");
+    expect(project.facts()).toHaveLength(0);
+    expect(result?.status).toBe(script ? "skipped" : "success");
+    if (!script) expect(result?.stdout).toContain("Review required");
+  }
+  commit(7701, project.cwd, "vite --port 7777");
+  expect((await project.run())?.status).toBe("success");
+  expect(project.read()).toContain("7777");
+  expect(project.facts()).toHaveLength(1);
+}, 15000);
+
+test("a quoted or nonfinal report fails without advancing the scheduled review", async () => {
+  const project = fixture("reports");
+  project.write("API port: 7500");
+  try {
+    for (response of [
+      `Unable to read memories. I cannot produce the requested report '${report}'. Review blocked.`,
+      `${report}\nReview blocked.`,
+      `> ${report}`,
+    ]) {
+      await expect(project.run()).rejects.toThrow("review incomplete");
+      expect(project.read()).toContain("7500");
+      expect(project.facts()).toHaveLength(0);
+      expect(
+        getSqlite()
+          .query(
+            "SELECT count(*) n FROM native_digest_reviews d JOIN job_runs r ON r.id=d.run_id WHERE r.job_id='reports'",
+          )
+          .get(),
+      ).toEqual({ n: 0 });
+    }
+    response = `Checked project memory.\r\n${report}\r\n`;
+    expect((await project.run())?.status).toBe("success");
+    expect(project.read()).toContain("7701");
+    expect((await project.run())?.status).toBe("skipped");
+  } finally {
+    response = report;
+  }
+}, 15000);

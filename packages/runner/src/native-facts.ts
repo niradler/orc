@@ -36,9 +36,11 @@ function portEvidence(input: Input, role: Port, script?: string) {
   );
   if (definitions.length !== matches.length || definitions.length > 1) return;
   const values = matches.map((m) => m[2]);
-  if (role === "dev" && script) {
-    for (const flag of script.matchAll(/(?:^|\s)--port[= ](\d{1,5})(?=\s|$)/g))
-      values.push(flag[1]);
+  if (role === "dev" && script?.includes("--port")) {
+    // Never infer which command owns a flag in a shell expression.
+    const server = /^(?:vite|next dev) --port[= ](\d{1,5})$/.exec(script.trim());
+    if (!server?.[1]) return;
+    values.push(server[1]);
   }
   const value = values[0];
   if (
@@ -68,43 +70,36 @@ export function verifyClaims(input: Input) {
     }
   }
   const tool = manager.exec(pkg?.packageManager ?? "")?.[1];
+  const ports = new Map<Port, { source: Source; value: string; offset: number }[]>();
+  const unclear = new Set<Source>();
+  let portCount = 0;
   for (const source of input.sources) {
     for (const row of source.body.matchAll(/^([^\r\n]+)$/gm)) {
-      if (facts.length >= 256) throw new Error("Too many native claims");
+      if (facts.length + portCount >= 256) throw new Error("Too many native claims");
       const line = row[0].trim().replace(/^[-*] +/, "");
-      if (!line || line.length > 240 || /^(?:#|cwd[:=])/i.test(line)) continue;
+      if (!line || /^cwd[ \t]*[:=]/i.test(line)) continue;
+      if (line.startsWith("#")) {
+        if (!/^#{1,6}\s+(?:local|local development|development|dev)$/i.test(line))
+          unclear.add(source);
+        continue;
+      }
+      if (line.length > 240) {
+        unclear.add(source);
+        continue;
+      }
       const port = portLine.exec(line);
       if (port?.[1] && port[2]) {
         const role = (
           port[1].toLowerCase() === "development" ? "dev" : port[1].toLowerCase()
         ) as Port;
-        const confirmed = portEvidence(input, role, pkg?.scripts?.dev);
-        if (!confirmed) {
-          review.add(`${source.id} (unverified port)`);
-          continue;
-        }
-        const fact: Fact = {
+        const claims = ports.get(role) ?? [];
+        claims.push({
           source,
-          name: `${role}-port`,
-          content: `The ${role === "api" ? "API" : role} port is ${confirmed.value}.`,
-          evidence: confirmed.evidence,
-        };
-        if (confirmed.value !== port[2]) {
-          if (
-            source.provider === "claude" &&
-            confirmed.value.length === port[2].length &&
-            !/(?:^|\s)(?:historical|formerly|deprecated|example|old|previous|production|staging|decision|prefer|delete|remove)\b|```/im.test(
-              source.body,
-            )
-          ) {
-            fact.edit = {
-              offset: source.offset + row.index + row[0].lastIndexOf(port[2]),
-              before: port[2],
-              after: confirmed.value,
-            };
-          } else review.add(`${source.id} (port correction)`);
-        }
-        facts.push(fact);
+          value: port[2],
+          offset: source.offset + row.index + row[0].lastIndexOf(port[2]),
+        });
+        ports.set(role, claims);
+        portCount++;
         continue;
       }
       const pm =
@@ -146,7 +141,34 @@ export function verifyClaims(input: Input) {
         if (command?.[1]?.toLowerCase() !== tool) review.add(`${source.id} (command correction)`);
         continue;
       }
+      // Prose, code blocks and unknown labels may qualify the whole note.
+      unclear.add(source);
       review.add(`${source.id} (unverified guidance)`);
+    }
+  }
+  // Resolve the entire role before emitting any fact or planning a correction.
+  for (const [role, claims] of ports) {
+    const ambiguous = claims.some(
+      ({ source, value }) => unclear.has(source) || value !== claims[0]?.value,
+    );
+    const confirmed = ambiguous ? undefined : portEvidence(input, role, pkg?.scripts?.dev);
+    for (const { source, value, offset } of claims) {
+      if (!confirmed) {
+        review.add(`${source.id} (${ambiguous ? "ambiguous" : "unverified"} ${role} port)`);
+        continue;
+      }
+      const fact: Fact = {
+        source,
+        name: `${role}-port`,
+        content: `The ${role === "api" ? "API" : role} port is ${confirmed.value}.`,
+        evidence: confirmed.evidence,
+      };
+      if (confirmed.value !== value) {
+        if (source.provider === "claude" && confirmed.value.length === value.length) {
+          fact.edit = { offset, before: value, after: confirmed.value };
+        } else review.add(`${source.id} (port correction)`);
+      }
+      facts.push(fact);
     }
   }
   const unresolved = [...review];
