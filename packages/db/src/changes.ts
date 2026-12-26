@@ -10,6 +10,7 @@ const TABLE_RESOURCES: Record<string, ChangeResource> = {
   tasks: "tasks",
   comments: "tasks",
   task_links: "tasks",
+  task_attachments: "tasks",
   factory_flows: "flows",
   factory_runs: "flows",
   factory_steps: "flows",

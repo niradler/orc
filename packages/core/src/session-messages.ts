@@ -72,9 +72,26 @@ const backend = z.string().min(1).max(64);
 const timestamp = z.number().int().nonnegative();
 const linkLabel = z.string().trim().min(1).max(120).optional();
 
+export const AttachmentTargetSchema = z.object({ kind: z.literal("pad"), id: identity }).strict();
+export type AttachmentTarget = z.infer<typeof AttachmentTargetSchema>;
+export const AttachmentLinkSchema = z.discriminatedUnion("kind", [
+  AttachmentTargetSchema.extend({ label: z.string() }),
+  z
+    .object({ kind: z.literal("task"), id: identity, project_id: identity, label: z.string() })
+    .strict(),
+]);
+export type AttachmentLink = z.infer<typeof AttachmentLinkSchema>;
+
 export const SessionDeliveryLinkSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("pad"), id: identity, label: linkLabel }).strict(),
-  z.object({ kind: z.literal("task"), id: identity, label: linkLabel }).strict(),
+  AttachmentTargetSchema.extend({ label: linkLabel }),
+  z
+    .object({
+      kind: z.literal("task"),
+      id: identity,
+      project_id: identity.optional(),
+      label: linkLabel,
+    })
+    .strict(),
   z
     .object({ kind: z.literal("kb"), kb_id: identity, document_id: identity, label: linkLabel })
     .strict(),

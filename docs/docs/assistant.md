@@ -44,7 +44,7 @@ Ask for “a developer” to start a temporary worker from a profile. Name an ex
 
 ## Follow up on work
 
-Ask Assistant to [track a standing goal](./task-flows.md#standing-goals) in a named project. After opening Assistant, go to **Settings → Assistant**. Choose a **Heartbeat interval**, check **Enabled** and save. Changing the interval alone leaves a disabled heartbeat off. **Open job** shows the same schedule and run history in Jobs, where you can set custom timing. A card does not start a new conversation or grant permission to act.
+Ask Assistant to [track a standing goal](./task-flows.md#standing-goals) in a named project. After opening Assistant, go to **Settings → Assistant**. Choose a **Heartbeat interval**, check **Enabled** and save. Changing the interval alone leaves a disabled heartbeat off. **Open job** shows the same schedule and run history in Jobs, where you can set custom timing. Expand **Goal review** and select **Goal** to open the tracking task. **Watched task** opens the same-project task that supplied the evidence, when available. The card keeps the links it had when sent. A card does not start a new conversation or grant permission to act.
 
 ## Where Assistant runs
 

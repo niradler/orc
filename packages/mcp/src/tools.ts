@@ -80,6 +80,7 @@ import { registerRedactedSecrets } from "@orcai/core/secret-redactor";
 import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orcai/core/session-archive";
 import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orcai/core/session-handoff";
 import {
+  AttachmentTargetSchema,
   SESSION_MESSAGE_MAX_BODY,
   SessionListResponseSchema,
   SessionListScopeSchema,
@@ -119,6 +120,7 @@ import {
   type MemoryPrincipal,
   MemoryStore,
 } from "@orcai/db/memories";
+import { changeAttachment, taskReferences } from "@orcai/db/references";
 import {
   comments,
   job_run_logs,
@@ -1220,15 +1222,26 @@ export const toolDefinitions = [
   {
     name: "task_link",
     description:
-      "List, add or remove links between existing tasks (blocks, blocked_by, relates_to, duplicates, clones, subtask_of, parent_of). Blocker links gate when a task may start.",
-    inputSchema: z.object({
-      project: projectParam,
-      id: z.string().describe("Task ID"),
-      action: z.enum(["list", "add", "remove"]).default("list"),
-      to_task_id: z.string().optional().describe("Target task for add"),
-      link_type: TaskLinkTypeSchema.optional().describe("Link type for add"),
-      link_id: z.string().optional().describe("Link ID for remove"),
-    }),
+      "List, add or remove links between existing tasks (blocks, blocked_by, relates_to, duplicates, clones, subtask_of, parent_of). Blocker links gate when a task may start. To attach or detach a same-project pad pass target:{kind:'pad',id} with add or remove.",
+    inputSchema: z
+      .object({
+        project: projectParam,
+        id: z.string().describe("Task ID"),
+        action: z.enum(["list", "add", "remove"]).default("list"),
+        to_task_id: z.string().optional().describe("Target task for add"),
+        link_type: TaskLinkTypeSchema.optional().describe("Link type for add"),
+        link_id: z.string().optional().describe("Link ID for remove"),
+        target: AttachmentTargetSchema.optional(),
+      })
+      .refine(
+        (v) =>
+          !v.target ||
+          (v.action !== "list" &&
+            v.to_task_id === undefined &&
+            v.link_type === undefined &&
+            v.link_id === undefined),
+        "Use target alone with add or remove",
+      ),
   },
   {
     name: "context",
@@ -3868,16 +3881,23 @@ async function runTool(
     }
 
     case "task_link": {
-      const { id, action, to_task_id, link_type, link_id } = args as {
+      const { id, action, to_task_id, link_type, link_id, target } = args as {
+        target?: z.infer<typeof AttachmentTargetSchema>;
         id: string;
         action?: "list" | "add" | "remove";
         to_task_id?: string;
         link_type?: z.infer<typeof TaskLinkTypeSchema>;
         link_id?: string;
       };
-      const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
-      if (!task) throw new NotFoundError("Task", id);
-      projectAccess().require(task.project_id);
+      if (target && (action === "add" || action === "remove")) {
+        changeAttachment(getSqlite(db), id, target, action, projectAccess());
+        return `${action === "add" ? "Attached" : "Detached"} pad ${target.id} ${action === "add" ? "to" : "from"} task ${id}`;
+      }
+      if (action === "add" || action === "remove") {
+        const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
+        if (!task) throw new NotFoundError("Task", id);
+        projectAccess().require(task.project_id);
+      }
       if (action === "add") {
         if (!to_task_id || !link_type)
           throw new ValidationError("Adding a link requires to_task_id and link_type");
@@ -3914,17 +3934,17 @@ async function runTool(
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Removed link ${link_id}`;
       }
-      const rows = (
-        await db.query.task_links.findMany({
-          where: sql`${task_links.from_task_id} = ${id} OR ${task_links.to_task_id} = ${id}`,
-        })
-      ).filter((link) =>
-        canAccessTask(link.from_task_id === id ? link.to_task_id : link.from_task_id),
+      const {
+        links: rows,
+        watched_task: watched,
+        attachments: pads,
+      } = taskReferences(db, id, projectAccess());
+      const lines = rows.map(
+        (l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`,
       );
-      if (rows.length === 0) return `No links for task ${id}.`;
-      return rows
-        .map((l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`)
-        .join("\n");
+      if (watched?.kind === "task") lines.push(`Watched task: ${watched.id}`);
+      for (const pad of pads) lines.push(`[pad: ${pad.id}] ${JSON.stringify(pad.label)}`);
+      return lines.join("\n") || `No links for task ${id}.`;
     }
 
     case "context": {

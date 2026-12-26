@@ -11,6 +11,7 @@ import {
 import type { TaskStatus } from "@orcai/core/types";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
+import { goalLinks, taskEvidence } from "@orcai/db/references";
 import { AgentProjectAccess, SessionMessageStore } from "@orcai/db/session-messages";
 import { withTaskAudit } from "@orcai/db/task-audit";
 import { withSqliteTx } from "@orcai/db/tx";
@@ -42,13 +43,6 @@ function manager(session?: string | null) {
 function epoch() {
   return Math.floor(Date.now() / 1000);
 }
-function evidence(project: string, id: string) {
-  return getSqlite()
-    .query<{ status: string; progress: number }, [string, string]>(
-      "SELECT status,progress FROM tasks WHERE id=? AND project_id=?",
-    )
-    .get(id, project);
-}
 export function createStandingGoal(
   session: string | null | undefined,
   project: string,
@@ -63,7 +57,7 @@ export function createStandingGoal(
   const id = ulid();
   const result = withTaskAudit(db, [id], () => {
     new AgentProjectAccess(db, session).require(project);
-    if (spec.watch_task && !evidence(project, spec.watch_task))
+    if (spec.watch_task && !taskEvidence(db, project, spec.watch_task))
       throw new ValidationError("Watched task must belong to this project");
     const duplicate = db
       .query<{ task_id: string; state: string; spec: string }, [string, string, string]>(
@@ -263,7 +257,7 @@ export function runHeartbeat(jobId: string, input: Heartbeat, now = epoch()) {
     for (const row of rows) {
       if (!access.allows(row.project_id)) continue;
       const spec = StandingGoalSchema.parse(JSON.parse(row.spec));
-      const source = spec.watch_task ? evidence(row.project_id, spec.watch_task) : null;
+      const source = spec.watch_task ? taskEvidence(db, row.project_id, spec.watch_task) : null;
       const current = source
         ? `${source.status} (${source.progress}%)`
         : spec.watch_task
@@ -303,7 +297,7 @@ export function runHeartbeat(jobId: string, input: Heartbeat, now = epoch()) {
           title: "Goal review",
           summary: row.title.slice(0, 400),
           body,
-          links: [{ kind: "task", id: row.task_id }],
+          links: goalLinks(row.project_id, row.task_id, source),
         },
       );
       db.query("UPDATE standing_goals SET pending=0, next_review=? WHERE task_id=?").run(

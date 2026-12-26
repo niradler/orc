@@ -72,7 +72,6 @@ export function useTaskLinks(id: string | null) {
     queryKey: ["task-links", id],
     queryFn: () => api.tasks.listLinks(id as string),
     enabled: Boolean(id),
-    select: (data) => data.links,
   });
 }
 

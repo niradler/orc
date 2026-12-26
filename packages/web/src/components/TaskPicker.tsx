@@ -10,11 +10,13 @@ import { Input } from "@/components/ui/input";
 export function TaskPicker({
   projectId,
   pending,
+  sameProjectOnly = false,
   attachedIds,
   onSelect,
 }: {
   projectId: string | null;
   pending: boolean;
+  sameProjectOnly?: boolean;
   attachedIds: readonly string[];
   onSelect: (id: string) => Promise<void>;
 }) {
@@ -34,6 +36,7 @@ export function TaskPicker({
     }
   }
   async function lookup(): Promise<void> {
+    if (sameProjectOnly) return select(query.trim());
     setLookingUp(true);
     setError(null);
     try {
@@ -64,8 +67,10 @@ export function TaskPicker({
           placeholder="Search recent tasks or paste a task ID"
         />
         <HelpPopover label="Recent tasks" testId="session-task-help">
-          Up to 100 recent tasks{projectId ? " in this project" : " across projects"}. Older or
-          other-project tasks can be linked by exact ID.
+          Up to 100 recent tasks{projectId ? " in this project" : " across projects"}.{" "}
+          {sameProjectOnly
+            ? "Older tasks in this project can be linked by exact ID."
+            : "Older or other-project tasks can be linked by exact ID."}
         </HelpPopover>
       </div>
       {error && (
