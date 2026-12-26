@@ -100,8 +100,9 @@ function timestamp(value: number | string | null | undefined): number {
   const result = typeof value === "number" ? value : value ? Date.parse(value) : 0;
   return Number.isFinite(result) ? result : 0;
 }
+const nativeAgent = (agent: string) => (agent === "cursor" ? "cursor-agent" : agent);
 const nativeKey = (agent: string, id: string, host?: string | null) =>
-  JSON.stringify([host || null, agent === "cursor" ? "cursor-agent" : agent, id]);
+  JSON.stringify([host || null, nativeAgent(agent), id]);
 const runtimeKey = (agent: string, id: string) => JSON.stringify([agent, id]);
 
 export function nativeHistoryEntry(session: LiveSession): ChatHistoryEntry {
@@ -135,11 +136,10 @@ export function chatHistoryList(
   const keywords = new Map<string, string>();
   const identities = new Map<string, ChatHistoryEntry>();
   const sources = new Map<string, ChatHistoryEntry>();
-  const archiveMatches = new Set<string>();
   const contentMatches = new Set<string>();
   const liveEntries = new Map<string, ChatHistoryEntry>();
-  const chatIds = new Set(tabs.flatMap((tab) => (tab.thread ? [tab.thread.id] : [])));
-  const savedDates = new Map(saved.map((thread) => [thread.id, thread.updatedAt]));
+  const chatEntries = new Map<string, ChatHistoryEntry>();
+  const savedById = new Map(saved.map((thread) => [thread.id, thread]));
   for (const tab of tabs) {
     if (
       !tab.thread &&
@@ -154,6 +154,7 @@ export function chatHistoryList(
     )
       continue;
     const title = tab.thread?.title || "New session";
+    const stored = tab.thread && savedById.get(tab.thread.id);
     const id = tab.thread ? `chat:${tab.thread.id}` : `draft:${tab.key}`;
     const entry: ChatHistoryEntry = {
       kind: "local",
@@ -164,7 +165,7 @@ export function chatHistoryList(
       title,
       updatedAt: Math.max(
         timestamp(tab.thread?.updatedAt),
-        timestamp(tab.thread && savedDates.get(tab.thread.id)),
+        timestamp(stored?.updatedAt),
         tab.messages.reduce((latest, message) => Math.max(latest, timestamp(message.timestamp)), 0),
         tab.thread ? 0 : timestamp(tab.createdAt),
       ),
@@ -183,9 +184,21 @@ export function chatHistoryList(
       observe(entry, "needs-you");
     entries.push(entry);
     keywords.set(entry.id, `${title} ${tab.config.agent} ${tab.thread?.cwd ?? ""}`);
-    if (tab.thread?.runtimeId)
-      identities.set(nativeKey(tab.config.agent, tab.thread.runtimeId, tab.thread.host), entry);
-    if (tab.thread?.sourceId) sources.set(tab.thread.sourceId, entry);
+    const thread = tab.thread;
+    if (!thread) continue;
+    chatEntries.set(thread.id, entry);
+    // A newer alias may sort ahead of the saved copy of a partially loaded tab.
+    const compatible =
+      stored &&
+      (!stored.agent || nativeAgent(stored.agent) === nativeAgent(tab.config.agent)) &&
+      (thread.host === undefined || stored.host === undefined || thread.host === stored.host) &&
+      (!thread.sourceId || !stored.sourceId || thread.sourceId === stored.sourceId) &&
+      (!thread.runtimeId || !stored.runtimeId || thread.runtimeId === stored.runtimeId);
+    const source = thread.sourceId || (compatible && stored.sourceId);
+    const runtime = thread.runtimeId || (compatible && stored.runtimeId);
+    const host = thread.host === undefined && compatible ? stored.host : thread.host;
+    if (runtime) identities.set(nativeKey(tab.config.agent, runtime, host), entry);
+    if (source) sources.set(source, entry);
   }
   for (const thread of [...saved].sort(
     (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
@@ -194,20 +207,18 @@ export function chatHistoryList(
       thread.agent && thread.runtimeId
         ? nativeKey(thread.agent, thread.runtimeId, thread.host)
         : null;
-    if (chatIds.has(thread.id)) {
-      const entry = entries.find((entry) => entry.id === `chat:${thread.id}`);
-      if (!entry) continue;
-      if (thread.running) observe(entry, "working");
-      if (thread.title) entry.title = thread.title;
-      keywords.set(entry.id, `${keywords.get(entry.id) ?? ""} ${thread.title}`);
-      if (thread.sourceId && !sources.has(thread.sourceId)) sources.set(thread.sourceId, entry);
-      if (key && !identities.has(key)) identities.set(key, entry);
+    const tab = chatEntries.get(thread.id);
+    if (tab) {
+      if (thread.running) observe(tab, "working");
+      if (thread.title) tab.title = thread.title;
+      keywords.set(tab.id, `${keywords.get(tab.id) ?? ""} ${thread.title}`);
       continue;
     }
     const existing =
       (thread.sourceId ? sources.get(thread.sourceId) : undefined) ||
       (key ? identities.get(key) : undefined);
     if (existing) {
+      chatEntries.set(thread.id, existing);
       if (thread.running) observe(existing, "working");
       existing.updatedAt = Math.max(existing.updatedAt, timestamp(thread.updatedAt));
       keywords.set(
@@ -229,6 +240,7 @@ export function chatHistoryList(
       projectId: thread.projectId,
     };
     entries.push(entry);
+    chatEntries.set(thread.id, entry);
     keywords.set(entry.id, `${thread.title} ${thread.agent ?? ""}`);
     if (
       thread.agent &&
@@ -272,9 +284,6 @@ export function chatHistoryList(
   }
   const nested = new Set<ChatHistoryEntry>();
   const parentOf = new Map<ChatHistoryEntry, ChatHistoryEntry>();
-  const chatEntries = new Map(entries.map((entry) => [entry.id, entry]));
-  const spawnParent = (id: string | null | undefined) =>
-    id ? (liveEntries.get(id) ?? chatEntries.get(`chat:${id}`)) : undefined;
   const nest = (child: ChatHistoryEntry | undefined, parent: ChatHistoryEntry | undefined) => {
     if (!child || !parent || nested.has(child)) return false;
     for (let at: ChatHistoryEntry | undefined = parent; at; at = parentOf.get(at))
@@ -288,19 +297,21 @@ export function chatHistoryList(
     const parent = session.parent_id ? liveEntries.get(session.parent_id) : undefined;
     nest(liveEntries.get(session.id), parent);
   }
-  const nestSpawn = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
-    if (child && nest(child, spawnParent(from))) child.spawned = true;
+  // Aliases can agree on a parent under different IDs. Conflicting links stay independent.
+  const launches = new Map<ChatHistoryEntry, ChatHistoryEntry | null>();
+  const recordLaunch = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
+    if (!child || !from) return;
+    for (const parent of [liveEntries.get(from), chatEntries.get(from)]) {
+      if (!parent || parent === child) continue;
+      const previous = launches.get(child);
+      launches.set(child, previous === undefined || previous === parent ? parent : null);
+    }
   };
-  for (const session of native) nestSpawn(liveEntries.get(session.id), session.spawned_from_id);
-  for (const entry of entries)
-    nestSpawn(
-      entry,
-      entry.kind === "local"
-        ? entry.tab.thread?.spawnedBy?.sessionId
-        : entry.kind === "saved"
-          ? entry.thread.spawnedFrom
-          : undefined,
-    );
+  for (const session of native) recordLaunch(liveEntries.get(session.id), session.spawned_from_id);
+  for (const tab of tabs)
+    if (tab.thread) recordLaunch(chatEntries.get(tab.thread.id), tab.thread.spawnedBy?.sessionId);
+  for (const thread of saved) recordLaunch(chatEntries.get(thread.id), thread.spawnedFrom);
+  for (const [child, parent] of launches) if (parent && nest(child, parent)) child.spawned = true;
   const rollup = (entry: ChatHistoryEntry) => {
     entry.durableActivityAt =
       entry.kind === "native" && entry.session.transcript_pending
@@ -387,7 +398,7 @@ export function chatHistoryList(
     const hit = session as ArchiveSession & { passages?: { snippet: string }[] };
     if (hit.passages?.length) entry.snippets = hit.passages.map((passage) => passage.snippet);
     // A full-text archive hit must still reveal its canonical conversation, even if the title differs.
-    archiveMatches.add(entry.id);
+    contentMatches.add(entry.id);
     keywords.set(
       entry.id,
       `${keywords.get(entry.id) ?? entry.title} ${session.title} ${session.agent}`,
@@ -398,18 +409,19 @@ export function chatHistoryList(
     if (entry.projectId) continue;
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;
   }
-  for (const entry of entries)
-    if (entry.children?.length && !nested.has(entry))
-      keywords.set(
-        entry.id,
-        withDescendants(entry)
-          .map((item) => keywords.get(item.id) ?? item.title)
-          .join(" "),
-      );
   const keepSpawned = (entry: ChatHistoryEntry) => {
     if (!entry.children) return;
-    const subagents = entry.children.filter((child) => !child.spawned).length;
-    if (subagents) entry.subagents = subagents;
+    const subagents = entry.children.filter((child) => !child.spawned);
+    if (subagents.length) {
+      entry.subagents = subagents.length;
+      if (query.trim())
+        keywords.set(
+          entry.id,
+          [entry, ...subagents.flatMap(withDescendants)]
+            .map((item) => keywords.get(item.id) ?? item.title)
+            .join(" "),
+        );
+    }
     entry.children = entry.children.filter((child) => child.spawned);
     for (const child of entry.children) keepSpawned(child);
     if (!entry.children.length) delete entry.children;
@@ -429,6 +441,13 @@ export function chatHistoryList(
   const inScope = (entry: ChatHistoryEntry) =>
     projectScope === "all" ||
     (projectScope === "unassigned" ? entry.projectId === null : entry.projectId === projectScope);
+  if (query.trim()) {
+    for (const entry of entries)
+      entry.searchHit =
+        contentMatches.has(entry.id) ||
+        matches(keywords.get(entry.id) ?? entry.title) ||
+        (grouped && matches(entryCwd(entry) ?? ""));
+  }
   return entries
     .filter((entry) =>
       heads
@@ -447,17 +466,9 @@ export function chatHistoryList(
       }
       return true;
     })
-    .filter((entry) => {
-      if (!query.trim()) return true;
-      const hit =
-        withDescendants(entry).some(
-          (item) => archiveMatches.has(item.id) || contentMatches.has(item.id),
-        ) || matches(keywords.get(entry.id) ?? entry.title);
-      if (!grouped) return hit;
-      // Group names can match even when none of their sessions do.
-      entry.searchHit = hit || matches(entryCwd(entry) ?? "");
-      return true;
-    })
+    .filter(
+      (entry) => grouped || !query.trim() || withDescendants(entry).some((item) => item.searchHit),
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
 

@@ -484,6 +484,137 @@ test("independent sessions nest under the session that started them, in a tree",
   expect(chatHistoryList([], [], loop, []).map((entry) => entry.id)).toHaveLength(1);
 });
 
+const worker = {
+  ...saved,
+  id: "worker",
+  title: "Delivery rates",
+  agent: "pi",
+  sourceId: "live-worker",
+  runtimeId: "pi-run",
+  spawnedFrom: saved.id,
+  projectId: "shop",
+};
+const parentAlias = { ...saved, id: "new-parent", updatedAt: 2 };
+const workerAlias = { ...worker, id: "new-worker", updatedAt: 3, spawnedFrom: null };
+
+for (const alias of [parentAlias, workerAlias]) {
+  test(`${alias.id} preserves the verified launch path across saved and live aliases`, () => {
+    const grandchild = {
+      ...live,
+      id: "grandchild",
+      session_id: "grand",
+      spawned_from_id: worker.id,
+      status: "running" as const,
+      last_activity_at: "2026-11-02T00:00:00Z",
+    };
+    const nativeWorker = {
+      ...live,
+      id: worker.sourceId,
+      agent: "pi",
+      session_id: worker.runtimeId,
+    };
+    const sub = { ...live, id: "sub", session_id: "sub", parent_id: nativeWorker.id };
+    const rows = chatHistoryList(
+      [],
+      [saved, worker, alias],
+      [live, nativeWorker, sub, grandchild],
+      [],
+    );
+    expect(rows).toHaveLength(1);
+    const [root] = rows;
+    expect(root.id).toBe(`chat:${alias === parentAlias ? alias.id : saved.id}`);
+    expect(root.children?.map((child) => child.id)).toEqual([
+      `chat:${alias === workerAlias ? alias.id : worker.id}`,
+    ]);
+    expect(root.children?.[0]).toMatchObject({ projectId: "shop", subagents: 1 });
+    expect(root.children?.[0].children?.map((child) => child.id)).toEqual(["native:grandchild"]);
+    expect(root.updatedAt).toBe(Date.parse(grandchild.last_activity_at));
+    expect(historyEntryState(root, { since: 0, seen: {} })).toBe("working");
+  });
+}
+
+function opened(
+  thread: typeof saved,
+  identity: { host?: string; sourceId?: string; runtimeId?: string } = {},
+) {
+  return {
+    key: "open",
+    config: { agent: thread.agent },
+    thread: { id: thread.id, title: thread.title, updatedAt: 5, ...identity },
+    messages: [],
+    permissions: [],
+    questions: [],
+  } as unknown as Parameters<typeof chatHistoryList>[0][number];
+}
+
+for (const thread of [saved, worker]) {
+  test(`opening the original ${thread.agent} chat merges newer saved and live aliases`, () => {
+    const nativeWorker = {
+      ...live,
+      id: worker.sourceId,
+      agent: "pi",
+      session_id: worker.runtimeId,
+    };
+    const rows = chatHistoryList(
+      [opened(thread)],
+      [saved, worker, parentAlias, workerAlias],
+      [live, nativeWorker],
+      [],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows.flatMap(withDescendants).map((row) => row.id)).toEqual([
+      thread === saved ? `chat:${saved.id}` : "chat:new-parent",
+      thread === worker ? "chat:worker" : "chat:new-worker",
+    ]);
+  });
+}
+
+test("a partial tab never adopts a conflicting saved identity", () => {
+  for (const identity of [{ host: "remote" }, { sourceId: "other" }, { runtimeId: "other" }]) {
+    const rows = chatHistoryList([opened(saved, identity)], [saved, parentAlias], [live], []);
+    expect(rows.map((row) => row.kind).sort()).toEqual(["local", "saved"]);
+  }
+  const differentAgent = opened({ ...saved, agent: "pi" });
+  const rows = chatHistoryList([differentAgent], [saved, parentAlias], [live], []);
+  expect(rows.map((row) => row.kind).sort()).toEqual(["local", "saved"]);
+});
+
+test("opening a worker without launch metadata keeps its saved link and unread activity", () => {
+  const rows = chatHistoryList([opened(worker)], [saved, worker], [], []);
+  expect(rows.map((row) => row.id)).toEqual([`chat:${saved.id}`]);
+  expect(rows[0].children?.[0]).toMatchObject({ kind: "local", id: "chat:worker" });
+  expect(historyEntryState(rows[0], { since: 2, seen: {} })).toBe("done");
+  expect(historyEntryState(rows[0], { since: 2, seen: { "chat:worker": 5 } })).toBe("idle");
+});
+
+test("conflicting launch records stay independent while distinct hosts and projects keep their rows", () => {
+  const other = { ...saved, id: "other", sourceId: null, host: "remote" };
+  const conflict = { ...workerAlias, spawnedFrom: other.id };
+  const unlinked = { ...workerAlias, id: "unlinked", sourceId: null, host: "remote" };
+  const rows = chatHistoryList([], [saved, other, worker, conflict, unlinked], [], []);
+  expect(rows.map((row) => row.id).sort()).toEqual(
+    [`chat:${saved.id}`, "chat:other", "chat:new-worker", "chat:unlinked"].sort(),
+  );
+  const scoped = chatHistoryList([], [saved, parentAlias, worker, workerAlias], [], [], "", "shop");
+  expect(scoped.map((row) => row.id)).toEqual(["chat:new-worker"]);
+  const cycle = chatHistoryList(
+    [],
+    [{ ...saved, spawnedFrom: worker.id }, parentAlias, worker],
+    [],
+    [],
+  );
+  expect(cycle).toHaveLength(1);
+  expect(cycle.flatMap(withDescendants)).toHaveLength(2);
+});
+
+test("a launch ID shared by different live and saved parents cannot identify the starter", () => {
+  const other = { ...live, id: saved.id, session_id: "different-runtime" };
+  const rows = chatHistoryList([], [saved, worker], [other], []);
+  expect(rows.map((row) => row.id).sort()).toEqual(
+    [`chat:${saved.id}`, `native:${other.id}`, "chat:worker"].sort(),
+  );
+});
+
 test("a session started from a chat in another project still lists under its own project", () => {
   const coordinator = {
     ...saved,
