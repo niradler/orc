@@ -365,6 +365,7 @@ export const gateway_sessions = sqliteTable(
     mode: text("mode").notNull(),
     runtime_session_id: text("runtime_session_id"),
     parent_session_id: text("parent_session_id"),
+    native_starter_id: text("native_starter_id"),
     spawned_from_session_id: text("spawned_from_session_id"),
     notify: text("notify", { enum: ["auto", "all", "final", "none"] }),
     execution_host: text("execution_host"),
@@ -405,6 +406,7 @@ export const gateway_sessions = sqliteTable(
   (t) => [
     index("gateway_sessions_chat_idx").on(t.chat_id, t.updated_at),
     index("gateway_sessions_parent_idx").on(t.backend, t.parent_session_id),
+    index("gateway_sessions_native_starter_idx").on(t.backend, t.native_starter_id),
     index("gateway_sessions_spawned_from_idx").on(t.backend, t.spawned_from_session_id),
   ],
 );

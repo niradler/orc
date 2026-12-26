@@ -409,7 +409,7 @@ export function claudeAdapter(
         for (const entry of desktopCache.values()) {
           const record = entry.record && records.get(entry.record.externalId);
           const parent = entry.spawnedFrom && cliByDesktopId.get(entry.spawnedFrom);
-          if (record && parent && parent !== record.externalId) record.spawnedFromId = parent;
+          if (record) record.spawnedFromId = parent && parent !== record.externalId ? parent : null;
         }
       }
 

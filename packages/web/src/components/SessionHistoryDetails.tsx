@@ -53,7 +53,9 @@ export function SessionHistoryDetails({
       <p className="text-muted-foreground">
         {agentDisplayName(entryAgent(entry))} · {AGENT_STATES[state].label}
         {model ? ` · ${model}` : ""}
-        {entry.automatic && " · Started automatically"}
+        {entry.spawned
+          ? " · Started by another session"
+          : entry.automatic && " · Started automatically"}
       </p>
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
         {(

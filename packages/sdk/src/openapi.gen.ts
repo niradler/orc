@@ -37346,7 +37346,7 @@ export interface components {
              */
             parent_id: string | null;
             /**
-             * @description Live session id of the session that started this one as an independent session (Claude Desktop start_session)
+             * @description Session that started this independent conversation through ORC or the coding agent. Display only.
              * @default null
              */
             spawned_from_id: string | null;

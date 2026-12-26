@@ -376,14 +376,22 @@ export function useSessionHistory({
     const raw = entryAgent(entry);
     return resolveAgentId(raw) ?? raw;
   };
-  const agentOptions = [...new Set(entries.map(agentOf).concat(agentFilter).filter(Boolean))].sort(
-    (a, b) => a.localeCompare(b),
-  );
+  const visibleEntries = entries.flatMap(withDescendants);
+  const agentOptions = [
+    ...new Set(visibleEntries.map(agentOf).concat(agentFilter).filter(Boolean)),
+  ].sort((a, b) => a.localeCompare(b));
+  const matchingBranches = (rows: ChatHistoryEntry[], requireHit: boolean): ChatHistoryEntry[] =>
+    rows.flatMap((row) => {
+      const children = row.children && matchingBranches(row.children, requireHit);
+      const match = agentOf(row) === agentFilter && (!requireHit || row.searchHit);
+      if (!match && !children?.length) return [];
+      return row.children ? [{ ...row, children }] : [row];
+    });
   const scopedEntries = agentFilter
-    ? entries.filter((entry) => agentOf(entry) === agentFilter)
+    ? matchingBranches(entries, section === "recents" && !!search.trim())
     : entries;
   const orderedEntries = [...scopedEntries].sort((a, b) => {
-    if (sort === "agent")
+    if (sort === "agent" && !agentFilter)
       return (
         agentOf(a).localeCompare(agentOf(b)) ||
         b.updatedAt - a.updatedAt ||
@@ -484,7 +492,7 @@ export function useSessionHistory({
   const agentGroups: { agent: string; rows: ChatHistoryEntry[] }[] = [];
   if (sort === "agent") {
     for (const entry of shown) {
-      const agent = agentOf(entry);
+      const agent = agentFilter || agentOf(entry);
       const group = agentGroups[agentGroups.length - 1];
       if (group?.agent === agent) group.rows.push(entry);
       else agentGroups.push({ agent, rows: [entry] });
@@ -547,8 +555,10 @@ export function useSessionHistory({
       group.label.toLowerCase().includes(query) ||
       group.project?.scope?.toLowerCase().includes(query);
     if (query) {
+      if (!nameHit && agentFilter) group.rows = matchingBranches(group.rows, true);
       group.rows = group.rows.filter((row) => {
-        if (!nameHit && !row.searchHit) return false;
+        if (!nameHit && !agentFilter && !withDescendants(row).some((item) => item.searchHit))
+          return false;
         const state = states.get(row.id) ?? "idle";
         matchingStates.push(state);
         return matchesFilter(state, filter);
@@ -614,21 +624,25 @@ export function useSessionHistory({
   }, [searching, contextKey]);
   const normalWindow = useGroupWindow(contextKey);
   const searchWindow = useGroupWindow(JSON.stringify([contextKey, query]));
-  const windowState = query ? searchWindow : normalWindow;
+  const filteringGroups = !!query || !!agentFilter;
+  const windowState = filteringGroups ? searchWindow : normalWindow;
+  const expandMatch = (key: string) =>
+    ranked.length === 1 ||
+    (!!agentFilter && !!groups.get(key)?.rows.some((row) => row.children?.length));
   const visibleGroups = groupOrder.items.slice(0, windowState.limit);
   const hidden = groupOrder.items.slice(windowState.limit);
   const selectionKey = JSON.stringify([activeGroup, activeRow]);
   const autoExpanded = useRef("");
   useEffect(() => {
     if (!open || section !== "projects") autoExpanded.current = "";
-    else if (!query && activeGroup && autoExpanded.current !== selectionKey) {
+    else if (!filteringGroups && activeGroup && autoExpanded.current !== selectionKey) {
       autoExpanded.current = selectionKey;
       setExpandedProjects((ids) => (ids.includes(activeGroup) ? ids : [...ids, activeGroup]));
     }
-  }, [open, section, query, activeGroup, selectionKey]);
-  const active = entries
-    .flatMap(withDescendants)
-    .find((entry) => entry.kind === "local" && entry.tab.key === chat.activeKey);
+  }, [open, section, filteringGroups, activeGroup, selectionKey]);
+  const active = visibleEntries.find(
+    (entry) => entry.kind === "local" && entry.tab.key === chat.activeKey,
+  );
   const activeKeys = active?.seenKeys.join("\n") ?? "";
   const activeUpdated = active?.updatedAt ?? 0;
   useEffect(() => {
@@ -823,9 +837,11 @@ export function useSessionHistory({
     moreRows: windowState.moreRows,
     rowLimit: windowState.rowLimit,
     groupExpanded: (key: string) =>
-      query ? (windowState.toggles[key] ?? ranked.length === 1) : expandedProjects.includes(key),
+      filteringGroups
+        ? (windowState.toggles[key] ?? expandMatch(key))
+        : expandedProjects.includes(key),
     toggleProject: (id: string) => {
-      if (query) windowState.toggle(id, ranked.length === 1);
+      if (filteringGroups) windowState.toggle(id, expandMatch(id));
       else
         setExpandedProjects((ids) =>
           ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id],

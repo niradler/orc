@@ -249,17 +249,18 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
   // The column keeps whole seconds; storing the truncated value avoids a rewrite on
   // every sync for an activity timestamp that only differs below a second.
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
-  // Native (backend-level) parentage belongs in parent_session_id. The
-  // spawned_from_session_id column is the ORC spawn marker and is only written
-  // when ORC itself launches the session, so discovery must never clobber it.
-  const nativeParentId = r.spawnedFromId ?? r.parentId;
+  // A provider launch is display evidence, never ORC control authority. Repair
+  // legacy subagent classification only when discovery reports the relationship.
+  const starter = r.spawnedFromId && r.spawnedFromId !== r.externalId ? r.spawnedFromId : null;
   const fields = {
     title: oneLine(r.title, 120),
     status: r.status,
     last_activity_at: lastActivityAt,
     updated_at: new Date(),
     ...(r.cwd !== undefined && { cwd: r.cwd }),
-    ...(nativeParentId !== undefined && { parent_session_id: nativeParentId }),
+    ...(r.spawnedFromId !== undefined || r.parentId !== undefined
+      ? { native_starter_id: starter, parent_session_id: starter ? null : (r.parentId ?? null) }
+      : {}),
     ...(r.summary !== undefined && { summary: r.summary }),
     ...(r.pid !== undefined && { pid: r.pid }),
     ...(r.transcriptPath !== undefined && {
