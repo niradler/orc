@@ -348,7 +348,7 @@ export class MonitorStore {
       .query(`UPDATE monitors SET next_check_at=min(coalesce(next_check_at,expires_at),max(?,coalesce(last_check_at,created_at)+15))
       WHERE project_id=? AND state='active' AND expires_at>?
         AND json_extract(source,'$.wait_for')='checks'
-        AND (? IS NULL OR baseline=?)
+        AND (? IS NULL OR baseline=? OR (baseline IS NULL AND lease IS NOT NULL))
         AND json_extract(source,'$.url') GLOB ?
         AND (? IS NULL OR json_extract(source,'$.url') IN
           (SELECT ? || value FROM json_each(?)))`)

@@ -377,10 +377,24 @@ test("only verified, deduplicated GitHub deliveries for this project, repo and r
   expect(requests).toBe(3);
 });
 
-for (const action of ["synchronize", "closed"] as const) {
-  test(`signed ${action} during a read fences stale green until one recheck of the pinned head`, async () => {
+for (const [event, payload, expected] of [
+  ["pull_request", { action: "synchronize", number: 42 }, replacement],
+  ["pull_request", { action: "closed", number: 42 }, "closed"],
+  [
+    "check_run",
+    { check_run: { head_sha: original, pull_requests: [{ number: 42 }] } },
+    "failed checks",
+  ],
+  ["status", { sha: original }, "failed checks"],
+  [
+    "check_suite",
+    { check_suite: { head_sha: original, pull_requests: [{ number: 43 }] } },
+    "checks passed",
+  ],
+] as const) {
+  test(`signed ${event} during a read yields only the scoped result: ${expected}`, async () => {
     const local = await hook("p");
-    const initial = action === "synchronize";
+    const initial = expected !== "closed";
     const existing = initial ? null : await start();
     if (existing) now += 30;
     rollup = checks("SUCCESS");
@@ -409,35 +423,37 @@ for (const action of ["synchronize", "closed"] as const) {
           pullDeps,
         );
     await began.promise;
-    const body = JSON.stringify({ action, number: 42, repository: { full_name: "example/repo" } });
+    const body = JSON.stringify({ ...payload, repository: { full_name: "example/repo" } });
     for (const delivery of ["first", "second"]) {
       const res = await app.request(`/webhooks/${local.token}`, {
         method: "POST",
         body,
         headers: {
           "content-type": "application/json",
-          "x-github-event": "pull_request",
+          "x-github-event": event,
           "x-github-delivery": delivery,
           "x-hub-signature-256": `sha256=${createHmac("sha256", local.secret).update(body).digest("hex")}`,
         },
       });
       expect(res.status).toBe(202);
     }
-    if (initial) head = replacement;
-    else state = "CLOSED";
+    if (expected === replacement) head = replacement;
+    else if (expected === "closed") state = "CLOSED";
+    else rollup = checks("FAILURE", 1, "FAILURE");
     await tick();
     expect(requests).toBe(initial ? 1 : 2);
     pending.resolve();
     await run;
-    expect(receipts()).toHaveLength(0);
+    const unrelated = expected === "checks passed";
+    expect(receipts()).toHaveLength(unrelated ? 1 : 0);
     now += 16;
     await tick();
-    expect(requests).toBe(initial ? 2 : 3);
+    expect(requests).toBe(unrelated ? 1 : initial ? 2 : 3);
     expect(receipts()).toHaveLength(1);
     const bodyText = messages.queued("owner")[0]?.body;
     expect(bodyText).toContain(original);
-    expect(bodyText).toContain(initial ? replacement : "closed");
-    expect(bodyText).not.toContain("passed");
+    expect(bodyText).toContain(expected);
+    if (!unrelated) expect(bodyText).not.toContain("passed");
   });
 }
 
