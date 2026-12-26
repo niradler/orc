@@ -6,6 +6,7 @@ import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
 import { getDb, getSqlite } from "@orcai/db/client";
+import { MonitorStore } from "@orcai/db/monitors";
 import {
   job_runs,
   jobs,
@@ -83,6 +84,40 @@ const Create = z
   })
   .strict();
 const Update = Create.partial().strict();
+const pullNumber = z.number().int().positive();
+const checkHint = z.object({
+  head_sha: z.string().regex(/^[a-f0-9]{40}$/i),
+  pull_requests: z
+    .array(z.object({ number: pullNumber }))
+    .max(100)
+    .optional(),
+});
+
+function hintCheckWaits(project: string, event: string, payload: Record<string, unknown>) {
+  const name = z
+    .object({ full_name: z.string().regex(/^[\w.-]+\/[\w.-]+$/) })
+    .safeParse(payload.repository);
+  if (!name.success) return;
+  const repo = name.data.full_name.toLowerCase();
+  const store = new MonitorStore(getSqlite());
+  if (event === "pull_request") {
+    if (payload.action !== "closed" && payload.action !== "synchronize") return;
+    const number = pullNumber.safeParse(payload.number);
+    if (number.success) store.hintChecks(project, repo, null, [number.data]);
+    return;
+  }
+  if (event !== "check_run" && event !== "check_suite" && event !== "status") return;
+  const hint = checkHint.safeParse(event === "status" ? { head_sha: payload.sha } : payload[event]);
+  if (!hint.success) return;
+  const { head_sha, pull_requests } = hint.data;
+  store.hintChecks(
+    project,
+    repo,
+    head_sha.toLowerCase(),
+    pull_requests?.map((pr) => pr.number) ?? [],
+  );
+}
+
 const secretValue = () => randomBytes(32).toString("base64url");
 const tokenValue = () => randomBytes(18).toString("base64url");
 const safe = (row: typeof webhooks.$inferSelect) => {
@@ -508,6 +543,8 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
     try {
       withTx((tx) => {
         tx.insert(webhook_deliveries).values(delivery).run();
+        if (hook.provider === "github" && hook.project_id)
+          hintCheckWaits(hook.project_id, event, payload);
         for (const target of executions) {
           const runId = target.runId;
           tx.insert(job_runs)

@@ -454,8 +454,23 @@ Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each 
 {"type":"job_run","run_id":"build-id","timeout_secs":600}
 ```
 
-- Command monitors require unrestricted command permission.
-- Link a pull request with `session_associate` before monitoring it. With `notify` delivery, comments are passive. New check failures, merge conflicts and changes requested need attention. Successful queue delivery stays in the session.
+Attaching a PR with `session_associate` only links it to the chat. When asked to watch CI for the current revision, link the PR if needed, then call `monitor_create` once with `wait_for` instead of `events`.
+
+```json
+{"type":"github_pr","url":"https://github.com/example/repo/pull/42","wait_for":"checks","delivery":"queue","timeout_secs":3600}
+```
+
+ORC checks once at registration. Keep chatting or leave the session idle. Queue delivery resumes the owning chat when idle or delivers at its next safe point. Omit `delivery` for inbox updates only. Persistent agents require `notify`. Repeating the request for the same revision in the same session reuses the active wait. Check the returned delivery mode and deadline. To change either, stop the wait first.
+
+The first failure or request for action produces one summary even while other checks run. ORC reports success only after the same complete set succeeds twice at least 15 seconds apart without a relevant webhook in between. Skipped and neutral checks appear separately. An identical result already waiting in the chat queue is delivered once.
+
+If checks disappear, ORC waits for at least as many checks as it previously saw on that revision. Reruns can replace earlier checks. A permanently smaller set or an incomplete sample (more than 100 contexts) cannot establish success. Cancellation, closure, merge, a new head or expiry ends the wait silently. Use `monitor_status` to see why it ended.
+
+Verified GitHub webhooks in the same project can bring a check forward. Otherwise the interval doubles from `interval_secs` (60 by default) up to five minutes or your longer starting interval. The original revision, deadline and confirmation survive restart. ORC makes at most 32 reads, including confirmation. Check the inbox for exhausted budget or lost access. Stopping a wait cancels an undelivered queue entry.
+
+- Command monitors require unrestricted command permission. Only commands accept `label` and `match`.
+- Link a pull request with `session_associate` before monitoring it. The `checks_failed` event distinguishes failed checks from checks that require action. The `review` event includes threads that resolve or reopen while visible in consecutive samples of the last 100 threads.
+- With `notify` delivery, comments and thread updates are passive. New check failures, checks requiring action, merge conflicts and requests for changes need attention. Successful queue delivery stays in the session.
 - Read the result with `monitor_status({ id })` or stop with `monitor_stop({ id })`.
 
 ### Sessions

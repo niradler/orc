@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { NotFoundError, TooManyRequestsError } from "@orcai/core/errors";
 import { ulid } from "@orcai/core/ids";
-import { type Monitor, MonitorSchema, monitorDefaults } from "@orcai/core/monitors";
+import { isCheckWait, type Monitor, MonitorSchema, monitorDefaults } from "@orcai/core/monitors";
 
 import { AuditLog } from "./audit.js";
 import { NotificationStore, tableExists } from "./notifications.js";
@@ -16,7 +16,7 @@ export function installMonitors(db: Database): void {
       checks INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
       last_error TEXT, last_event TEXT, last_check_at INTEGER, next_check_at INTEGER,
       expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
-      baseline TEXT, lease TEXT, lease_until INTEGER, label TEXT
+      baseline TEXT, lease TEXT, lease_until INTEGER, label TEXT, check_evidence TEXT
     );
     CREATE INDEX IF NOT EXISTS monitors_due ON monitors(state,next_check_at);
     CREATE INDEX IF NOT EXISTS monitors_session ON monitors(session_id,created_at);
@@ -38,6 +38,8 @@ export function installMonitors(db: Database): void {
 
   if (!db.query("SELECT 1 FROM pragma_table_info('monitors') WHERE name='label'").get())
     db.exec("ALTER TABLE monitors ADD COLUMN label TEXT");
+  if (!db.query("SELECT 1 FROM pragma_table_info('monitors') WHERE name='check_evidence'").get())
+    db.exec("ALTER TABLE monitors ADD COLUMN check_evidence TEXT");
   if (!db.query("SELECT 1 FROM pragma_table_info('monitors') WHERE name='cleanup_attempt'").get())
     db.exec("ALTER TABLE monitors ADD COLUMN cleanup_attempt INTEGER NOT NULL DEFAULT 0");
   db.exec(
@@ -62,6 +64,7 @@ type Row = Omit<Monitor, "source"> & {
   source_id: string;
   failures: number;
   baseline: string | null;
+  check_evidence: string | null;
   lease: string | null;
   lease_until: number | null;
 };
@@ -74,6 +77,7 @@ function view(row: Row): Monitor {
     source_id,
     failures,
     baseline,
+    check_evidence,
     lease,
     lease_until,
     ...rest
@@ -82,6 +86,9 @@ function view(row: Row): Monitor {
 }
 
 export type Observation = {
+  observedChecks?: number;
+  greenEvidence?: string;
+  superseded?: boolean;
   baseline: string;
   terminal: boolean;
   clearAttention?: boolean;
@@ -161,7 +168,7 @@ export class MonitorStore {
             input.delivery,
             input.interval_secs,
             input.timeout_secs,
-            0,
+            isCheckWait(input.source) ? 32 : 0,
             now,
             now + input.timeout_secs,
             now,
@@ -265,12 +272,30 @@ export class MonitorStore {
     return this.db
       .transaction(() => {
         const row = this.row(id);
-        if (row.state !== "active" && row.state !== "stop_failed") return view(row);
+        const source = view(row).source;
+        const wait = isCheckWait(source);
+        if (row.state !== "active" && row.state !== "stop_failed") {
+          if (
+            !wait ||
+            state !== "stopped" ||
+            !this.db
+              .query(`
+            SELECT 1 FROM monitor_events e LEFT JOIN session_messages m ON e.receipt='session:' || m.id
+            WHERE e.monitor_id=? AND (e.receipt IS NULL OR m.state='queued')`)
+              .get(id)
+          )
+            return view(row);
+        }
         this.db
           .query(
             "UPDATE monitors SET state=?,last_error=?,last_check_at=?,next_check_at=NULL,lease=NULL,lease_until=NULL WHERE id=?",
           )
-          .run(state, error, this.now(), id);
+          .run(
+            state,
+            wait && state === "expired" ? "PR checks wait expired" : error,
+            this.now(),
+            id,
+          );
         this.db
           .query(
             "UPDATE monitor_events SET receipt='cancelled' WHERE monitor_id=? AND receipt IS NULL",
@@ -290,12 +315,18 @@ export class MonitorStore {
           session_id: row.session_id,
           subject_ids: [id],
         });
-        const source = view(row).source;
+        const prefix =
+          wait && source.kind === "github_pr"
+            ? `${source.url}${row.baseline ? ` @ ${row.baseline}` : ""} — `
+            : "";
         if (
+          !wait &&
           state === "expired" &&
           (source.kind !== "command" || !source.events || source.events.includes("timeout"))
         )
           this.emit(row, "Monitor expired", true, source.kind === "command");
+        if (wait && error && (state === "failed" || state === "interrupted"))
+          this.emit(row, prefix + error, true, false);
         if (state === "stop_failed")
           this.emit(row, "Could not confirm command termination", true, false);
         return this.get(id);
@@ -304,6 +335,20 @@ export class MonitorStore {
   }
 
   private emit(row: Row, summary: string, attention: boolean, wake: boolean) {
+    // A repeated request may see the same terminal result before the owner consumes it.
+    if (
+      wake &&
+      row.delivery === "queue" &&
+      isCheckWait(view(row).source) &&
+      this.db
+        .query(`SELECT 1 FROM monitors m JOIN monitor_events e ON e.monitor_id=m.id
+          LEFT JOIN session_messages s ON s.id=substr(e.receipt,9)
+          WHERE m.session_id=? AND m.project_id IS ? AND m.state='fired' AND e.wake=1 AND e.summary=?
+          AND (e.receipt IS NULL OR (e.receipt GLOB 'session:*' AND s.state IN ('queued','delivering')))
+          LIMIT 1`)
+        .get(row.session_id, row.project_id, summary)
+    )
+      return;
     this.db
       .query(
         "INSERT INTO monitor_events(id,monitor_id,summary,attention,wake,created_at) VALUES (?,?,?,?,?,?)",
@@ -318,7 +363,56 @@ export class MonitorStore {
       );
   }
 
-  claim(limit: number) {
+  hintChecks(project: string, repo: string, head: string | null, numbers: number[]) {
+    const now = this.now();
+    // Distinct deliveries for many checks on one push share the same early read.
+    this.db
+      .query(`UPDATE monitors SET check_evidence=json_patch(coalesce(check_evidence,'{}'),?),
+        next_check_at=min(coalesce(next_check_at,expires_at),max(?,coalesce(last_check_at,created_at)+15))
+      WHERE project_id=? AND state='active' AND expires_at>?
+        AND json_extract(source,'$.wait_for')='checks'
+        AND (? IS NULL OR baseline=? OR (baseline IS NULL AND lease IS NOT NULL))
+        AND json_extract(source,'$.url') GLOB ?
+        AND (? IS NULL OR json_extract(source,'$.url') IN
+          (SELECT ? || value FROM json_each(?)))`)
+      .run(
+        JSON.stringify({ green: null, revisionHint: head === null ? true : undefined }),
+        now,
+        project,
+        now,
+        head,
+        head,
+        `https://github.com/${repo}/pull/*`,
+        numbers.length ? 1 : null,
+        `https://github.com/${repo}/pull/`,
+        JSON.stringify(numbers),
+      );
+  }
+
+  recoverCheckWait(id: string) {
+    this.db
+      .transaction(() => {
+        const row = this.row(id);
+        if (row.state !== "active") return;
+        if (row.expires_at <= this.now()) this.stop(id, "timeout", "expired");
+        else if (!row.baseline || !/^[a-f0-9]{40}$/i.test(row.baseline) || !row.max_checks)
+          this.stop(
+            id,
+            "daemon",
+            "interrupted",
+            "PR checks wait interrupted before revision was pinned",
+          );
+        else
+          this.db
+            .query(
+              "UPDATE monitors SET lease=NULL,lease_until=NULL,next_check_at=coalesce(next_check_at,?) WHERE id=?",
+            )
+            .run(this.now(), id);
+      })
+      .immediate();
+  }
+
+  claim(limit: number, only: string | null = null) {
     const now = this.now();
     return this.db
       .transaction(() => {
@@ -330,38 +424,91 @@ export class MonitorStore {
           this.stop(row.id, "timeout", "expired");
         }
         const due = this.db
-          .query<Row, [number, number, number, number]>(
-            `SELECT * FROM monitors WHERE state='active' AND expires_at>? AND next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) ORDER BY next_check_at, rowid LIMIT ?`,
+          .query<
+            Row,
+            [number, number, string | null, number, string | null, string | null, number]
+          >(
+            `SELECT * FROM monitors WHERE state='active' AND expires_at>? AND (coalesce(next_check_at,lease_until)<=? OR id=?) AND (lease_until IS NULL OR lease_until<=?) AND (? IS NULL OR id=?) ORDER BY next_check_at, rowid LIMIT ?`,
           )
-          .all(now, now, now, limit);
-        return due.map((row) => {
+          .all(now, now, only, now, only, only, limit);
+        return due.flatMap((row) => {
+          const monitor = view(row);
+          const wait = isCheckWait(monitor.source);
+          if (wait && row.checks >= row.max_checks) {
+            this.stop(row.id, "budget", "failed", "PR checks request budget exhausted");
+            return [];
+          }
           const lease = ulid();
+          // Charge before I/O. During a wait lease only a newer webhook can schedule another read.
           this.db
-            .query("UPDATE monitors SET lease=?,lease_until=? WHERE id=?")
-            .run(lease, now + 90, row.id);
-          return { monitor: view(row), baseline: row.baseline, lease };
+            .query(
+              "UPDATE monitors SET lease=?,lease_until=?,checks=checks+?,next_check_at=?,check_evidence=json_remove(check_evidence,'$.revisionHint') WHERE id=?",
+            )
+            .run(lease, now + 90, Number(wait), wait ? null : row.next_check_at, row.id);
+          return {
+            monitor,
+            baseline: row.baseline,
+            lease,
+            remainingMs: (row.expires_at - now) * 1000,
+          };
         });
       })
       .immediate();
   }
 
-  settle(id: string, lease: string, result: Observation | { error: string }) {
+  settle(id: string, lease: string, result: Observation | { error: string; accessLost?: boolean }) {
     return this.db
       .transaction(() => {
         const now = this.now(),
           row = this.find(id);
         // A stop, expiry, or newer check invalidates any response in flight.
-        if (row?.state !== "active" || row.lease !== lease || row.expires_at <= now) return;
-        const observation = "error" in result ? null : result;
+        if (row?.state !== "active" || row.lease !== lease) return;
+        const wait = isCheckWait(view(row).source);
+        if (row.expires_at <= now) {
+          if (wait) this.stop(id, "timeout", "expired");
+          return;
+        }
+        let observation: Observation | null = "error" in result ? null : result;
+        const previous: { green?: string; count?: number; revisionHint?: boolean } = JSON.parse(
+          row.check_evidence ?? "{}",
+        );
+        const count = Math.max(previous.count ?? 0, observation?.observedChecks ?? 0);
+        // A check update cannot erase an observed blocker. A PR change can invalidate the revision.
+        const refresh =
+          wait &&
+          row.next_check_at !== null &&
+          (previous.revisionHint || !observation?.event?.attention);
+        const missing = observation?.greenEvidence && observation.observedChecks !== count;
+        const green = refresh || missing ? null : (observation?.greenEvidence ?? null);
+        const confirming =
+          green && (green !== previous.green || now < (row.last_check_at ?? now) + 15);
+        if (observation && (refresh || confirming || missing)) {
+          observation = {
+            baseline: observation.baseline,
+            terminal: false,
+            initialStatus: `${missing ? "Waiting for missing checks" : refresh ? "Rechecking PR" : "Confirming successful checks"} @ ${observation.baseline}`,
+          };
+        }
         const failures = observation ? 0 : row.failures + 1;
         const event = observation?.event;
+        if (wait && "error" in result && (!row.baseline || failures >= 3 || result.accessLost)) {
+          this.stop(id, "source", "failed", result.error);
+          return;
+        }
+        if (wait && !observation?.terminal && row.checks >= row.max_checks) {
+          this.stop(id, "budget", "failed", "PR checks request budget exhausted");
+          return;
+        }
         const state = observation?.terminal ? "fired" : failures >= 3 ? "failed" : "active";
-        const next =
-          state === "active" ? now + Math.min(86400, row.interval_secs * 2 ** failures) : null;
+        const delay = wait
+          ? Math.min(Math.max(300, row.interval_secs), row.interval_secs * 2 ** (row.checks - 1))
+          : Math.min(86400, row.interval_secs * 2 ** failures);
+        const next = state === "active" ? now + (refresh || confirming ? 15 : delay) : null;
         this.db
-          .query(`UPDATE monitors SET checks=checks+1,failures=?,state=?,last_check_at=?,next_check_at=?,last_error=?,
-        last_event=coalesce(?,last_event),baseline=coalesce(?,baseline),lease=NULL,lease_until=NULL WHERE id=?`)
+          .query(`UPDATE monitors SET checks=checks+?,failures=?,state=?,last_check_at=?,next_check_at=?,last_error=?,
+        last_event=coalesce(?,last_event),baseline=coalesce(?,baseline),check_evidence=?,lease=NULL,lease_until=NULL WHERE id=?`)
           .run(
+            Number(!wait),
             failures,
             state,
             now,
@@ -369,6 +516,7 @@ export class MonitorStore {
             "error" in result ? result.error : null,
             event?.summary ?? observation?.initialStatus ?? null,
             observation?.baseline ?? null,
+            wait ? JSON.stringify({ count, green }) : null,
             id,
           );
         if (
@@ -380,6 +528,7 @@ export class MonitorStore {
         if (event) this.emit(row, event.summary, event.attention, true);
         else if (state === "failed")
           this.emit(row, "Monitor stopped after three errors. Check the source.", true, false);
+        return observation?.superseded;
       })
       .immediate();
   }
