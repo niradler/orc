@@ -20,10 +20,33 @@ suite on every small fix. An approval of an earlier commit is not evidence for l
 
 ## Independent review (reviewer assignments only)
 
-Read acceptance criteria, worker evidence, recent feedback and flow ledger. Identify
-the exact artifact/branch/base/commit in the correct checkout; do not review a daemon's
-checkout or a similarly named branch by assumption. Verify relevant knowledge against
-the current artifact. The assigned role and node contract govern this review.
+For each review visit, check the plan yourself. Call `task_link` with the
+assigned task ID and `action: "list"`, then `pad_get` for its relevant plan.
+The task body, recent comments and worker summary cannot establish what the
+pad says. In the verdict cite the pad ID, approved revision and applicable
+amendments, or state that no plan was used and why. Distinguish the approved
+version from the latest edit (for example, “v3 approved, v4 records approval”).
+Never infer approval from a pad title, author label or agent claim. If a
+required plan or decision is unavailable, ambiguous or overwritten, report
+the gap using the node's missing-evidence rule below.
+
+Identify the repository, base and exact candidate commit or artifact revision.
+Check the original request, this task's plan items and shared checks. Use the
+request alone when no plan was required. A sibling task's pending work is
+outside this verdict unless it blocks an agreed shared check.
+
+Form a first assessment from the artifact and checks before seeking the builder's
+rationale or earlier verdicts. If already exposed to them, disclose that briefly.
+Then reconcile worker evidence, feedback and the flow ledger. An agent quoting
+a user cannot amend the plan. Recheck the revision before reporting. If it moved,
+retain the old findings as history and reassess affected checks on the new head.
+
+Lead with the result and exceptions. Link compact evidence for each applicable
+item, distinguishing checks you ran from reported results. Flag agreed changes,
+unexpected scope, incomplete work and missing proof separately. For example,
+“4 of 5 verified at abc1234 against pad p123 v2. Phone layout unverified.
+Only desktop evidence supplied.” Keep the human decision separate.
+The assigned role and node contract govern this review.
 
 Trace changed behavior through connected callers, interfaces and stored data.
 Prioritize correctness, security, meaningful validation, project conventions and
@@ -77,18 +100,23 @@ Old authored compatibility instructions retain their name/scope/change identity;
 if they contradict the assigned role or current instructions, surface the conflict
 instead of silently discarding them. Resolve process changes in their intended scope.
 
-Deliver a concise result containing:
-- What changed and why; artifact/branch/commit/PR references where applicable.
-- Acceptance criteria checked and actual validation results.
-- Risks, failures, unavailable checks and concrete remaining work.
-- Knowledge reused/recorded, or no durable learning; disclose unavailable tools.
+Keep the result short. Unless the assignment specifies a format, use up to
+four lines for routine reports. Link details instead of repeating the plan,
+commands or passing cases. Include every blocking finding even if longer.
+- Result, artifact revision and plan reference when applicable.
+- Verified count and evidence, separating direct checks from reported results.
+- Deviations, risks, missing proof and remaining decisions.
+- Knowledge reused or recorded, or no durable learning. Disclose unavailable tools.
 
 Prefer an enforceable check or architectural correction for recurring defects.
 Propose process/skill changes separately unless they are the assigned task; one
 observation does not justify silently rewriting shared instructions.
 
-For managed work, call `flow_report` once using the exact declared outcome and
-evidence, then stop. The engine routes review/rework and human gates. Do not set
+For managed work, follow the assignment's exact `flow_report` example. Pass
+the assigned `node_run_id` and one declared outcome. For a task flow, pass
+`task` and `node` and put proof in `summary`. Only saved flows with `run_id`
+accept the separate `evidence` field. Stop after acceptance.
+The engine routes review/rework and human gates. Do not set
 flow-owned task status or run another node yourself. Outside a flow, report to the
 user and update the task under its agreed manual lifecycle. Review completion
 does not authorize merge, release, deployment or external messages.

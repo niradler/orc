@@ -19,6 +19,19 @@ Use `-g` for a global install. An agent connected through [MCP](./mcp.md) can di
 | `orc-platform` | Work with ORC projects, sessions, tasks and knowledge. |
 | `orc-sdlc` | Plan, implement and review changes in a connected project. |
 
+## Review work against a plan
+
+In chat, ask the agent to “Put the dialog and keyboard tasks in one plan.
+Show me how to verify each change before I approve it. Keep the export task separate.”
+
+With `orc-sdlc`, the agent links one [scratchpad](./desktop-and-web.md#scratchpads) to the
+related tasks. Review the proposed checks and keep the agreed text with your
+approval. Later edits to a pad do not establish a new agreement.
+
+Ask “What changed from the approved plan in this PR?” The reviewer checks
+the current revision, identifies deviations and links evidence for the items
+in scope. Missing proof stays visible. A review does not approve a merge.
+
 ## Manage skills in ORC
 
 Open **Library → Skills** to find and edit skills. Each skill has a `SKILL.md` file and may include supporting files. Use the CLI to import, validate, inspect history or export a skill:
