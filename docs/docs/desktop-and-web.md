@@ -31,6 +31,8 @@ Expand **pending** above the composer to review queued messages. After a reload,
 
 Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. In the browser, an absolute path outside the checkout opens read-only if the conversation names that exact file. Images display inline and HTML opens as source. Missing files, folders, `.git` paths and files over the preview limit show an error.
 
+In a read-only preview outside the checkout, select the filename to see the full path.
+
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
 Each message shows the local date and time. Messages from other years also show the year. Hover over the time to see the full timestamp. Select **…** beside the time to copy the message, save it to a scratchpad or fork an assistant reply into a new session. To save only an excerpt, select the text first. On a phone, long-press to select text.

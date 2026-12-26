@@ -687,6 +687,7 @@ for (const width of [1440, 390]) {
     const viewer = page.getByTestId("outside-file");
 
     await expect(viewer).toContainText("Read-only");
+    await expect(viewer.getByTestId("preview-filename")).toHaveText("summary.html");
     await expect(page).toHaveURL(/line=42/);
     await expect(viewer).toContainText("<h1>Order summary</h1>");
     await expect(viewer.locator(".cm-activeLine")).toContainText("Order summary");
@@ -765,7 +766,17 @@ for (const width of [1440, 390]) {
     );
     await expect(viewer).toContainText("Read-only");
     await expect(page.getByTestId("file-save")).toHaveCount(0);
+    const name = viewer.getByTestId("preview-filename");
+    await expect(name).toHaveText(width === 390 ? "Phone #1 %20.png" : "real1440-pair.png");
+    await expect(viewer).not.toContainText("file://");
     await page.screenshot({ path: info.outputPath(`comparison-${width}.png`) });
+    if (width === 390) await name.click();
+    else await name.press("Enter");
+    const path = page.getByTestId("preview-full-path");
+    await expect(path).toHaveText((width === 390 ? phone : desktop).replaceAll("\\", "/"));
+    await page.keyboard.press("Escape");
+    await expect(path).toBeHidden();
+    await expect(name).toBeFocused();
   });
 
   test(`outside chat file shows images and access errors at ${width}px`, async ({ page }) => {
