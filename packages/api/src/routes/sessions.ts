@@ -68,7 +68,12 @@ import { listSessionAssociations, updateSessionAssociation } from "../sessions/a
 import { emptySessionCacheUsage, loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { childWorkCountsMany, spawnChain } from "../sessions/control.js";
-import { chatThreadTranscript, resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
+import {
+  chatThreadTranscript,
+  nativeStarterIds,
+  resolveSessionRef,
+  sessionPermission,
+} from "../sessions/resolve.js";
 import { searchSessions } from "../sessions/search.js";
 import { bodyLinkIndex, sessionIdsOfTask } from "../sessions/tasklinks.js";
 import { readTranscriptBytes } from "../sessions/transcript.js";
@@ -115,7 +120,7 @@ const LiveSessionSchema = z
     }),
     spawned_from_id: z.string().nullable().default(null).openapi({
       description:
-        "Live session id of the session that started this one as an independent session (Claude Desktop start_session)",
+        "Session that started this independent conversation through ORC or the coding agent. Display only.",
     }),
     name: z.string().nullable(),
     summary: z.string().nullable(),
@@ -533,6 +538,7 @@ const nativeKey = (backend: string, host: string | null, runtimeId: string | nul
   JSON.stringify([backend, host, runtimeId]);
 
 async function toLiveDtos(rows: GatewayRow[]) {
+  const starters = nativeStarterIds(rows);
   const parentIds = [
     ...new Set(
       rows.flatMap((row) =>
@@ -673,7 +679,7 @@ async function toLiveDtos(rows: GatewayRow[]) {
         ? (parentByNative.get(
             nativeKey(r.backend, r.execution_host ?? null, r.spawned_from_session_id),
           ) ?? null)
-        : null,
+        : (starters.get(r.id) ?? null),
       name: thread?.title || r.display_title || r.title || null,
       summary: r.summary ?? null,
       tokens_used: r.tokens_used ?? null,
@@ -969,6 +975,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
         });
 
   const gatewayById = new Map(gatewayRows.map((row) => [row.id, row]));
+  const starters = nativeStarterIds(gatewayRows);
   const gatewayByRuntime = new Map<string, (typeof gatewayRows)[number]>();
   for (const row of gatewayRows) {
     if (!row.runtime_session_id) continue;
@@ -1007,7 +1014,11 @@ app.openapi(liveListUnifiedRoute, async (c) => {
       cwd: chat.cwd ?? linked?.cwd ?? null,
       host: chat.host ?? linked?.execution_host ?? null,
       parent_session_id:
-        chat.spawnedFrom ?? linked?.spawned_from_session_id ?? linked?.parent_session_id ?? null,
+        chat.spawnedFrom ??
+        linked?.spawned_from_session_id ??
+        linked?.parent_session_id ??
+        (linked && starters.get(linked.id)) ??
+        null,
       working_children: 0,
       waiting_children: 0,
       native_session_id: chat.runtimeId ?? linked?.runtime_session_id ?? null,
@@ -1040,7 +1051,8 @@ app.openapi(liveListUnifiedRoute, async (c) => {
       project_id: row.project_id ?? null,
       cwd: row.cwd ?? null,
       host: row.execution_host ?? null,
-      parent_session_id: row.spawned_from_session_id ?? row.parent_session_id ?? null,
+      parent_session_id:
+        row.spawned_from_session_id ?? row.parent_session_id ?? starters.get(row.id) ?? null,
       working_children: 0,
       waiting_children: 0,
       native_session_id: row.runtime_session_id ?? null,

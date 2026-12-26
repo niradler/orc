@@ -260,14 +260,103 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
     const nativeParent = (cliId: string) => all.find((r) => r.session_id === cliId)?.parent_id;
     const spawnedFrom = (cliId: string) => all.find((r) => r.session_id === cliId)?.spawned_from_id;
     expect(idOf("spawn-root")).toBeDefined();
-    // Claude desktop spawn links are native parentage, never the ORC spawn marker.
+    // A provider launch is an independent conversation. It grants no ORC control.
     expect(nativeParent("spawn-root")).toBeNull();
-    expect(nativeParent("spawn-child")).toBe(idOf("spawn-root"));
-    expect(nativeParent("spawn-grand")).toBe(idOf("spawn-child"));
+    expect(nativeParent("spawn-child")).toBeNull();
+    expect(nativeParent("spawn-grand")).toBeNull();
     expect(nativeParent("spawn-orphan")).toBeNull();
     expect(nativeParent("spawn-bad")).toBeNull();
-    expect(spawnedFrom("spawn-child")).toBeNull();
-    expect(spawnedFrom("spawn-grand")).toBeNull();
+    expect(spawnedFrom("spawn-child")).toBe(idOf("spawn-root"));
+    expect(spawnedFrom("spawn-grand")).toBe(idOf("spawn-child"));
+    expect(spawnedFrom("spawn-orphan")).toBeNull();
+    expect(spawnedFrom("spawn-bad")).toBeNull();
+    const starter = idOf("spawn-root")!;
+    const child = idOf("spawn-child")!;
+    const get = async (path: string) => {
+      const res = await req(app, "GET", "/sessions/live/" + path);
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    expect((await live({ active: false })).find((s) => s.id === child)?.spawned_from_id).toBe(
+      starter,
+    );
+    expect((await get("list?scope=native")).sessions).toContainEqual(
+      expect.objectContaining({ session_id: child, parent_session_id: starter }),
+    );
+    expect((await get(child + "/status")).parent_session_id).toBe(starter);
+    expect((await get(starter + "/status")).children).toContain(child);
+    expect((await get(starter + "/children")).sessions).toContainEqual(
+      expect.objectContaining({ session_id: child }),
+    );
+    expect((await get(starter + "/subagents")).subagents).toHaveLength(0);
+    expect((await get(child + "/lineage")).parent.id).toBe(starter);
+    expect((await get(starter + "/lineage")).children).toContainEqual(
+      expect.objectContaining({ id: child }),
+    );
+    expect(
+      (
+        await req(app, "POST", `/sessions/live/${child}/stop`, undefined, {
+          "X-ORC-Session": starter,
+        })
+      ).status,
+    ).toBe(403);
+    const db = getSqlite();
+    expect(
+      db.query("SELECT spawned_from_session_id FROM gateway_sessions WHERE id=?").get(child),
+    ).toEqual({ spawned_from_session_id: null });
+    db.query(`INSERT INTO gateway_sessions(id,chat_id,backend,mode,status,execution_host,runtime_session_id)
+      SELECT 'other-spawn-root',chat_id,backend,mode,status,'other-host',runtime_session_id FROM gateway_sessions WHERE id=?`).run(
+      starter,
+    );
+    expect((await get("list?parent=other-spawn-root")).sessions).toHaveLength(0);
+    expect((await get("list?parent=" + starter)).sessions).toContainEqual(
+      expect.objectContaining({ session_id: child }),
+    );
+    expect((await get(child + "/status")).parent_session_id).toBe(starter);
+    db.query("UPDATE gateway_sessions SET display_title='Renamed' WHERE id=?").run(starter);
+    expect((await get(child + "/lineage")).parent).toMatchObject({ id: starter, title: "Renamed" });
+    db.query(
+      "UPDATE gateway_sessions SET native_starter_id=NULL, parent_session_id='spawn-root' WHERE id=?",
+    ).run(child);
+    const adapter = claudeAdapter({
+      registry: join(root, "empty-registry"),
+      desktop: join(root, "desktop-spawn"),
+      projects: join(root, "desktop-spawn-projects"),
+    });
+    await runSync([adapter], { force: true });
+    await runSync([adapter], { force: true });
+    expect((await live({ active: false })).find((s) => s.id === child)).toMatchObject({
+      parent_id: null,
+      spawned_from_id: starter,
+    });
+    db.exec(
+      "INSERT INTO projects(id,name) VALUES ('locked-demo','Desktop demo'); INSERT INTO assistant_bindings(instance_id,project_id) VALUES('fixture','locked-demo')",
+    );
+    db.query("UPDATE gateway_sessions SET status='running' WHERE id=?").run(child);
+    expect((await get(starter + "/status")).working_children).toBe(1);
+    db.query("UPDATE gateway_sessions SET hidden_at=unixepoch() WHERE id=?").run(child);
+    expect((await get(starter + "/status")).working_children).toBe(0);
+    db.query("UPDATE gateway_sessions SET hidden_at=NULL,project_id='locked-demo' WHERE id=?").run(
+      child,
+    );
+    expect((await get(starter + "/status")).working_children).toBe(0);
+    db.query("UPDATE gateway_sessions SET project_id='locked-demo' WHERE id=?").run(starter);
+    const blocked = { "X-ORC-Session": "other-spawn-root" };
+    for (const path of [
+      child + "/lineage",
+      starter + "/lineage",
+      child + "/status",
+      starter + "/children",
+    ]) {
+      const response = await req(app, "GET", "/sessions/live/" + path, undefined, blocked);
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("Renamed");
+    }
+    expect((await get(child + "/lineage")).parent.id).toBe(starter);
+    db.query("UPDATE gateway_sessions SET hidden_at=unixepoch() WHERE id=?").run(starter);
+    expect((await get(child + "/lineage")).parent).toBeNull();
+    expect((await get(child + "/status")).parent_session_id).toBeNull();
+    expect((await live({ active: false })).find((s) => s.id === child)?.spawned_from_id).toBeNull();
   });
 
   test("desktop metadata becomes an ended session with summary and de-duplicated tokens", async () => {

@@ -28,7 +28,7 @@ import {
   sessionLineage,
   sessionSubagents,
 } from "../sessions/control.js";
-import { resolveSessionRef } from "../sessions/resolve.js";
+import { nativeLaunchFamily, resolveSessionRef } from "../sessions/resolve.js";
 import { chatControl } from "../sessions/turns.js";
 import { reportUiAction } from "../sessions/ui-actions.js";
 import { chatStatus, spawnChat, stopSession } from "./chat.js";
@@ -328,19 +328,20 @@ app.openapi(
   }),
   (c) => {
     const id = c.req.valid("param").id;
-    const resolved = resolveSessionRef(id);
     const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    const resolved = visibleSession(id, access);
     const ids = new Set<string>([id]);
     if (resolved) {
       for (const candidate of [resolved.chatId, resolved.liveId, resolved.nativeId]) {
         if (candidate) ids.add(candidate);
       }
     }
+    const children = new ChatStore(getSqlite()).children([...ids]).map((child) => child.id);
+    const native = nativeLaunchFamily(resolved?.gateway ?? null);
     return c.json(
       {
-        sessions: new ChatStore(getSqlite())
-          .children([...ids])
-          .map((child) => chatStatus(child.id))
+        sessions: [...new Set([...children, ...native.children])]
+          .map((child) => chatStatus(child))
           .filter((child) => access.allows(child.project_id)),
       },
       200,
@@ -362,8 +363,19 @@ app.openapi(
       },
     },
   }),
-  (c) => c.json(sessionLineage(c.req.valid("param").id), 200),
+  (c) => {
+    const id = c.req.valid("param").id;
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    return c.json(sessionLineage(id, visibleSession(id, access)), 200);
+  },
 );
+
+function visibleSession(id: string, access: AgentProjectAccess) {
+  const ref = resolveSessionRef(id);
+  if (ref?.gateway) access.require(ref.gateway.project_id);
+  if (ref?.thread) access.require(ref.thread.projectId ?? null);
+  return ref;
+}
 
 app.openapi(
   createRoute({
