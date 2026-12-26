@@ -52,7 +52,7 @@ export function MobileSessionsPage({ home }: { home: SessionHomeNav }) {
         </button>
         <SessionListControls history={history} />
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6 pt-2">
+      <div ref={history.scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-6 pt-2">
         <SessionListBody history={history} />
       </div>
     </section>

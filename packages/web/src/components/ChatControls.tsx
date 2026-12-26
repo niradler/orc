@@ -143,13 +143,12 @@ export function ChatSessionPicker({
 export function SessionListBody({ history }: { history: SessionHistory }) {
   const {
     search,
-    visibleCount,
     loadMore,
     hasMore,
     pending,
     listError,
     section,
-    expandedProjects,
+    groupExpanded,
     toggleProject,
     refreshingSessions,
     refreshSessions,
@@ -157,9 +156,10 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
     stateOf,
     isSelected,
     shown,
-    projectGroups,
-    unassignedRows,
-    unassignedFolders,
+    visibleGroups,
+    hiddenCount,
+    hiddenAttention,
+    compactGroups,
     projectFromFolder,
     adoptFolder,
     closeAdopt,
@@ -200,65 +200,84 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
           <div className="min-w-0 space-y-2">
             {section === "projects" && (
               <section
+                {...history.groupProps}
                 id="session-panel-projects"
                 aria-label="Projects"
                 data-testid="session-project-list"
                 className="space-y-1"
               >
-                {projectGroups.map(({ project, rows }) => (
-                  <ProjectGroup
-                    key={project.id}
-                    testId={`session-project-${project.id}`}
-                    name={project.name}
-                    icon={<Folder size={14} className="shrink-0" aria-hidden />}
-                    rows={rows}
-                    stateOf={stateOf}
-                    expanded={expandedProjects.includes(project.id)}
-                    onToggle={() => toggleProject(project.id)}
-                    onNew={() => newProjectSession(project)}
-                  >
-                    {expandedProjects.includes(project.id) &&
-                      rows.slice(0, visibleCount).map(renderRow)}
-                    {!rows.length && !loading && (
-                      <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                        {search || filter !== "all"
-                          ? "No sessions match this project."
-                          : "No sessions in this project yet."}
-                      </p>
-                    )}
-                  </ProjectGroup>
-                ))}
-                {unassignedFolders.map((folder) => {
-                  const name = folder.label;
+                {visibleGroups.map(({ key, project, label, cwd, rows }) => {
+                  const expanded = groupExpanded(key);
+                  const limit = history.rowLimit(key);
+                  const Icon = project ? Folder : cwd ? FolderOpen : Inbox;
                   return (
                     <ProjectGroup
-                      key={folder.key}
-                      testId={folder.cwd ? "session-folder-group" : "session-project-unassigned"}
-                      name={name}
-                      title={folder.cwd ?? undefined}
-                      icon={
-                        folder.cwd ? (
-                          <FolderOpen size={14} className="shrink-0" aria-hidden />
-                        ) : (
-                          <Inbox size={14} className="shrink-0" aria-hidden />
-                        )
+                      key={key}
+                      testId={
+                        project
+                          ? `session-project-${project.id}`
+                          : cwd
+                            ? "session-folder-group"
+                            : "session-project-unassigned"
                       }
-                      rows={folder.rows}
+                      name={label}
+                      title={cwd ?? undefined}
+                      icon={<Icon size={14} className="shrink-0" aria-hidden />}
+                      rows={rows}
                       stateOf={stateOf}
-                      expanded={expandedProjects.includes(folder.key)}
-                      onToggle={() => toggleProject(folder.key)}
-                      onAdopt={
-                        folder.cwd ? () => projectFromFolder(folder.cwd as string) : undefined
-                      }
+                      expanded={expanded}
+                      onToggle={() => toggleProject(key)}
+                      onNew={project ? () => newProjectSession(project) : undefined}
+                      onAdopt={cwd ? () => projectFromFolder(cwd) : undefined}
                     >
-                      {expandedProjects.includes(folder.key) &&
-                        folder.rows.slice(0, visibleCount).map(renderRow)}
+                      {expanded && rows.slice(0, limit).map(renderRow)}
+                      {expanded && rows.length > limit && (
+                        <Button
+                          variant="ghost"
+                          data-testid="session-group-more"
+                          onClick={() => history.moreRows(key)}
+                        >
+                          Load older sessions
+                        </Button>
+                      )}
+                      {!rows.length && !loading && (
+                        <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                          No sessions in this project yet.
+                        </p>
+                      )}
                     </ProjectGroup>
                   );
                 })}
-                {!loading && !projectGroups.length && !unassignedRows.length && (
+                {hiddenCount > 0 && (
+                  <Button
+                    variant="ghost"
+                    data-testid="session-groups-more"
+                    className="h-auto min-h-11 w-full flex-wrap text-xs"
+                    onClick={history.showMoreGroups}
+                  >
+                    Show more ({hiddenCount})
+                    {hiddenAttention > 0 && (
+                      <span className="text-warning">
+                        {hiddenAttention} {hiddenAttention === 1 ? "needs" : "need"} you
+                      </span>
+                    )}
+                  </Button>
+                )}
+                {compactGroups && (
+                  <Button
+                    variant="ghost"
+                    className="min-h-11 w-full text-xs"
+                    data-testid="session-groups-less"
+                    onClick={compactGroups}
+                  >
+                    Show fewer
+                  </Button>
+                )}
+                {!loading && !visibleGroups.length && (
                   <p className="px-2 text-sm text-muted-foreground">
-                    No projects yet. Create a project to group its sessions here.
+                    {search || filter !== "all" || history.agentFilter
+                      ? "No matching sessions."
+                      : "No projects yet. Create a project to group its sessions here."}
                   </p>
                 )}
               </section>
@@ -431,7 +450,7 @@ function SessionHistoryFrame({
   children: ReactNode;
 }) {
   const { newSession: onNew, pending: newDisabled, attention: pending, compactTrigger } = history;
-  const content = useRef<HTMLDivElement>(null);
+  const content = history.scrollerRef;
   const sidebar = useRef<HTMLElement>(null);
   const [sidebarMax, setSidebarMax] = useState(640);
   useEffect(() => {
@@ -512,7 +531,9 @@ function SessionHistoryFrame({
             )}
           </SessionListControls>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto space-y-4">{children}</div>
+        <div ref={content} className="min-h-0 flex-1 overflow-y-auto space-y-4">
+          {children}
+        </div>
       </aside>
     );
   return (
