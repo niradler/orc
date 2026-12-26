@@ -199,7 +199,7 @@ export function recordObservedNotification(
     if (
       sqlite
         .query(
-          "SELECT 1 FROM gateway_sessions WHERE id=? AND (parent_session_id IS NOT NULL OR spawned_from_session_id IS NOT NULL)",
+          "SELECT 1 FROM gateway_sessions WHERE id=? AND (parent_session_id IS NOT NULL OR native_starter_id IS NOT NULL OR spawned_from_session_id IS NOT NULL)",
         )
         .get(event.id)
     )

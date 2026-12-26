@@ -232,7 +232,7 @@ import {
 import { ModelCatalogCache } from "../sessions/model-catalog.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
-import { resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
+import { nativeLaunchFamily, resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
 import {
   parseTranscriptBytes,
   readTranscriptBytes,
@@ -6122,10 +6122,10 @@ export async function voiceTurn(threadId: string, text: string): Promise<"sent" 
   return "sent";
 }
 
-export function chatStatus(id: string): SessionStatus {
-  const resolved = resolveSessionRef(id);
+export function chatStatus(id: string, resolved = resolveSessionRef(id)): SessionStatus {
   if (!resolved) throw new NotFoundError("Session", id);
 
+  const { starter: nativeStarter, children: launched } = nativeLaunchFamily(resolved.gateway);
   if (resolved.thread) {
     const thread = resolved.thread;
     const run = threadRun(thread.id)?.[1];
@@ -6198,10 +6198,11 @@ export function chatStatus(id: string): SessionStatus {
       waiting_for: waitingFor,
       last_message: last?.content || startError || interruptionReason || null,
       queue,
-      parent_session_id: thread.spawnedBy?.sessionId ?? null,
+      parent_session_id: thread.spawnedBy?.sessionId ?? nativeStarter ?? null,
       children: store()
         .children([thread.id])
-        .map((child) => child.id),
+        .map((child) => child.id)
+        .concat(launched),
       working_children: childWork.working,
       waiting_children: childWork.waiting,
       stopping: run?.stopping === true,
@@ -6259,10 +6260,12 @@ export function chatStatus(id: string): SessionStatus {
     waiting_for: waitingFor,
     last_message: startError ?? row.summary ?? null,
     queue,
-    parent_session_id: row.parent_session_id ?? row.spawned_from_session_id ?? null,
+    parent_session_id:
+      row.parent_session_id ?? row.spawned_from_session_id ?? nativeStarter ?? null,
     children: store()
       .children(childIds)
-      .map((child) => child.id),
+      .map((child) => child.id)
+      .concat(launched),
     working_children: childWork.working,
     waiting_children: childWork.waiting,
     stopping: false,

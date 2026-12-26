@@ -34,6 +34,7 @@ import { SessionMessageStore } from "@orcai/db/session-messages";
 import { sessionWaitingForHuman } from "../session-watcher.js";
 import { assistantDefinition, assistantSettings } from "./assistant.js";
 import { isCoordinatorThread } from "./coordinator.js";
+import { nativeLaunchFamily, resolveSessionRef, runningNativeLaunches } from "./resolve.js";
 import { subagentToolCalls } from "./subagent-links.js";
 import { activeTurns, chatControl, turnKey } from "./turns.js";
 
@@ -406,7 +407,7 @@ export function childWorkCountsMany(parents: ChildWorkParent[]): Map<string, Chi
     }
   }
 
-  // Native subagents the provider started under each parent's native session.
+  // Both native subagents and independent provider launches can be busy.
   const nativeParents = parents.filter((parent) => parent.nativeId && parent.backend);
   if (nativeParents.length) {
     const ownerByKey = new Map(
@@ -431,7 +432,7 @@ export function childWorkCountsMany(parents: ChildWorkParent[]): Map<string, Chi
          FROM gateway_sessions WHERE status = 'running' AND parent_session_id IN (${marks})`,
       )
       .all(...nativeIds);
-    for (const child of children) {
+    for (const child of [...children, ...runningNativeLaunches(nativeIds)]) {
       const owner = ownerByKey.get(
         `${child.backend}\u0000${child.parent_session_id}\u0000${child.host}`,
       );
@@ -824,17 +825,11 @@ function sessionNode(row: LineageRow): SessionLineage["children"][number] {
   };
 }
 
-export function sessionLineage(id: string): SessionLineage {
+export function sessionLineage(id: string, resolved = resolveSessionRef(id)): SessionLineage {
   const sqlite = getSqlite();
   const chats = new ChatStore(sqlite);
   const own = chats.get(id);
-  const row = sqlite
-    .query<LineageRow, [string, string | null, string | null, string | null]>(
-      `SELECT ${LINEAGE_COLUMNS} FROM gateway_sessions
-       WHERE id = ?1 OR runtime_session_id = ?1 OR id = ?2 OR (runtime_session_id = ?3 AND backend = ?4)
-       ORDER BY updated_at DESC LIMIT 1`,
-    )
-    .get(id, own?.sourceId ?? null, own?.runtimeId ?? null, own?.backend ?? null);
+  const row = resolved?.gateway ?? null;
   const threads = own
     ? [own]
     : row?.runtime_session_id
@@ -867,6 +862,15 @@ export function sessionLineage(id: string): SessionLineage {
     row?.parent_session_id ??
     row?.spawned_from_session_id;
   const parentChat = parentId ? chats.get(parentId) : null;
+  const { starter, children: nativeChildren } = nativeLaunchFamily(row);
+  const relatives =
+    nativeChildren.length || starter
+      ? sqlite
+          .query<LineageRow, [string]>(
+            `SELECT ${LINEAGE_COLUMNS} FROM gateway_sessions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC`,
+          )
+          .all(JSON.stringify([...nativeChildren, starter]))
+      : [];
   const parentRow =
     parentId && !parentChat
       ? sqlite
@@ -874,10 +878,16 @@ export function sessionLineage(id: string): SessionLineage {
             `SELECT ${LINEAGE_COLUMNS} FROM gateway_sessions WHERE (id = ?1 OR runtime_session_id = ?1) AND (?2 IS NULL OR backend = ?2) ORDER BY updated_at DESC LIMIT 1`,
           )
           .get(parentId, row?.backend ?? null)
-      : null;
+      : relatives.find((relative) => relative.id === starter);
   return {
     parent: parentChat ? chatNode(parentChat) : parentRow ? sessionNode(parentRow) : null,
-    children: [...chats.children(ids).map(chatNode), ...delegated.map(sessionNode)],
+    children: [
+      ...chats.children(ids).map(chatNode),
+      ...delegated.map(sessionNode),
+      ...relatives
+        .filter((r) => r.id !== starter && !delegated.some((d) => d.id === r.id))
+        .map(sessionNode),
+    ],
   };
 }
 

@@ -97,7 +97,7 @@ export function liveRows(projects: string[], now = Date.now()) {
     cwd: `/home/demo/${["acme-shop", "billing-api", "docs-site"][s.project]}`,
     host: null,
     project_id: projects[s.project] ?? null,
-    task_id: null,
+    task_id: null as string | null,
     task: null,
     handoff: null,
     summary: null,

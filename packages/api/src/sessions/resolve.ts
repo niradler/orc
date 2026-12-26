@@ -10,6 +10,63 @@ import type { TranscriptBlock, TranscriptPage, TranscriptTurn } from "./transcri
 
 export type GatewaySessionRow = typeof gateway_sessions.$inferSelect;
 
+// Provider-reported launches are for display only. A runtime ID is local to a
+// backend and host. Never use this relationship to authorize session control.
+function nativeLaunches(ids: string[], direction: "starters" | "children" | "working") {
+  if (!ids.length) return [];
+  const by =
+    direction === "working"
+      ? "starter.runtime_session_id"
+      : direction === "starters"
+        ? "child.id"
+        : "starter.id";
+  // Match gateway_sessions_live_native_idx, including its normalized host and partial predicate.
+  return getSqlite()
+    .query<
+      {
+        child: string;
+        starter: string;
+        backend: string;
+        host: string;
+        parent_session_id: string;
+        runtime_session_id: string | null;
+      },
+      [string, string]
+    >(`
+      SELECT child.id AS child, starter.id AS starter, child.backend,
+        IFNULL(child.execution_host,'') AS host, child.native_starter_id AS parent_session_id,
+        child.runtime_session_id
+      FROM gateway_sessions child JOIN gateway_sessions starter
+        ON starter.chat_id='${LIVE_CHAT_ID}' AND starter.backend=child.backend
+        AND IFNULL(starter.execution_host,'')=IFNULL(child.execution_host,'')
+        AND starter.runtime_session_id=child.native_starter_id
+      WHERE child.chat_id=? AND child.id<>starter.id
+        AND child.project_id IS starter.project_id
+        AND child.hidden_at IS NULL AND starter.hidden_at IS NULL
+        AND child.spawned_from_session_id IS NULL AND child.parent_session_id IS NULL
+        AND ${by} IN (SELECT value FROM json_each(?))
+        ${direction === "working" ? "AND child.status='running'" : ""}`)
+    .all(LIVE_CHAT_ID, JSON.stringify(ids));
+}
+
+export function runningNativeLaunches(nativeIds: string[]) {
+  return nativeLaunches(nativeIds, "working");
+}
+
+export function nativeStarterIds(rows: Pick<GatewaySessionRow, "id" | "native_starter_id">[]) {
+  const ids = rows.filter((r) => r.native_starter_id).map((r) => r.id);
+  return new Map(nativeLaunches(ids, "starters").map(({ child, starter }) => [child, starter]));
+}
+
+export function nativeLaunchFamily(row: GatewaySessionRow | null) {
+  return {
+    starter: row?.native_starter_id ? nativeStarterIds([row]).get(row.id) : undefined,
+    children: row?.runtime_session_id
+      ? nativeLaunches([row.id], "children").map((link) => link.child)
+      : [],
+  };
+}
+
 export type ResolvedSession = {
   thread: ChatThread | null;
   gateway: GatewaySessionRow | null;
