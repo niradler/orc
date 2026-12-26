@@ -1422,7 +1422,11 @@ export const api = {
     addComment: (id: string, content: string, author = "human") =>
       req<Comment>("POST", `/tasks/${id}/comments`, { content, author }),
     listComments: (id: string) => req<{ comments: Comment[] }>("GET", `/tasks/${id}/comments`),
-    listLinks: (id: string) => req<{ links: TaskLink[] }>("GET", `/tasks/${id}/links`),
+    listLinks: (id: string) =>
+      req<{
+        links: TaskLink[];
+        watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+      }>("GET", `/tasks/${id}/links`),
     addLink: (id: string, data: CreateTaskLinkInput) =>
       req<TaskLink>("POST", `/tasks/${id}/links`, data),
     deleteLink: (id: string, linkId: string) => req<null>("DELETE", `/tasks/${id}/links/${linkId}`),

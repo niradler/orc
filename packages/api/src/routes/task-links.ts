@@ -1,8 +1,10 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import { ulid } from "@orcai/core/ids";
+import { SessionDeliveryLinkSchema } from "@orcai/core/session-messages";
 import { TaskLinkTypeSchema } from "@orcai/core/types";
-import { getDb } from "@orcai/db/client";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { watchedTask } from "@orcai/db/references";
 import { task_links, tasks } from "@orcai/db/schema";
 import { and, eq, or } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
@@ -37,7 +39,10 @@ const listLinksRoute = createRoute({
       description: "Links",
       content: {
         "application/json": {
-          schema: z.object({ links: z.array(TaskLinkSchema) }),
+          schema: z.object({
+            links: z.array(TaskLinkSchema),
+            watched_task: SessionDeliveryLinkSchema.optional(),
+          }),
         },
       },
     },
@@ -90,7 +95,7 @@ app.openapi(listLinksRoute, async (c) => {
     where: or(eq(task_links.from_task_id, id), eq(task_links.to_task_id, id)),
   });
 
-  return c.json({ links: rows.map(linkToDto) });
+  return c.json({ links: rows.map(linkToDto), watched_task: watchedTask(getSqlite(), id) });
 });
 
 app.openapi(createLinkRoute, async (c) => {

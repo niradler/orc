@@ -18,6 +18,7 @@ import { HelpPopover } from "@/components/HelpPopover";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownFormField } from "@/components/MarkdownFormField";
 import { PriorityBadge } from "@/components/PriorityBadge";
+import { ResourceLink } from "@/components/ResourceLink";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TaskGitLinks } from "@/components/TaskGitLinks";
 import { TaskSessions } from "@/components/TaskSessions";
@@ -93,7 +94,8 @@ export function TaskDetailSheet({
     if (open && fetchedTask && !inScope) onOpenChange(false);
   }, [open, fetchedTask, inScope, onOpenChange]);
   const { data: comments } = useTaskComments(task?.id ?? null);
-  const { data: links } = useTaskLinks(task?.id ?? null);
+  const { data: references } = useTaskLinks(task?.id ?? null);
+  const links = references?.links;
   const { data: projects } = useProjects();
   const addComment = useAddTaskComment();
   const createLink = useCreateTaskLink();
@@ -354,6 +356,7 @@ export function TaskDetailSheet({
                     </button>
                   </div>
 
+                  {references?.watched_task && <ResourceLink link={references.watched_task} />}
                   {links && links.length > 0 ? (
                     <div className="space-y-2">
                       {Object.entries(linksByType).map(([type, typeLinks]) => (
@@ -361,36 +364,45 @@ export function TaskDetailSheet({
                           <div className="font-label text-xs font-medium text-outline">
                             {type.replace(/_/g, " ")}
                           </div>
-                          {typeLinks.map((link) => (
-                            <div
-                              key={link.id}
-                              className="flex items-center justify-between px-2 py-1 bg-surface-highest/50 rounded-lg"
-                            >
-                              <span className="font-mono text-xs text-on-surface-variant">
-                                {link.from_task_id === taskId
-                                  ? link.to_task_id.slice(-6)
-                                  : link.from_task_id.slice(-6)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  deleteLink.mutate({
-                                    taskId: taskId as string,
-                                    linkId: link.id,
-                                  })
-                                }
-                                disabled={deleteLink.isPending}
-                                className="text-outline hover:text-error transition-colors p-0.5 disabled:opacity-50"
+                          {typeLinks.map((link) => {
+                            const otherId =
+                              link.from_task_id === taskId ? link.to_task_id : link.from_task_id;
+                            return (
+                              <div
+                                key={link.id}
+                                className="flex items-center justify-between px-2 py-1 bg-surface-highest/50 rounded-lg"
                               >
-                                <Trash2 size={10} />
-                              </button>
-                            </div>
-                          ))}
+                                <ResourceLink
+                                  plain
+                                  link={{
+                                    kind: "task",
+                                    id: otherId,
+                                    label: otherId.slice(-6),
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    deleteLink.mutate({
+                                      taskId: taskId as string,
+                                      linkId: link.id,
+                                    })
+                                  }
+                                  disabled={deleteLink.isPending}
+                                  className="text-outline hover:text-error transition-colors p-0.5 disabled:opacity-50"
+                                >
+                                  <Trash2 size={10} />
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <div className="font-body text-sm text-outline">No links</div>
+                    !references?.watched_task && (
+                      <div className="font-body text-sm text-outline">No links</div>
+                    )
                   )}
 
                   {showAddLink && (

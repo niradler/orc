@@ -561,7 +561,11 @@ export function createOrcClient(options?: OrcClientOptions) {
           }[];
         }>("GET", `/tasks/${id}/comments`),
 
-      listLinks: (id: string) => c<{ links: TaskLink[] }>("GET", `/tasks/${id}/links`),
+      listLinks: (id: string) =>
+        c<{
+          links: TaskLink[];
+          watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+        }>("GET", `/tasks/${id}/links`),
 
       addLink: (id: string, input: CreateTaskLinkInput) =>
         c<TaskLink>("POST", `/tasks/${id}/links`, input),

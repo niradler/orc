@@ -1261,6 +1261,23 @@ test("standing goals follow evidence without waking a worker or exceeding the ag
   };
   expect(await review()).toMatchObject({ reviewed: 1, offered: 0 });
   expect(await update("doing", 45)).toMatchObject({ offered: 1 });
+  const card = (topic: string) => {
+    const row = db
+      .query<{ target_session_id: string; delivery: string }, [string]>(
+        "SELECT target_session_id,delivery FROM session_messages JOIN heartbeat_offers ON request_id=heartbeat_offers.id WHERE topic=? AND sender_label='Goal review'",
+      )
+      .get(topic);
+    expect(row?.target_session_id).toBe(thread.id);
+    return JSON.parse(row?.delivery ?? "null");
+  };
+  expect(card(maintenance.task_id).body).toContain("doing (45%)");
+  expect(card(maintenance.task_id).links).toEqual([
+    { kind: "task", project_id: project.id, id: maintenance.task_id, label: "Goal" },
+    { kind: "task", project_id: project.id, id: source.id, label: "Watched task" },
+  ]);
+  expect(await (await req(app, "GET", `/tasks/${maintenance.task_id}/links`)).json()).toMatchObject(
+    { watched_task: card(maintenance.task_id).links[1] },
+  );
   expect(await update("done", 100)).toMatchObject({ offered: 0 });
   expect(await update("doing", 70)).toMatchObject({ offered: 0 });
   expect((await status(maintenance.task_id)).pending).toBe(1);
@@ -1297,6 +1314,29 @@ test("standing goals follow evidence without waking a worker or exceeding the ag
   expect(await status(overdue.task_id)).toMatchObject({ offers: 1 });
   expect(await status(reminder.task_id)).toMatchObject({ reviews: 0, offers: 0 });
   expect(await status(laterSuggestion.task_id)).toMatchObject({ reviews: 0, offers: 0 });
+  expect(card(overdue.task_id).links).toEqual([
+    { kind: "task", project_id: project.id, id: overdue.task_id, label: "Goal" },
+  ]);
+  const secondSource = await (
+    await req(app, "POST", "/tasks", {
+      title: "Dispatch pending",
+      project_id: project.id,
+      status: "doing",
+    })
+  ).json<{ id: string }>();
+  const secondGoal = await read("goal_create", {
+    ...input,
+    objective: "Keep shipping north",
+    standing: { ...standing, watch_task: secondSource.id },
+  });
+  expect(await review()).toMatchObject({ offered: 1 });
+  expect(card(secondGoal.task_id).links).toEqual([
+    { kind: "task", project_id: project.id, id: secondGoal.task_id, label: "Goal" },
+    { kind: "task", project_id: project.id, id: secondSource.id, label: "Watched task" },
+  ]);
+  expect(await review()).toMatchObject({ offered: 0 });
+  expect((await status(secondGoal.task_id)).offers).toBe(1);
+  expect(card(maintenance.task_id).body).toContain("doing (45%)");
   await configure(false);
   expect((await decision(first.task_id, "reopen")).state).toBe("active");
   expect((await decision(other.task_id, "abandon")).state).toBe("abandoned");

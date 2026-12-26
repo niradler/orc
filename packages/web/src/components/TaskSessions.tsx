@@ -10,6 +10,7 @@ import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useTaskSessions } from "@/hooks/useSessions";
 import { liveSessionState, rollupState } from "@/lib/agent-state";
 import { formatTokenCount, formatTokens, formatWhen, scopedSessionPath } from "@/lib/live-sessions";
+import { sessionHref } from "@/lib/session-links";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 
 export function TaskSessions({ taskId }: { taskId: string }) {
@@ -84,9 +85,7 @@ export function TaskSessions({ taskId }: { taskId: string }) {
                 <span className="font-label text-xs text-primary w-14 shrink-0">{s.agent}</span>
                 <Link
                   to={scopedSessionPath(
-                    s.chat_thread_id
-                      ? `/chat?chatThread=${encodeURIComponent(s.chat_thread_id)}`
-                      : `/chat?sessionLive=${encodeURIComponent(s.id)}`,
+                    sessionHref(s.id, s.chat_thread_id),
                     params.get("project") ?? s.project_id,
                   )}
                   data-testid="task-session-link"

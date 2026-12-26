@@ -4,6 +4,7 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
+    "./references": "./src/references.ts",
     "./notification-deliveries": "./src/notification-deliveries.ts",
     "./notifications": "./src/notifications.ts",
     "./monitors": "./src/monitors.ts",

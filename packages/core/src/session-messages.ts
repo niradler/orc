@@ -74,7 +74,14 @@ const linkLabel = z.string().trim().min(1).max(120).optional();
 
 export const SessionDeliveryLinkSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pad"), id: identity, label: linkLabel }).strict(),
-  z.object({ kind: z.literal("task"), id: identity, label: linkLabel }).strict(),
+  z
+    .object({
+      kind: z.literal("task"),
+      id: identity,
+      project_id: identity.optional(),
+      label: linkLabel,
+    })
+    .strict(),
   z
     .object({ kind: z.literal("kb"), kb_id: identity, document_id: identity, label: linkLabel })
     .strict(),

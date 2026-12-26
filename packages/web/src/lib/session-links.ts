@@ -23,27 +23,35 @@ export function sessionPath(path: string): string {
   return query ? `/chat?${query}` : "/chat";
 }
 
+const resources = {
+  task: { label: "Task", path: "/tasks/" },
+  pad: { label: "Pad", path: "/knowledge/scratchpads/" },
+  thread: { label: "Chat", path: "/chat?chatThread=" },
+  session: { label: "Session", path: "/chat?sessionLive=" },
+} as const;
+
+export function sessionHref(id: string, thread?: string | null) {
+  return resources[thread ? "thread" : "session"].path + encodeURIComponent(thread || id);
+}
+
 export function deliverySessionHref(delivery: SessionDelivery): string | null {
-  const sessionId = delivery.session_id;
-  if (!sessionId) return null;
-  if (delivery.kind === "child_outcome") {
-    return `/chat?chatThread=${encodeURIComponent(sessionId)}`;
-  }
-  return `/chat?sessionLive=${encodeURIComponent(sessionId)}`;
+  const id = delivery.session_id;
+  return id ? sessionHref(id, delivery.kind === "child_outcome" ? id : null) : null;
 }
 
 export function deliveryLinkHref(link: SessionDeliveryLink): string {
-  if (link.kind === "pad") return `/knowledge/scratchpads/${encodeURIComponent(link.id)}`;
-  if (link.kind === "task") return `/tasks/${encodeURIComponent(link.id)}`;
+  if (link.kind === "url") return link.url;
   if (link.kind === "kb")
     return `/knowledge/base?kb=${encodeURIComponent(link.kb_id)}&document=${encodeURIComponent(link.document_id)}`;
-  return link.url;
+  const scope =
+    link.kind === "task" && link.project_id
+      ? `?project=${encodeURIComponent(link.project_id)}`
+      : "";
+  return resources[link.kind].path + encodeURIComponent(link.id) + scope;
 }
 
 export function deliveryLinkLabel(link: SessionDeliveryLink): string {
   if (link.label) return link.label;
-  if (link.kind === "pad") return "Pad";
-  if (link.kind === "task") return "Task";
   if (link.kind === "kb") return "KB document";
-  return new URL(link.url).hostname;
+  return link.kind === "url" ? new URL(link.url).hostname : resources[link.kind].label;
 }

@@ -1417,6 +1417,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -2157,6 +2158,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -2704,6 +2706,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -3185,6 +3188,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -3718,6 +3722,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -4258,6 +4263,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -4745,6 +4751,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -5547,6 +5554,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -6100,6 +6108,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -6405,6 +6414,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -6790,6 +6800,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -7326,6 +7337,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -7643,6 +7655,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -21651,6 +21664,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -22169,6 +22183,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -25227,6 +25242,30 @@ export interface paths {
                     content: {
                         "application/json": {
                             links: components["schemas"]["TaskLink"][];
+                            watched_task?: {
+                                /** @enum {string} */
+                                kind: "pad";
+                                id: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                                project_id?: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "kb";
+                                kb_id: string;
+                                document_id: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "url";
+                                /** Format: uri */
+                                url: string;
+                                label?: string;
+                            };
                         };
                     };
                 };
@@ -31039,6 +31078,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -31114,6 +31154,7 @@ export interface paths {
                             /** @enum {string} */
                             kind: "task";
                             id: string;
+                            project_id?: string;
                             label?: string;
                         } | {
                             /** @enum {string} */
@@ -31173,6 +31214,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -31329,6 +31371,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -31443,6 +31486,7 @@ export interface paths {
                             /** @enum {string} */
                             kind: "task";
                             id: string;
+                            project_id?: string;
                             label?: string;
                         } | {
                             /** @enum {string} */
@@ -31502,6 +31546,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -31640,6 +31685,7 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "task";
                                     id: string;
+                                    project_id?: string;
                                     label?: string;
                                 } | {
                                     /** @enum {string} */
@@ -31765,6 +31811,7 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "task";
                                     id: string;
+                                    project_id?: string;
                                     label?: string;
                                 } | {
                                     /** @enum {string} */
@@ -31883,6 +31930,7 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "task";
                                     id: string;
+                                    project_id?: string;
                                     label?: string;
                                 } | {
                                     /** @enum {string} */
