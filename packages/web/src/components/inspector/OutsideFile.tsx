@@ -19,7 +19,7 @@ export function InspectorFiles({
     params.get("paneTerminal") === terminal.id && params.get("pane") === INSPECTOR_PANE_ID
       ? params.get("file")
       : null;
-  if (!file || !sessionId || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(file))
+  if (!file || !sessionId || !/^(?:file:\/|\/|[a-z]:[\\/]|\\\\)/i.test(file))
     return <FilePanel terminal={terminal} paneId={INSPECTOR_PANE_ID} active />;
   return (
     <OutsideFile
