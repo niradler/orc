@@ -143,6 +143,11 @@ function setupDb(sqlite: Database): void {
 
     CREATE INDEX IF NOT EXISTS job_runs_job_id_idx ON job_runs(job_id);
 
+    CREATE TABLE IF NOT EXISTS native_digest_reviews (
+      run_id TEXT PRIMARY KEY REFERENCES job_runs(id) ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS job_run_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       run_id TEXT NOT NULL REFERENCES job_runs(id) ON DELETE CASCADE,
