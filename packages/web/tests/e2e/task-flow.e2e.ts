@@ -209,8 +209,8 @@ async function captureLedger(page: Page, name: string) {
   }
 }
 
-test.describe("phone review history", () => {
-  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+test.describe("touch review history", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 } });
   test("a long legacy visit keeps its session reachable and missing sessions unlinked", async ({
     page,
     request,
@@ -227,11 +227,17 @@ test.describe("phone review history", () => {
       const label = `Open session for ${legacyNode}, visit 2, retry 1`;
       await expect(link).toHaveAccessibleName(label);
       await expect(row).not.toContainText("Reviewer");
+      const tablet = await link.boundingBox();
+      if (!tablet) throw new Error("Missing tablet session link");
+      expect(Math.min(tablet.width, tablet.height)).toBeGreaterThanOrEqual(44);
+
+      await page.setViewportSize({ width: 390, height: 844 });
       await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
       expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await captureLedger(page, "legacy-390");
       const box = await link.boundingBox();
       if (!box) throw new Error("Missing session link");
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
       expect(box.x + box.width).toBeLessThanOrEqual(390);
       const touch = await page.context().newCDPSession(page);
       await touch.send("Input.dispatchTouchEvent", {

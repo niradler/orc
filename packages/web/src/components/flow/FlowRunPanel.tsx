@@ -588,7 +588,7 @@ function Ledger({
                     variant="ghost"
                     size="icon"
                     aria-label={`Open session for ${node_id}, ${context}`}
-                    className="size-11 text-on-surface-variant md:size-8"
+                    className="size-11 text-on-surface-variant md:size-8 any-pointer-coarse:min-w-11"
                   >
                     <Link
                       to={`/chat${sessionHomeSearch(search, { viewId: gateway_session_id })}`}
