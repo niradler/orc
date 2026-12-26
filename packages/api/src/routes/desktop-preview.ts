@@ -393,15 +393,40 @@ app.openapi(
   },
 );
 
+function namesFileUrl(value: string, path: string, local: boolean): boolean {
+  if (!/file:\//i.test(value)) return false;
+  function matches(href: string) {
+    // Markdown renderers can disagree about escapes in raw destinations. Require
+    // percent encoding for ambiguous names rather than granting the literal spelling.
+    if (!/^file:\//i.test(href) || /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);|\\[^\w\s]/i.test(href))
+      return false;
+    const link = previewLink(href);
+    return link?.kind === "file" && fileUrlPath(link.target, local) === path;
+  }
+
+  // Let Markdown delimit destinations. Splitting at spaces or trimming a closing
+  // parenthesis can authorize a different file. Only scan the remaining prose for bare URLs.
+  let found = false;
+  const prose = Bun.markdown.render(value, {
+    link: (_, { href }) => {
+      found ||= matches(href);
+      return " ";
+    },
+    image: (_, { src }) => {
+      found ||= matches(src);
+      return " ";
+    },
+  });
+  if (found) return true;
+  for (const [, url] of prose.matchAll(/(?:^|[\s"])(file:\/[^\s"<>]+)/gi)) {
+    if (url && matches(url) && value.includes(url)) return true;
+  }
+  return false;
+}
+
 function namesPath(value: unknown, path: string, local: boolean): boolean {
   if (typeof value === "string") {
-    // Compare complete destinations, including on reload when Inspector sends the native path.
-    for (const [token, url] of value.matchAll(/(?:^|[\s(<"\x60])(file:\/[^\s<>"\x60]+)/gi)) {
-      if (!url) continue;
-      const href = token.startsWith("(") ? url.replace(/\)[.,;:!?]?$/, "") : url;
-      const link = previewLink(href);
-      if (link?.kind === "file" && fileUrlPath(link.target, local) === path) return true;
-    }
+    if (namesFileUrl(value, path, local)) return true;
     const pathChar = /[\w.~\\/-]/;
     for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
       if (value.slice(Math.max(0, at - 5), at).toLowerCase() === "file:") continue;

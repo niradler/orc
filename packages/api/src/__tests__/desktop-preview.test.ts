@@ -454,6 +454,41 @@ describe("desktop preview API", () => {
     expect(await readFile(notes, "utf8")).toBe("unchanged");
   });
 
+  test("matches complete Markdown destinations without granting lookalike files", async () => {
+    const store = new ChatStore(getSqlite());
+    const original = store.get(session);
+    if (!original) throw new Error("Expected a preview session");
+    const url = (name: string) => pathToFileURL(join(directory, name)).href;
+    const allowed = ["wrapped.txt", "notes.txt copy", "one(1).txt", "two.txt", "bare.txt"];
+    const denied = ["wrapped.txt)", "notes.txt", "one(1).txt)", "short&", "literal&amp;name.txt"];
+    for (const name of [...allowed, ...denied]) await writeFile(join(directory, name), name);
+    const id = crypto.randomUUID();
+    const content = [
+      `([View](${url("wrapped.txt")}))`,
+      `[Copy](<${url("notes.txt copy").replace("notes.txt%20copy", "notes.txt copy")}>)`,
+      `[One](${url("one(1).txt")})[Two](${url("two.txt")})`,
+      `[Entity](${url("short&")}#32;name.txt) [Literal](${url("literal&amp;name.txt")})`,
+      url("bare.txt"),
+    ].join("\n");
+    store.save({
+      ...original,
+      id,
+      messages: [{ id: "links", role: "assistant", timestamp: Date.now(), content }],
+    });
+    const open = (name: string) =>
+      req(
+        app,
+        "GET",
+        `/desktop-preview/file?session_id=${id}&target=${encodeURIComponent(url(name))}`,
+      );
+    for (const name of denied) expect((await open(name)).status, name).toBe(400);
+    for (const name of allowed)
+      expect(await (await open(name)).json(), name).toMatchObject({
+        content: name,
+        editable: false,
+      });
+  });
+
   test("previews an absolute path outside the workspace only when its conversation named it", async () => {
     const store = new ChatStore(getSqlite());
     const original = store.get(session);
