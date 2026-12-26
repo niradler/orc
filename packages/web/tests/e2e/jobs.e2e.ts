@@ -63,6 +63,66 @@ test.describe("Jobs CRUD", () => {
   });
 });
 
+test("project digest keeps native access opt-in on desktop and phone", async ({
+  page,
+  request,
+}) => {
+  const project = await apiPost<{ id: string }>(request, "/projects", { name: tid("digest") });
+  const job = await apiPost<Job>(request, "/jobs", {
+    name: tid("native"),
+    project_id: project.id,
+    trigger_type: "manual",
+    action: {
+      type: "agent",
+      agent: "pi",
+      permissions: "read_only",
+      mcp: "meta",
+      prompt: "Review project memory",
+      memory_digest: { stale_days: 30 },
+    },
+  });
+  try {
+    await gotoView(page, "jobs");
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const row = page.locator(`[data-testid="job-row"][data-job-id="${job.id}"]:visible`);
+      await row.getByTestId("job-edit").click();
+      const mode = page.getByTestId("job-native-mode");
+      await revealFormField(page, mode);
+      await expect(mode).toHaveValue(width === 1440 ? "off" : "learn");
+      const help = page.getByTestId("job-native-help");
+      const content = page.getByTestId("job-native-help-content");
+      if (width === 1440) {
+        await help.hover();
+        await expect(content).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(content).toBeHidden();
+        await page.mouse.move(0, 0);
+        await help.focus();
+      } else await help.click();
+      await expect(content).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(content).toBeHidden();
+      await mode.selectOption("maintain");
+      await expect(page.getByTestId("job-native-warning")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      const selected = width === 1440 ? "learn" : "maintain";
+      await mode.selectOption(selected);
+      await openFinalFormStep(page);
+      await page.getByTestId("job-edit-submit").click();
+      await expect(mode).toHaveCount(0);
+      expect(await apiGet(request, `/jobs/${job.id}`)).toMatchObject({
+        action: { memory_digest: { stale_days: 30, native_mode: selected } },
+      });
+    }
+  } finally {
+    await apiDelete(request, `/jobs/${job.id}`);
+    await apiDelete(request, `/projects/${project.id}`);
+  }
+});
+
 test("system jobs stay visible and can be paused without a delete action", async ({
   page,
   request,

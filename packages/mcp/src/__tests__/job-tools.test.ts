@@ -311,6 +311,21 @@ test("should address jobs only within the named project and report unknown jobs"
 });
 
 test("an ask session cannot create command jobs or agent jobs above its own permission", async () => {
+  const native = await ask("job_create", {
+    name: "native-digest",
+    project: "jobs-one",
+    trigger_type: "manual",
+    action: {
+      type: "agent",
+      agent: "pi",
+      permissions: "read_only",
+      prompt: "Review",
+      mcp: "meta",
+      memory_digest: { stale_days: 30, native_mode: "maintain" },
+    },
+  });
+  expect(native.isError).toBe(true);
+  expect(native.text).toContain("accesses native project memories");
   const before = getSqlite().query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()?.n;
   const command = await ask("job_create", {
     name: "shell-escape",
