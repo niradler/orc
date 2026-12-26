@@ -135,7 +135,6 @@ export function chatHistoryList(
   const keywords = new Map<string, string>();
   const identities = new Map<string, ChatHistoryEntry>();
   const sources = new Map<string, ChatHistoryEntry>();
-  const archiveMatches = new Set<string>();
   const contentMatches = new Set<string>();
   const liveEntries = new Map<string, ChatHistoryEntry>();
   const chatEntries = new Map<string, ChatHistoryEntry>();
@@ -388,7 +387,7 @@ export function chatHistoryList(
     const hit = session as ArchiveSession & { passages?: { snippet: string }[] };
     if (hit.passages?.length) entry.snippets = hit.passages.map((passage) => passage.snippet);
     // A full-text archive hit must still reveal its canonical conversation, even if the title differs.
-    archiveMatches.add(entry.id);
+    contentMatches.add(entry.id);
     keywords.set(
       entry.id,
       `${keywords.get(entry.id) ?? entry.title} ${session.title} ${session.agent}`,
@@ -434,7 +433,6 @@ export function chatHistoryList(
   if (query.trim()) {
     for (const entry of entries)
       entry.searchHit =
-        archiveMatches.has(entry.id) ||
         contentMatches.has(entry.id) ||
         matches(keywords.get(entry.id) ?? entry.title) ||
         (grouped && matches(entryCwd(entry) ?? ""));
