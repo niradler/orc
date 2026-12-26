@@ -1,6 +1,6 @@
 import { CircleStop, GitBranch, UserCheck } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import type { FlowNodeRun, FlowRun } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FlowDetailSheet } from "@/components/flow/FlowDetailSheet";
@@ -29,6 +29,7 @@ import {
   routableOutcomes,
   toFlowDefinition,
 } from "@/lib/flow-graph";
+import { sessionHomeSearch } from "@/lib/session-home";
 
 /** Vars the runner injects into every run - not worth showing as flow state. */
 const RESERVED_VARS = new Set([
@@ -85,7 +86,6 @@ export function FlowRunPanel({
   inline = false,
 }: FlowRunPanelProps) {
   const { data: run, isLoading, error } = useTaskFlow(taskId, runId);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   if (isLoading) {
     return <div className="font-body text-sm text-outline">Loading flow…</div>;
@@ -110,14 +110,7 @@ export function FlowRunPanel({
   }
 
   return (
-    <FlowRunBody
-      inline={inline}
-      run={run}
-      taskId={taskId}
-      projectId={projectId}
-      selectedNodeId={selectedNodeId}
-      onSelectNode={(id) => setSelectedNodeId((prev) => (prev === id ? null : id))}
-    />
+    <FlowRunBody key={run.id} inline={inline} run={run} taskId={taskId} projectId={projectId} />
   );
 }
 
@@ -126,16 +119,14 @@ function FlowRunBody({
   run,
   taskId,
   projectId,
-  selectedNodeId,
-  onSelectNode,
 }: {
   inline: boolean;
   run: FlowRun;
   taskId: string;
   projectId?: string | null | undefined;
-  selectedNodeId: string | null;
-  onSelectNode: (nodeId: string) => void;
 }) {
+  const [selection, setSelection] = useState<{ nodeId: string; visit?: string } | null>(null);
+  const selectedNodeId = selection?.nodeId ?? null;
   const definition = useMemo(() => toFlowDefinition(run.definition), [run.definition]);
   const states = useMemo(() => nodeLedgerStates(run), [run]);
   const waiting = useMemo(() => awaitingHumanRun(run), [run]);
@@ -215,7 +206,7 @@ function FlowRunBody({
             definition={definition}
             states={states}
             selectedNodeId={selectedNodeId}
-            onSelectNode={onSelectNode}
+            onSelectNode={(nodeId) => setSelection(selectedNodeId === nodeId ? null : { nodeId })}
           />
           <FlowGraphLegend />
         </div>
@@ -238,7 +229,14 @@ function FlowRunBody({
         <NodeDetail definition={definition} nodeId={selectedNodeId} />
       )}
 
-      <Ledger run={run} selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} />
+      <Ledger
+        run={run}
+        definition={definition}
+        selectedVisit={selection?.visit}
+        onSelectVisit={(nodeId, visit) =>
+          setSelection(selection?.visit === visit ? null : { nodeId, visit })
+        }
+      />
 
       {inline && metrics.length > 0 && (
         <div className="space-y-1" data-testid="flow-run-metrics">
@@ -496,13 +494,16 @@ function NodeDetail({ definition, nodeId }: { definition: FlowGraphDefinition; n
 
 function Ledger({
   run,
-  selectedNodeId,
-  onSelectNode,
+  definition,
+  selectedVisit,
+  onSelectVisit,
 }: {
   run: FlowRun;
-  selectedNodeId: string | null;
-  onSelectNode: (nodeId: string) => void;
+  definition: FlowGraphDefinition | null;
+  selectedVisit: string | undefined;
+  onSelectVisit: (nodeId: string, visit: string) => void;
 }) {
+  const { search } = useLocation();
   return (
     <div className="space-y-1">
       <div className="font-label text-xs font-medium text-outline">
@@ -512,82 +513,88 @@ function Ledger({
         <div className="font-body text-sm text-outline">Nothing has run yet.</div>
       ) : (
         <div className="space-y-1">
-          {run.nodes.map((nodeRun, index) => (
-            // biome-ignore lint/a11y/noStaticElementInteractions: row selection wrapping a session link
-            <div
-              key={`${nodeRun.node_id}-${nodeRun.attempt}-${nodeRun.retry}`}
-              onClick={() => onSelectNode(nodeRun.node_id)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") onSelectNode(nodeRun.node_id);
-              }}
-              data-testid="flow-ledger-row"
-              data-node-id={nodeRun.node_id}
-              data-node-status={nodeRun.status}
-              data-node-outcome={nodeRun.outcome ?? ""}
-              className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
-                selectedNodeId === nodeRun.node_id
-                  ? "border-primary/40 bg-primary/5"
-                  : "border-surface-highest bg-surface-highest/40 hover:bg-surface-highest/70"
-              }`}
-            >
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-label text-xs text-outline">{index + 1}</span>
-                <span className="font-body text-sm text-on-surface">{nodeRun.node_id}</span>
-                <span className="font-label text-xs text-outline">
-                  visit {nodeRun.attempt}
-                  {nodeRun.retry > 0 ? ` · retry ${nodeRun.retry}` : ""}
-                </span>
-                <span
-                  className={`font-label text-xs  ${
-                    NODE_STATUS_COLORS[nodeRun.status] ?? "text-outline"
-                  }`}
+          {run.nodes.map((nodeRun, index) => {
+            const { node_id, attempt, retry, gateway_session_id } = nodeRun;
+            const visit = `${node_id}-${attempt}-${retry}`;
+            const reviewer = definition?.nodeById[node_id]?.role === "reviewer";
+            const context = `visit ${attempt}${retry ? `, retry ${retry}` : ""}`;
+            return (
+              <div
+                key={visit}
+                data-testid="flow-ledger-row"
+                data-node-id={nodeRun.node_id}
+                data-node-status={nodeRun.status}
+                data-node-outcome={nodeRun.outcome ?? ""}
+                className={`w-full rounded-lg border transition-colors [overflow-wrap:anywhere] ${
+                  selectedVisit === visit
+                    ? "border-primary/40 bg-primary/5"
+                    : "border-surface-highest bg-surface-highest/40 hover:bg-surface-highest/70"
+                }`}
+              >
+                <button
+                  type="button"
+                  data-testid="flow-ledger-select"
+                  aria-pressed={selectedVisit === visit}
+                  onClick={() => onSelectVisit(node_id, visit)}
+                  className="block min-h-11 w-full rounded-lg p-2 text-left md:min-h-8"
                 >
-                  {nodeRun.status.replace(/_/g, " ")}
-                </span>
-                {nodeRun.outcome && (
-                  <span className="font-label text-xs text-primary">→ {nodeRun.outcome}</span>
-                )}
-                {/* A queued or parked node has no started_at, so fall back to
+                  <span className="flex items-center gap-2 flex-wrap">
+                    <span className="font-label text-xs text-outline">{index + 1}</span>
+                    <span className="font-body text-sm text-on-surface">{nodeRun.node_id}</span>
+                    <span className="font-label text-xs text-outline">{context}</span>
+                    <span
+                      className={`font-label text-xs  ${
+                        NODE_STATUS_COLORS[nodeRun.status] ?? "text-outline"
+                      }`}
+                    >
+                      {nodeRun.status.replace(/_/g, " ")}
+                    </span>
+                    {nodeRun.outcome && (
+                      <span className="font-label text-xs text-primary">→ {nodeRun.outcome}</span>
+                    )}
+                    {/* A queued or parked node has no started_at, so fall back to
                     when the row was written - the same COALESCE the runner uses
                     to decide how long a gate has been waiting. */}
-                <span className="font-label text-xs text-outline ml-auto">
-                  {formatDuration(nodeRun.started_at ?? nodeRun.created_at, nodeRun.ended_at)}
-                  {nodeRun.started_at === null && isLive(nodeRun.status) ? " waiting" : ""}
-                </span>
-              </div>
-              {nodeRun.summary && (
-                <div className="font-body text-sm text-on-surface-variant mt-1 whitespace-pre-wrap">
-                  {nodeRun.summary}
-                </div>
-              )}
-              {nodeRun.error && (
-                <div className="font-body text-sm text-error mt-1 whitespace-pre-wrap">
-                  {nodeRun.error}
-                </div>
-              )}
-              {nodeRun.gateway_session_id && (
-                <Link
-                  to={`/chat?sessionLive=${nodeRun.gateway_session_id}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="font-mono text-xs text-primary hover:underline mt-1 inline-block"
-                  data-testid="flow-ledger-session-link"
-                >
-                  session {nodeRun.gateway_session_id.slice(-8)}
-                </Link>
-              )}
-              {nodeRun.worktree_branch && (
-                <div
-                  className="mt-1 flex min-w-0 flex-wrap gap-x-2 font-mono text-xs text-on-surface-variant"
-                  data-testid="flow-ledger-worktree"
-                >
-                  <span className="shrink-0">{nodeRun.worktree_branch}</span>
-                  <span className="min-w-0 truncate" title={nodeRun.cwd ?? undefined}>
-                    {nodeRun.cwd}
+                    <span className="font-label text-xs text-outline ml-auto">
+                      {formatDuration(nodeRun.started_at ?? nodeRun.created_at, nodeRun.ended_at)}
+                      {nodeRun.started_at === null && isLive(nodeRun.status) ? " waiting" : ""}
+                    </span>
                   </span>
-                </div>
-              )}
-            </div>
-          ))}
+                  {nodeRun.summary && (
+                    <span className="block font-body text-sm text-on-surface-variant mt-1 whitespace-pre-wrap">
+                      {nodeRun.summary}
+                    </span>
+                  )}
+                  {nodeRun.error && (
+                    <span className="block font-body text-sm text-error mt-1 whitespace-pre-wrap">
+                      {nodeRun.error}
+                    </span>
+                  )}
+                </button>
+                {gateway_session_id && (
+                  <Link
+                    to={`/chat${sessionHomeSearch(search, { viewId: gateway_session_id })}`}
+                    aria-label={reviewer ? `Open review for ${node_id}, ${context}` : undefined}
+                    className={`inline-flex min-h-11 items-center px-2 text-primary hover:underline md:min-h-8 ${reviewer ? "font-label text-sm font-medium" : "font-mono text-xs"}`}
+                    data-testid="flow-ledger-session-link"
+                  >
+                    {reviewer ? "Open review" : `session ${gateway_session_id.slice(-8)}`}
+                  </Link>
+                )}
+                {nodeRun.worktree_branch && (
+                  <div
+                    className="flex min-w-0 flex-wrap gap-x-2 px-2 pb-2 font-mono text-xs text-on-surface-variant"
+                    data-testid="flow-ledger-worktree"
+                  >
+                    <span className="shrink-0">{nodeRun.worktree_branch}</span>
+                    <span className="min-w-0 truncate" title={nodeRun.cwd ?? undefined}>
+                      {nodeRun.cwd}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
