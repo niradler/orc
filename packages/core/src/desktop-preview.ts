@@ -381,10 +381,12 @@ export function previewLink(
     target = target.slice(0, suffix.index);
   }
   try {
-    target = decodeURIComponent(target);
+    // The session host parses file URLs. Decoding here turns encoded filename characters into URL syntax.
+    const decoded = decodeURIComponent(target);
+    if (decoded.includes("\0")) return null;
+    if (!/^file:/i.test(target)) target = decoded;
   } catch {
     return null;
   }
-  if (target.includes("\0")) return null;
   return { kind: "file", target, ...(line ? { line } : {}) };
 }

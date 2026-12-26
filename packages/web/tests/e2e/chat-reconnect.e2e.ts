@@ -114,7 +114,14 @@ test.beforeEach(async ({ page }) => {
             if (state.unavailable)
               return Response.json({ error: "Temporarily unavailable" }, { status: 503 });
             if (state.finished) return new Response(null, { status: 204 });
-          } else state.posts++;
+          } else {
+            state.posts++;
+            if (sessionStorage.getItem("history-full"))
+              return Response.json(
+                { error: "This chat reached its history size limit. Start a new chat." },
+                { status: 400 },
+              );
+          }
           return new Response(
             new ReadableStream({
               start(next) {
@@ -144,6 +151,27 @@ test.beforeEach(async ({ page }) => {
   await page.getByTestId("chat-input").fill("Long run");
   await page.getByTestId("chat-send-button").click();
   await expect(page.getByTestId("chat-message-content").last()).toContainText("First");
+});
+
+test("a saved chat at the history limit does not suggest reconnecting", async ({ page }) => {
+  await page.route("**/api/chat/capabilities?**", (route) =>
+    route.fulfill({ json: { capabilities: { permissionModes: [] } } }),
+  );
+  await page.evaluate(() => {
+    window.reconnectTest.finish();
+    sessionStorage.setItem("history-full", "1");
+  });
+  await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
+  await page.getByTestId("chat-input").fill("Continue this work");
+  await page.getByTestId("chat-send-button").click();
+  await expect(page.getByTestId("chat-error")).toHaveText(
+    "This chat reached its history size limit. Start a new chat.",
+  );
+  await expect(page.getByTestId("chat-queued-message")).toContainText("Continue this work");
+  expect(await page.evaluate(() => window.reconnectTest.state)).toMatchObject({
+    posts: 2,
+    attaches: 0,
+  });
 });
 
 for (const error of [false, true]) {

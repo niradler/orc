@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ChatThreadSchema } from "@orcai/core/chat";
 import { LOCAL_HOST } from "@orcai/core/exec-host";
 import { storeSessionFiles } from "@orcai/core/session-files";
@@ -361,6 +362,133 @@ describe("desktop preview API", () => {
         .status,
     ).toBe(400);
   });
+  test("only the exact file URL named in this chat is readable outside the workspace", async () => {
+    const store = new ChatStore(getSqlite());
+    const original = store.get(session);
+    if (!original) throw new Error("Expected a preview session");
+    const root = await realpath(directory);
+    const image = join(root, "Desktop #1 %20.png");
+    const uri = pathToFileURL(image).href;
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await writeFile(image, bytes);
+    const inside = join(workspace, "inside #2.png");
+    await writeFile(inside, bytes);
+    const notes = pathToFileURL(join(root, "review notes.md"));
+    await writeFile(notes, "unchanged");
+    const other = join(root, "other.png");
+    await writeFile(other, bytes);
+    const sibling = pathToFileURL(other).href;
+    const alias = join(root, "shortcut");
+    const external = join(root, "reports");
+    await mkdir(external);
+    await writeFile(join(external, "private.txt"), "private");
+    await symlink(external, alias, process.platform === "win32" ? "junction" : "dir");
+    const viaAlias = pathToFileURL(join(alias, "private.txt")).href;
+    const large = pathToFileURL(join(root, "oversize.png"));
+    await writeFile(large, Buffer.concat([bytes, Buffer.alloc(8 * 1024 * 1024)]));
+    const id = crypto.randomUUID();
+    store.save({
+      ...original,
+      id,
+      messages: [
+        {
+          id: "review",
+          role: "assistant",
+          timestamp: Date.now(),
+          content: `[Desktop comparison](${uri}) · [Notes](${notes}#L2). [Other](${sibling}%20copy) [Shortcut](${viaAlias}) [Large](${large})`,
+        },
+      ],
+    });
+    const open = (target: string, chat = id, route = "file") =>
+      req(
+        app,
+        "GET",
+        `/desktop-preview/${route}?session_id=${chat}&target=${encodeURIComponent(target)}`,
+      );
+    for (const target of [uri, image]) {
+      const response = await open(target);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        kind: "image",
+        path: image,
+        editable: false,
+        content: `data:image/png;base64,${bytes.toString("base64")}`,
+      });
+    }
+    const endpoint = `/api/desktop-preview/file?session_id=${id}&target=${encodeURIComponent(uri)}`;
+    expect((await app.request(endpoint)).status).toBe(401);
+    expect((await open(uri, session)).status).toBe(400);
+    expect((await open(uri, id, "image")).status).toBe(400);
+    expect((await open(uri, id, "attachment")).status).toBe(400);
+    expect(await (await open(pathToFileURL(inside).href)).json()).toMatchObject({ kind: "image" });
+    expect(await (await open(notes.href)).json()).toMatchObject({
+      kind: "text",
+      editable: false,
+      content: "unchanged",
+    });
+    for (const target of [
+      sibling,
+      other,
+      viaAlias,
+      large.href,
+      uri.replace("file:///", "file://example.invalid/"),
+      uri.replace("Desktop", "workspace/../Desktop"),
+      uri.replace("Desktop", "workspace/%2e%2e/Desktop"),
+      uri.replace("Desktop", "%2fDesktop"),
+      `${uri}?copy`,
+    ])
+      expect((await open(target)).status, target).toBe(400);
+    expect(
+      (
+        await req(app, "PUT", "/desktop-preview/file", {
+          session_id: id,
+          target: notes.href,
+          content: "change",
+          original: "unchanged",
+        })
+      ).ok,
+    ).toBe(false);
+    expect(await readFile(notes, "utf8")).toBe("unchanged");
+  });
+
+  test("matches complete Markdown destinations without granting lookalike files", async () => {
+    const store = new ChatStore(getSqlite());
+    const original = store.get(session);
+    if (!original) throw new Error("Expected a preview session");
+    const url = (name: string) => pathToFileURL(join(directory, name)).href;
+    const allowed = ["wrapped.txt", "notes.txt copy", "one(1).txt", "two.txt", "bare.txt"];
+    const denied = ["wrapped.txt)", "notes.txt", "one(1).txt)", "short&", "literal&amp;name.txt"];
+    for (const name of [...allowed, ...denied]) await writeFile(join(directory, name), name);
+    const id = crypto.randomUUID();
+    const content = [
+      `([View](${url("wrapped.txt")}))`,
+      `[Copy](<${url("notes.txt copy").replace("notes.txt%20copy", "notes.txt copy")}>)`,
+      `[One](${url("one(1).txt")})[Two](${url("two.txt")})`,
+      `[Entity](${url("short&")}#32;name.txt) [Literal](${url("literal&amp;name.txt")})`,
+      url("bare.txt"),
+    ].join("\n");
+    store.save({
+      ...original,
+      id,
+      messages: [{ id: "links", role: "assistant", timestamp: Date.now(), content }],
+    });
+    const open = (name: string) =>
+      req(
+        app,
+        "GET",
+        `/desktop-preview/file?session_id=${id}&target=${encodeURIComponent(url(name))}`,
+      );
+    for (const name of denied) expect((await open(name)).status, name).toBe(400);
+    for (const name of allowed)
+      expect(await (await open(name)).json(), name).toMatchObject({
+        content: name,
+        editable: false,
+      });
+  });
+
   test("previews an absolute path outside the workspace only when its conversation named it", async () => {
     const store = new ChatStore(getSqlite());
     const original = store.get(session);

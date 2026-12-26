@@ -1,11 +1,10 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute, posix, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { PreviewFile } from "@orcai/core/desktop-preview";
 import { ValidationError } from "@orcai/core/errors";
 import { type ExecHost, hostRuntime } from "@orcai/core/exec-host";
-import { saveCheckoutFile } from "../git/files.js";
+import { fileUrlPath, saveCheckoutFile } from "../git/files.js";
 import { gitStatus } from "../git/panel.js";
 
 const ATTACHMENT_LIMIT = 800_000;
@@ -36,19 +35,8 @@ export async function previewPath(
   target: string,
 ): Promise<{ root: string; path: string }> {
   const root = cwd;
-  let input = target;
-  if (/^file:/i.test(input)) {
-    try {
-      const url = new URL(input);
-      if (host.kind === "local") input = fileURLToPath(url);
-      else {
-        if (url.hostname && url.hostname !== "localhost") throw new Error("Remote file authority");
-        input = decodeURIComponent(url.pathname);
-      }
-    } catch {
-      throw new ValidationError("Invalid file URL for this session host");
-    }
-  }
+  const input = /^file:/i.test(target) ? fileUrlPath(target, host.kind === "local") : target;
+  if (input === null) throw new ValidationError("Invalid file URL for this session host");
   const paths = host.kind === "ssh" ? posix : { isAbsolute, relative, resolve };
   let canonicalRoot = root,
     absolute = paths.resolve(root, input);
@@ -208,8 +196,9 @@ export async function readPreviewFile(
   host: ExecHost,
   cwd: string,
   target: string,
+  exactPath = false,
 ): Promise<PreviewFile> {
-  const { root, path, bytes } = await readPreviewData(host, cwd, target);
+  const { root, path, bytes } = await readPreviewData(host, cwd, target, IMAGE_LIMIT, exactPath);
   const mime = imageMime(bytes);
   if (mime)
     return {

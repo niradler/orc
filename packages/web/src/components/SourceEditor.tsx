@@ -28,6 +28,7 @@ export function SourceEditor({
   hidePreview = false,
   defaultWrap = false,
   line,
+  header,
   actions,
 }: CodeEditorProps) {
   const { theme } = useTheme();
@@ -220,9 +221,11 @@ export function SourceEditor({
       style={{ height }}
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-surface-highest px-2 py-1 text-xs">
-        <span className="min-w-0 flex-1 truncate text-outline" title={path}>
-          {path}
-        </span>
+        {header ?? (
+          <span className="min-w-0 flex-1 truncate text-outline" title={path}>
+            {path}
+          </span>
+        )}
         {readOnly && <span className="shrink-0 text-on-surface-variant">Read-only</span>}
         {!hidePreview && isMarkdownFile(path) && (
           <button

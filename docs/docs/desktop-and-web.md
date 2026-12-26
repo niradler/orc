@@ -31,6 +31,8 @@ Expand **pending** above the composer to review queued messages. After a reload,
 
 Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. In the browser, an absolute path outside the checkout opens read-only if the conversation names that exact file. Images display inline and HTML opens as source. Missing files, folders, `.git` paths and files over the preview limit show an error.
 
+In a read-only preview outside the checkout, select the filename to see the full path.
+
 Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
 Each message shows the local date and time. Messages from other years also show the year. Hover over the time to see the full timestamp. Select **…** beside the time to copy the message, save it to a scratchpad or fork an assistant reply into a new session. To save only an excerpt, select the text first. On a phone, long-press to select text.
@@ -40,6 +42,8 @@ New chats get a short local title immediately. On supported local Claude Code an
 To avoid the extra request, open **Settings → Agents → Chat**, clear **Generate session titles with AI** and choose **Save chat defaults**.
 
 Select the chat title for settings, analytics, refresh and supported actions such as **Continue in terminal** and **Compact context**. Select the project beside the title (on a phone, tap the title and choose **Workspace**) to check the host, copy the working folder or see the current branch. Choose the workspace in the composer before sending the first message.
+
+If ORC reports that a chat reached its history size limit, start a new chat. You can still read the original. ORC checks for 20 million characters of saved message data before each turn, including tool output and formatting. Imported history is excluded. Refreshing or compacting the model’s context does not shrink saved history.
 
 In a session viewer, select the magnifying glass to search the transcript. Open **Session actions** (•••) to copy the resume command, refresh, attach a task, rename, hide or send the session to a host. Linked tasks and scratchpads appear there when available.
 

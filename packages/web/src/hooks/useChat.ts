@@ -987,12 +987,13 @@ function useChatStore(desktopViewport: boolean) {
         }
         if (current() && !stream.controller.signal.aborted)
           update(key, () => ({
-            // Refresh needs a thread; a failed first send returns to the queue instead.
-            error: find(key)?.thread
-              ? `${message(cause, "The chat connection failed.")} Use Refresh to reconnect.`
-              : cause instanceof ApiError
-                ? message(cause, "The chat connection failed.")
-                : "Your message didn't reach the agent.",
+            // A rejected request already has an explanation. Refresh only helps a lost connection.
+            error:
+              cause instanceof ApiError
+                ? cause.message
+                : find(key)?.thread
+                  ? `${message(cause, "The chat connection failed.")} Use Refresh to reconnect.`
+                  : "Your message didn't reach the agent.",
           }));
         return true;
       } finally {

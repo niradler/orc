@@ -1,6 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { copyFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
 import { openChatSurface, showSessionSection } from "./_chat-ui";
-import { API_SECRET } from "./_helpers";
+import { API_SECRET, repoRoot } from "./_helpers";
 import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -682,6 +687,7 @@ for (const width of [1440, 390]) {
     const viewer = page.getByTestId("outside-file");
 
     await expect(viewer).toContainText("Read-only");
+    await expect(viewer.getByTestId("preview-filename")).toHaveText("summary.html");
     await expect(page).toHaveURL(/line=42/);
     await expect(viewer).toContainText("<h1>Order summary</h1>");
     await expect(viewer.locator(".cm-activeLine")).toContainText("Order summary");
@@ -698,6 +704,79 @@ for (const width of [1440, 390]) {
       });
     }
     await expect(viewer.locator('[contenteditable="true"],iframe')).toHaveCount(0);
+  });
+
+  test(`a comparison file URL opens read-only from the saved chat at ${width}px`, async ({
+    page,
+  }, info) => {
+    const cwd = info.outputPath("workspace");
+    await mkdir(cwd, { recursive: true });
+    execFileSync("git", ["init", "--quiet", cwd], { windowsHide: true, timeout: 10000 });
+    const desktop = info.outputPath("real1440-pair.png");
+    const phone = info.outputPath("Phone #1 %20.png");
+    await copyFile(join(repoRoot(), "packages/web/public/icon-192.png"), desktop);
+    await copyFile(join(repoRoot(), "packages/web/public/icon-512.png"), phone);
+    const target = pathToFileURL(width === 390 ? phone : desktop).href;
+    const id = crypto.randomUUID();
+    const thread = {
+      id,
+      cwd,
+      title: "Visual review",
+      config: ChatSettingsSchema.parse({}),
+      host: null,
+      runtimeId: null,
+      backend: "codex-cli",
+      sourceId: null,
+      updatedAt: Date.now(),
+      messages: [
+        {
+          id: "comparison",
+          role: "assistant",
+          timestamp: Date.now(),
+          content: `[Desktop comparison](${pathToFileURL(desktop)}) · [Phone comparison](${pathToFileURL(phone)})`,
+        },
+      ],
+    };
+    execFileSync(
+      "bun",
+      [
+        "-e",
+        'import {getSqlite} from "./packages/db/src/client.ts";import {ChatStore} from "./packages/db/src/chat.ts";new ChatStore(getSqlite()).save(JSON.parse(process.argv[1]));',
+        JSON.stringify(thread),
+      ],
+      { cwd: repoRoot(), timeout: 10000, windowsHide: true },
+    );
+    await page.addInitScript((secret) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+    }, API_SECRET);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto(`/chat?project=all&chatThread=${id}`);
+    const response = page.waitForResponse((r) =>
+      new URL(r.url()).pathname.endsWith("/files/resolve"),
+    );
+    await page
+      .getByTestId("chat-file-link")
+      .filter({ hasText: width === 390 ? "Phone comparison" : "Desktop comparison" })
+      .click();
+    expect(new URL((await response).url()).searchParams.get("target")).toBe(target);
+    const viewer = page.getByTestId("outside-file");
+    await expect(viewer.getByRole("img")).toHaveJSProperty(
+      "naturalWidth",
+      width === 390 ? 512 : 192,
+    );
+    await expect(viewer).toContainText("Read-only");
+    await expect(page.getByTestId("file-save")).toHaveCount(0);
+    const name = viewer.getByTestId("preview-filename");
+    await expect(name).toHaveText(width === 390 ? "Phone #1 %20.png" : "real1440-pair.png");
+    await expect(viewer).not.toContainText("file://");
+    await page.screenshot({ path: info.outputPath(`comparison-${width}.png`) });
+    if (width === 390) await name.click();
+    else await name.press("Enter");
+    const path = page.getByTestId("preview-full-path");
+    await expect(path).toHaveText((width === 390 ? phone : desktop).replaceAll("\\", "/"));
+    await page.keyboard.press("Escape");
+    await expect(path).toBeHidden();
+    await expect(name).toBeFocused();
   });
 
   test(`outside chat file shows images and access errors at ${width}px`, async ({ page }) => {

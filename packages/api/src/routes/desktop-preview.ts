@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, posix, relative } from "node:path";
+import { basename, dirname, isAbsolute, posix } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import { configuredApiSecret, loadConfig } from "@orcai/core/config";
 import {
@@ -6,6 +6,7 @@ import {
   PreviewBrowserInputSchema,
   PreviewClientSchema,
   PreviewOpenSchema,
+  previewLink,
 } from "@orcai/core/desktop-preview";
 import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import { UPLOAD_MAX_BYTES } from "@orcai/core/session-file-types";
@@ -20,6 +21,7 @@ import {
   savePreviewFile,
 } from "../desktop-preview/files.js";
 import { previewSession } from "../desktop-preview/session.js";
+import { fileUrlPath } from "../git/files.js";
 import { createRouter } from "../lib/router.js";
 import { bearerAuth } from "../middleware/auth.js";
 import { resolveSessionRef } from "../sessions/resolve.js";
@@ -371,37 +373,70 @@ app.openapi(
     try {
       return c.json(await readPreviewFile(session.host, session.cwd, input.target));
     } catch (error) {
-      const paths =
-        session.host.kind === "ssh" ? posix : { basename, dirname, isAbsolute, relative };
-      const thread = resolveSessionRef(session.id)?.thread;
+      const local = session.host.kind === "local";
+      const paths = local ? { basename, dirname, isAbsolute } : posix;
+      const target = /^file:/i.test(input.target) ? fileUrlPath(input.target, local) : input.target;
       if (
         !(error instanceof ValidationError) ||
-        !paths.isAbsolute(input.target) ||
-        input.target.split(/[\\/]/).some((part) => part.toLowerCase() === ".git") ||
-        !thread ||
-        !namesPath(thread.messages, input.target)
+        !target ||
+        !paths.isAbsolute(target) ||
+        /^[\\/]{2}/.test(target) ||
+        target.split(/[\\/]/).some((part) => part === ".." || part.toLowerCase() === ".git")
       )
         throw error;
-      const root = paths.dirname(input.target);
-      const name = paths.basename(input.target);
-      const file = await readPreviewFile(session.host, root, name);
-      if (paths.relative(file.root, file.path) !== name) throw error;
-      return c.json({ ...file, root, path: input.target, editable: false });
+      const thread = resolveSessionRef(session.id)?.thread;
+      if (!thread || !namesPath(thread.messages, target, local)) throw error;
+      const root = paths.dirname(target);
+      const file = await readPreviewFile(session.host, root, paths.basename(target), true);
+      return c.json({ ...file, root, path: target, editable: false });
     }
   },
 );
 
-function namesPath(value: unknown, path: string): boolean {
+function namesFileUrl(value: string, path: string, local: boolean): boolean {
+  if (!/file:\//i.test(value)) return false;
+  function matches(href: string) {
+    // Markdown renderers can disagree about escapes in raw destinations. Require
+    // percent encoding for ambiguous names rather than granting the literal spelling.
+    if (!/^file:\//i.test(href) || /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);|\\[^\w\s]/i.test(href))
+      return false;
+    const link = previewLink(href);
+    return link?.kind === "file" && fileUrlPath(link.target, local) === path;
+  }
+
+  // Let Markdown delimit destinations. Splitting at spaces or trimming a closing
+  // parenthesis can authorize a different file. Only scan the remaining prose for bare URLs.
+  let found = false;
+  const prose = Bun.markdown.render(value, {
+    link: (_, { href }) => {
+      found ||= matches(href);
+      return " ";
+    },
+    image: (_, { src }) => {
+      found ||= matches(src);
+      return " ";
+    },
+  });
+  if (found) return true;
+  for (const [, url] of prose.matchAll(/(?:^|[\s"])(file:\/[^\s"<>]+)/gi)) {
+    if (url && matches(url) && value.includes(url)) return true;
+  }
+  return false;
+}
+
+function namesPath(value: unknown, path: string, local: boolean): boolean {
   if (typeof value === "string") {
+    if (namesFileUrl(value, path, local)) return true;
     const pathChar = /[\w.~\\/-]/;
     for (let at = value.indexOf(path); at !== -1; at = value.indexOf(path, at + 1)) {
+      if (value.slice(Math.max(0, at - 5), at).toLowerCase() === "file:") continue;
       const end = at + path.length;
       const after = value[end] === "." ? (value[end + 1] ?? "") : (value[end] ?? "");
       if (!pathChar.test(value[at - 1] ?? "") && !pathChar.test(after)) return true;
     }
     return false;
   }
-  if (Array.isArray(value)) return value.some((item) => namesPath(item, path));
+  if (Array.isArray(value)) return value.some((item) => namesPath(item, path, local));
   if (value && typeof value === "object") {
     // Tool inputs can contain JSON-escaped Windows separators. Only accept a whole argument.
     if (
@@ -419,7 +454,7 @@ function namesPath(value: unknown, path: string): boolean {
         // Plain-text and incomplete inputs still use the literal path check below.
       }
     }
-    return Object.values(value).some((item) => namesPath(item, path));
+    return Object.values(value).some((item) => namesPath(item, path, local));
   }
   return false;
 }
