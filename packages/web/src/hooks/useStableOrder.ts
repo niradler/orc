@@ -9,6 +9,7 @@ export function useStableOrder<T>({
   lookup,
   resetKey,
   loading = false,
+  appendNew = false,
 }: {
   items: readonly T[];
   id: (item: T) => string;
@@ -16,6 +17,7 @@ export function useStableOrder<T>({
   lookup: (id: string) => T | undefined;
   resetKey: string;
   loading?: boolean;
+  appendNew?: boolean;
 }) {
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
@@ -48,6 +50,8 @@ export function useStableOrder<T>({
     return [{ id: key, version: row.version }];
   });
   const { order, pending } = stableOrder(current, live, (key) => lookup(key) !== undefined);
+  // Group badges and overflow include arrivals without moving existing rows.
+  if (appendNew) for (const row of live) if (!kept.has(row.id)) order.push(row.id);
   return {
     items: order.flatMap((key) => {
       const item = lookup(key);

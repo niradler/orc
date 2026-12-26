@@ -239,7 +239,16 @@ export function SessionListControls({
 export function SessionListStatus({ history }: { history: SessionHistory }) {
   const attention = history.counts["needs-you"];
   const { pending, apply } = history.stable;
-  if (!attention && !pending && history.filter === "all") return null;
+  const groups = history.visibleGroups.length + history.hiddenCount;
+  // Keep the first heading in place when an update brings the first alert.
+  if (!attention && !pending && history.filter === "all") {
+    if (!groups) return null;
+    return (
+      <div className="flex h-8 items-center px-2.5 text-xs text-muted-foreground max-sm:h-11 pointer-coarse:h-11">
+        {groups} {groups === 1 ? "group" : "groups"}
+      </div>
+    );
+  }
   return (
     <div className="flex items-center gap-1">
       {(attention > 0 || history.filter !== "all") && (
@@ -263,7 +272,7 @@ export function SessionListStatus({ history }: { history: SessionHistory }) {
           type="button"
           data-testid="stable-order-pill"
           onClick={apply}
-          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-primary hover:bg-surface max-sm:px-1.5"
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-primary hover:bg-surface max-sm:min-h-11 max-sm:px-1.5 pointer-coarse:min-h-11"
         >
           <ArrowUp aria-hidden="true" size={12} />
           {pending}

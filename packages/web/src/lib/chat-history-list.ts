@@ -1,5 +1,5 @@
 import { type ChatThread, readChatActivity } from "@orcai/core/chat";
-import { projectForFolder } from "@orcai/core/project-path";
+import { normalizedProjectPath, projectForFolder } from "@orcai/core/project-path";
 import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "@/api/client";
 import type { ChatTab } from "@/hooks/useChat";
@@ -40,6 +40,7 @@ export type ChatHistoryEntry = HistorySource & {
   seenKeys: string[];
   snippets?: string[];
   matched?: string[];
+  searchHit?: boolean;
   children?: ChatHistoryEntry[];
   durableActivityAt?: number;
   automatic?: boolean;
@@ -127,6 +128,7 @@ export function chatHistoryList(
   terminals: readonly Terminal[] = [],
   projectFolders: readonly { id: string; scope?: string | null }[] = [],
   conversations?: readonly { id: string; title: string }[],
+  grouped = false,
 ): ChatHistoryEntry[] {
   const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
   const entries: ChatHistoryEntry[] = [];
@@ -445,12 +447,17 @@ export function chatHistoryList(
       }
       return true;
     })
-    .filter(
-      (entry) =>
-        [entry, ...(entry.children ?? [])].some(
+    .filter((entry) => {
+      if (!query.trim()) return true;
+      const hit =
+        withDescendants(entry).some(
           (item) => archiveMatches.has(item.id) || contentMatches.has(item.id),
-        ) || matches(keywords.get(entry.id) ?? entry.title),
-    )
+        ) || matches(keywords.get(entry.id) ?? entry.title);
+      if (!grouped) return hit;
+      // Group names can match even when none of their sessions do.
+      entry.searchHit = hit || matches(entryCwd(entry) ?? "");
+      return true;
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
 
@@ -539,20 +546,44 @@ export function folderProjectName(cwd: string, taken: string[]): string {
   return candidates.find((name) => !used.has(name.toLowerCase())) ?? `${base}-${Date.now()}`;
 }
 
-export function folderLabel(
-  cwd: string | null,
+/** Count path suffixes once, including folders outside the visible batch. */
+export function folderLabels(
   folders: readonly (string | null)[],
   projects: readonly string[] = [],
-): string {
-  if (!cwd) return "Unassigned";
-  const parts = (path: string) => path.split(/[\\/]/).filter(Boolean);
-  const own = parts(cwd);
-  const others = folders.flatMap((other) => (other && other !== cwd ? [parts(other)] : []));
-  const taken = new Set(projects.map((name) => name.toLowerCase()));
-  for (let depth = 1; depth <= own.length; depth++) {
-    const tail = own.slice(-depth).join("/");
-    if (taken.has(tail.toLowerCase())) continue;
-    if (!others.some((other) => other.slice(-depth).join("/") === tail)) return tail;
+) {
+  const suffixes = new Map<string, string[]>();
+  const counts = new Map<string, number>();
+  for (const path of new Set(folders)) {
+    if (!path) continue;
+    const parts = path.split(/[\\/]/).filter(Boolean);
+    const tails = parts.map((_, index) => parts.slice(-index - 1).join("/"));
+    suffixes.set(path, tails);
+    for (const tail of tails) counts.set(tail, (counts.get(tail) ?? 0) + 1);
   }
-  return cwd;
+  const taken = new Set(projects.map((name) => name.toLowerCase()));
+  const labels = new Map<string | null, string>([[null, "Unassigned"]]);
+  for (const [path, tails] of suffixes) {
+    labels.set(
+      path,
+      tails.find((tail) => counts.get(tail) === 1 && !taken.has(tail.toLowerCase())) ?? path,
+    );
+  }
+  return labels;
+}
+
+export function folderLocation(entry: ChatHistoryEntry) {
+  const cwd = entryCwd(entry);
+  const host =
+    entry.kind === "native"
+      ? entry.session.host
+      : entry.kind === "local"
+        ? (entry.tab.thread?.host ?? entry.tab.workspace?.host)
+        : entry.kind === "saved"
+          ? entry.thread.host
+          : null;
+  return {
+    cwd,
+    host: cwd ? host || null : null,
+    key: cwd ? JSON.stringify([host || null, normalizedProjectPath(cwd)]) : "",
+  };
 }
