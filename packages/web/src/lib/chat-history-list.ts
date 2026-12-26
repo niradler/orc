@@ -298,20 +298,22 @@ export function chatHistoryList(
     nest(liveEntries.get(session.id), parent);
   }
   // Aliases can agree on a parent under different IDs. Conflicting links stay independent.
-  const launches = new Map<ChatHistoryEntry, ChatHistoryEntry | null>();
+  const launches = new Map<ChatHistoryEntry, ChatHistoryEntry | string | null>();
   const recordLaunch = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
-    if (!child || !from) return;
-    for (const parent of [liveEntries.get(from), chatEntries.get(from)]) {
-      if (!parent || parent === child) continue;
-      const previous = launches.get(child);
-      launches.set(child, previous === undefined || previous === parent ? parent : null);
-    }
+    if (!child || !from?.trim() || nested.has(child)) return;
+    const live = liveEntries.get(from);
+    const chat = chatEntries.get(from);
+    // Keep the recorded ID when the starter is outside the visible list.
+    const parent = live && chat && live !== chat ? null : (live ?? chat ?? from);
+    const previous = launches.get(child);
+    launches.set(child, previous === undefined || previous === parent ? parent : null);
   };
   for (const session of native) recordLaunch(liveEntries.get(session.id), session.spawned_from_id);
   for (const tab of tabs)
     if (tab.thread) recordLaunch(chatEntries.get(tab.thread.id), tab.thread.spawnedBy?.sessionId);
   for (const thread of saved) recordLaunch(chatEntries.get(thread.id), thread.spawnedFrom);
-  for (const [child, parent] of launches) if (parent && nest(child, parent)) child.spawned = true;
+  for (const [child, parent] of launches)
+    if (typeof parent === "string" || (parent && nest(child, parent))) child.spawned = true;
   const rollup = (entry: ChatHistoryEntry) => {
     entry.durableActivityAt =
       entry.kind === "native" && entry.session.transcript_pending

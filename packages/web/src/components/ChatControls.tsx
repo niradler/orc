@@ -173,7 +173,7 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
     agentGroups,
   } = history;
   const multiple = section === "recents" && new Set(shown.map((row) => row.projectId)).size > 1;
-  const renderRow = (entry: ChatHistoryEntry): ReactNode => (
+  const renderRow = (entry: ChatHistoryEntry, parent?: ChatHistoryEntry): ReactNode => (
     <HistoryRow
       key={entry.id}
       entry={entry}
@@ -186,9 +186,14 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
       }
       query={search}
       agentFilter={history.agentFilter}
+      parentTitle={
+        parent && entry.projectId !== undefined && entry.projectId === parent.projectId
+          ? parent.title
+          : undefined
+      }
       onSelect={() => selectEntry(entry)}
       onRemove={() => removeEntry(entry)}
-      nested={entry.children?.map(renderRow)}
+      nested={entry.children?.map((child) => renderRow(child, entry))}
     />
   );
   return (
@@ -231,7 +236,7 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
                       onNew={project ? () => newProjectSession(project) : undefined}
                       onAdopt={cwd ? () => projectFromFolder(cwd) : undefined}
                     >
-                      {expanded && rows.slice(0, limit).map(renderRow)}
+                      {expanded && rows.slice(0, limit).map((entry) => renderRow(entry))}
                       {expanded && rows.length > limit && (
                         <Button
                           variant="ghost"
@@ -700,6 +705,7 @@ export function HistoryRow({
   project,
   query = "",
   agentFilter = "",
+  parentTitle,
   onSelect,
   onRemove,
   nested,
@@ -712,6 +718,7 @@ export function HistoryRow({
   project?: string;
   query?: string;
   agentFilter?: string;
+  parentTitle?: string;
   onSelect: () => void;
   onRemove: () => Promise<void>;
   nested?: ReactNode[] | undefined;
@@ -797,7 +804,9 @@ export function HistoryRow({
                       </span>
                     </ActionHelp>
                   )}
-                {entry.automatic && <AutomaticSessionIcon />}
+                {(entry.spawned || entry.automatic) && (
+                  <AutomaticSessionIcon spawned={entry.spawned} parentTitle={parentTitle} />
+                )}
                 {terminal && (
                   <ActionHelp label="Terminal open">
                     <span

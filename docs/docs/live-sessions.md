@@ -8,6 +8,8 @@ Open **Chat** to see recent sessions across projects. Select **Recents** to swit
 
 Choose **Pi** in the **Agent** filter to see a linked Pi worker under the session that started it, even if that session uses another agent. Independent Pi sessions stay separate.
 
+Hover over the robot icon or press and hold it on a phone to see how a session started. **Started by another session** marks a separate session with a recorded launch link. The icon also identifies jobs, flows and channels. Native subagents stay grouped as a count on their parent.
+
 In **Projects**, the current session’s group comes first, followed by work that needs you, running work and recent activity. Saved projects, working folders and **Unassigned** share six places. **Show more** reveals up to six more groups and shows how many hidden groups need you. **Show fewer** returns to six. **Load older sessions** affects only the open group you choose.
 
 Search by project name, folder, path or session title to find groups beyond the first six. A single matching group opens automatically. Clear the search to return to your previous list.

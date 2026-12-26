@@ -351,6 +351,7 @@ test("subagent sessions stay out of the list but lift their parent's state and r
   const [top] = entries;
   expect(top?.children).toBeUndefined();
   expect(top?.subagents).toBe(1);
+  expect(entries.some((row) => row.spawned)).toBe(false);
   expect(entries[1]?.subagents).toBeUndefined();
   expect(top?.observedState).toBe("working");
   expect(top?.updatedAt).toBe(Date.parse("2026-10-31T00:00:00Z"));
@@ -535,7 +536,12 @@ for (const alias of [parentAlias, workerAlias]) {
 
 function opened(
   thread: typeof saved,
-  identity: { host?: string; sourceId?: string; runtimeId?: string } = {},
+  identity: {
+    host?: string;
+    sourceId?: string;
+    runtimeId?: string;
+    spawnedBy?: { sessionId: string; at: number };
+  } = {},
 ) {
   return {
     key: "open",
@@ -613,6 +619,34 @@ test("a launch ID shared by different live and saved parents cannot identify the
   expect(rows.map((row) => row.id).sort()).toEqual(
     [`chat:${saved.id}`, `native:${other.id}`, "chat:worker"].sort(),
   );
+  expect(rows.some((row) => row.spawned)).toBe(false);
+});
+
+test("recorded launches survive unavailable parents without marking manual or conflicting rows", () => {
+  const [merged] = chatHistoryList([], [worker, workerAlias], [], []);
+  expect(merged.spawned).toBe(true);
+  const [tab] = chatHistoryList([opened(worker)], [worker], [], []);
+  expect(tab.spawned).toBe(true);
+  const [fromTab] = chatHistoryList(
+    [opened(worker, { spawnedBy: { sessionId: saved.id, at: 1 } })],
+    [],
+    [],
+    [],
+  );
+  expect(fromTab.spawned).toBe(true);
+  const [standalone] = chatHistoryList([], [], [{ ...live, spawned_from_id: "hidden" }], []);
+  expect(standalone.spawned).toBe(true);
+  const [manual] = chatHistoryList([], [workerAlias], [], []);
+  expect(manual.spawned).toBeUndefined();
+  const [conflict] = chatHistoryList(
+    [],
+    [worker, { ...workerAlias, spawnedFrom: "other" }],
+    [],
+    [],
+  );
+  expect(conflict.spawned).toBeUndefined();
+  const [self] = chatHistoryList([], [{ ...worker, spawnedFrom: worker.id }], [], []);
+  expect(self.spawned).toBeUndefined();
 });
 
 test("a session started from a chat in another project still lists under its own project", () => {

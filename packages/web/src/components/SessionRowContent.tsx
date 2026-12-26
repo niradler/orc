@@ -20,12 +20,21 @@ export const sessionRowClass = "group/row flex min-w-0 items-center rounded-md";
 export const sessionRowButtonClass =
   "flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-md px-0.5 py-1 text-left disabled:opacity-60 max-sm:min-h-11 pointer-coarse:min-h-11";
 
-export function AutomaticSessionIcon() {
+export function AutomaticSessionIcon({
+  spawned = false,
+  parentTitle,
+}: {
+  spawned?: boolean;
+  parentTitle?: string;
+}) {
+  const label = spawned
+    ? "Started by another session"
+    : "Started automatically by a job, flow or channel";
   return (
-    <ActionHelp label="Started automatically by a job, flow or channel">
+    <ActionHelp label={spawned && parentTitle ? `${label} · ${parentTitle}` : label}>
       <span
         role="img"
-        aria-label="Automatically started session"
+        aria-label={spawned ? label : "Automatically started session"}
         data-testid="automatic-session"
         className="inline-flex shrink-0 text-muted-foreground"
       >
