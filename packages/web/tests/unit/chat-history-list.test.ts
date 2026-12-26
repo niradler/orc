@@ -533,16 +533,48 @@ for (const alias of [parentAlias, workerAlias]) {
   });
 }
 
-test("opening a worker without launch metadata keeps its saved link and unread activity", () => {
-  const tab = {
+function opened(thread: typeof saved, identity = {}) {
+  return {
     key: "open",
-    config: { agent: "pi" },
-    thread: { id: worker.id, title: worker.title, updatedAt: 5 },
+    config: { agent: thread.agent },
+    thread: { id: thread.id, title: thread.title, updatedAt: 5, ...identity },
     messages: [],
     permissions: [],
     questions: [],
   } as unknown as Parameters<typeof chatHistoryList>[0][number];
-  const rows = chatHistoryList([tab], [saved, worker], [], []);
+}
+
+for (const thread of [saved, worker]) {
+  test(`opening the original ${thread.agent} chat merges newer saved and live aliases`, () => {
+    const nativeWorker = {
+      ...live,
+      id: worker.sourceId,
+      agent: "pi",
+      session_id: worker.runtimeId,
+    };
+    const rows = chatHistoryList(
+      [opened(thread)],
+      [saved, worker, parentAlias, workerAlias],
+      [live, nativeWorker],
+      [],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows.flatMap(withDescendants).map((row) => row.id)).toEqual([
+      thread === saved ? `chat:${saved.id}` : "chat:new-parent",
+      thread === worker ? "chat:worker" : "chat:new-worker",
+    ]);
+  });
+}
+
+test("a partial tab never adopts a conflicting saved identity", () => {
+  for (const identity of [{ host: "remote" }, { sourceId: "other" }, { runtimeId: "other" }]) {
+    const rows = chatHistoryList([opened(saved, identity)], [saved, parentAlias], [live], []);
+    expect(rows.map((row) => row.kind).sort()).toEqual(["local", "saved"]);
+  }
+});
+
+test("opening a worker without launch metadata keeps its saved link and unread activity", () => {
+  const rows = chatHistoryList([opened(worker)], [saved, worker], [], []);
   expect(rows.map((row) => row.id)).toEqual([`chat:${saved.id}`]);
   expect(rows[0].children?.[0]).toMatchObject({ kind: "local", id: "chat:worker" });
   expect(historyEntryState(rows[0], { since: 2, seen: {} })).toBe("done");
