@@ -127,6 +127,7 @@ const visits = [
   ["audit", 2, 0, null, "Browser disconnected."],
   ["audit", 2, 1, "approved", "Verified checkout at 390 px."],
 ] as const;
+const legacyNode = "checkout_verification_for_all_supported_phone_sizes_and_browsers";
 
 async function seedReviewHistory(request: APIRequestContext, taskId: string, legacy = false) {
   const home = process.env.PW_TERMINAL_ROOT;
@@ -183,12 +184,12 @@ async function seedReviewHistory(request: APIRequestContext, taskId: string, leg
         `${id}-${index}`,
         id,
         taskId,
-        name,
+        legacy && index === 4 ? legacyNode : name,
         attempt,
         retry,
         outcome ? "succeeded" : "failed",
         outcome,
-        summary,
+        legacy && index === 4 ? `${summary} Evidence: ${"a".repeat(80)}` : summary,
         legacy && index === 1 ? null : gateway,
         60 - index,
       );
@@ -199,28 +200,56 @@ async function seedReviewHistory(request: APIRequestContext, taskId: string, leg
   return id;
 }
 
-test("review history without a frozen definition keeps generic links and skips missing sessions", async ({
-  page,
-  request,
-}) => {
-  const task = await createTask(request, tid("legacy-flow"));
-  try {
-    await seedReviewHistory(request, task.id, true);
-    await openTask(page, task.id);
-    const rows = page.getByTestId("flow-ledger-row");
-    await expect(rows).toHaveCount(6);
-    await expect(rows.nth(1).getByTestId("flow-ledger-session-link")).toHaveCount(0);
-    const link = rows.nth(4).getByTestId("flow-ledger-session-link");
-    await expect(link).toHaveText("Open session");
-    await expect(link).toHaveAccessibleName("Open session for audit, visit 2, retry 1");
-    await expect(rows.nth(4)).not.toContainText("Reviewer");
-    await link.click();
-    await expect(page.getByTestId("transcript-turn")).toContainText(
-      "Finding: Verified checkout at 390 px.",
-    );
-  } finally {
-    await apiDelete(request, `/tasks/${task.id}`);
+async function captureLedger(page: Page, name: string) {
+  const screens = process.env.ORC_SCREENSHOT_DIR;
+  if (!screens) return;
+  for (const theme of ["dark", "light"]) {
+    await page.screenshot({ path: `${screens}/${name}-${theme}.png`, animations: "disabled" });
+    await toggleThemeInPlace(page);
   }
+}
+
+test.describe("phone review history", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test("a long legacy visit keeps its session reachable and missing sessions unlinked", async ({
+    page,
+    request,
+  }) => {
+    const task = await createTask(request, tid("legacy-flow"));
+    try {
+      await seedReviewHistory(request, task.id, true);
+      await openTask(page, task.id);
+      const rows = page.getByTestId("flow-ledger-row");
+      await expect(rows).toHaveCount(6);
+      await expect(rows.nth(1).getByTestId("flow-ledger-session-link")).toHaveCount(0);
+      const row = rows.nth(4);
+      const link = row.getByTestId("flow-ledger-session-link");
+      const label = `Open session for ${legacyNode}, visit 2, retry 1`;
+      await expect(link).toHaveAccessibleName(label);
+      await expect(row).not.toContainText("Reviewer");
+      await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await captureLedger(page, "legacy-390");
+      const box = await link.boundingBox();
+      if (!box) throw new Error("Missing session link");
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      const touch = await page.context().newCDPSession(page);
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 }],
+      });
+      await expect(page.getByTestId("action-help-content")).toHaveText(label);
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await touch.detach();
+      await expect(page.getByTestId("flow-gate-form")).toBeVisible();
+      await link.tap();
+      await expect(page.getByTestId("transcript-turn")).toContainText(
+        "Finding: Verified checkout at 390 px.",
+      );
+    } finally {
+      await apiDelete(request, `/tasks/${task.id}`);
+    }
+  });
 });
 
 for (const width of [1440, 390]) {
@@ -245,17 +274,10 @@ for (const width of [1440, 390]) {
       await expect(rows).toHaveCount(6);
       await expect(rows.last().getByTestId("flow-ledger-session-link")).toHaveCount(0);
       await rows.nth(1).getByTestId("flow-ledger-select").click();
-      const screens = process.env.ORC_SCREENSHOT_DIR;
-      if (screens) {
+      if (process.env.ORC_SCREENSHOT_DIR) {
         await rows.nth(2).evaluate((el) => el.scrollIntoView({ block: "center" }));
         await page.mouse.move(0, 0);
-        for (const theme of ["dark", "light"]) {
-          await page.screenshot({
-            path: `${screens}/ledger-${width}-${theme}.png`,
-            animations: "disabled",
-          });
-          await toggleThemeInPlace(page);
-        }
+        await captureLedger(page, `ledger-${width}`);
       }
       const selected = page.locator('[data-testid="flow-ledger-select"][aria-pressed="true"]');
       await expect(selected).toHaveCount(1);
@@ -277,16 +299,27 @@ for (const width of [1440, 390]) {
         await expect(row).toContainText(summary);
         if (outcome) await expect(row).toContainText(outcome);
         const link = row.getByTestId("flow-ledger-session-link");
-        await expect(link).toHaveText("Open session");
-        await expect(link).toHaveAccessibleName(
-          `Open session for ${name}, visit ${attempt}${retry ? ", retry 1" : ""}`,
-        );
+        const label = `Open session for ${name}, visit ${attempt}${retry ? ", retry 1" : ""}`;
+        await expect(link).toHaveAccessibleName(label);
+        const box = await link.boundingBox();
+        const button = await select.boundingBox();
+        if (!box || !button) throw new Error("Missing visit controls");
+        expect(box.x).toBeGreaterThanOrEqual(button.x + button.width);
+        expect(Math.abs(box.y - button.y)).toBeLessThan(4);
         if (name === "audit") await expect(select).toContainText("Reviewer");
         else await expect(select).not.toContainText("Reviewer");
         if (width === 390) {
-          const box = await link.boundingBox();
-          expect(box?.height).toBeGreaterThanOrEqual(44);
-          expect(box && box.x + box.width).toBeLessThanOrEqual(width);
+          expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        } else if (retry) {
+          const help = page.getByTestId("action-help-content");
+          await link.hover();
+          await expect(help).toHaveText(label);
+          await page.mouse.move(0, 0, { steps: 12 });
+          await expect(help).toBeHidden();
+          await select.press("Tab");
+          await expect(link).toBeFocused();
+          await expect(help).toHaveText(label);
         }
         if (retry) await link.press("Enter");
         else await link.click();

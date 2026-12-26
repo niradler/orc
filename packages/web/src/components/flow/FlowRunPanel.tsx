@@ -1,4 +1,4 @@
-import { CircleStop, GitBranch, UserCheck } from "lucide-react";
+import { ArrowUpRight, CircleStop, GitBranch, UserCheck } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { FlowNodeRun, FlowRun } from "@/api/client";
@@ -527,7 +527,7 @@ function Ledger({
                 data-node-id={nodeRun.node_id}
                 data-node-status={nodeRun.status}
                 data-node-outcome={nodeRun.outcome ?? ""}
-                className={`w-full rounded-lg border transition-colors [overflow-wrap:anywhere] ${
+                className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-start rounded-lg border transition-colors [overflow-wrap:anywhere] ${
                   selectedVisit === visit
                     ? "border-primary/40 bg-primary/5"
                     : "border-surface-highest bg-surface-highest/40 hover:bg-surface-highest/70"
@@ -538,12 +538,16 @@ function Ledger({
                   data-testid="flow-ledger-select"
                   aria-pressed={selectedVisit === visit}
                   onClick={() => onSelectVisit(node_id, visit)}
-                  className="block min-h-11 w-full rounded-lg p-2 text-left md:min-h-8"
+                  className="min-h-11 min-w-0 rounded-lg p-2 text-left md:min-h-8"
                 >
                   <span className="flex items-baseline gap-2">
                     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="font-label text-xs text-outline">{index + 1}</span>
-                      <span className="font-body text-sm text-on-surface">{node_id}</span>
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span className="shrink-0 font-label text-xs text-outline">
+                          {index + 1}
+                        </span>
+                        <span className="min-w-0 font-body text-sm text-on-surface">{node_id}</span>
+                      </span>
                       {showReviewer && (
                         <span className="font-label text-xs text-outline">Reviewer</span>
                       )}
@@ -579,18 +583,24 @@ function Ledger({
                   )}
                 </button>
                 {gateway_session_id && (
-                  <Link
-                    to={`/chat${sessionHomeSearch(search, { viewId: gateway_session_id })}`}
+                  <Button
+                    asChild
+                    variant="ghost"
+                    size="icon"
                     aria-label={`Open session for ${node_id}, ${context}`}
-                    className="inline-flex min-h-11 items-center px-2 font-label text-sm font-medium text-primary hover:underline md:min-h-8"
-                    data-testid="flow-ledger-session-link"
+                    className="size-11 text-on-surface-variant md:size-8"
                   >
-                    Open session
-                  </Link>
+                    <Link
+                      to={`/chat${sessionHomeSearch(search, { viewId: gateway_session_id })}`}
+                      data-testid="flow-ledger-session-link"
+                    >
+                      <ArrowUpRight aria-hidden="true" />
+                    </Link>
+                  </Button>
                 )}
                 {nodeRun.worktree_branch && (
                   <div
-                    className="flex min-w-0 flex-wrap gap-x-2 px-2 pb-2 font-mono text-xs text-on-surface-variant"
+                    className="col-span-2 flex min-w-0 flex-wrap gap-x-2 px-2 pb-2 font-mono text-xs text-on-surface-variant"
                     data-testid="flow-ledger-worktree"
                   >
                     <span className="shrink-0">{nodeRun.worktree_branch}</span>
