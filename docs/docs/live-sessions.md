@@ -6,6 +6,10 @@ ORC can display sessions started outside ORC by supported coding agents, alongsi
 
 Open **Chat** to see recent sessions across projects. Select **Recents** to switch to **Projects**, filter by agent or status, change the order, or show hidden sessions. ORC remembers your view and expanded projects. Select **Search sessions** to search titles and summaries. Turn on **Search inside conversations** for transcript matches.
 
+In **Projects**, the current session’s group comes first, followed by work that needs you, running work and recent activity. Saved projects, working folders and **Unassigned** share six places. **Show more** reveals up to six more groups and shows how many hidden groups need you. **Show fewer** returns to six. **Load older sessions** affects only the open group you choose.
+
+Search by project name, folder, path or session title to find groups beyond the first six. A single matching group opens automatically. Clear the search to return to your previous list.
+
 Hover over a provider icon or focus it with the keyboard to see the model, permissions and folder when available. Click or tap the icon to keep the details open. Select the session title to read its transcript.
 
 ## Continue or message

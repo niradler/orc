@@ -90,8 +90,10 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `POST` | `/tasks/batch` | Create tasks with dependency links atomically |
 | `GET` `PATCH` `DELETE` | `/tasks/{id}` | Read / update / delete |
 | `GET` `POST` | `/tasks/{id}/comments` | Task comments |
-| `GET` `POST` | `/tasks/{id}/links` | Task links, both directions |
+| `GET` `POST` | `/tasks/{id}/links` | Task dependencies in both directions. GET also returns `attachments` and an optional `watched_task` for a standing goal |
 | `DELETE` | `/tasks/{id}/links/{linkId}` | Remove a link |
+| `PUT` `DELETE` | `/tasks/{taskId}/links/{kind}/{id}` | Attach or detach a resource by its identity. Use `pad` for `kind` and the same-project pad ID for `id`. Repeating a request leaves the same state. Neither operation changes task dependencies. |
+| `GET` | `/scratchpads/{id}/links` | Read the pad’s attached tasks in `attachments` |
 | `GET` `POST` | `/flows` | List / create flow graphs |
 | `GET` | `/flows/{name}` | Read a flow |
 | `POST` | `/flows/validate` | Validate without saving |

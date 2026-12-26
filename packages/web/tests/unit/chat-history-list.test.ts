@@ -3,9 +3,11 @@ import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "../../src/api/client";
 import {
   chatHistoryList,
-  folderLabel,
+  folderLabels,
+  folderLocation,
   folderProjectName,
   historyEntryState,
+  nativeHistoryEntry,
   nestedLabel,
   sessionModeLabel,
   sessionModelName,
@@ -518,13 +520,16 @@ test("a session started from a chat in another project still lists under its own
 
 test("folder groups with the same name show enough of the path to tell them apart", () => {
   const folders = ["/tmp/a/e330/repo", "/tmp/a/e330b/repo", "/Users/nir/orc", null];
-  expect(folders.map((cwd) => folderLabel(cwd, folders))).toEqual([
+  const labels = folderLabels(folders);
+  expect(folders.map((cwd) => labels.get(cwd))).toEqual([
     "e330/repo",
     "e330b/repo",
     "orc",
     "Unassigned",
   ]);
-  expect(folderLabel("/work/agentops", ["/work/agentops"], ["agentops"])).toBe("work/agentops");
+  expect(folderLabels(["/work/agentops"], ["agentops"]).get("/work/agentops")).toBe(
+    "work/agentops",
+  );
 });
 
 test("an open tab older than its saved thread still merges the native session and takes its title", () => {
@@ -588,4 +593,26 @@ test("saved and local chat sessions prefer observed runtimeModel over configured
     },
   } as unknown as Parameters<typeof sessionModelName>[0];
   expect(sessionModelName(localEntry)).toBe("Qwen4 Max");
+});
+
+test("folder identity respects host and platform aliases and combines missing paths", () => {
+  const key = (cwd: string | null, host: string | null = null) =>
+    folderLocation(nativeHistoryEntry({ ...live, cwd, host })).key;
+  expect(key("C:\\Work\\App")).toBe(key("//?/c:/work/app/"));
+  expect(key("/tmp/App")).not.toBe(key("/tmp/app"));
+  expect(key("/tmp/app", "east")).not.toBe(key("/tmp/app", "west"));
+  expect(key(null, "east")).toBe(key(" ", "west"));
+});
+
+test("a nested root wins without capturing sibling prefixes or explicit assignments", () => {
+  const projects = [
+    { id: "root", scope: "/code" },
+    { id: "nested", scope: "/code/app" },
+  ];
+  const session = (cwd: string, project_id: string | null = null) =>
+    chatHistoryList([], [], [{ ...live, cwd, project_id }], [], "", "all", [], projects)[0]
+      ?.projectId;
+  expect(session("/code/app/src")).toBe("nested");
+  expect(session("/code/apple")).toBe("root");
+  expect(session("/code/app/src", "other")).toBe("other");
 });

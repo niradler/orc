@@ -30,6 +30,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
     "task-comments",
     "project-comments",
     "task-links",
+    "pad-links",
     "task-flow",
     "project-task-flow-runs",
     "task-goal",
@@ -67,7 +68,7 @@ const QUERY_ROOTS: Record<ChangeResource, string[]> = {
   webhooks: ["webhooks", "webhook-deliveries", "jobs", "job"],
   projects: ["projects", "project", "project-summary", "palette-search"],
   memories: ["memories", "memory", "memory-history", "project-summary", "palette-search"],
-  scratchpads: ["scratchpads", "scratchpad"],
+  scratchpads: ["scratchpads", "scratchpad", "task-links", "pad-links"],
   knowledge: ["kb", "kb-digest", "palette-documents"],
   skills: [
     "skills",

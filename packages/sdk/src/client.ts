@@ -561,8 +561,22 @@ export function createOrcClient(options?: OrcClientOptions) {
           }[];
         }>("GET", `/tasks/${id}/comments`),
 
-      listLinks: (id: string) => c<{ links: TaskLink[] }>("GET", `/tasks/${id}/links`),
+      listLinks: (id: string) =>
+        c<{
+          links: TaskLink[];
+          watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+          attachments: import("@orcai/core/session-messages").AttachmentLink[];
+        }>("GET", `/tasks/${id}/links`),
 
+      setAttachment: (
+        taskId: string,
+        target: import("@orcai/core/session-messages").AttachmentTarget,
+        attached: boolean,
+      ) =>
+        c<null>(
+          attached ? "PUT" : "DELETE",
+          `/tasks/${encodeURIComponent(taskId)}/links/${target.kind}/${encodeURIComponent(target.id)}`,
+        ),
       addLink: (id: string, input: CreateTaskLinkInput) =>
         c<TaskLink>("POST", `/tasks/${id}/links`, input),
 
@@ -674,6 +688,11 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     scratchpads: {
+      listLinks: (id: string) =>
+        c<{ attachments: import("@orcai/core/session-messages").AttachmentLink[] }>(
+          "GET",
+          `/scratchpads/${encodeURIComponent(id)}/links`,
+        ),
       list: (params?: {
         kind?: ScratchpadKind | undefined;
         project_id?: string | undefined;

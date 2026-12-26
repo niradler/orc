@@ -2,7 +2,7 @@ import { nativeChatAgent } from "@orcai/core/chat";
 import { projectForFolder } from "@orcai/core/project-path";
 import type { ArchiveSession } from "@orcai/core/session-archive";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ApiError, api } from "@/api/client";
 import { AssistantSessionContext } from "@/components/AssistantSessions";
@@ -20,8 +20,8 @@ import {
   type ChatHistoryEntry,
   chatHistoryList,
   entryAgent,
-  entryCwd,
-  folderLabel,
+  folderLabels,
+  folderLocation,
   folderProjectName,
   historyEntryState,
   withDescendants,
@@ -30,6 +30,7 @@ import { resolveAgentId } from "@/lib/composer-chips";
 import {
   filterCounts,
   matchesFilter,
+  needsUser,
   onSessionFilterChange,
   parseFilter,
   SESSION_FILTER_KEY,
@@ -51,14 +52,43 @@ const HIDDEN_KEY = "orc_chat_history_hidden";
 const SECTION_KEY = "orc_chat_history_section_v2";
 export const UNASSIGNED_SECTION = "__unassigned__";
 
-export const folderSection = (cwd: string | null) => `${UNASSIGNED_SECTION}:${cwd ?? ""}`;
+const GROUP_BATCH = 6;
+function useGroupWindow(context: string) {
+  const initial = {
+    context,
+    limit: GROUP_BATCH,
+    rows: {} as Record<string, number>,
+    toggles: {} as Record<string, boolean>,
+  };
+  const [state, setState] = useState(initial);
+  if (state.context !== context) setState(initial);
+  return {
+    limit: state.limit,
+    showMoreGroups: () => setState({ ...state, limit: state.limit + GROUP_BATCH }),
+    compactGroups:
+      state.limit > GROUP_BATCH ? () => setState({ ...state, limit: GROUP_BATCH }) : undefined,
+    rowLimit: (key: string) => state.rows[key] ?? 50,
+    moreRows: (key: string) =>
+      setState({ ...state, rows: { ...state.rows, [key]: (state.rows[key] ?? 50) + 50 } }),
+    toggles: state.toggles,
+    toggle: (key: string, expanded: boolean) =>
+      setState({
+        ...state,
+        toggles: { ...state.toggles, [key]: !(state.toggles[key] ?? expanded) },
+      }),
+  };
+}
 
-type FolderGroupData = {
+type SessionGroup = {
   key: string;
+  project?: { id: string; name: string; scope?: string | null };
   cwd: string | null;
+  host?: string | null;
   label: string;
   rows: ChatHistoryEntry[];
   latest: number;
+  rank: number;
+  attention: number;
 };
 
 export type SessionSection = "projects" | "recents";
@@ -115,12 +145,6 @@ function storedSection(): SessionSection {
   } catch {
     return "recents";
   }
-}
-
-export interface ProjectGroupData {
-  project: { id: string; name: string; scope?: string | null };
-  rows: ChatHistoryEntry[];
-  latest: number;
 }
 
 /** Shared session-history model: the desktop picker and the phone Sessions page
@@ -290,6 +314,8 @@ export function useSessionHistory({
         projectsQuery.refetch(),
       ]);
     } finally {
+      groupOrder.apply();
+      stable.apply();
       setRefreshingSessions(false);
     }
   };
@@ -343,6 +369,7 @@ export function useSessionHistory({
     terminals,
     activeProjects,
     assistant ? (conversations.data ?? []) : undefined,
+    section === "projects",
   );
   /** Display and filter by the coding agent, so Cursor CLI and Cursor IDE are one choice. */
   const agentOf = (entry: ChatHistoryEntry): string => {
@@ -417,11 +444,12 @@ export function useSessionHistory({
       return [entry.id, hasPendingRequest(entry) ? moreUrgent(base, "needs-you") : base] as const;
     }),
   );
-  const listed = orderedEntries.filter(
-    (entry) =>
-      matchesFilter(states.get(entry.id) ?? "idle", filter) ||
-      withDescendants(entry).some(isSelected),
-  );
+  const query = section === "projects" ? search.trim().toLowerCase() : "";
+  const matchesStatus = (entry: ChatHistoryEntry) =>
+    matchesFilter(states.get(entry.id) ?? "idle", filter) ||
+    withDescendants(entry).some(isSelected);
+  // Group name hits must contribute to status totals before applying the chosen filter.
+  const listed = query ? orderedEntries : orderedEntries.filter(matchesStatus);
   const byId = new Map(
     listed.flatMap((entry) => {
       const source =
@@ -436,7 +464,6 @@ export function useSessionHistory({
       ];
     }),
   );
-  const counts = filterCounts(scopedEntries.map((entry) => states.get(entry.id) ?? "idle"));
   const loading =
     conversations.isLoading ||
     threads.isLoading ||
@@ -446,10 +473,11 @@ export function useSessionHistory({
     (deepSearching && contentSearch.isLoading);
   const stable = useStableOrder({
     items: listed,
+    appendNew: section === "projects",
     id: (entry) => entry.id,
     version: (entry) => String(entry.updatedAt),
     lookup: (id) => byId.get(id),
-    resetKey: `${assistant?.instance ?? ""}\n${filter}\n${search}\n${projectScope}\n${sort}\n${agentFilter}\n${deep}\n${includeHidden}`,
+    resetKey: `${section}\n${assistant?.instance ?? ""}\n${filter}\n${search}\n${projectScope}\n${sort}\n${agentFilter}\n${deep}\n${includeHidden}`,
     loading,
   });
   const shown = stable.items.slice(0, visibleCount);
@@ -462,93 +490,142 @@ export function useSessionHistory({
       else agentGroups.push({ agent, rows: [entry] });
     }
   }
-  // Projects float up by their newest session; empty projects stay alphabetical at the end.
-  // Groups follow the active project scope and cover every assigned row, including sessions
-  // whose project is archived/paused or no longer listed, so none silently disappear.
   const projectById = new Map((projects ?? []).map((project) => [project.id, project]));
-  const assigned = (entry: ChatHistoryEntry) =>
-    !!entry.projectId && (!projects || projectById.has(entry.projectId));
-  const groups = new Map<string, ProjectGroupData>();
-  const groupFor = (projectId: string) => {
-    let group = groups.get(projectId);
-    if (!group) {
-      group = {
-        project: projectById.get(projectId) ?? {
-          id: projectId,
-          name: "Unknown project",
-          scope: null,
-        },
-        rows: [],
-        latest: 0,
-      };
-      groups.set(projectId, group);
-    }
+  const groups = new Map<string, SessionGroup>();
+  const addProject = (project: NonNullable<SessionGroup["project"]>) => {
+    const group: SessionGroup = {
+      key: project.id,
+      project,
+      cwd: null,
+      label: project.name,
+      rows: [],
+      latest: 0,
+      rank: 4,
+      attention: 0,
+    };
+    groups.set(group.key, group);
     return group;
   };
-  for (const project of projects ?? []) {
-    if (project.status !== "active") continue;
-    if (projectScope !== "all" && project.id !== projectScope) continue;
-    groupFor(project.id);
-  }
-  for (const entry of stable.items) {
-    if (!entry.projectId || !assigned(entry)) continue;
-    const group = groupFor(entry.projectId);
-    group.rows.push(entry);
-    group.latest = Math.max(group.latest, entry.updatedAt);
-  }
-  const projectGroups = [...groups.values()].sort(
-    (a, b) => b.latest - a.latest || a.project.name.localeCompare(b.project.name),
-  );
-  const unassignedRows = stable.items.filter((entry) => !assigned(entry));
-  const folderGroups = new Map<string, FolderGroupData>();
-  for (const entry of unassignedRows) {
-    const cwd = entryCwd(entry);
-    const key = folderSection(cwd);
-    let group = folderGroups.get(key);
-    if (!group) {
-      group = { key, cwd, label: "", rows: [], latest: 0 };
-      folderGroups.set(key, group);
+  if (section === "projects" && filter === "all" && !agentFilter) {
+    for (const project of activeProjects) {
+      if (projectScope === "all" || project.id === projectScope) addProject(project);
     }
-    group.rows.push(entry);
-    group.latest = Math.max(group.latest, entry.updatedAt);
   }
-  const unassignedFolders = [...folderGroups.values()].sort(
-    (a, b) => Number(!a.cwd) - Number(!b.cwd) || b.latest - a.latest,
+  const folders: SessionGroup[] = [];
+  if (section === "projects") {
+    for (const entry of stable.items) {
+      const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
+      if (project) {
+        (groups.get(project.id) ?? addProject(project)).rows.push(entry);
+        continue;
+      }
+      const { cwd, host, key: location } = folderLocation(entry);
+      const key = UNASSIGNED_SECTION + location;
+      let group = groups.get(key);
+      if (!group) {
+        group = { key, cwd, host, label: "", rows: [], latest: 0, rank: 4, attention: 0 };
+        groups.set(key, group);
+        folders.push(group);
+      }
+      group.rows.push(entry);
+    }
+  }
+  const labels = folderLabels(
+    folders.map((folder) => folder.cwd),
+    [...groups.values()].filter((group) => group.project).map((group) => group.label),
   );
-  for (const group of unassignedFolders)
-    group.label = folderLabel(
-      group.cwd,
-      unassignedFolders.map((other) => other.cwd),
-      projectGroups.map((other) => other.project.name),
-    );
-  const expandedGroups = expandedProjects.map((id) =>
-    id.startsWith(UNASSIGNED_SECTION)
-      ? (folderGroups.get(id)?.rows ?? [])
-      : (projectGroups.find((group) => group.project.id === id)?.rows ?? []),
+  for (const folder of folders) {
+    const label = labels.get(folder.cwd) ?? "Unassigned";
+    folder.label = folder.host ? `${label} · ${folder.host}` : label;
+  }
+  const ranked: SessionGroup[] = [];
+  const matchingStates: AgentState[] = [];
+  let activeGroup = "";
+  let activeRow = "";
+  for (const group of groups.values()) {
+    const nameHit =
+      group.label.toLowerCase().includes(query) ||
+      group.project?.scope?.toLowerCase().includes(query);
+    if (query) {
+      group.rows = group.rows.filter((row) => {
+        if (!nameHit && !row.searchHit) return false;
+        const state = states.get(row.id) ?? "idle";
+        matchingStates.push(state);
+        return matchesFilter(state, filter);
+      });
+    }
+    if (!group.rows.length && (!nameHit || filter !== "all")) {
+      groups.delete(group.key);
+      continue;
+    }
+    for (const row of group.rows) {
+      const state = states.get(row.id) ?? "idle";
+      const selected = withDescendants(row).some(isSelected);
+      if (selected) {
+        activeGroup = group.key;
+        activeRow = row.id;
+      }
+      if (needsUser(state)) group.attention++;
+      group.rank = Math.min(
+        group.rank,
+        selected ? 0 : needsUser(state) ? 1 : state === "working" ? 2 : 3,
+      );
+      group.latest = Math.max(group.latest, row.updatedAt);
+    }
+    ranked.push(group);
+  }
+  ranked.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      b.latest - a.latest ||
+      a.label.localeCompare(b.label) ||
+      a.key.localeCompare(b.key),
   );
-  // Opening the list must land on the project of the session already on screen,
-  // even though every group is collapsed by default.
-  const activeRow = entries.find((entry) => withDescendants(entry).some(isSelected));
-  const activeAssigned = !!activeRow && assigned(activeRow);
+  const contextKey = JSON.stringify([
+    assistant?.instance,
+    projectScope,
+    filter,
+    agentFilter,
+    includeHidden,
+    deep,
+    sort,
+    section,
+  ]);
+  const groupOrder = useStableOrder({
+    items: ranked,
+    appendNew: true,
+    id: (group) => group.key,
+    version: (group) => String(group.rank),
+    lookup: (key) => groups.get(key),
+    resetKey: JSON.stringify([contextKey, open, query, activeGroup]),
+    loading,
+  });
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef<{ context: string; top: number } | null>(null);
+  const searching = !!query;
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    if (searching) scroller.scrollTop = 0;
+    else if (savedScroll.current) {
+      if (savedScroll.current.context === contextKey) scroller.scrollTop = savedScroll.current.top;
+      savedScroll.current = null;
+    }
+  }, [searching, contextKey]);
+  const normalWindow = useGroupWindow(contextKey);
+  const searchWindow = useGroupWindow(JSON.stringify([contextKey, query]));
+  const windowState = query ? searchWindow : normalWindow;
+  const visibleGroups = groupOrder.items.slice(0, windowState.limit);
+  const hidden = groupOrder.items.slice(windowState.limit);
+  const selectionKey = JSON.stringify([activeGroup, activeRow]);
   const autoExpanded = useRef("");
   useEffect(() => {
-    if (!open) {
-      autoExpanded.current = "";
-      return;
+    if (!open || section !== "projects") autoExpanded.current = "";
+    else if (!query && activeGroup && autoExpanded.current !== selectionKey) {
+      autoExpanded.current = selectionKey;
+      setExpandedProjects((ids) => (ids.includes(activeGroup) ? ids : [...ids, activeGroup]));
     }
-    if (section !== "projects" || !activeRow) return;
-    const group = activeAssigned
-      ? (activeRow.projectId as string)
-      : folderSection(entryCwd(activeRow));
-    const listed = activeAssigned
-      ? projectGroups.some((candidate) => candidate.project.id === group)
-      : unassignedRows.includes(activeRow);
-    if (!listed) return;
-    const signature = `${activeRow.id}:${group}`;
-    if (autoExpanded.current === signature) return;
-    autoExpanded.current = signature;
-    setExpandedProjects((ids) => (ids.includes(group) ? ids : [...ids, group]));
-  }, [open, section, activeRow, activeAssigned, projectGroups, unassignedRows]);
+  }, [open, section, query, activeGroup, selectionKey]);
   const active = entries
     .flatMap(withDescendants)
     .find((entry) => entry.kind === "local" && entry.tab.key === chat.activeKey);
@@ -696,15 +773,19 @@ export function useSessionHistory({
     setOpen,
     search,
     setSearch: (value: string) => {
+      // Read before React shortens the list and the browser clamps scrollTop.
+      if (section === "projects" && !query && value.trim()) {
+        savedScroll.current = {
+          context: contextKey,
+          top: scrollerRef.current?.scrollTop ?? 0,
+        };
+      }
       setSearch(value);
       setVisibleCount(50);
     },
     visibleCount,
     loadMore: () => setVisibleCount((count) => count + 50),
-    hasMore:
-      section === "projects"
-        ? expandedGroups.some((rows) => rows.length > visibleCount)
-        : stable.items.length > visibleCount,
+    hasMore: section === "recents" && stable.items.length > visibleCount,
     attention: chat.tabs.filter(
       (tab) =>
         tab.key !== chat.activeKey &&
@@ -732,11 +813,23 @@ export function useSessionHistory({
     agentGroups,
     section,
     chooseSection,
-    expandedProjects,
+    groupProps: groupOrder.listProps,
+    scrollerRef,
+    visibleGroups,
+    hiddenCount: hidden.length,
+    hiddenAttention: hidden.filter((group) => group.attention).length,
+    showMoreGroups: windowState.showMoreGroups,
+    compactGroups: windowState.compactGroups,
+    moreRows: windowState.moreRows,
+    rowLimit: windowState.rowLimit,
+    groupExpanded: (key: string) =>
+      query ? (windowState.toggles[key] ?? ranked.length === 1) : expandedProjects.includes(key),
     toggleProject: (id: string) => {
-      setExpandedProjects((ids) =>
-        ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id],
-      );
+      if (query) windowState.toggle(id, ranked.length === 1);
+      else
+        setExpandedProjects((ids) =>
+          ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id],
+        );
     },
     projects,
     projectsLoading,
@@ -747,17 +840,21 @@ export function useSessionHistory({
     refreshSessions,
     filter,
     setFilter,
-    counts,
+    counts: filterCounts(query ? matchingStates : scopedEntries.map(stateOf)),
     entries,
     states,
     stateOf,
     isSelected,
-    stable,
+    stable: {
+      ...stable,
+      pending: Math.max(stable.pending, groupOrder.pending),
+      apply: () => {
+        stable.apply();
+        groupOrder.apply();
+      },
+    },
     shown,
     projectById,
-    projectGroups,
-    unassignedRows,
-    unassignedFolders,
     projectFromFolder,
     adoptFolder,
     closeAdopt: () => setAdoptFolder(null),

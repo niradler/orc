@@ -80,3 +80,7 @@ Open **Inspector → Overview → Recents** to find the chart alongside links, t
 ## Scratchpads
 
 Use **Knowledge → Scratchpads** for a draft you want to revisit. Open the pad, edit it and save a revision. Share its ORC link with an agent that has access to the same project.
+
+In a task, choose **Links → Attach pad**, search for a pad in that project and select it. Expand **Pads** to open the attached work. From a pad, use **Attach task** or expand **Tasks** to open a task. One pad can belong to several tasks. **Detach** removes just that connection.
+
+A task attachment protects a pad from automatic expiry like a reference in a task description. Archiving the pad hides its attachments until you restore it. Permanently deleting either item clears its connections. Links grant no permissions and start no watches.
