@@ -418,6 +418,18 @@ for (const change of [
   });
 }
 
+test("reordered failures and holds share one pending result even beyond the name limit", async () => {
+  rollup = batch("FAILURE", "FAILURE", "FAILURE", "ACTION_REQUIRED", "ACTION_REQUIRED");
+  const first = await start();
+  rollup.contexts.nodes.reverse();
+  const repeat = await start();
+  expect(receipts()).toHaveLength(1);
+  expect(messages.queued("owner")).toHaveLength(1);
+  expect(repeat.last_event).toBe(first.last_event);
+  expect(repeat.last_event).toContain("failed checks: build-0, build-1");
+  expect(repeat.last_event).toContain("action required: build-3");
+});
+
 test("stop retracts only the owner's pending result after it fires", async () => {
   rollup = checks("FAILURE", 1, "FAILURE");
   const m = await start();

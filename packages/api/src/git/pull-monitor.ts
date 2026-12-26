@@ -196,6 +196,12 @@ export async function observePull(
   const names = (items: typeof contexts) =>
     items.map((c) => bounded("name" in c ? c.name : c.context, token)).join(", ");
   const checks: string[] = [];
+  if (source.wait_for) {
+    // Pending waits deduplicate by summary, so select the same names across reordered reads.
+    const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+    failing.sort(byId);
+    holds.sort(byId);
+  }
   const shownFailures = failing.slice(0, holds.length ? 2 : 3);
   if (failing.length) checks.push(`failed checks: ${names(shownFailures)}`);
   if (holds.length)
