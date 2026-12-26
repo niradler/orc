@@ -202,33 +202,70 @@ export async function observePull(
     checks.push(`action required: ${names(holds.slice(0, 3 - shownFailures.length))}`);
   if (source.wait_for) {
     const pinned = baseline ?? head;
-    const finish = (reason: string, attention = true): Observation => ({
+    const prefix = `${pull.url} @ ${pinned} — `;
+    const silent = (reason: string): Observation => ({
       terminal: true,
       baseline: pinned,
-      event: { summary: `${pull.url} @ ${pinned} — ${reason}`, attention },
+      initialStatus: prefix + reason,
     });
-    if (pinned !== head) return finish(`head changed to ${head}`);
-    if (data.state !== "OPEN") return finish(data.state === "MERGED" ? "merged" : "closed", false);
-    if (checks.length) return finish(checks.join("; "));
+    if (pinned !== head) return { ...silent(`head changed to ${head}`), superseded: true };
+    if (data.state !== "OPEN") return silent(data.state === "MERGED" ? "merged" : "closed");
+    const total = rollup?.contexts.totalCount ?? contexts.length;
+    const count = `${total} ${total === 1 ? "check" : "checks"}`;
+    const complete =
+      contexts.length > 0 &&
+      contexts.length <= 100 &&
+      rollup?.contexts.totalCount === contexts.length &&
+      new Set(contexts.map((c) => c.id)).size === contexts.length &&
+      contexts.every((c) => c.id.trim() && ("name" in c ? c.name : c.context).trim());
     const cancelled = contexts.filter(
       (c) => "conclusion" in c && (c.conclusion === "CANCELLED" || c.conclusion === "STALE"),
     );
-    if (cancelled.length) return finish(`checks cancelled: ${names(cancelled.slice(0, 3))}`);
-    const complete = contexts.length > 0 && rollup?.contexts.totalCount === contexts.length;
-    if (complete && failed) return finish("CI failed");
-    if (
-      complete &&
-      rollup?.state === "SUCCESS" &&
-      contexts.every((c) =>
-        "conclusion" in c
-          ? ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? "")
-          : c.state === "SUCCESS",
-      )
-    )
-      return finish("checks passed", false);
+    const results = contexts.map((c) => ("conclusion" in c ? c.conclusion : c.state));
+    const passed = results.filter((r) => r === "SUCCESS").length;
+    const skipped = contexts.filter((c) => "conclusion" in c && c.conclusion === "SKIPPED").length;
+    const neutral = contexts.filter((c) => "conclusion" in c && c.conclusion === "NEUTRAL").length;
+    const pending = results.filter((r) => r === null || r === "PENDING" || r === "EXPECTED").length;
+    const counts = [
+      passed && `${passed} passed`,
+      failing.length && `${failing.length} failed`,
+      holds.length && `${holds.length} action required`,
+      pending && `${pending} pending`,
+      cancelled.length && `${cancelled.length} cancelled`,
+      skipped && `${skipped} skipped`,
+      neutral && `${neutral} neutral`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (checks.length || (complete && failed && !cancelled.length)) {
+      const summary = `${prefix}${count} (${counts}) — ${checks.join("; ") || "CI failed"}`;
+      return {
+        baseline: pinned,
+        observedChecks: total,
+        terminal: true,
+        event: { attention: true, summary },
+      };
+    }
+    if (cancelled.length) return silent(`checks cancelled: ${names(cancelled.slice(0, 3))}`);
+    if (complete && rollup?.state === "SUCCESS" && passed + skipped + neutral === total)
+      return {
+        baseline: pinned,
+        terminal: true,
+        observedChecks: total,
+        greenEvidence: reviewHash(contexts.toSorted((a, b) => a.id.localeCompare(b.id))),
+        event: {
+          attention: false,
+          summary:
+            prefix +
+            (passed === total
+              ? `${total}/${total} checks passed`
+              : `${count} complete (${counts})`),
+        },
+      };
     return {
       terminal: false,
       baseline: pinned,
+      observedChecks: Math.max(total, contexts.length),
       initialStatus: `${pull.url} @ ${pinned} — ${!contexts.length ? "no checks yet" : complete ? "checks pending" : "incomplete checks"}`,
     };
   }

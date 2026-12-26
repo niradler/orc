@@ -305,6 +305,7 @@ export async function stopMonitor(
   return store.stop(id, actor, state);
 }
 
+const registrations = new Map<string, Promise<Monitor>>();
 export async function createMonitor(input: Input, caller?: string, pullDeps = linkedPullDeps) {
   if (draining) throw new ConflictError("Monitor service is stopping");
   const owner = monitorOwner(input.session_id, caller);
@@ -317,23 +318,50 @@ export async function createMonitor(input: Input, caller?: string, pullDeps = li
   const prepare = factories[input.source.kind].prepare as Factory<MonitorSource["kind"]>["prepare"];
   const { source, label, launch } = prepare(input.source, owner);
   const store = new MonitorStore(getSqlite());
-  const monitor = store.create(
-    {
-      source,
-      session_id: owner.canonicalId,
-      delivery: input.delivery ?? (command && canQueue ? "queue" : "notify"),
-      timeout_secs: input.timeout_secs,
-      interval_secs: command ? 1 : (input.interval_secs ?? 60),
-    },
-    project(owner),
-    caller ?? "user",
-    owner.gateway?.id,
-    label ?? null,
-  );
-  if (isCheckWait(source)) {
-    await checkMonitors({ store, pullDeps, only: monitor.id });
-    return store.get(monitor.id);
+  const create = () =>
+    store.create(
+      {
+        source,
+        session_id: owner.canonicalId,
+        delivery: input.delivery ?? (command && canQueue ? "queue" : "notify"),
+        timeout_secs: input.timeout_secs,
+        interval_secs: command ? 1 : (input.interval_secs ?? 60),
+      },
+      project(owner),
+      caller ?? "user",
+      owner.gateway?.id,
+      label ?? null,
+    );
+  if (source.kind === "github_pr" && source.wait_for) {
+    const key = JSON.stringify([project(owner), owner.canonicalId, source.url]);
+    const registering = registrations.get(key);
+    if (registering) return registering;
+    const register = async () => {
+      const active = store
+        .list(owner.canonicalId)
+        .find(
+          (m) =>
+            m.project_id === project(owner) &&
+            m.state === "active" &&
+            m.expires_at > Math.floor(Date.now() / 1000) &&
+            m.source.kind === "github_pr" &&
+            m.source.wait_for &&
+            m.source.url === source.url,
+        );
+      if (active) {
+        // Verify the revision before reusing a wait. Preserve its delivery, deadline and budget.
+        const superseded = await checkMonitors({ store, pullDeps, only: active.id });
+        if (!superseded) return store.get(active.id);
+      }
+      const { id } = create();
+      await checkMonitors({ store, pullDeps, only: id });
+      return store.get(id);
+    };
+    const ready = register().finally(() => registrations.delete(key));
+    registrations.set(key, ready);
+    return ready;
   }
+  const monitor = create();
   if (launch && source.kind === "command") {
     try {
       launch();
@@ -475,6 +503,7 @@ export async function checkMonitors(
       changes.publish("session-messages", "notifications");
   };
   const claims = store.claim(100, options.only);
+  let superseded = false;
   deliver();
   await Promise.all(
     claims.map(async ({ monitor, lease, baseline, remainingMs }) => {
@@ -523,13 +552,14 @@ export async function checkMonitors(
         if (checking.get(monitor.id) === controller) checking.delete(monitor.id);
       }
       if (signal.aborted || controller?.signal.aborted) return;
-      store.settle(monitor.id, lease, result);
+      if (store.settle(monitor.id, lease, result) && options.only) superseded = true;
       if ("clearAttention" in result && result.clearAttention) changes.publish("notifications");
       if ("terminal" in result && result.terminal && store.get(monitor.id).state !== "active")
         disarm(monitor.id);
       if (wait || ("event" in result && result.event) || "error" in result) deliver();
     }),
   );
+  return superseded;
 }
 
 export async function interruptMonitors(store = new MonitorStore(getSqlite())) {
@@ -547,7 +577,7 @@ export async function startMonitorScheduler(
   await interruptMonitors(options.store);
   draining = false;
   const controller = new AbortController();
-  const pending = new Set<Promise<void>>();
+  const pending = new Set<Promise<unknown>>();
   const tick = () => {
     const run = checkMonitors({ ...options, signal: controller.signal })
       .catch(() => logger.error("Monitor check failed"))

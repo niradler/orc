@@ -113,6 +113,7 @@ test("a bound agent discovers watches and links a PR through MCP before managing
     ).isError,
   ).toBe(true);
   expect(await run("session_associate", { target })).toMatchObject({ action: "attach", target });
+  expect(await run("monitor_status", {})).toMatchObject({ monitors: [] });
   expect(
     (
       await invoke(owner, "monitor_create", {

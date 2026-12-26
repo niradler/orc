@@ -32,7 +32,7 @@ Choose a connection, recipient and event type. Trigger a matching event and chec
 
 ## GitHub comments
 
-For one result on a specific revision, ask your chat to wait for the linked PR’s checks and tell you when they finish or need attention. You can keep chatting. A [one-time wait](./mcp.md#session-monitors) with queue delivery sends its result to that chat, even if checks were already complete. A new head ends the wait. Start another wait to follow the new revision.
+Attaching a PR alone doesn’t start a watch. Ask in chat, “Watch CI on this PR and tell me when it passes or needs me.” You can keep chatting. A [one-time wait](./mcp.md#session-monitors) sends one summary when a check fails, needs action or the full set stays green for 15 seconds. Cancelled checks, a closed or merged PR, a new revision or an expired wait end quietly. Ask for the monitor status to see what happened. Start another wait to follow a new revision.
 
 Each continuous PR watch keeps one current update in the inbox. Open it to return to the session. Comments, ordinary reviews and threads that resolve or reopen are quiet. New failed checks, checks requiring action, conflicts and requests for changes appear under **Needs you** until all blockers clear or the PR closes.
 

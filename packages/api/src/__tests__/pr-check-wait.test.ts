@@ -33,6 +33,15 @@ function checks(conclusion: string | null, totalCount = 1, state = "SUCCESS") {
     contexts: { totalCount, nodes: [{ id: "id", name: "test private-fixture\n", conclusion }] },
   };
 }
+function batch(...results: (string | null)[]) {
+  return {
+    state: "SUCCESS",
+    contexts: {
+      totalCount: results.length,
+      nodes: results.map((conclusion, i) => ({ id: String(i), name: `build-${i}`, conclusion })),
+    },
+  };
+}
 function github(): GithubDeps {
   return {
     token: "private-fixture",
@@ -135,13 +144,11 @@ test("a wait is exclusive to linked PRs and cannot subscribe to passive events",
 });
 
 for (const [result, reason] of [
-  ["SUCCESS", "checks passed"],
   ["ACTION_REQUIRED", "action required"],
   ["FAILURE", "failed checks"],
-  ["CANCELLED", "checks cancelled"],
 ] as const) {
   test(`initial ${result} settles immediately once and redacts source data`, async () => {
-    rollup = checks(result, 1, result === "SUCCESS" ? "SUCCESS" : "FAILURE");
+    rollup = checks(result, 1, "FAILURE");
     const monitor = await start();
     expect(monitor.state).toBe("fired");
     expect(monitor.last_event).toContain(original);
@@ -159,15 +166,165 @@ for (const [result, reason] of [
   });
 }
 
-test("pending, absent, truncated and inconsistent checks stay silent through backoff until verified success", async () => {
+test("twelve checks report one aggregate failure including holds while other checks are still running", async () => {
+  rollup = batch("FAILURE", "ACTION_REQUIRED", "CANCELLED", null, ...Array(8).fill("SUCCESS"));
+  const m = await start();
+  expect(m.state).toBe("fired");
+  expect(m.last_event).toContain("12 checks");
+  expect(m.last_event).toContain("1 failed");
+  expect(m.last_event).toContain("1 action required");
+  expect(m.last_event).toContain("8 passed");
+  expect(m.last_event).toContain("1 pending");
+  expect(m.last_event).toContain("1 cancelled");
+  expect(m.last_event).toContain("build-0");
+  expect(m.last_event).toContain("build-1");
+  expect(messages.queued("owner")).toHaveLength(1);
+  expect(requests).toBe(1);
+});
+
+test("a late registration and a changed check identity restart the green confirmation", async () => {
+  rollup = batch("SUCCESS");
+  const m = await start();
+  expect(m.state).toBe("active");
+  now += 14;
+  await tick();
+  expect(requests).toBe(1);
+  rollup = batch(...Array(12).fill("SUCCESS"));
+  now++;
+  await tick();
+  rollup.contexts.nodes[0] = { id: "new", name: "new job", conclusion: "SUCCESS" };
+  now += 15;
+  await tick();
+  expect(receipts()).toHaveLength(0);
+  now += 15;
+  await tick();
+  expect(receipts()).toHaveLength(1);
+  expect(messages.queued("owner")[0]?.body).toContain("12 checks passed");
+  expect(requests).toBe(4);
+});
+
+test("an aggregate separates skipped and neutral checks and tolerates reordered evidence", async () => {
+  rollup = batch("SUCCESS", "SKIPPED", "NEUTRAL");
+  const m = await start();
+  rollup.contexts.nodes.reverse();
+  now += 15;
+  await tick();
+  expect(store.get(m.id).last_event).toContain("1 passed, 1 skipped, 1 neutral");
+  expect(receipts()).toHaveLength(1);
+});
+
+test("late red evidence overrides the pending green confirmation", async () => {
+  rollup = batch("SUCCESS");
+  const m = await start();
+  rollup = batch(...Array(8).fill("SUCCESS"), "FAILURE", null, null, null);
+  now += 15;
+  await tick();
+  expect(store.get(m.id).last_event).toContain("8 passed, 1 failed, 3 pending");
+  expect(messages.queued("owner")).toHaveLength(1);
+  expect(requests).toBe(2);
+});
+
+test("a first green at the request limit cannot spend a 33rd read or wake the owner", async () => {
+  const m = await start();
+  for (let i = 0; i < 30; i++) {
+    now += 300;
+    await tick();
+  }
+  rollup = checks("SUCCESS");
+  now += 300;
+  await tick();
+  now += 15;
+  await tick();
+  expect(requests).toBe(32);
+  expect(store.get(m.id).last_error).toContain("budget");
+  expect(messages.queued("owner")).toHaveLength(0);
+});
+
+test("a deadline during green confirmation is recorded without delivery", async () => {
+  rollup = checks("SUCCESS");
+  const m = await start("queue", 10);
+  now += 15;
+  await tick();
+  expect(store.get(m.id).state).toBe("expired");
+  expect(receipts()).toHaveLength(0);
+  expect(requests).toBe(1);
+});
+
+test("active wait reuse respects revision, owner, original delivery and explicit retry", async () => {
+  const [m, repeat] = await Promise.all([start("notify"), start()]);
+  expect(repeat.id).toBe(m.id);
+  expect(requests).toBe(1);
+  expect(await start()).toMatchObject({ id: m.id, delivery: "notify", expires_at: m.expires_at });
+  getSqlite()
+    .query("INSERT INTO session_meta(session_id,kind,target_id) VALUES ('other','github_pr',?)")
+    .run(url);
+  const other = await createMonitor(
+    MonitorCreateSchema.parse({ session_id: "other", source, timeout_secs: 600 }),
+    "other",
+    github,
+  );
+  expect(other.id).not.toBe(m.id);
+  head = replacement;
+  const next = await start();
+  expect(next.id).not.toBe(m.id);
+  expect(next.last_event).toContain(replacement);
+  expect(receipts()).toHaveLength(0);
+  rollup = checks("FAILURE", 1, "FAILURE");
+  now += 60;
+  await tick();
+  expect(messages.queued("owner")).toHaveLength(1);
+  expect(receipts()).toHaveLength(1);
+  expect((await start()).id).not.toBe(next.id);
+  expect(messages.queued("owner")).toHaveLength(1);
+  const claimed = messages.claimTarget("owner");
+  messages.deliver(
+    claimed.map((m) => m.id),
+    "chat",
+  );
+  await start();
+  expect(messages.queued("owner")).toHaveLength(1);
+  expect(receipts()).toHaveLength(2);
+});
+
+test("a missing check cannot turn green until the full count returns, even with replacement IDs", async () => {
+  rollup = batch("SUCCESS", null);
+  const m = await start();
+  rollup = batch("SUCCESS");
+  for (let i = 0; i < 2; i++) {
+    now += 300;
+    await tick();
+  }
+  expect(store.get(m.id).state).toBe("active");
+  expect(receipts()).toHaveLength(0);
+  rollup = batch("SUCCESS", "SUCCESS");
+  rollup.contexts.nodes[1] = { id: "rerun", name: "rerun", conclusion: "SUCCESS" };
+  now += 300;
+  await tick();
+  expect(receipts()).toHaveLength(0);
+  now += 15;
+  await tick();
+  expect(receipts()).toHaveLength(1);
+});
+
+test("truncated evidence stays silent across repeated green reads", async () => {
+  rollup = checks("SUCCESS", 101);
+  const m = await start();
+  now += 300;
+  await tick();
+  expect(store.get(m.id).state).toBe("active");
+  expect(receipts()).toHaveLength(0);
+});
+
+test("pending, absent and inconsistent checks stay silent through backoff until verified success", async () => {
   const m = await start();
   expect(m.last_event).toContain(original);
   for (const [delay, next] of [
     [30, rollup],
     [60, null],
-    [120, checks("SUCCESS", 101)],
+    [120, checks("UNKNOWN")],
     [240, checks(null)],
     [300, checks("SUCCESS")],
+    [15, checks("SUCCESS")],
   ] as const) {
     expect(store.get(m.id).next_check_at).toBe(now + delay);
     expect(receipts()).toHaveLength(0);
@@ -182,7 +339,7 @@ test("pending, absent, truncated and inconsistent checks stay silent through bac
   }
   expect(store.get(m.id).state).toBe("fired");
   expect(messages.queued("owner")[0]?.body).toContain("checks passed");
-  expect(requests).toBe(6);
+  expect(requests).toBe(7);
   expect(receipts()).toHaveLength(1);
 });
 
@@ -223,11 +380,21 @@ test("continuous watches retain default events and waits expose an empty list wi
   expect(requests).toBe(1);
 });
 
-for (const change of ["close", "replace", "access", "FORBIDDEN", "NOT_FOUND"] as const) {
+for (const change of [
+  "close",
+  "merge",
+  "cancel",
+  "replace",
+  "access",
+  "FORBIDDEN",
+  "NOT_FOUND",
+] as const) {
   test(`${change} wins over green checks for a previously pinned revision`, async () => {
     const m = await start("notify");
     rollup = checks("SUCCESS");
     if (change === "close") state = "CLOSED";
+    if (change === "merge") state = "MERGED";
+    if (change === "cancel") rollup = checks("CANCELLED", 1, "FAILURE");
     if (change === "replace") head = replacement;
     if (change === "access") status = 403;
     if (change === "FORBIDDEN" || change === "NOT_FOUND") denied = change;
@@ -235,12 +402,15 @@ for (const change of ["close", "replace", "access", "FORBIDDEN", "NOT_FOUND"] as
     await tick();
     const end = store.get(m.id);
     expect(end.state).toBe(change === "access" || denied ? "failed" : "fired");
-    expect(end.last_error ?? end.last_event).toContain(
-      change === "access" || denied ? "access" : change === "close" ? "closed" : replacement,
-    );
     expect(end.last_event).toContain(original);
     expect(end.last_event).not.toContain("passed");
     expect(messages.queued("owner")).toHaveLength(0);
+    if (end.state === "fired") {
+      expect(end.last_event).toContain(change === "replace" ? replacement : change);
+      expect(receipts()).toHaveLength(0);
+      return;
+    }
+    expect(end.last_error).toContain("access");
     expect(receipts()[0]?.receipt).toStartWith("inbox:");
     const notice = getSqlite().query<{ body: string }, []>("SELECT body FROM notifications").get();
     expect(notice?.body).toContain(`${url} @ ${original}`);
@@ -249,8 +419,9 @@ for (const change of ["close", "replace", "access", "FORBIDDEN", "NOT_FOUND"] as
 }
 
 test("stop retracts only the owner's pending result after it fires", async () => {
-  rollup = checks("SUCCESS");
+  rollup = checks("FAILURE", 1, "FAILURE");
   const m = await start();
+  head = replacement;
   const other = await start();
   expect(messages.queued("owner")).toHaveLength(2);
   expect((await stop(m.id)).status).toBe(200);
@@ -288,7 +459,7 @@ for (const action of ["stop", "expire"] as const) {
     await tick();
     expect(store.get(m.id).state).toBe(action === "stop" ? "stopped" : "expired");
     expect(messages.queued("owner")).toHaveLength(0);
-    expect(receipts()).toHaveLength(action === "stop" ? 0 : 1);
+    expect(receipts()).toHaveLength(0);
   });
 }
 
@@ -368,18 +539,32 @@ test("only verified, deduplicated GitHub deliveries for this project, repo and r
   now += 15;
   await tick();
   expect(requests).toBe(3);
+  expect(receipts()).toHaveLength(0);
+  expect(await send("after-green", { event: "status" })).toBe(202);
+  now += 15;
+  await tick();
+  expect(receipts()).toHaveLength(0);
+  now += 15;
+  await tick();
   expect(messages.queued("owner")[0]?.body).toContain("checks passed");
   expect(messages.queued("owner")[0]?.body).not.toContain("untrusted-payload");
   expect(await send("late")).toBe(202);
   now += 90;
   await tick();
   expect(receipts()).toHaveLength(1);
-  expect(requests).toBe(3);
+  expect(requests).toBe(5);
 });
 
-for (const [event, payload, expected] of [
+for (const [event, payload, expected, blocker] of [
   ["pull_request", { action: "synchronize", number: 42 }, replacement],
-  ["pull_request", { action: "closed", number: 42 }, "closed"],
+  ["pull_request", { action: "closed", number: 42 }, "closed", "FAILURE"],
+  ["status", { sha: original }, "failed checks", "FAILURE"],
+  [
+    "check_run",
+    { check_run: { head_sha: original, pull_requests: [{ number: 42 }] } },
+    "action required",
+    "ACTION_REQUIRED",
+  ],
   [
     "check_run",
     { check_run: { head_sha: original, pull_requests: [{ number: 42 }] } },
@@ -389,15 +574,16 @@ for (const [event, payload, expected] of [
   [
     "check_suite",
     { check_suite: { head_sha: original, pull_requests: [{ number: 43 }] } },
-    "checks passed",
+    "checks pending",
   ],
 ] as const) {
-  test(`signed ${event} during a read yields only the scoped result: ${expected}`, async () => {
+  test(`signed ${event} during a ${blocker ?? "green"} read yields only the scoped result: ${expected}`, async () => {
     const local = await hook("p");
     const initial = expected !== "closed";
     const existing = initial ? null : await start();
     if (existing) now += 30;
-    rollup = checks("SUCCESS");
+    const unrelated = expected === "checks pending";
+    rollup = unrelated ? checks(null, 1, "PENDING") : checks(blocker ?? "SUCCESS");
     const pending = Promise.withResolvers<void>();
     const began = Promise.withResolvers<void>();
     const deps = github();
@@ -439,18 +625,18 @@ for (const [event, payload, expected] of [
     }
     if (expected === replacement) head = replacement;
     else if (expected === "closed") state = "CLOSED";
-    else rollup = checks("FAILURE", 1, "FAILURE");
+    else rollup = blocker ? checks("SUCCESS") : checks("FAILURE", 1, "FAILURE");
     await tick();
     expect(requests).toBe(initial ? 1 : 2);
     pending.resolve();
     await run;
-    const unrelated = expected === "checks passed";
-    expect(receipts()).toHaveLength(unrelated ? 1 : 0);
+    const immediate = blocker && event !== "pull_request";
+    expect(receipts()).toHaveLength(immediate ? 1 : 0);
     now += 16;
     await tick();
-    expect(requests).toBe(unrelated ? 1 : initial ? 2 : 3);
-    expect(receipts()).toHaveLength(1);
-    const bodyText = messages.queued("owner")[0]?.body;
+    expect(requests).toBe(unrelated || immediate ? 1 : initial ? 2 : 3);
+    expect(receipts()).toHaveLength(expected === "failed checks" || immediate ? 1 : 0);
+    const bodyText = store.list("owner")[0]?.last_event;
     expect(bodyText).toContain(original);
     expect(bodyText).toContain(expected);
     if (!unrelated) expect(bodyText).not.toContain("passed");
@@ -472,8 +658,22 @@ test("real scheduler preserves only pinned, unexpired waits and one busy queue r
   };
   let shutdown = await scheduler();
   try {
+    rollup = checks("SUCCESS");
     const m = await start();
-    const expired = await start("queue", 10);
+    expect(m.state).toBe("active");
+    getSqlite()
+      .query("INSERT INTO session_meta(session_id,kind,target_id) VALUES ('other','github_pr',?)")
+      .run(url);
+    const expired = await createMonitor(
+      MonitorCreateSchema.parse({
+        session_id: "other",
+        source,
+        delivery: "queue",
+        timeout_secs: 10,
+      }),
+      "other",
+      github,
+    );
     const partial = store.create(
       {
         session_id: "owner",
