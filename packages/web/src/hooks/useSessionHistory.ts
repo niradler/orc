@@ -444,11 +444,12 @@ export function useSessionHistory({
       return [entry.id, hasPendingRequest(entry) ? moreUrgent(base, "needs-you") : base] as const;
     }),
   );
-  const listed = orderedEntries.filter(
-    (entry) =>
-      matchesFilter(states.get(entry.id) ?? "idle", filter) ||
-      withDescendants(entry).some(isSelected),
-  );
+  const query = section === "projects" ? search.trim().toLowerCase() : "";
+  const matchesStatus = (entry: ChatHistoryEntry) =>
+    matchesFilter(states.get(entry.id) ?? "idle", filter) ||
+    withDescendants(entry).some(isSelected);
+  // Group name hits must contribute to status totals before applying the chosen filter.
+  const listed = query ? orderedEntries : orderedEntries.filter(matchesStatus);
   const byId = new Map(
     listed.flatMap((entry) => {
       const source =
@@ -463,7 +464,6 @@ export function useSessionHistory({
       ];
     }),
   );
-  const counts = filterCounts(scopedEntries.map((entry) => states.get(entry.id) ?? "idle"));
   const loading =
     conversations.isLoading ||
     threads.isLoading ||
@@ -491,7 +491,6 @@ export function useSessionHistory({
     }
   }
   const projectById = new Map((projects ?? []).map((project) => [project.id, project]));
-  const query = section === "projects" ? search.trim().toLowerCase() : "";
   const groups = new Map<string, SessionGroup>();
   const addProject = (project: NonNullable<SessionGroup["project"]>) => {
     const group: SessionGroup = {
@@ -540,14 +539,22 @@ export function useSessionHistory({
     folder.label = folder.host ? `${label} · ${folder.host}` : label;
   }
   const ranked: SessionGroup[] = [];
+  const matchingStates: AgentState[] = [];
   let activeGroup = "";
   let activeRow = "";
   for (const group of groups.values()) {
     const nameHit =
       group.label.toLowerCase().includes(query) ||
       group.project?.scope?.toLowerCase().includes(query);
-    if (!nameHit) group.rows = group.rows.filter((row) => row.searchHit);
-    if (!group.rows.length && !nameHit) {
+    if (query) {
+      group.rows = group.rows.filter((row) => {
+        if (!nameHit && !row.searchHit) return false;
+        const state = states.get(row.id) ?? "idle";
+        matchingStates.push(state);
+        return matchesFilter(state, filter);
+      });
+    }
+    if (!group.rows.length && (!nameHit || filter !== "all")) {
       groups.delete(group.key);
       continue;
     }
@@ -833,7 +840,7 @@ export function useSessionHistory({
     refreshSessions,
     filter,
     setFilter,
-    counts,
+    counts: filterCounts(query ? matchingStates : scopedEntries.map(stateOf)),
     entries,
     states,
     stateOf,

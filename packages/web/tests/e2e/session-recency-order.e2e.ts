@@ -698,6 +698,8 @@ for (const width of [1440, 390])
     await searchSessions(page, "Orchard");
     await expect(headings).toHaveCount(1);
     await expect(rows).toHaveCount(3);
+    await expect(list.getByText("Orchard")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^\d+ needs? you$/ })).toHaveCount(0);
     await searchSessions(page, "Review batch 8 item 0");
     await expect(headings).toHaveCount(1);
     await expect(list).toContainText("Review batch 8 item 1");
@@ -772,6 +774,13 @@ test("group updates keep focus and apply the next order on refresh", async ({ pa
   await expect(headings.first()).toHaveAttribute("aria-expanded", "true");
   await searchSessions(page, "job-6");
   await expect(headings).toHaveCount(1);
+  await page.getByTestId("chat-session-filters").click();
+  await page.getByTestId("session-filter-needs-you").click();
+  await page.keyboard.press("Escape");
+  await expect(headings).toHaveCount(0);
+  await page.getByTestId("chat-session-filters").click();
+  await page.getByTestId("session-filter-all").click();
+  await page.keyboard.press("Escape");
   await page.getByTestId("chat-resume-live").click();
   await expect.poll(() => events.resumed).toContain("demo-live-6");
 });
