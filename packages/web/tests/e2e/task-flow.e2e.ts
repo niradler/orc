@@ -211,7 +211,9 @@ test("review history without a frozen definition keeps generic links and skips m
     await expect(rows).toHaveCount(6);
     await expect(rows.nth(1).getByTestId("flow-ledger-session-link")).toHaveCount(0);
     const link = rows.nth(4).getByTestId("flow-ledger-session-link");
-    await expect(link).toHaveText(/^session /);
+    await expect(link).toHaveText("Open session");
+    await expect(link).toHaveAccessibleName("Open session for audit, visit 2, retry 1");
+    await expect(rows.nth(4)).not.toContainText("Reviewer");
     await link.click();
     await expect(page.getByTestId("transcript-turn")).toContainText(
       "Finding: Verified checkout at 390 px.",
@@ -275,12 +277,12 @@ for (const width of [1440, 390]) {
         await expect(row).toContainText(summary);
         if (outcome) await expect(row).toContainText(outcome);
         const link = row.getByTestId("flow-ledger-session-link");
-        if (name === "audit") {
-          await expect(link).toHaveText("Open review");
-          await expect(link).toHaveAccessibleName(
-            `Open review for audit, visit ${attempt}${retry ? ", retry 1" : ""}`,
-          );
-        } else await expect(link).toHaveText(/^session /);
+        await expect(link).toHaveText("Open session");
+        await expect(link).toHaveAccessibleName(
+          `Open session for ${name}, visit ${attempt}${retry ? ", retry 1" : ""}`,
+        );
+        if (name === "audit") await expect(select).toContainText("Reviewer");
+        else await expect(select).not.toContainText("Reviewer");
         if (width === 390) {
           const box = await link.boundingBox();
           expect(box?.height).toBeGreaterThanOrEqual(44);

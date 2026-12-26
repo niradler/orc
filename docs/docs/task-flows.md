@@ -20,7 +20,7 @@ If a task in `doing` or `queued` has not been updated for longer than the config
 
 ## Answer a review request
 
-In the task's **Flow** ledger, select a visit to see its node details. After rework, compare the outcomes and summaries, then choose **Open review** on the visit or retry you want. The transcript opens read-only. Opening it leaves the human decision pending.
+In the task's **Flow** ledger, select a visit to see its node details. After rework, compare the outcomes and summaries, then choose **Open session** on the visit or retry you want. The transcript opens read-only and leaves the human decision pending.
 
 Read the current step and inspect the patch and test result. Select an outcome, add a comment and submit. The outcome controls which step runs next. For example, the flow below sends a failed check back to **patch**. A passing check waits at **release** until you approve or hold it.
 

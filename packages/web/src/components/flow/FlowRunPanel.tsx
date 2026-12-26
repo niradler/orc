@@ -516,7 +516,9 @@ function Ledger({
           {run.nodes.map((nodeRun, index) => {
             const { node_id, attempt, retry, gateway_session_id } = nodeRun;
             const visit = `${node_id}-${attempt}-${retry}`;
-            const reviewer = definition?.nodeById[node_id]?.role === "reviewer";
+            const showReviewer =
+              definition?.nodeById[node_id]?.role === "reviewer" &&
+              node_id.toLowerCase() !== "reviewer";
             const context = `visit ${attempt}${retry ? `, retry ${retry}` : ""}`;
             return (
               <div
@@ -538,24 +540,29 @@ function Ledger({
                   onClick={() => onSelectVisit(node_id, visit)}
                   className="block min-h-11 w-full rounded-lg p-2 text-left md:min-h-8"
                 >
-                  <span className="flex items-center gap-2 flex-wrap">
-                    <span className="font-label text-xs text-outline">{index + 1}</span>
-                    <span className="font-body text-sm text-on-surface">{nodeRun.node_id}</span>
-                    <span className="font-label text-xs text-outline">{context}</span>
-                    <span
-                      className={`font-label text-xs  ${
-                        NODE_STATUS_COLORS[nodeRun.status] ?? "text-outline"
-                      }`}
-                    >
-                      {nodeRun.status.replace(/_/g, " ")}
+                  <span className="flex items-baseline gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-label text-xs text-outline">{index + 1}</span>
+                      <span className="font-body text-sm text-on-surface">{node_id}</span>
+                      {showReviewer && (
+                        <span className="font-label text-xs text-outline">Reviewer</span>
+                      )}
+                      <span className="font-label text-xs text-outline">{context}</span>
+                      <span
+                        className={`font-label text-xs  ${
+                          NODE_STATUS_COLORS[nodeRun.status] ?? "text-outline"
+                        }`}
+                      >
+                        {nodeRun.status.replace(/_/g, " ")}
+                      </span>
+                      {nodeRun.outcome && (
+                        <span className="font-label text-xs text-primary">→ {nodeRun.outcome}</span>
+                      )}
                     </span>
-                    {nodeRun.outcome && (
-                      <span className="font-label text-xs text-primary">→ {nodeRun.outcome}</span>
-                    )}
                     {/* A queued or parked node has no started_at, so fall back to
                     when the row was written - the same COALESCE the runner uses
                     to decide how long a gate has been waiting. */}
-                    <span className="font-label text-xs text-outline ml-auto">
+                    <span className="ml-auto shrink-0 font-label text-xs text-outline">
                       {formatDuration(nodeRun.started_at ?? nodeRun.created_at, nodeRun.ended_at)}
                       {nodeRun.started_at === null && isLive(nodeRun.status) ? " waiting" : ""}
                     </span>
@@ -574,11 +581,11 @@ function Ledger({
                 {gateway_session_id && (
                   <Link
                     to={`/chat${sessionHomeSearch(search, { viewId: gateway_session_id })}`}
-                    aria-label={reviewer ? `Open review for ${node_id}, ${context}` : undefined}
-                    className={`inline-flex min-h-11 items-center px-2 text-primary hover:underline md:min-h-8 ${reviewer ? "font-label text-sm font-medium" : "font-mono text-xs"}`}
+                    aria-label={`Open session for ${node_id}, ${context}`}
+                    className="inline-flex min-h-11 items-center px-2 font-label text-sm font-medium text-primary hover:underline md:min-h-8"
                     data-testid="flow-ledger-session-link"
                   >
-                    {reviewer ? "Open review" : `session ${gateway_session_id.slice(-8)}`}
+                    Open session
                   </Link>
                 )}
                 {nodeRun.worktree_branch && (
