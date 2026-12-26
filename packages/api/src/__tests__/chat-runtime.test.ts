@@ -1663,6 +1663,42 @@ describe("native chat runtime", () => {
     ).toBe(404);
   });
 
+  test("saved chat history can grow past five million characters but still has a bound", async () => {
+    const first = (await turn({ messages: [{ role: "user", content: "Start history" }] }))
+      .events[0];
+    if (first?.type !== "thread") throw new Error("No conversation");
+    const store = new ChatStore(getSqlite());
+    const threadId = first.thread.id;
+    const thread = store.get(threadId);
+    if (!thread) throw new Error("Missing chat");
+    const next = { threadId, messages: [{ role: "user", content: "Continue history" }] };
+    const large = {
+      id: crypto.randomUUID(),
+      role: "assistant" as const,
+      timestamp: Date.now(),
+      content: "",
+    };
+    // Keep the imported prefix out of the budget and fill the counted history exactly.
+    thread.importedMessages = thread.messages.length;
+    large.content = "a".repeat(20_000_000 - JSON.stringify([large]).length);
+    thread.messages.push(large);
+    store.save(thread);
+    expect((await turn(next)).response.status).toBe(200);
+    const continued = store.get(threadId);
+    if (!continued) throw new Error("Missing chat after continuation");
+    expect(continued.messages.find((m) => m.id === large.id)?.content.length).toBe(
+      large.content.length,
+    );
+    const count = calls.length;
+    const refused = await request("/chat/stream", next);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: "This chat reached its history size limit. Start a new chat.",
+    });
+    expect(calls).toHaveLength(count);
+    expect(store.get(threadId)?.messages).toHaveLength(continued.messages.length);
+  });
+
   test("loads 500 native turns, pages older history and continues beyond the old count/size caps", async () => {
     getDb()
       .insert(bridge_chats)

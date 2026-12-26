@@ -325,6 +325,8 @@ interface ChatRun {
   settleHeld?: () => Promise<void>;
 }
 const runs = new Map<string, ChatRun>();
+// Each save rewrites the thread as JSON. Bound its growth independently of provider context.
+const MAX_CHAT_HISTORY_CHARS = 20_000_000;
 
 /**
  * A turn is stopped after `idleMs` without any agent event, re-checking every
@@ -4282,7 +4284,10 @@ async function beginTurn(
   }
   if (setup.messageId && thread.messages.some((message) => message.id === setup.messageId))
     throw new ConflictError("This message was already sent.");
-  if (JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length > 5000000)
+  if (
+    JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length >
+    MAX_CHAT_HISTORY_CHARS
+  )
     throw new ValidationError("This chat reached its history size limit. Start a new chat.");
   const turnModel = thread.config.model;
   const mock = chatMockEnabled();
