@@ -86,8 +86,8 @@ audit/KB scans. Project-required records still apply.
    for a read-only KB leave a comment. Edits use current `expected_revision`, a
    reason and evidence sources such as files/commits/session references. On conflict
    reread and reconcile. Load `orc-platform` knowledge guidance if mechanics are needed.
-4. Update the existing handoff and task with the outcome, next action and a
-   reference to the evidence. Keep required proof and blockers in the flow report.
+4. Keep the handoff and task current with status, open issues, the next action
+   and an evidence link. Keep required proof and blockers in the flow report.
 
 The next coding agent must be able to find the resulting fact/lesson in the same
 central ORC project. Keep provenance and uncertainty; check stale/contradictory
