@@ -329,6 +329,26 @@ describe("KB digest runner", () => {
     expect(prompts).toEqual([]);
   });
 
+  test("should defer a small scheduled batch before starting an agent", async () => {
+    const sqlite = getSqlite();
+    sqlite.run("UPDATE kb_digests SET min_items=3 WHERE kb_id=?", [kbId]);
+    sqlite.run(
+      "INSERT INTO sessions(id,agent,summary,created_at) VALUES ('fresh-batch','codex','new item',unixepoch())",
+    );
+    const before = sqlite.query("SELECT count(*) AS n FROM gateway_sessions").get();
+    const result = await runKbDigest(kbId, {
+      runId: newRun(),
+      triggerBy: "cron",
+      timeoutMs: 10000,
+      runAgent: async () => {
+        throw new Error("unexpected agent start");
+      },
+    });
+    expect(result).toBe("Skipped: waiting for more input or the maximum age");
+    expect(sqlite.query("SELECT count(*) AS n FROM gateway_sessions").get()).toEqual(before);
+    expect(digest()).toMatchObject({ last_status: "skipped", token: null });
+  });
+
   test("a digest on an SSH host runs in the host home when its project scope is container-local", async () => {
     const sqlite = getSqlite();
     const projectId = "digest-host-project";

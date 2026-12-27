@@ -15,6 +15,8 @@ export const kbDigestJobName = (kbId: string, project?: string) =>
 export const KB_DIGEST_AGENT = "kb-digest";
 
 export type KbDigestRow = {
+  min_items: number;
+  max_age_minutes: number;
   kb_id: string;
   instructions: string;
   backend: string;
@@ -119,11 +121,33 @@ export class KbDigestStore {
     return { comments, sessions, activity };
   }
 
-  hasNewInput(kbId: string): boolean {
+  private scheduledState(
+    digest: KbDigestRow,
+    batch: ReturnType<KbDigestStore["batch"]>,
+    now: number,
+  ) {
+    const { comments, sessions, activity } = batch;
+    if (comments.length) return "ready";
+    const count = sessions.length + activity.length;
+    if (!count) return "empty";
+    // Both queues are oldest first and store Unix seconds.
+    const oldest = Math.min(
+      sessions[0]?.created_at ?? Infinity,
+      activity[0]?.created_at ?? Infinity,
+    );
+    return count >= digest.min_items || now >= (oldest + digest.max_age_minutes * 60) * 1000
+      ? "ready"
+      : "deferred";
+  }
+
+  scheduledInput(kbId: string): "empty" | "deferred" | "ready" {
     const kb = this.kb(kbId);
-    if (!kb || !this.row(kbId)) return false;
-    const { comments, sessions, activity } = this.batch(kb, true);
-    return Boolean(comments.length || sessions.length || activity.length);
+    const digest = this.row(kbId);
+    return kb && digest ? this.scheduledState(digest, this.batch(kb, true), Date.now()) : "empty";
+  }
+
+  hasNewInput(kbId: string): boolean {
+    return this.scheduledInput(kbId) === "ready";
   }
 
   private kb(kbId: string): KbHead | null {
@@ -134,7 +158,7 @@ export class KbDigestStore {
       .get(kbId);
   }
 
-  /** Null for a busy digest or an empty scheduled batch. */
+  /** Null for a busy digest or a scheduled batch that is not due. */
   claim(kbId: string, ttlSecs: number, scheduled = false): KbDigestClaim | null {
     return this.sqlite
       .transaction(() => {
@@ -143,8 +167,9 @@ export class KbDigestStore {
         if (!digest || !kb) throw new ConflictError("Knowledge base has no digest");
         const now = Date.now();
         if (digest.token && (digest.expires_at ?? 0) > now) return null;
-        const { comments, sessions, activity } = this.batch(kb, scheduled);
-        if (scheduled && !comments.length && !sessions.length && !activity.length) return null;
+        const batch = this.batch(kb, scheduled);
+        if (scheduled && this.scheduledState(digest, batch, now) !== "ready") return null;
+        const { comments, sessions, activity } = batch;
         const token = crypto.randomUUID();
         this.sqlite
           .query(

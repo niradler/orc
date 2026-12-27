@@ -264,7 +264,7 @@ export const kbToolDefinitions = [
       "The digest keeps a KB current: an agent runs its instructions on a schedule (an ORC job). get: settings and " +
       "last run. template: starter instructions. set: create or change instructions, backend " +
       "(any backend; one that cannot enforce a tool whitelist runs the digest without it), " +
-      "schedule {type:cron, cron} or {type:manual}, enabled. run: start now. runs: history. delete: remove the " +
+      "schedule {type:cron, cron} or {type:manual}, enabled, min_items or max_age_minutes. Pending comments bypass batching. run: start now. runs: history. delete: remove the " +
       "digest and its job (confirm = the KB's exact name).",
     inputSchema: z.object({
       project: projectParam,
@@ -273,6 +273,8 @@ export const kbToolDefinitions = [
       instructions: KbDigestSetSchema.shape.instructions,
       backend: KbDigestSetSchema.shape.backend,
       schedule: KbDigestSetSchema.shape.schedule,
+      min_items: KbDigestSetSchema.shape.min_items,
+      max_age_minutes: KbDigestSetSchema.shape.max_age_minutes,
       enabled: KbDigestSetSchema.shape.enabled,
       timeout_secs: KbDigestSetSchema.shape.timeout_secs,
       confirm: z.string().optional().describe("delete: the KB's exact name"),
@@ -819,6 +821,10 @@ export async function executeKbTool(
             ...(args.instructions ? { instructions: args.instructions as string } : {}),
             ...(args.backend ? { backend: args.backend as string } : {}),
             ...(args.schedule ? { schedule: args.schedule as KbDigestSchedule } : {}),
+            ...(args.min_items !== undefined ? { min_items: args.min_items as number } : {}),
+            ...(args.max_age_minutes !== undefined
+              ? { max_age_minutes: args.max_age_minutes as number }
+              : {}),
             ...(args.enabled !== undefined ? { enabled: args.enabled as boolean } : {}),
             ...(args.timeout_secs ? { timeout_secs: args.timeout_secs as number } : {}),
           };
@@ -895,6 +901,7 @@ function digestText(d: KbDigest): string {
     : "never";
   return [
     `backend: ${d.backend}  schedule: ${when}  ${d.enabled ? "enabled" : "disabled"}  timeout: ${d.timeout_secs}s  job: ${d.job_id}`,
+    `min_items: ${d.min_items}  max_age_minutes: ${d.max_age_minutes}`,
     `last run: ${last}`,
     `last success: ${d.last_success_at ? new Date(d.last_success_at).toISOString() : "never"}`,
     `open comments: ${d.open_comments}`,

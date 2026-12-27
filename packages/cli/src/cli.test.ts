@@ -535,6 +535,21 @@ describe("CLI - kb round-trip", () => {
       expect(created.exitCode).toBe(0);
       const kb = JSON.parse(created.stdout);
       expect(kb.name).toBe("cli-runbooks");
+      const digest = await cli(
+        "--json",
+        "kb",
+        "digest",
+        "set",
+        kb.id,
+        "-p",
+        "cli-kb-test",
+        "--min-items",
+        "4",
+        "--max-age-minutes",
+        "90",
+      );
+      expect(digest.exitCode).toBe(0);
+      expect(JSON.parse(digest.stdout)).toMatchObject({ min_items: 4, max_age_minutes: 90 });
 
       const listed = await cli("kb", "list", "-p", "cli-kb-test");
       expect(listed.stdout).toContain(`${kb.id}  cli-runbooks [project: cli-kb-test] 0 docs`);

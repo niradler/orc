@@ -297,9 +297,12 @@ describe("MCP kb management, edits, comments and digests", () => {
       action: "set",
       kb_id: kb,
       backend: "claude",
+      min_items: 4,
+      max_age_minutes: 120,
       schedule: { type: "manual" },
     });
     expect(set).toContain("backend: claude  schedule: manual");
+    expect(set).toContain("min_items: 4  max_age_minutes: 120");
     expect(set).toContain("open comments: 1");
     expect(await executeTool("kb_digest", { action: "run", kb_id: kb })).toContain("run-1");
     expect(await executeTool("kb_digest", { action: "runs", kb_id: kb })).toBe("No runs yet.");
