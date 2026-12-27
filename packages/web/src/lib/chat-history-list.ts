@@ -146,6 +146,7 @@ export function chatHistoryList(
       !tab.messages.length &&
       !tab.draft.trim() &&
       !tab.files.length &&
+      !tab.checkingFiles &&
       !tab.queued.length &&
       !tab.streaming &&
       !tab.error &&

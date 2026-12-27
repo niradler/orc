@@ -137,6 +137,8 @@ export interface ChatTab extends PendingQueue {
   messages: ChatMessage[];
   draft: string;
   files: File[];
+  /** Pending image comparisons own this draft before any files are visible. */
+  checkingFiles?: Promise<boolean>;
   editingQueuedId: string | null;
   queuedDraft: string;
   queuePaused: boolean;
@@ -224,6 +226,7 @@ function releasable(tab: ChatTab): boolean {
   return Boolean(
     tab.hidden &&
       !tab.pendingModelSaves &&
+      !tab.checkingFiles &&
       (tab.thread || isBlank(tab)) &&
       !tab.draft &&
       !tab.files.length &&
@@ -246,6 +249,7 @@ const isBlank = (tab: ChatTab) =>
   !tab.messages.length &&
   !tab.queued.length &&
   !tab.files.length &&
+  !tab.checkingFiles &&
   !tab.streaming &&
   !tab.draft.trim();
 
@@ -354,6 +358,7 @@ function useChatStore(desktopViewport: boolean) {
       !tabs.some(
         (tab) =>
           tab.files.length ||
+          tab.checkingFiles ||
           tab.queueSaving ||
           ((tab.queued.length || tab.sendingQueued) && (!tab.thread || tab.queueWarning)),
       )
@@ -436,7 +441,6 @@ function useChatStore(desktopViewport: boolean) {
     return read;
   }, []);
   const queueHolds = useRef(new Map<string, AbortController>());
-  const fileChecks = useRef(new Map<string, Promise<boolean>>());
   const defaults = useRef(initials.page.config);
   const awaitingSettings = useRef(new Set<string>());
 
@@ -1946,7 +1950,7 @@ function useChatStore(desktopViewport: boolean) {
   const deliver = useCallback(
     async (surface: ChatSurface, input: string): Promise<"steered" | "queued" | "failed"> => {
       const key = activeKeysRef.current[surface];
-      const checking = fileChecks.current.get(key);
+      const checking = find(key)?.checkingFiles;
       if (checking && !(await checking)) return "failed";
       const current = find(key);
       if (!ready || !current) return "failed";
@@ -2158,7 +2162,7 @@ function useChatStore(desktopViewport: boolean) {
   const addFiles = useCallback(
     (surface: ChatSurface, files: File[]) => {
       const key = activeKeysRef.current[surface];
-      const previous = fileChecks.current.get(key);
+      const previous = find(key)?.checkingFiles;
       // Serialize rapid pastes per draft, including comparisons still in flight at send time.
       const stage = async () => {
         if (previous) await previous;
@@ -2185,15 +2189,16 @@ function useChatStore(desktopViewport: boolean) {
         update(key, (tab) => ({ files: [...tab.files, ...added], error: null }));
         return true;
       };
-      const pending = stage()
+      const pending: Promise<boolean> = stage()
         .catch(() => {
           update(key, () => ({ error: "Could not read the image. Try attaching it again." }));
           return false;
         })
         .finally(() => {
-          if (fileChecks.current.get(key) === pending) fileChecks.current.delete(key);
+          if (find(key)?.checkingFiles === pending)
+            update(key, () => ({ checkingFiles: undefined }));
         });
-      fileChecks.current.set(key, pending);
+      update(key, () => ({ checkingFiles: pending }));
     },
     [find, update],
   );

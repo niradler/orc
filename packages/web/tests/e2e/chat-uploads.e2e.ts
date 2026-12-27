@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
+import { mockResumedChat, NOTIFY_CHAT_THREAD } from "./_agent-notifications";
 import { openChatHistory, setWorkspaceFolder } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import { apiDelete, apiGet, apiPatch, apiPost, gotoView, tid } from "./_helpers";
@@ -13,6 +14,60 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
+});
+
+test("image comparisons stay with the original draft when opening another chat", async ({
+  page,
+}) => {
+  await mockResumedChat(page, "saved-session");
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    route.fulfill({
+      json: {
+        threads: [
+          {
+            id: NOTIFY_CHAT_THREAD,
+            title: "Migrate billing tables",
+            agent: "codex",
+            updatedAt: Date.now(),
+          },
+        ],
+      },
+    }),
+  );
+  await gotoView(page, "tasks");
+  await page.goto("/tasks?project=all&chat=full");
+  const gate = await page.evaluateHandle(() => {
+    const read = File.prototype.arrayBuffer;
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    File.prototype.arrayBuffer = async function () {
+      started.resolve();
+      await release.promise;
+      return read.call(this);
+    };
+    return { started: started.promise, release: release.resolve };
+  });
+  await page.getByTestId("chat-file-input").setInputFiles(
+    ["first", "other"].map((content) => ({
+      name: "image.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(content),
+    })),
+  );
+  await gate.evaluate((gate) => gate.started);
+  await openChatHistory(page);
+  await page
+    .locator(`[data-history-id="chat:${NOTIFY_CHAT_THREAD}"]`)
+    .getByTestId("chat-resume-thread")
+    .click();
+  await expect(page.getByTestId("chat-message").last()).toContainText("Resumed.");
+  await gate.evaluate((gate) => gate.release());
+  await openChatHistory(page);
+  const draft = page.locator('[data-history-id^="draft:"]').getByTestId("chat-session-select");
+  await expect(draft).toBeVisible();
+  await expect(page.getByTestId("chat-remove-attachment")).toHaveCount(0);
+  await draft.click();
+  await expect(page.getByTestId("chat-remove-attachment")).toHaveCount(2);
 });
 
 for (const width of [1440, 390]) {
