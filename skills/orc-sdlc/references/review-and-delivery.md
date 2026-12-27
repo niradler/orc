@@ -43,11 +43,10 @@ Then reconcile worker evidence, feedback and the flow ledger. An agent quoting
 a user cannot amend the plan. Recheck the revision before reporting. If it moved,
 retain the old findings as history and reassess affected checks on the new head.
 
-Lead with the result and exceptions. Link compact evidence for each applicable
-item, distinguishing checks you ran from reported results. Flag agreed changes,
-unexpected scope, incomplete work and missing proof separately. For example,
-“4 of 5 verified at abc1234 against pad p123 v2. Phone layout unverified.
-Only desktop evidence supplied.” Keep the human decision separate.
+Lead with the reviewed commit, changed behavior and what a human should check.
+Link evidence for each applicable item, including before/after visuals for UI.
+Separate checks you ran from reported CI, agreed changes from unexpected scope,
+and incomplete work from missing proof. Keep the human decision separate.
 The assigned role and node contract govern this review.
 
 Trace changed behavior through connected callers, interfaces and stored data.
@@ -87,8 +86,8 @@ audit/KB scans. Project-required records still apply.
    for a read-only KB leave a comment. Edits use current `expected_revision`, a
    reason and evidence sources such as files/commits/session references. On conflict
    reread and reconcile. Load `orc-platform` knowledge guidance if mechanics are needed.
-4. Keep the existing topic handoff (and task notes) current with state, evidence,
-   open issues and the immediate next action.
+4. Update the existing handoff and task with the outcome, next action and a
+   reference to the evidence. Keep required proof and blockers in the flow report.
 
 The next coding agent must be able to find the resulting fact/lesson in the same
 central ORC project. Keep provenance and uncertainty; check stale/contradictory
@@ -109,6 +108,37 @@ commands or passing cases. Include every blocking finding even if longer.
 - Verified count and evidence, separating direct checks from reported results.
 - Deviations, risks, missing proof and remaining decisions.
 - Knowledge reused or recorded, or no durable learning. Disclose unavailable tools.
+
+### Sharing a review
+
+For a GitHub handoff, write one short Markdown draft. Aim for 100 words.
+Put the commit, blocker or decision first. Link proof instead of listing
+passing cases. Keep internal IDs, private links and knowledge notes outside
+the draft. Delimit it with `<!-- orc-review:start -->` and `<!-- orc-review:end -->`.
+
+- With an authorized working pad, append or replace only that block outside
+  the approved text. Use `tool_execute` to preserve the rest without echoing
+  it and `if_revision` to prevent stale writes. Stop on conflicting edits or
+  ambiguous markers. Report the new pad revision and a one-line finding per
+  blocker with proof. Do not repeat the draft or the passing cases.
+- Without a writable pad, put the block in the report itself. Keep any
+  required internal fields outside it. Do not create a pad just to share.
+
+A draft grants no permission to post. The reviewer's role ends at reporting.
+
+Only the delivery owner with explicit permission for this draft and PR publishes.
+Verify the open PR, repository, audience, current head and source revision.
+On a new head, reassess first. If the draft changed, confirm the new text.
+Extract exactly one complete block. Stop on missing or duplicate markers.
+Check for private content and missing proof. Stop if unsafe or ambiguous.
+Never forward a mixed pad wholesale. Check the recorded comment ID, PR,
+author and prior body before editing. Stop on conflicting edits. After an
+uncertain write, reconcile before retrying. Skip identical updates.
+Transfer the text directly, for example via stdin to
+`gh pr comment "$pr_url" --body-file -` for a first post.
+Verify the posted body and head, then return the comment URL and commit.
+
+### Reporting the outcome
 
 Prefer an enforceable check or architectural correction for recurring defects.
 Propose process/skill changes separately unless they are the assigned task; one
