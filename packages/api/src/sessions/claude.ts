@@ -33,6 +33,7 @@ export const CLAUDE_PROJECTS_DIR = join(userHome(), ".claude", "projects");
 
 const RegistryEntry = z.object({
   pid: z.number().int(),
+  entrypoint: z.string().optional().catch(undefined),
   sessionId: z.string().min(1),
   cwd: z.string(),
   name: z.string().optional(),
@@ -446,6 +447,15 @@ export function claudeAdapter(
           if (!entry) continue;
           // Claude registers even --no-session-persistence processes while they run.
           if (runtime.host.kind === "local" && entry.cwd.startsWith(sessionTitlePrefix())) continue;
+          // A one-shot SDK call can register without ever writing a transcript.
+          // Keep live updates for sessions already tracked by ORC or Claude Desktop.
+          if (
+            entry.entrypoint === "sdk-cli" &&
+            !transcripts.has(entry.sessionId) &&
+            !records.has(entry.sessionId) &&
+            !known.has(entry.sessionId)
+          )
+            continue;
           if (registrySeen.has(entry.sessionId)) continue;
           registrySeen.add(entry.sessionId);
           const now = Date.now();
