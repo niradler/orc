@@ -55,7 +55,7 @@ for (const viewport of [
       operations.push({ url: route.request().url(), body: route.request().postDataJSON() });
       await route.fulfill({ status: 400, json: { error: "Install fixture rejected" } });
     });
-    await page.route("**/api/chat/threads", async (route) => {
+    await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       operations.push({ url: route.request().url(), body: route.request().postDataJSON() });
       await route.fulfill({ status: 400, json: { error: "Unexpected chat execution" } });
@@ -186,7 +186,7 @@ test("Use package selects Codex, browses SSH, and opens chat on the selected hos
   });
   let setup: Record<string, unknown> | undefined;
   const threadId = crypto.randomUUID();
-  await page.route("**/api/chat/threads", async (route) => {
+  await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     setup = route.request().postDataJSON().setup;
     await route.fulfill({

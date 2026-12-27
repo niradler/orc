@@ -3,6 +3,7 @@ import { chatUiCatalog } from "@orcai/core/chat-ui";
 import { lazy, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useChatUiAction } from "./actions";
 import { JobCard, ScratchpadCard, SessionList, TaskCard, TaskList } from "./entities";
 import { HtmlBlock } from "./HtmlBlock";
 import { Callout, KeyValue, Metric, Progress, Table } from "./presentation";
@@ -28,6 +29,39 @@ const BUTTON_VARIANT = {
   destructive: "destructive",
 } as const;
 
+function PressButton({
+  label,
+  variant,
+  disabled,
+  runActions,
+}: {
+  label: string;
+  variant: keyof typeof BUTTON_VARIANT | null | undefined;
+  disabled: boolean | undefined;
+  /** json-render types `emit` as void, but it resolves after the last action. */
+  runActions: () => unknown;
+}) {
+  const { press, pressing } = useChatUiAction();
+  return (
+    <Button
+      type="button"
+      size="sm"
+      className="w-fit aria-disabled:opacity-50"
+      data-testid="chat-ui-button"
+      variant={BUTTON_VARIANT[variant ?? "secondary"]}
+      disabled={disabled}
+      // Not `disabled`: that would drop keyboard focus in the middle of a press.
+      aria-disabled={pressing}
+      onClick={(event) => {
+        // The second click of a double click is not another press.
+        if (event.detail <= 1) void press(runActions);
+      }}
+    >
+      {label}
+    </Button>
+  );
+}
+
 const components: Components<typeof chatUiCatalog> = {
   Stack: ({ props, children }) => (
     <div
@@ -41,17 +75,12 @@ const components: Components<typeof chatUiCatalog> = {
     </div>
   ),
   Button: ({ props, emit, loading }) => (
-    <Button
-      type="button"
-      size="sm"
-      className="w-fit"
-      data-testid="chat-ui-button"
-      variant={BUTTON_VARIANT[props.variant ?? "secondary"]}
+    <PressButton
+      label={props.label}
+      variant={props.variant}
       disabled={loading}
-      onClick={() => emit("press")}
-    >
-      {props.label}
-    </Button>
+      runActions={() => emit("press")}
+    />
   ),
   Task: ({ props }) => <TaskCard id={props.id} />,
   TaskList: ({ props }) => (

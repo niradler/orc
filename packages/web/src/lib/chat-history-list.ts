@@ -1,5 +1,5 @@
 import { type ChatThread, readChatActivity } from "@orcai/core/chat";
-import { projectForFolder } from "@orcai/core/project-path";
+import { normalizedProjectPath, projectForFolder } from "@orcai/core/project-path";
 import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "@/api/client";
 import type { ChatTab } from "@/hooks/useChat";
@@ -40,6 +40,7 @@ export type ChatHistoryEntry = HistorySource & {
   seenKeys: string[];
   snippets?: string[];
   matched?: string[];
+  searchHit?: boolean;
   children?: ChatHistoryEntry[];
   durableActivityAt?: number;
   automatic?: boolean;
@@ -99,9 +100,23 @@ function timestamp(value: number | string | null | undefined): number {
   const result = typeof value === "number" ? value : value ? Date.parse(value) : 0;
   return Number.isFinite(result) ? result : 0;
 }
+const nativeAgent = (agent: string) => (agent === "cursor" ? "cursor-agent" : agent);
 const nativeKey = (agent: string, id: string, host?: string | null) =>
-  JSON.stringify([host || null, agent === "cursor" ? "cursor-agent" : agent, id]);
+  JSON.stringify([host || null, nativeAgent(agent), id]);
 const runtimeKey = (agent: string, id: string) => JSON.stringify([agent, id]);
+
+export function nativeHistoryEntry(session: LiveSession): ChatHistoryEntry {
+  const id = `native:${session.id}`;
+  return {
+    kind: "native",
+    session,
+    id,
+    seenKeys: [id],
+    title: session.name || session.session_id || "Session",
+    updatedAt: timestamp(session.last_activity_at || session.created_at),
+    automatic: session.automatic || undefined,
+  };
+}
 
 /** A conversation's date, not its selected/open state, determines its position. */
 export function chatHistoryList(
@@ -114,23 +129,24 @@ export function chatHistoryList(
   terminals: readonly Terminal[] = [],
   projectFolders: readonly { id: string; scope?: string | null }[] = [],
   conversations?: readonly { id: string; title: string }[],
+  grouped = false,
 ): ChatHistoryEntry[] {
   const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
   const entries: ChatHistoryEntry[] = [];
   const keywords = new Map<string, string>();
   const identities = new Map<string, ChatHistoryEntry>();
   const sources = new Map<string, ChatHistoryEntry>();
-  const archiveMatches = new Set<string>();
   const contentMatches = new Set<string>();
   const liveEntries = new Map<string, ChatHistoryEntry>();
-  const chatIds = new Set(tabs.flatMap((tab) => (tab.thread ? [tab.thread.id] : [])));
-  const savedDates = new Map(saved.map((thread) => [thread.id, thread.updatedAt]));
+  const chatEntries = new Map<string, ChatHistoryEntry>();
+  const savedById = new Map(saved.map((thread) => [thread.id, thread]));
   for (const tab of tabs) {
     if (
       !tab.thread &&
       !tab.messages.length &&
       !tab.draft.trim() &&
       !tab.files.length &&
+      !tab.checkingFiles &&
       !tab.queued.length &&
       !tab.streaming &&
       !tab.error &&
@@ -139,6 +155,7 @@ export function chatHistoryList(
     )
       continue;
     const title = tab.thread?.title || "New session";
+    const stored = tab.thread && savedById.get(tab.thread.id);
     const id = tab.thread ? `chat:${tab.thread.id}` : `draft:${tab.key}`;
     const entry: ChatHistoryEntry = {
       kind: "local",
@@ -149,7 +166,7 @@ export function chatHistoryList(
       title,
       updatedAt: Math.max(
         timestamp(tab.thread?.updatedAt),
-        timestamp(tab.thread && savedDates.get(tab.thread.id)),
+        timestamp(stored?.updatedAt),
         tab.messages.reduce((latest, message) => Math.max(latest, timestamp(message.timestamp)), 0),
         tab.thread ? 0 : timestamp(tab.createdAt),
       ),
@@ -168,9 +185,21 @@ export function chatHistoryList(
       observe(entry, "needs-you");
     entries.push(entry);
     keywords.set(entry.id, `${title} ${tab.config.agent} ${tab.thread?.cwd ?? ""}`);
-    if (tab.thread?.runtimeId)
-      identities.set(nativeKey(tab.config.agent, tab.thread.runtimeId, tab.thread.host), entry);
-    if (tab.thread?.sourceId) sources.set(tab.thread.sourceId, entry);
+    const thread = tab.thread;
+    if (!thread) continue;
+    chatEntries.set(thread.id, entry);
+    // A newer alias may sort ahead of the saved copy of a partially loaded tab.
+    const compatible =
+      stored &&
+      (!stored.agent || nativeAgent(stored.agent) === nativeAgent(tab.config.agent)) &&
+      (thread.host === undefined || stored.host === undefined || thread.host === stored.host) &&
+      (!thread.sourceId || !stored.sourceId || thread.sourceId === stored.sourceId) &&
+      (!thread.runtimeId || !stored.runtimeId || thread.runtimeId === stored.runtimeId);
+    const source = thread.sourceId || (compatible && stored.sourceId);
+    const runtime = thread.runtimeId || (compatible && stored.runtimeId);
+    const host = thread.host === undefined && compatible ? stored.host : thread.host;
+    if (runtime) identities.set(nativeKey(tab.config.agent, runtime, host), entry);
+    if (source) sources.set(source, entry);
   }
   for (const thread of [...saved].sort(
     (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
@@ -179,20 +208,18 @@ export function chatHistoryList(
       thread.agent && thread.runtimeId
         ? nativeKey(thread.agent, thread.runtimeId, thread.host)
         : null;
-    if (chatIds.has(thread.id)) {
-      const entry = entries.find((entry) => entry.id === `chat:${thread.id}`);
-      if (!entry) continue;
-      if (thread.running) observe(entry, "working");
-      if (thread.title) entry.title = thread.title;
-      keywords.set(entry.id, `${keywords.get(entry.id) ?? ""} ${thread.title}`);
-      if (thread.sourceId && !sources.has(thread.sourceId)) sources.set(thread.sourceId, entry);
-      if (key && !identities.has(key)) identities.set(key, entry);
+    const tab = chatEntries.get(thread.id);
+    if (tab) {
+      if (thread.running) observe(tab, "working");
+      if (thread.title) tab.title = thread.title;
+      keywords.set(tab.id, `${keywords.get(tab.id) ?? ""} ${thread.title}`);
       continue;
     }
     const existing =
       (thread.sourceId ? sources.get(thread.sourceId) : undefined) ||
       (key ? identities.get(key) : undefined);
     if (existing) {
+      chatEntries.set(thread.id, existing);
       if (thread.running) observe(existing, "working");
       existing.updatedAt = Math.max(existing.updatedAt, timestamp(thread.updatedAt));
       keywords.set(
@@ -214,6 +241,7 @@ export function chatHistoryList(
       projectId: thread.projectId,
     };
     entries.push(entry);
+    chatEntries.set(thread.id, entry);
     keywords.set(entry.id, `${thread.title} ${thread.agent ?? ""}`);
     if (
       thread.agent &&
@@ -228,18 +256,15 @@ export function chatHistoryList(
       ? nativeKey(session.agent, session.session_id, session.host)
       : null;
     const existing = sources.get(session.id) || (key ? identities.get(key) : undefined);
-    const date = timestamp(session.last_activity_at || session.created_at);
-    const entry: ChatHistoryEntry = existing ?? {
-      kind: "native",
-      session,
-      id: `native:${session.id}`,
-      seenKeys: [`native:${session.id}`],
-      title: session.name || session.session_id || "Session",
-      updatedAt: date,
-    };
-    if (!existing) entries.push(entry);
-    else existing.seenKeys.push(`native:${session.id}`);
-    if (session.automatic) entry.automatic = true;
+    const entry = existing ?? nativeHistoryEntry(session);
+    if (existing) {
+      existing.seenKeys.push(`native:${session.id}`);
+      if (session.automatic) existing.automatic = true;
+      existing.updatedAt = Math.max(
+        existing.updatedAt,
+        timestamp(session.last_activity_at || session.created_at),
+      );
+    } else entries.push(entry);
     entry.provider ??= session.agent;
     entry.projectId =
       entry.projectId ??
@@ -251,7 +276,6 @@ export function chatHistoryList(
     if (hit.matched?.length) entry.matched = hit.matched;
     if (hit.matched?.length) contentMatches.add(entry.id);
     observe(entry, liveSessionState(session));
-    entry.updatedAt = Math.max(entry.updatedAt, date);
     keywords.set(
       entry.id,
       `${keywords.get(entry.id) ?? entry.title} ${session.name ?? ""} ${session.agent} ${session.cwd ?? ""}`,
@@ -261,9 +285,6 @@ export function chatHistoryList(
   }
   const nested = new Set<ChatHistoryEntry>();
   const parentOf = new Map<ChatHistoryEntry, ChatHistoryEntry>();
-  const chatEntries = new Map(entries.map((entry) => [entry.id, entry]));
-  const spawnParent = (id: string | null | undefined) =>
-    id ? (liveEntries.get(id) ?? chatEntries.get(`chat:${id}`)) : undefined;
   const nest = (child: ChatHistoryEntry | undefined, parent: ChatHistoryEntry | undefined) => {
     if (!child || !parent || nested.has(child)) return false;
     for (let at: ChatHistoryEntry | undefined = parent; at; at = parentOf.get(at))
@@ -277,19 +298,23 @@ export function chatHistoryList(
     const parent = session.parent_id ? liveEntries.get(session.parent_id) : undefined;
     nest(liveEntries.get(session.id), parent);
   }
-  const nestSpawn = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
-    if (child && nest(child, spawnParent(from))) child.spawned = true;
+  // Aliases can agree on a parent under different IDs. Conflicting links stay independent.
+  const launches = new Map<ChatHistoryEntry, ChatHistoryEntry | string | null>();
+  const recordLaunch = (child: ChatHistoryEntry | undefined, from: string | null | undefined) => {
+    if (!child || !from?.trim() || nested.has(child)) return;
+    const live = liveEntries.get(from);
+    const chat = chatEntries.get(from);
+    // Keep the recorded ID when the starter is outside the visible list.
+    const parent = live && chat && live !== chat ? null : (live ?? chat ?? from);
+    const previous = launches.get(child);
+    launches.set(child, previous === undefined || previous === parent ? parent : null);
   };
-  for (const session of native) nestSpawn(liveEntries.get(session.id), session.spawned_from_id);
-  for (const entry of entries)
-    nestSpawn(
-      entry,
-      entry.kind === "local"
-        ? entry.tab.thread?.spawnedBy?.sessionId
-        : entry.kind === "saved"
-          ? entry.thread.spawnedFrom
-          : undefined,
-    );
+  for (const session of native) recordLaunch(liveEntries.get(session.id), session.spawned_from_id);
+  for (const tab of tabs)
+    if (tab.thread) recordLaunch(chatEntries.get(tab.thread.id), tab.thread.spawnedBy?.sessionId);
+  for (const thread of saved) recordLaunch(chatEntries.get(thread.id), thread.spawnedFrom);
+  for (const [child, parent] of launches)
+    if (typeof parent === "string" || (parent && nest(child, parent))) child.spawned = true;
   const rollup = (entry: ChatHistoryEntry) => {
     entry.durableActivityAt =
       entry.kind === "native" && entry.session.transcript_pending
@@ -376,7 +401,7 @@ export function chatHistoryList(
     const hit = session as ArchiveSession & { passages?: { snippet: string }[] };
     if (hit.passages?.length) entry.snippets = hit.passages.map((passage) => passage.snippet);
     // A full-text archive hit must still reveal its canonical conversation, even if the title differs.
-    archiveMatches.add(entry.id);
+    contentMatches.add(entry.id);
     keywords.set(
       entry.id,
       `${keywords.get(entry.id) ?? entry.title} ${session.title} ${session.agent}`,
@@ -387,18 +412,19 @@ export function chatHistoryList(
     if (entry.projectId) continue;
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;
   }
-  for (const entry of entries)
-    if (entry.children?.length && !nested.has(entry))
-      keywords.set(
-        entry.id,
-        withDescendants(entry)
-          .map((item) => keywords.get(item.id) ?? item.title)
-          .join(" "),
-      );
   const keepSpawned = (entry: ChatHistoryEntry) => {
     if (!entry.children) return;
-    const subagents = entry.children.filter((child) => !child.spawned).length;
-    if (subagents) entry.subagents = subagents;
+    const subagents = entry.children.filter((child) => !child.spawned);
+    if (subagents.length) {
+      entry.subagents = subagents.length;
+      if (query.trim())
+        keywords.set(
+          entry.id,
+          [entry, ...subagents.flatMap(withDescendants)]
+            .map((item) => keywords.get(item.id) ?? item.title)
+            .join(" "),
+        );
+    }
     entry.children = entry.children.filter((child) => child.spawned);
     for (const child of entry.children) keepSpawned(child);
     if (!entry.children.length) delete entry.children;
@@ -418,6 +444,13 @@ export function chatHistoryList(
   const inScope = (entry: ChatHistoryEntry) =>
     projectScope === "all" ||
     (projectScope === "unassigned" ? entry.projectId === null : entry.projectId === projectScope);
+  if (query.trim()) {
+    for (const entry of entries)
+      entry.searchHit =
+        contentMatches.has(entry.id) ||
+        matches(keywords.get(entry.id) ?? entry.title) ||
+        (grouped && matches(entryCwd(entry) ?? ""));
+  }
   return entries
     .filter((entry) =>
       heads
@@ -437,10 +470,7 @@ export function chatHistoryList(
       return true;
     })
     .filter(
-      (entry) =>
-        [entry, ...(entry.children ?? [])].some(
-          (item) => archiveMatches.has(item.id) || contentMatches.has(item.id),
-        ) || matches(keywords.get(entry.id) ?? entry.title),
+      (entry) => grouped || !query.trim() || withDescendants(entry).some((item) => item.searchHit),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
@@ -530,20 +560,44 @@ export function folderProjectName(cwd: string, taken: string[]): string {
   return candidates.find((name) => !used.has(name.toLowerCase())) ?? `${base}-${Date.now()}`;
 }
 
-export function folderLabel(
-  cwd: string | null,
+/** Count path suffixes once, including folders outside the visible batch. */
+export function folderLabels(
   folders: readonly (string | null)[],
   projects: readonly string[] = [],
-): string {
-  if (!cwd) return "Unassigned";
-  const parts = (path: string) => path.split(/[\\/]/).filter(Boolean);
-  const own = parts(cwd);
-  const others = folders.flatMap((other) => (other && other !== cwd ? [parts(other)] : []));
-  const taken = new Set(projects.map((name) => name.toLowerCase()));
-  for (let depth = 1; depth <= own.length; depth++) {
-    const tail = own.slice(-depth).join("/");
-    if (taken.has(tail.toLowerCase())) continue;
-    if (!others.some((other) => other.slice(-depth).join("/") === tail)) return tail;
+) {
+  const suffixes = new Map<string, string[]>();
+  const counts = new Map<string, number>();
+  for (const path of new Set(folders)) {
+    if (!path) continue;
+    const parts = path.split(/[\\/]/).filter(Boolean);
+    const tails = parts.map((_, index) => parts.slice(-index - 1).join("/"));
+    suffixes.set(path, tails);
+    for (const tail of tails) counts.set(tail, (counts.get(tail) ?? 0) + 1);
   }
-  return cwd;
+  const taken = new Set(projects.map((name) => name.toLowerCase()));
+  const labels = new Map<string | null, string>([[null, "Unassigned"]]);
+  for (const [path, tails] of suffixes) {
+    labels.set(
+      path,
+      tails.find((tail) => counts.get(tail) === 1 && !taken.has(tail.toLowerCase())) ?? path,
+    );
+  }
+  return labels;
+}
+
+export function folderLocation(entry: ChatHistoryEntry) {
+  const cwd = entryCwd(entry);
+  const host =
+    entry.kind === "native"
+      ? entry.session.host
+      : entry.kind === "local"
+        ? (entry.tab.thread?.host ?? entry.tab.workspace?.host)
+        : entry.kind === "saved"
+          ? entry.thread.host
+          : null;
+  return {
+    cwd,
+    host: cwd ? host || null : null,
+    key: cwd ? JSON.stringify([host || null, normalizedProjectPath(cwd)]) : "",
+  };
 }

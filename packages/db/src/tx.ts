@@ -1,5 +1,8 @@
 import type { Database } from "bun:sqlite";
+import { PICKUP_COMMAND } from "@orcai/core/job-actions";
 import { getDb, getSqlite, type OrcDb } from "./client.js";
+import { kbDigestKbId } from "./kb-digest.js";
+import type { Job } from "./schema.js";
 
 export type OrcTx = Parameters<Parameters<OrcDb["transaction"]>[0]>[0];
 
@@ -21,6 +24,19 @@ export function withTx<T>(fn: (tx: OrcTx) => Sync<T>, db: OrcDb = getDb()): T {
 /** {@link withTx} for raw bun:sqlite statements. */
 export function withSqliteTx<T>(fn: () => Sync<T>, sqlite: Database = getSqlite()): T {
   return sqlite.transaction(fn).immediate() as T;
+}
+
+export function systemJobReason(
+  job: Pick<Job, "command" | "system_routine">,
+  sqlite: Database = getSqlite(),
+): string | null {
+  if (job.system_routine) return "Disable this agent routine instead of deleting its system job";
+  if (job.command === PICKUP_COMMAND)
+    return "Disable automatic pickup instead of deleting its system job";
+  const kbId = kbDigestKbId(job.command);
+  if (kbId && sqlite.query("SELECT 1 FROM knowledge_bases WHERE id = ?").get(kbId))
+    return "This job runs a knowledge base digest; remove the digest from the knowledge base instead";
+  return null;
 }
 
 /**

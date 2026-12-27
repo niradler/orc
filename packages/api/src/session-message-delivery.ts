@@ -199,6 +199,13 @@ function deliver(
         .filter((message) => message.sender_kind === "session" || message.hop > 0)
         .map((message) => message.id)
         .slice(-20);
+      if (
+        messages.every(
+          (message) => message.sender_kind === "system" || message.sender_kind === "session",
+        ) &&
+        messages.some((message) => message.sender_kind === "system")
+      )
+        return { origin: "system", originRequestIds };
       if (!messages.every((message) => message.sender_kind === "session"))
         return { origin: "human", originRequestIds };
       const sender = [...messages]

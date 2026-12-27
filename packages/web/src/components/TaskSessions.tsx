@@ -4,12 +4,14 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { ErrorState } from "@/components/ErrorState";
 import { ResumeActions } from "@/components/ResumeActions";
+import { AutomaticSessionIcon } from "@/components/SessionRowContent";
 import { SnoozedWaitingBanner } from "@/components/SnoozeMenu";
 import { StateBadge } from "@/components/StateBadge";
 import { useHumanRequests } from "@/hooks/useHumanRequests";
 import { useTaskSessions } from "@/hooks/useSessions";
 import { liveSessionState, rollupState } from "@/lib/agent-state";
 import { formatTokenCount, formatTokens, formatWhen, scopedSessionPath } from "@/lib/live-sessions";
+import { sessionHref } from "@/lib/session-links";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 
 export function TaskSessions({ taskId }: { taskId: string }) {
@@ -84,16 +86,17 @@ export function TaskSessions({ taskId }: { taskId: string }) {
                 <span className="font-label text-xs text-primary w-14 shrink-0">{s.agent}</span>
                 <Link
                   to={scopedSessionPath(
-                    s.chat_thread_id
-                      ? `/chat?chatThread=${encodeURIComponent(s.chat_thread_id)}`
-                      : `/chat?sessionLive=${encodeURIComponent(s.id)}`,
+                    sessionHref(s.id, s.chat_thread_id),
                     params.get("project") ?? s.project_id,
                   )}
                   data-testid="task-session-link"
-                  className="flex-1 min-w-0 truncate font-body text-xs text-on-surface hover:text-primary"
+                  className="flex min-w-0 flex-1 items-center gap-1 font-body text-xs text-on-surface hover:text-primary"
                   title={s.name ?? undefined}
                 >
-                  {s.name ?? s.session_id}
+                  <span className="truncate">{s.name ?? s.session_id}</span>
+                  {s.spawned_from_id?.trim() &&
+                    s.spawned_from_id !== s.id &&
+                    s.spawned_from_id !== s.chat_thread_id && <AutomaticSessionIcon spawned />}
                 </Link>
                 <span className="font-label text-xs text-outline shrink-0">{formatTokens(s)}</span>
                 <span className="font-label text-xs text-outline shrink-0">

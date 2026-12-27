@@ -65,6 +65,11 @@ test("shared prompt text drops terminal escapes and agent wrapper messages", () 
     promptText("<ide_opened_file>The user opened a.ts</ide_opened_file>\n\nfix the build"),
   ).toBe("fix the build");
   expect(promptText("<local-command-caveat>Caveat: local</local-command-caveat>")).toBe("");
+  expect(
+    promptText(
+      "[ORC recovery] This conversation could not resume.\n\n<chat-history>\nUser: earlier\n</chat-history>\n\n--- End of prior conversation ---\n\nReply with exactly: ok",
+    ),
+  ).toBe("Reply with exactly: ok");
 });
 
 test("session assignment skips Git when there are no projects to match", async () => {

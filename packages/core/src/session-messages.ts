@@ -40,7 +40,7 @@ export const DEFAULT_SESSION_NOTIFY: SessionNotify = "auto";
 export const SessionTurnOriginSchema = z.enum(["human", "session", "spawn", "system"]);
 export type SessionTurnOrigin = z.infer<typeof SessionTurnOriginSchema>;
 
-export const SessionDeliveryKindSchema = z.enum(["child_outcome", "relay", "notify"]);
+export const SessionDeliveryKindSchema = z.enum(["child_outcome", "relay", "notify", "ui_action"]);
 export type SessionDeliveryKind = z.infer<typeof SessionDeliveryKindSchema>;
 
 export const SessionDeliveryOutcomeSchema = z.enum([
@@ -72,9 +72,26 @@ const backend = z.string().min(1).max(64);
 const timestamp = z.number().int().nonnegative();
 const linkLabel = z.string().trim().min(1).max(120).optional();
 
+export const AttachmentTargetSchema = z.object({ kind: z.literal("pad"), id: identity }).strict();
+export type AttachmentTarget = z.infer<typeof AttachmentTargetSchema>;
+export const AttachmentLinkSchema = z.discriminatedUnion("kind", [
+  AttachmentTargetSchema.extend({ label: z.string() }),
+  z
+    .object({ kind: z.literal("task"), id: identity, project_id: identity, label: z.string() })
+    .strict(),
+]);
+export type AttachmentLink = z.infer<typeof AttachmentLinkSchema>;
+
 export const SessionDeliveryLinkSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("pad"), id: identity, label: linkLabel }).strict(),
-  z.object({ kind: z.literal("task"), id: identity, label: linkLabel }).strict(),
+  AttachmentTargetSchema.extend({ label: linkLabel }),
+  z
+    .object({
+      kind: z.literal("task"),
+      id: identity,
+      project_id: identity.optional(),
+      label: linkLabel,
+    })
+    .strict(),
   z
     .object({ kind: z.literal("kb"), kb_id: identity, document_id: identity, label: linkLabel })
     .strict(),
@@ -724,6 +741,8 @@ export const SessionListResponseSchema = z.object({
   next_offset: z.number().int().min(0).nullable(),
 });
 export type SessionListResponse = z.infer<typeof SessionListResponseSchema>;
+
+export const SessionTool = z.enum(["session_update", "session_associate", "session_attach"]).enum;
 
 export const SessionAssociationSchema = z
   .object({

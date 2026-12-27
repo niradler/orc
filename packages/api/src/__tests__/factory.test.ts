@@ -331,3 +331,26 @@ test("orphaned command requires evidence unless receipt committed before interru
     expect((await view(run.id)).status).toBe("completed");
   }
 });
+
+test("a flow gate asks in plain words and names its flow", async () => {
+  const flow_id = await save({
+    name: "qa-review",
+    entry: "qa",
+    nodes: { qa: { kind: "human", prompt: "Approve the QA gate?" }, done },
+    edges: [edge("qa", "done", "approve")],
+  });
+  const run = await post("runs", { project_id, flow_id, key: "qa-copy" });
+  await until(run.id, "qa");
+  const request = getSqlite()
+    .query<{ id: string; payload: string }, [string]>(
+      "SELECT id,payload FROM human_requests WHERE json_extract(payload,'$.origin.session_id')=?",
+    )
+    .get(run.id);
+  const input = JSON.parse(request?.payload ?? "{}");
+  expect(input.prompt).toBe("Approve the QA gate?");
+  expect(
+    getSqlite()
+      .query("SELECT body FROM notifications WHERE type='human.request' AND source_id=?")
+      .get(request?.id ?? ""),
+  ).toEqual({ body: "Flow qa-review" });
+});

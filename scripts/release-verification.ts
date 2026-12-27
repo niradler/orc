@@ -18,6 +18,7 @@ export type ReleaseState = {
   docker_revision?: string;
   docker_runtime_verified?: string[];
   verification_required?: boolean;
+  install_waiver?: string;
 };
 
 const REGISTRY = "https://registry.npmjs.org";
@@ -35,8 +36,12 @@ export const RELEASE_STAGES = [
 ] as const;
 
 export function releaseIsComplete(state: ReleaseState): boolean {
+  const installSatisfied =
+    state.completed.includes("install") || Boolean(state.install_waiver?.trim());
   return (
-    RELEASE_STAGES.every((stage) => state.completed.includes(stage)) &&
+    RELEASE_STAGES.every((stage) =>
+      stage === "install" ? installSatisfied : state.completed.includes(stage),
+    ) &&
     (!state.verification_required || state.completed.includes("verify"))
   );
 }

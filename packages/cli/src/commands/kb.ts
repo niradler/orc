@@ -41,7 +41,7 @@ async function kbClient(opts: ProjectOpts = {}, write = false): Promise<OrcClien
   const base = createOrcClient({ source: "cli" });
   if (opts.project === false) return createOrcClient({ source: "cli", kbOwner: null });
   const name = opts.project ?? loadConfig().activeProject;
-  if (!name) return createOrcClient({ source: "cli", kbOwner: null });
+  if (!name) fail("No project set. Use -p <name>, 'orc project use <name>' or --no-project");
   const { data, error } = await base.projects.getByName(name);
   if (error || !data) fail(`Project not found: ${name}`);
   if (write && !opts.project) await guardFolder(base, data.id);
@@ -592,6 +592,11 @@ export function kbCommand() {
     )
     .option("--cron <expr>", "Run on this cron schedule")
     .option("--manual", "Run only when started")
+    .option("--min-items <count>", "Minimum pending items for a scheduled run (1–30, default 1)")
+    .option(
+      "--max-age-minutes <minutes>",
+      "Run at the next check once the oldest item reaches this age (1–10080, default 1440)",
+    )
     .option("-i, --instructions <file>", "Read the instructions from a file")
     .option("--enable", "Let the schedule run")
     .option("--disable", "Pause the schedule")
@@ -605,6 +610,8 @@ export function kbCommand() {
           backend?: string;
           cron?: string;
           manual?: boolean;
+          minItems?: string;
+          maxAgeMinutes?: string;
           instructions?: string;
           enable?: boolean;
           disable?: boolean;
@@ -619,6 +626,10 @@ export function kbCommand() {
             ...(opts.backend ? { backend: opts.backend } : {}),
             ...(opts.cron ? { schedule: { type: "cron" as const, cron: opts.cron } } : {}),
             ...(opts.manual ? { schedule: { type: "manual" as const } } : {}),
+            ...(opts.minItems !== undefined ? { min_items: Number(opts.minItems) } : {}),
+            ...(opts.maxAgeMinutes !== undefined
+              ? { max_age_minutes: Number(opts.maxAgeMinutes) }
+              : {}),
             ...(opts.instructions
               ? { instructions: readFileSync(resolve(opts.instructions), "utf8") }
               : {}),
@@ -868,6 +879,7 @@ function printDigest(d: KbDigest) {
   console.log(
     `backend ${d.backend}  ${when}  ${d.enabled ? "enabled" : "paused"}  timeout ${d.timeout_secs}s  job ${d.job_id}`,
   );
+  console.log(`scheduled batch  minimum ${d.min_items}  maximum age ${d.max_age_minutes} min`);
   if (d.last_run)
     console.log(
       `last run    ${d.last_run.status} ${date(d.last_run.at)}${d.last_run.note ? `  ${flat(d.last_run.note)}` : ""}`,

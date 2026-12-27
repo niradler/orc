@@ -106,6 +106,10 @@ test("stopping a chunked response preserves partial text and a new send finishes
   await page.getByTestId("chat-send-button").click();
   await expect(page.getByTestId("chat-message-content").last()).toContainText("Partial response ✓");
   await page.getByTestId("chat-agent-model-button").click();
+  await page.getByTestId("chat-picker-tab-agent").click();
+  await expect(page.getByTestId("chat-agent-option-claude")).toBeDisabled();
+  await page.getByTestId("chat-picker-back").click();
+  await page.getByTestId("chat-picker-tab-model").click();
   await expect(
     page.getByTestId("chat-model-option-default").filter({ hasText: /^Agent default$/ }),
   ).toBeEnabled();

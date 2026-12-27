@@ -1,11 +1,14 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { backendSupportsToolAllowlist } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { readFlow } from "@orcai/core/flow-service";
 import { ulid } from "@orcai/core/ids";
 import {
   type JobAction,
   JobActionSchema,
   PICKUP_COMMAND,
+  type Routine,
   WebhookSubscriptionSchema,
 } from "@orcai/core/job-actions";
 import { publicJobEnvironment, storeJobEnvironment } from "@orcai/core/job-environment";
@@ -18,16 +21,18 @@ import {
 } from "@orcai/core/job-settings";
 import { createLogger } from "@orcai/core/logger";
 import { JobOverlapSchema, JobStatusSchema, JobTriggerTypeSchema } from "@orcai/core/types";
-import { getDb, getSqlite } from "@orcai/db/client";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { KB_DIGEST_COMMAND_PREFIX, kbDigestKbId } from "@orcai/db/kb-digest";
 import { gateway_sessions, job_run_logs, job_runs, jobs } from "@orcai/db/schema";
-import { deleteJob, withTx } from "@orcai/db/tx";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
+import { deleteJob, systemJobReason, withTx } from "@orcai/db/tx";
 import { digestBackendWarning } from "@orcai/knowledge";
 import { executeJob } from "@orcai/runner/executor";
 import { assertFactoryJobTarget } from "@orcai/runner/factory-jobs";
 import { syncJob, unscheduleJob } from "@orcai/runner/scheduler";
 import { Cron } from "croner";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import type { Context } from "hono";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";
 import { readJobWebhooks, saveJobWebhooks, validateJobWebhooks } from "../lib/job-webhooks.js";
 import { createRouter } from "../lib/router.js";
@@ -60,6 +65,24 @@ function assertNotDigestCommand(command: string | undefined): void {
     throw new ValidationError("Digest jobs are created from a knowledge base's digest settings");
 }
 
+function assertJobNameFree(
+  caller: string | undefined,
+  name: string,
+  selfId: string | null = null,
+): void {
+  const owner = getSqlite()
+    .query<{ id: string | null; project: string | null }, [string, string | null]>(
+      "SELECT p.id, p.name AS project FROM jobs j LEFT JOIN projects p ON p.id = j.project_id WHERE j.name = ? AND j.id IS NOT ?",
+    )
+    .get(name, selfId);
+  if (!owner) return;
+  if (owner.id && !new AgentProjectAccess(getSqlite(), caller).allows(owner.id))
+    throw new ConflictError(`Job name "${name}" is already used by another job`);
+  throw new ConflictError(
+    `Job name "${name}" is already used by a job ${owner.project ? `in project "${owner.project}"` : "outside any project"}`,
+  );
+}
+
 function assertDigestJobUpdate(command: string, body: Record<string, unknown>): void {
   const kbId = kbDigestKbId(command);
   if (!kbId) return;
@@ -88,6 +111,7 @@ function assertDigestJobUpdate(command: string, body: Record<string, unknown>): 
 
 const JobSchema = z
   .object({
+    system: z.boolean(),
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),
@@ -365,6 +389,61 @@ const runLogsRoute = createRoute({
   },
 });
 
+function assertRoutineSettings(
+  action: JobAction,
+  project: string | null | undefined,
+  name: string,
+  trigger: string,
+  notify: string,
+  id?: string,
+) {
+  if (action.type !== "agent") return;
+  if (action.memory_digest && !project)
+    throw new ValidationError("A memory digest needs a project");
+  if (!action.heartbeat) return;
+  const owner = action.heartbeat.owner;
+  const key = owner === "assistant" ? "heartbeat" : `${owner}-heartbeat`;
+  const home =
+    owner === "assistant"
+      ? loadConfig().assistant_state?.project_id
+      : getSqlite()
+          .query<{ project_id: string }, [string]>(
+            "SELECT project_id FROM assistant_bindings WHERE instance_id=?",
+          )
+          .get(owner)?.project_id;
+  if (
+    !project ||
+    home !== project ||
+    trigger !== "cron" ||
+    notify !== "never" ||
+    ![key, `${key}-${project}`].includes(name)
+  )
+    throw new ValidationError(
+      "Keep the heartbeat in the owning agent home with its preset name, cron trigger and notifications off",
+    );
+  if (
+    getSqlite()
+      .query(
+        "SELECT id FROM jobs WHERE project_id=? AND id!=? AND json_extract(action,'$.heartbeat.owner')=?",
+      )
+      .get(project, id ?? "", owner)
+  )
+    throw new ConflictError("Update the existing heartbeat for this agent");
+}
+function assertReadOnlyEnforced(action: JobAction): void {
+  // Heartbeats read task evidence directly and never launch the configured backend.
+  if (action.type !== "agent" || action.heartbeat) return;
+  const config = loadConfig().agent_loop;
+  const agent = action.agent === "default" ? config.default_backend : action.agent;
+  if (
+    action.permissions === "read_only" &&
+    !backendSupportsToolAllowlist(config.acp_commands?.[agent] ? "acp" : agent)
+  )
+    throw new ValidationError(
+      `Backend ${agent} cannot enforce read-only tools. Choose another permission level or a backend that supports it.`,
+    );
+}
+
 function assertAgentDestination(
   action: JobAction,
   settings: JobSettings | null | undefined,
@@ -393,8 +472,10 @@ function prepareEnvironment(input: JobEnvironment | undefined, previous: JobEnvi
 }
 
 function toDto(j: typeof jobs.$inferSelect) {
+  const { system_routine: _, ...fields } = j;
   return {
-    ...j,
+    ...fields,
+    system: systemJobReason(j) !== null,
     action: j.action ?? { type: "command" as const, command: j.command },
     webhooks: readJobWebhooks(j.id),
     env_vars: undefined,
@@ -467,15 +548,32 @@ app.openapi(getRoute, async (c) => {
 });
 
 app.openapi(createRoute_, async (c) => {
+  return c.json(toDto(await createJob(c.req.valid("json"), c)), 201);
+});
+
+export function createRoutineJob(input: z.input<typeof CreateJobSchema>, routine: Routine) {
+  return createJob(CreateJobSchema.parse(input), null, routine);
+}
+
+async function createJob(
+  body: z.output<typeof CreateJobSchema>,
+  c: Context | null,
+  routine?: Routine,
+) {
   const db = getDb();
-  const body = c.req.valid("json");
   assertValidCron(body.trigger_type, body.cron_expr);
   const action =
     body.action ?? (body.command ? { type: "command" as const, command: body.command } : null);
   if (!action) throw new ValidationError("Choose a job action");
+  assertRoutineSettings(action, body.project_id, body.name, body.trigger_type, body.notify_on);
   assertFactoryJobTarget(action, body.project_id ?? null, body.trigger_type);
+  assertReadOnlyEnforced(action);
   assertAgentDestination(action, body.settings, body.environment);
-  if (action.type === "task" && action.flow_name && !readFlow(action.flow_name))
+  if (
+    action.type === "task" &&
+    action.flow_name &&
+    !readFlow(action.flow_name, projectFolder(body.project_id))
+  )
     throw new ValidationError("Configured task flow does not exist");
   if (body.command && (action.type !== "command" || action.command !== body.command))
     throw new ValidationError("Command conflicts with action configuration");
@@ -484,6 +582,7 @@ app.openapi(createRoute_, async (c) => {
   if (bindings.length && body.trigger_type !== "webhook")
     throw new ValidationError("Webhook connections require the webhook trigger");
   validateJobWebhooks(bindings, body.project_id ?? null);
+  assertJobNameFree(c?.req.header("X-ORC-Session"), body.name);
   const now = new Date();
   const id = ulid();
 
@@ -492,6 +591,7 @@ app.openapi(createRoute_, async (c) => {
       .values({
         id,
         name: body.name,
+        system_routine: routine ?? null,
         description: body.description,
         command: action.type === "command" ? action.command : "",
         action,
@@ -530,8 +630,8 @@ app.openapi(createRoute_, async (c) => {
       action_type: action.type,
     },
   });
-  return c.json(toDto(job), 201);
-});
+  return job;
+}
 
 app.openapi(updateRoute, async (c) => {
   const db = getDb();
@@ -560,8 +660,16 @@ app.openapi(updateRoute, async (c) => {
   )
     throw new ValidationError("Command conflicts with action configuration");
   if (body.action?.type === "command") assertNotDigestCommand(body.action.command);
-  if (action.type === "task" && action.flow_name && !readFlow(action.flow_name))
+  if (
+    action.type === "task" &&
+    action.flow_name &&
+    !readFlow(
+      action.flow_name,
+      projectFolder(body.project_id !== undefined ? body.project_id : existing.project_id),
+    )
+  )
     throw new ValidationError("Configured task flow does not exist");
+  if (body.action !== undefined) assertReadOnlyEnforced(action);
   assertAgentDestination(
     action,
     body.settings ?? existing.settings,
@@ -572,7 +680,16 @@ app.openapi(updateRoute, async (c) => {
     bindings,
     body.project_id !== undefined ? body.project_id : (existing.project_id ?? null),
   );
+  if (body.name !== undefined) assertJobNameFree(c.req.header("X-ORC-Session"), body.name, id);
   const effectiveTrigger = body.trigger_type ?? existing.trigger_type;
+  assertRoutineSettings(
+    action,
+    body.project_id === undefined ? existing.project_id : body.project_id,
+    body.name ?? existing.name,
+    effectiveTrigger,
+    body.notify_on ?? existing.notify_on,
+    id,
+  );
   assertFactoryJobTarget(
     action,
     body.project_id === undefined ? existing.project_id : body.project_id,
@@ -640,12 +757,8 @@ app.openapi(deleteRoute, async (c) => {
   const { id } = c.req.valid("param");
   const existing = await db.query.jobs.findFirst({ where: eq(jobs.id, id) });
   if (!existing) throw new NotFoundError("Job", id);
-  if (existing.command === PICKUP_COMMAND)
-    throw new ValidationError("Disable automatic pickup instead of deleting its system job");
-  if (kbDigestKbId(existing.command))
-    throw new ValidationError(
-      "This job runs a knowledge base digest; remove the digest from the knowledge base instead",
-    );
+  const reason = systemJobReason(existing);
+  if (reason) throw new ValidationError(reason);
   deleteJob(id);
   unscheduleJob(id);
   recordAudit(c, {

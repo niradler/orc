@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { AgentDefinitionSchema } from "@orcai/core/agent-instances";
 import { loadConfig } from "@orcai/core/config";
 import { orcHome } from "@orcai/core/home";
+import { legacyMemoryDigestPrompt } from "@orcai/core/job-actions";
 import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
 import { getSqlite } from "@orcai/db/client";
-import { MemoryStore } from "@orcai/db/memories";
+import { MemoryStore, upgradeMemoryDigests } from "@orcai/db/memories";
 import { drainChatTurns, seedAssistant } from "../routes/chat";
 import type { createApp } from "../server";
 import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
@@ -64,13 +65,55 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   expect(own).toEqual({ id: thread.projectId, name: "orc-assistant", scope: thread.cwd });
   expect(assistantInstructions(own.scope)).toContain("Your own project is `orc-assistant`");
 
+  expect(assistantInstructions(own.scope)).toContain("knowledge base documents");
+  expect(assistantInstructions(own.scope)).toContain("**Set guardrails**");
+  expect(assistantInstructions(own.scope)).toContain("interactive dashboards");
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual(["memory-digest", "morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", "memory-digest", "morning-brief"]);
   expect(jobs("usr001")).toEqual([]);
+  const listing = await req(app, "GET", `/jobs?project_id=${own.id}`);
+  const { jobs: routines } = await listing.json<{
+    jobs: { id: string; system: boolean; name: string }[];
+  }>();
+  expect(routines).toHaveLength(3);
+  for (const job of routines) {
+    expect(job.system).toBe(true);
+    const url = `/jobs/${job.id}`;
+    const patch = await req(app, "PATCH", url, { enabled: false });
+    expect(await patch.json()).toMatchObject({ enabled: false, system: true });
+    expect((await req(app, "DELETE", url)).status).toBe(400);
+  }
+  const db = getSqlite();
+  const digest = routines.find((job) => job.name === "memory-digest");
+  if (!digest) throw new Error("Missing digest");
+  const readDigest = async () =>
+    (await req(app, "GET", `/jobs/${digest.id}`)).json<{ action: Record<string, unknown> }>();
+  expect(await readDigest()).toMatchObject({ action: { memory_digest: { stale_days: 30 } } });
+  const legacy = db.query(
+    "UPDATE jobs SET action=json_set(json_remove(action,'$.memory_digest'),'$.prompt',?) WHERE id=?",
+  );
+  legacy.run("Custom review", digest.id);
+  upgradeMemoryDigests(db);
+  expect(await readDigest()).toMatchObject({ action: { prompt: "Custom review" } });
+  expect((await readDigest()).action).not.toHaveProperty("memory_digest");
+  legacy.run(legacyMemoryDigestPrompt(own.name), digest.id);
+  getSqlite().query("UPDATE jobs SET system_routine=NULL WHERE project_id=?").run(own.id);
+  await seedAssistant(own);
+  expect(
+    getSqlite()
+      .query("SELECT count(*) n FROM jobs WHERE project_id=? AND system_routine IS NOT NULL")
+      .get(own.id),
+  ).toEqual({ n: 3 });
+  upgradeMemoryDigests(db);
+  expect(await readDigest()).toMatchObject({
+    enabled: false,
+    system: true,
+    action: { memory_digest: { stale_days: 30 } },
+  });
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ? AND name = 'morning-brief'").run(own.id);
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual(["memory-digest"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", "memory-digest"]);
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ?").run(own.id);
   const { updateGlobalConfig } = await import("@orcai/core/config");
@@ -78,8 +121,9 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
     config.assistant_state = { project_id: own.id, seeded_jobs: ["memory-digest"] };
   });
   await Promise.all([seedAssistant(own), seedAssistant(own)]);
-  expect(jobs(own.id)).toEqual(["morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", "morning-brief"]);
   expect(loadConfig().assistant_state?.seeded_jobs?.sort()).toEqual([
+    "heartbeat",
     "memory-digest",
     "morning-brief",
   ]);
@@ -94,14 +138,22 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
     )
     .run();
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual([`memory-digest-${own.id}`, "morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", `memory-digest-${own.id}`, "morning-brief"]);
   expect(jobs("usr001")).toEqual(["memory-digest"]);
+  expect(await (await req(app, "GET", "/jobs/oth001")).json()).toMatchObject({ system: false });
+  const fallback = getSqlite()
+    .query<{ id: string }, [string]>("SELECT id FROM jobs WHERE name=?")
+    .get(`memory-digest-${own.id}`);
+  expect(await (await req(app, "GET", `/jobs/${fallback?.id}`)).json()).toMatchObject({
+    system: true,
+  });
   updateGlobalConfig((config) => {
     config.assistant_state = { project_id: own.id, seeded_jobs: [] };
   });
   await seedAssistant(own);
-  expect(jobs(own.id)).toEqual([`memory-digest-${own.id}`, "morning-brief"]);
+  expect(jobs(own.id)).toEqual(["heartbeat", `memory-digest-${own.id}`, "morning-brief"]);
   expect(loadConfig().assistant_state?.seeded_jobs?.sort()).toEqual([
+    "heartbeat",
     "memory-digest",
     "morning-brief",
   ]);

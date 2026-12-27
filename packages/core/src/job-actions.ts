@@ -1,8 +1,31 @@
 import { z } from "zod";
 import { AgentRunSchema, optionsExceedPermissions } from "./agent-run.js";
 import { agentEffortValues } from "./chat-options.js";
+import { HeartbeatSchema } from "./standing-goal.js";
 
 export const PICKUP_COMMAND = "__internal:flow-pickup__";
+
+export const RoutineSchema = z.enum(["morning-brief", "memory-digest", "heartbeat"]);
+export type Routine = z.infer<typeof RoutineSchema>;
+
+export const MEMORY_DIGEST_INSTRUCTIONS =
+  "Read the memory-digest skill with skill_read and follow it exactly.";
+export const DEFAULT_DIGEST_DAYS = 30;
+export const NativeMemoryMode = z.enum(["off", "learn", "maintain"]);
+export const MemoryDigestSchema = z.strictObject({
+  stale_days: z.number().int().min(1).max(36500),
+  native_mode: NativeMemoryMode.optional().describe(
+    "Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.",
+  ),
+});
+
+export function legacyMemoryDigestPrompt(projectName: string) {
+  return [
+    "Read the memory-digest skill with skill_read and follow it exactly.",
+    `project: ${projectName}`,
+    "stale_days: 30",
+  ].join("\n");
+}
 
 export const LearningChangeSchema = z.strictObject({
   source: z.string().min(1).max(250),
@@ -80,10 +103,25 @@ export const JobActionSchema = z.discriminatedUnion("type", [
       type: z.literal("agent"),
       prompt: z.string().trim().min(1).max(100000),
       ...AgentRunSchema.shape,
+      heartbeat: HeartbeatSchema.optional(),
+      memory_digest: MemoryDigestSchema.optional(),
       mcp: z.enum(["none", "meta", "full", "restricted"]).optional(),
     })
     .strict()
     .superRefine((action, context) => {
+      if (action.heartbeat && action.memory_digest)
+        context.addIssue({ code: "custom", message: "A heartbeat cannot run a memory digest" });
+      if (
+        action.memory_digest?.native_mode &&
+        action.memory_digest.native_mode !== "off" &&
+        (action.permissions !== "read_only" || action.mcp !== "meta")
+      )
+        context.addIssue({
+          code: "custom",
+          message: "Native memory review requires Read-only tools and Meta ORC tools",
+        });
+      if (action.heartbeat && (action.permissions !== "read_only" || action.mcp !== "none"))
+        context.addIssue({ code: "custom", message: "Heartbeat requires read_only and mcp none" });
       const efforts = action.effort
         ? agentEffortValues(action.agent === "codex-cli" ? "codex" : action.agent)
         : null;

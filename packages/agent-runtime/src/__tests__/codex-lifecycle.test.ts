@@ -2,9 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resetConfig } from "@orcai/core/config";
 import { hostSpawn } from "@orcai/core/exec-host";
 import { CodexAppSession } from "../codex-app.js";
-import { type AgentEvent, NativeSessionUnavailableError } from "../types.js";
+import { type AgentEvent, NativeSessionUnavailableError, SteerNotConsumedError } from "../types.js";
 
 const owned: { cwd: string; session: CodexAppSession }[] = [];
 afterEach(async () => {
@@ -13,6 +14,16 @@ afterEach(async () => {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+async function withLimit(name: string, run: () => Promise<void>) {
+  process.env[name] = String(1024 * 1024);
+  resetConfig();
+  try {
+    await run();
+  } finally {
+    delete process.env[name];
+    resetConfig();
+  }
+}
 function fixture(
   body: string,
   launch?: () => Promise<void>,
@@ -125,6 +136,29 @@ test("rejects concurrent sends before asynchronous startup launches a second pro
   expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
 });
 
+test("steering before native startup was never dispatched and may safely queue", async () => {
+  const { session, cwd } = fixture(
+    `if(m.method==='turn/start') emit({id:m.id,result:{turn:{id:'current'}}}); if(m.method==='turn/interrupt') emit({id:m.id,result:{}});`,
+  );
+  const sending = session.send("hello");
+  expect(session.capabilities.steering).toBe(false);
+  await expect(session.steer("early")).rejects.toBeInstanceOf(SteerNotConsumedError);
+  await sending;
+  expect(session.capabilities.steering).toBe(true);
+  expect(readFileSync(join(cwd, "wire.ndjson"), "utf8")).not.toContain("turn/steer");
+});
+
+for (const result of [{ turnId: "other" }, {}, null])
+  test(`rejects an unmatched Codex steer acknowledgement ${JSON.stringify(result)}`, async () => {
+    const { session } =
+      fixture(`if(m.method==='turn/start') emit({id:m.id,result:{turn:{id:'current'}}});
+ if(m.method==='turn/steer') emit({id:m.id,result:${JSON.stringify(result)}}); if(m.method==='turn/interrupt') emit({id:m.id,result:{}});`);
+    await session.send("hello");
+    const error = await session.steer("focus").catch((cause: Error) => cause);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toContain("did not acknowledge");
+  });
+
 test("steers and interrupts the same native turn without replacing its thread", async () => {
   const { session, cwd } =
     fixture(`if(m.method==='turn/start') emit({id:m.id,result:{turn:{id:'current'}}});
@@ -178,12 +212,16 @@ test("surfaces stdout closing mid-turn instead of leaving the event consumer wai
 }, 4000);
 
 test("bounds unterminated protocol frames before the newline arrives", async () => {
-  const { session } = fixture(
-    `if(m.method==='turn/start') {emit({id:m.id,result:{turn:{id:'current'}}});process.stdout.write('x'.repeat(2100000));}`,
-  );
-  await session.send("hello");
-  const events = await collect(session);
-  expect(events.some((e) => e.type === "error" && e.data.includes("limit"))).toBe(true);
+  await withLimit("ORC_AGENT_MAX_MESSAGE_BYTES", async () => {
+    const { session } = fixture(
+      `if(m.method==='turn/start') {emit({id:m.id,result:{turn:{id:'current'}}});process.stdout.write('x'.repeat(2100000));}`,
+    );
+    await session.send("hello");
+    const events = await collect(session);
+    expect(
+      events.some((e) => e.type === "error" && e.data.includes("agent_output.max_message_bytes")),
+    ).toBe(true);
+  });
 }, 4000);
 
 test("closing during startup prevents a late process launch", async () => {
@@ -239,17 +277,55 @@ test("native image inputs, plans and token usage survive protocol normalization"
   });
 });
 
-test("many small frames cannot overflow the pending response buffer", async () => {
+test("a Codex queue past max_turn_bytes trims tool output and still completes", async () => {
+  await withLimit("ORC_AGENT_MAX_TURN_BYTES", async () => {
+    const { session } = fixture(`if(m.method==='turn/start') {
+    emit({id:m.id,result:{turn:{id:'current'}}});
+    for(let i=0;i<3;i++){
+      const item={type:'commandExecution',id:'cmd'+i,command:'cat big',status:'completed',exitCode:0,aggregatedOutput:'x'.repeat(600000)};
+      notify('item/started',{turnId:'current',item:{...item,aggregatedOutput:''}});
+      notify('item/completed',{turnId:'current',item});
+    }
+    notify('turn/completed',{turn:{id:'current',status:'completed'}});
+  }`);
+    await session.send("large output");
+    await Bun.sleep(150);
+    const events = await collect(session);
+    const results = events.flatMap((e) => (e.type === "tool_result" ? [e.data.content] : []));
+    expect(results).toHaveLength(3);
+    expect(results[0]).toHaveLength(600002);
+    for (const trimmed of results.slice(1)) {
+      expect(trimmed).toContain("agent_output.max_turn_bytes");
+      expect(trimmed.length).toBeLessThan(5000);
+    }
+    expect(events.some((e) => e.type === "error")).toBe(false);
+    expect(events.find((e) => e.type === "result")?.data).toMatchObject({ outcome: "completed" });
+  });
+}, 5000);
+
+test("a generated image completes the turn and reports its saved path, not its bytes", async () => {
   const { session } = fixture(`if(m.method==='turn/start') {
     emit({id:m.id,result:{turn:{id:'current'}}});
-    for(let i=0;i<230;i++)notify('item/agentMessage/delta',{turnId:'current',itemId:'a',delta:'x'.repeat(10000)});
+    const item={type:'imageGeneration',id:'img',status:'completed',revisedPrompt:'a cover',result:'A'.repeat(3600000),savedPath:'/tmp/cover.png'};
+    notify('item/started',{turnId:'current',item:{...item,status:'inProgress',result:''}});
+    notify('item/completed',{turnId:'current',item});
+    notify('turn/completed',{turn:{id:'current',status:'completed',items:[item]}});
   }`);
-  await session.send("large output");
-  await Bun.sleep(100);
+  await session.send("draw a cover");
   const events = await collect(session);
-  expect(events.some((e) => e.type === "error" && e.data.includes("output limit"))).toBe(true);
-  expect(events.some((e) => e.type === "result")).toBe(false);
-}, 5000);
+  expect(events.find((e) => e.type === "tool_use")?.data).toMatchObject({
+    id: "img",
+    name: "imageGeneration",
+    input: JSON.stringify("a cover"),
+  });
+  expect(events.find((e) => e.type === "tool_result")?.data).toEqual({
+    toolUseId: "img",
+    content: JSON.stringify("/tmp/cover.png"),
+    isError: false,
+  });
+  expect(events.some((e) => e.type === "error")).toBe(false);
+  expect(events.find((e) => e.type === "result")?.data).toMatchObject({ outcome: "completed" });
+}, 10000);
 
 test("queued start acknowledgments wait for the native turn before interruption", async () => {
   const { session } = fixture(`if(m.method==='turn/start') {
@@ -281,6 +357,25 @@ test("a non-retryable native error settles the consumer without requiring a comp
   expect(events).not.toBeNull();
   expect(events).toContainEqual({ type: "error", data: "provider unavailable" });
   expect(session.getRuntimeSessionId()).toBe("native");
+});
+
+test("a native error whose message is a JSON API body is shown as its inner message", async () => {
+  const body = JSON.stringify({
+    type: "error",
+    status: 400,
+    error: {
+      type: "invalid_request_error",
+      message: "The 'gpt-bogus' model is not supported.",
+      code: "model_not_found",
+    },
+  });
+  const { session } = fixture(`if(m.method==='turn/start') {
+    emit({id:m.id,result:{turn:{id:'current'}}});
+    notify('error',{turnId:'current',willRetry:false,error:{message:${JSON.stringify(body)}}});
+  }`);
+  await session.send("fail");
+  const events = await collect(session);
+  expect(events).toContainEqual({ type: "error", data: "The 'gpt-bogus' model is not supported." });
 });
 
 test("Codex does not grant new approvals after Stop even when live permissions were loosened", async () => {

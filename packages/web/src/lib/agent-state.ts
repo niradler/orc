@@ -99,31 +99,6 @@ export function liveSessionState(
   return base;
 }
 
-export function chatSessionState(input: {
-  needsYou: boolean;
-  failed: boolean;
-  streaming: boolean;
-  reconnecting: boolean;
-  refreshing: boolean;
-  turnElsewhere: boolean;
-  runClaim: boolean;
-  hasThread: boolean;
-  workingChildren?: number;
-  waitingChildren?: number;
-}): AgentState | null {
-  if (input.needsYou || (input.waitingChildren ?? 0) > 0) return "needs-you";
-  if (input.failed) return "failed";
-  if (
-    input.streaming ||
-    input.reconnecting ||
-    input.turnElsewhere ||
-    (input.refreshing && input.runClaim) ||
-    (input.workingChildren ?? 0) > 0
-  )
-    return "working";
-  return input.hasThread ? "idle" : null;
-}
-
 type Waiting = NonNullable<LiveSession["waiting_for"]>;
 
 const shortTool = (tool: string) => tool.split("__").pop() || tool;
@@ -133,5 +108,11 @@ export function waitingLabel(waiting: Waiting): string {
 }
 
 export function pendingLabel(waiting: Waiting): string {
-  return `${waiting.tool ? `${shortTool(waiting.tool)} ` : ""}${waiting.reason} pending · sends queue`;
+  const waitingText =
+    waiting.reason === "permission"
+      ? "Waiting for permission"
+      : waiting.reason === "question"
+        ? "Waiting for answer"
+        : `Waiting for ${waiting.reason}`;
+  return `${waitingText}${waiting.tool ? ` · ${shortTool(waiting.tool)}` : ""} · messages queue`;
 }

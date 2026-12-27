@@ -20,6 +20,7 @@ export type BrowserSession = {
 
 export type WorkspacePreferences = {
   attention_retention_hours?: number;
+  notify_external_sessions?: boolean;
   notification_retention_days?: number;
   audit_retention_days?: number;
   job_history_retention_days?: number;
@@ -31,6 +32,7 @@ export type WorkspacePreferences = {
   database_size_action?: "warn" | "prune";
   theme?: "dark" | "light";
   terminal_font?: string;
+  ai_session_titles?: boolean;
   chat?: ChatSettings;
   idle_compaction?: IdleCompactionPolicy;
   favorite_models?: FavoriteModel[];

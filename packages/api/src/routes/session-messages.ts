@@ -1,7 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { changes } from "@orcai/core/changes";
 import { ChatQuestionSchema } from "@orcai/core/chat";
-import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ChatUiActionReportSchema } from "@orcai/core/chat-ui";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   SessionLineageSchema,
   SessionMessageCreateSchema,
@@ -27,13 +28,15 @@ import {
   sessionLineage,
   sessionSubagents,
 } from "../sessions/control.js";
-import { resolveSessionRef } from "../sessions/resolve.js";
+import { nativeLaunchFamily, resolveSessionRef } from "../sessions/resolve.js";
 import { chatControl } from "../sessions/turns.js";
+import { reportUiAction } from "../sessions/ui-actions.js";
 import { chatStatus, spawnChat, stopSession } from "./chat.js";
 
 const app = createRouter();
 app.use("/session-messages/*", bodyLimit({ maxSize: 20000 }));
 app.use("/session-messages", bodyLimit({ maxSize: 20000 }));
+app.use("/sessions/live/:id/ui-actions", bodyLimit({ maxSize: 512_000 }));
 
 const params = z.object({ id: z.string().min(1).max(200) });
 const message = {
@@ -115,6 +118,33 @@ app.openapi(
       ),
       200,
     ),
+);
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/sessions/live/{id}/ui-actions",
+    tags: ["Sessions"],
+    summary: "Report the result of a pressed chat button to the chat that offered it",
+    request: {
+      params,
+      body: { content: { "application/json": { schema: ChatUiActionReportSchema } } },
+    },
+    responses: {
+      200: {
+        description: "Recorded event and its target; a repeated press_id returns the first one",
+        content: { "application/json": { schema: SessionMessageResultSchema } },
+      },
+      403: { description: "Agent sessions cannot report button presses" },
+      404: { description: "Chat not found" },
+      409: { description: "The press_id was already used for a different result" },
+    },
+  }),
+  async (c) => {
+    if (c.req.header("X-ORC-Session"))
+      throw new ForbiddenError("Only the web chat can report a button press");
+    return c.json(await reportUiAction(c.req.valid("param").id, c.req.valid("json")), 200);
+  },
 );
 
 app.openapi(
@@ -238,8 +268,9 @@ app.openapi(
     responses: status,
   }),
   (c) => {
-    const current = chatStatus(c.req.valid("param").id);
-    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(current.project_id);
+    const id = c.req.valid("param").id;
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    const current = chatStatus(id, visibleSession(id, access));
     return c.json(current, 200);
   },
 );
@@ -269,8 +300,9 @@ app.openapi(
     },
   }),
   (c) => {
-    const current = chatStatus(c.req.valid("param").id);
-    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(current.project_id);
+    const id = c.req.valid("param").id;
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    const current = chatStatus(id, visibleSession(id, access));
     const pending = chatControl().question?.(current.session_id);
     if (!pending) throw new NotFoundError("Pending question", current.session_id);
     return c.json(
@@ -298,19 +330,20 @@ app.openapi(
   }),
   (c) => {
     const id = c.req.valid("param").id;
-    const resolved = resolveSessionRef(id);
     const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    const resolved = visibleSession(id, access);
     const ids = new Set<string>([id]);
     if (resolved) {
       for (const candidate of [resolved.chatId, resolved.liveId, resolved.nativeId]) {
         if (candidate) ids.add(candidate);
       }
     }
+    const children = new ChatStore(getSqlite()).children([...ids]).map((child) => child.id);
+    const native = nativeLaunchFamily(resolved?.gateway ?? null);
     return c.json(
       {
-        sessions: new ChatStore(getSqlite())
-          .children([...ids])
-          .map((child) => chatStatus(child.id))
+        sessions: [...new Set([...children, ...native.children])]
+          .map((child) => chatStatus(child))
           .filter((child) => access.allows(child.project_id)),
       },
       200,
@@ -332,8 +365,19 @@ app.openapi(
       },
     },
   }),
-  (c) => c.json(sessionLineage(c.req.valid("param").id), 200),
+  (c) => {
+    const id = c.req.valid("param").id;
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    return c.json(sessionLineage(id, visibleSession(id, access)), 200);
+  },
 );
+
+function visibleSession(id: string, access: AgentProjectAccess) {
+  const ref = resolveSessionRef(id);
+  if (ref?.gateway) access.require(ref.gateway.project_id);
+  if (ref?.thread) access.require(ref.thread.projectId ?? null);
+  return ref;
+}
 
 app.openapi(
   createRoute({
@@ -366,11 +410,7 @@ function waitFor(
   callerId: string | undefined,
 ): Promise<{ sessions: SessionStatus[]; timedOut: boolean }> {
   const access = new AgentProjectAccess(getSqlite(), callerId);
-  const read = (id: string) => {
-    const current = chatStatus(id);
-    access.require(current.project_id);
-    return current;
-  };
+  const read = (id: string) => chatStatus(id, visibleSession(id, access));
   const initial = ids.map(read);
   const done = (current: SessionStatus[]) => {
     const flags = current.map((status, index) =>

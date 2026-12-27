@@ -51,6 +51,8 @@ const logger = createLogger("api:session-sync");
 
 /** Unmapped folders shell out to git; this caps concurrent probes during a reconcile. */
 const MAPPING_CONCURRENCY = 8;
+const CHANGE_DEBOUNCE_MS = 300;
+const RECONCILE_MS = 5 * 60_000;
 
 const selectedHostAlias = (): string | null => {
   const host = resolveExecHost();
@@ -93,7 +95,7 @@ const defaultAdapters = (host: ExecHost = resolveExecHost()): SessionAdapter[] =
 
 let currentAdapters: SessionAdapter[] = defaultAdapters();
 let liveRegistryDir: string | null = null;
-const lastRun = new Map<string, number>();
+const written = new Map<string, { id: string; fingerprint: string }>();
 let chain: Promise<unknown> = Promise.resolve();
 let tokenChain: Promise<unknown> = Promise.resolve();
 let usageChain: Promise<unknown> = Promise.resolve();
@@ -247,17 +249,18 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
   // The column keeps whole seconds; storing the truncated value avoids a rewrite on
   // every sync for an activity timestamp that only differs below a second.
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
-  // Native (backend-level) parentage belongs in parent_session_id. The
-  // spawned_from_session_id column is the ORC spawn marker and is only written
-  // when ORC itself launches the session, so discovery must never clobber it.
-  const nativeParentId = r.spawnedFromId ?? r.parentId;
+  // A provider launch is display evidence, never ORC control authority. Repair
+  // legacy subagent classification only when discovery reports the relationship.
+  const starter = r.spawnedFromId && r.spawnedFromId !== r.externalId ? r.spawnedFromId : null;
   const fields = {
     title: oneLine(r.title, 120),
     status: r.status,
     last_activity_at: lastActivityAt,
     updated_at: new Date(),
     ...(r.cwd !== undefined && { cwd: r.cwd }),
-    ...(nativeParentId !== undefined && { parent_session_id: nativeParentId }),
+    ...(r.spawnedFromId !== undefined || r.parentId !== undefined
+      ? { native_starter_id: starter, parent_session_id: starter ? null : (r.parentId ?? null) }
+      : {}),
     ...(r.summary !== undefined && { summary: r.summary }),
     ...(r.pid !== undefined && { pid: r.pid }),
     ...(r.transcriptPath !== undefined && {
@@ -442,7 +445,7 @@ const USAGE_QUEUE_LIMIT = 40;
 /** A failing session yields the queue to older ones instead of retrying every sync. */
 const USAGE_RETRY_COOLDOWN_MS = 10 * 60_000;
 const usageFailures = new Map<string, number>();
-let requestUsageFollowUp: (() => void) | undefined;
+let requestUsageFollowUp: ((backend: string) => void) | undefined;
 
 function usageCoolingDown(id: string, now = Date.now()): boolean {
   const failedAt = usageFailures.get(id);
@@ -469,11 +472,20 @@ function queueUsage(
     .catch((err) => logger.error("usage index failed", err));
 }
 
-async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
+const fingerprint = (record: SessionRecord) =>
+  JSON.stringify(record, (_key, value) => (typeof value === "function" ? undefined : value));
+
+async function syncAdapter(
+  adapter: SessionAdapter,
+  changed?: ReadonlySet<string>,
+): Promise<SyncResult> {
   const started = Date.now();
   const executionHost = selectedHostAlias();
   try {
-    const records = await adapter.list(await loadKnown(adapter.backend, executionHost));
+    const records = await adapter.list(await loadKnown(adapter.backend, executionHost), changed);
+    const writtenPrefix = `${JSON.stringify([adapter.backend, executionHost])}:`;
+    if (!changed)
+      for (const key of written.keys()) if (key.startsWith(writtenPrefix)) written.delete(key);
     const pending = new Map(runStates.get(pendingKey(adapter.backend, executionHost)));
     let pendingChanged = false;
     const usageJobs: {
@@ -483,7 +495,12 @@ async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
       version?: number | undefined;
     }[] = [];
     for (const r of records) {
-      const id = await upsertRecord(r, executionHost);
+      const key = writtenPrefix + r.externalId;
+      const print = fingerprint(r);
+      const previous = written.get(key);
+      const id =
+        previous?.fingerprint === print ? previous.id : await upsertRecord(r, executionHost);
+      written.set(key, { id, fingerprint: print });
       const activeAt = r.lastActivityAt.getTime();
       if (activity.has(id) && activity.get(id) !== activeAt) touched.add(id);
       activity.set(id, activeAt);
@@ -524,7 +541,7 @@ async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
             [],
           ),
         );
-        if (backlog) requestUsageFollowUp?.();
+        if (backlog) requestUsageFollowUp?.(adapter.backend);
       });
     }
     const seen = records.map((r) => r.externalId);
@@ -545,6 +562,7 @@ async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
       .update(gateway_sessions)
       .set({ status: "stopped", updated_at: new Date() })
       .where(unseenCondition);
+    for (const row of stopping) written.delete(writtenPrefix + row.runtime_session_id);
     for (const row of stopping)
       notifyNativeParent(row, {
         previous: row.status,
@@ -563,22 +581,24 @@ async function syncAdapter(adapter: SessionAdapter): Promise<SyncResult> {
       ms: Date.now() - started,
       error: err instanceof Error ? err.message : String(err),
     };
-  } finally {
-    lastRun.set(adapter.backend, Date.now());
   }
 }
 
 export function runSync(
   adapters: SessionAdapter[] = currentAdapters,
-  opts: { force?: boolean; changedBackends?: ReadonlySet<string> } = {},
+  opts: {
+    force?: boolean;
+    changedBackends?: ReadonlySet<string>;
+    changedPaths?: ReadonlyMap<string, ReadonlySet<string>>;
+  } = {},
 ): Promise<SyncResult[]> {
   return serialized(async () => {
     const results: SyncResult[] = [];
     const covered = new Set<string>();
     for (const adapter of adapters) {
-      const due = Date.now() - (lastRun.get(adapter.backend) ?? 0) >= adapter.minIntervalMs;
-      if (opts.force || due || opts.changedBackends?.has(adapter.backend)) {
-        const result = await syncAdapter(adapter);
+      if (opts.force || !opts.changedBackends || opts.changedBackends.has(adapter.backend)) {
+        const paths = opts.force ? undefined : opts.changedPaths?.get(adapter.backend);
+        const result = await syncAdapter(adapter, paths);
         results.push(result);
         if (!result.error) covered.add(adapter.backend);
       } else if (opts.changedBackends) {
@@ -594,6 +614,9 @@ export function runSync(
       )) {
         if (covered.has(record.backend)) continue;
         await upsertRecord(record, selectedHostAlias());
+        written.delete(
+          `${JSON.stringify([record.backend, selectedHostAlias()])}:${record.externalId}`,
+        );
       }
     }
     await synchronized?.();
@@ -685,7 +708,7 @@ export function discoverJobSession(
 
 export function refreshConfiguredSessionAdapters(): void {
   currentAdapters = defaultAdapters();
-  lastRun.clear();
+  written.clear();
   refreshWatchers?.();
 }
 
@@ -716,7 +739,7 @@ export function startSessionWatcher(
       : opts.registryDir;
   let stopped = false;
   let forceAll = false;
-  let dirty = new Set<string>();
+  let dirty = new Map<string, Set<string> | null>();
   const changedPaths = new Set<string>();
   let syncing = false;
   let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -725,11 +748,15 @@ export function startSessionWatcher(
   const fileWatchers: (() => void)[] = [];
   let watcherGeneration = 0;
   const processes = new Map<string, () => void>();
-  const schedule = (changed: string[] = [], backend?: string): void => {
+  const schedule = (changed: string[] | null = null, backend?: string): void => {
     if (stopped) return;
-    for (const path of changed) changedPaths.add(path);
-    if (backend) dirty.add(backend);
-    else forceAll = true;
+    for (const path of changed ?? []) changedPaths.add(path);
+    if (!changed && !backend) forceAll = true;
+    for (const name of backend ? [backend] : changed ? currentAdapters.map((a) => a.backend) : []) {
+      const paths = dirty.get(name);
+      if (!changed) dirty.set(name, null);
+      else if (paths !== null) dirty.set(name, new Set([...(paths ?? []), ...changed]));
+    }
     arm();
   };
   // Events arriving during a scan belong to the next batch. Re-arming must
@@ -740,12 +767,15 @@ export function startSessionWatcher(
       debounce = undefined;
       const force = forceAll;
       forceAll = false;
-      const changedBackends = dirty;
-      dirty = new Set();
+      const changedBackends = new Set(dirty.keys());
+      const changedByBackend = new Map(
+        [...dirty].flatMap(([name, paths]) => (paths ? [[name, paths] as const] : [])),
+      );
+      dirty = new Map();
       const paths = [...changedPaths];
       changedPaths.clear();
       syncing = true;
-      void runSync(currentAdapters, { force, changedBackends })
+      void runSync(currentAdapters, { force, changedBackends, changedPaths: changedByBackend })
         .then(() => {
           const active = [...touched];
           touched.clear();
@@ -759,7 +789,7 @@ export function startSessionWatcher(
           syncing = false;
           if (forceAll || dirty.size) arm();
         });
-    }, 100);
+    }, CHANGE_DEBOUNCE_MS);
     debounce.unref();
   }
   synchronized = async () => {
@@ -772,6 +802,7 @@ export function startSessionWatcher(
     });
     const keys = new Set<string>();
     let nextExpiration = Number.POSITIVE_INFINITY;
+    const expiring = new Set<string>();
     let reapedDeadPids = false;
     for (const row of rows) {
       if (row.pid && !row.execution_host && row.pid !== process.pid && !isAlive(row.pid)) {
@@ -786,6 +817,9 @@ export function startSessionWatcher(
             waiting: false,
             wasWaiting: false,
           });
+        written.delete(
+          `${JSON.stringify([row.backend, row.execution_host])}:${row.runtime_session_id}`,
+        );
         reapedDeadPids = true;
         continue;
       }
@@ -797,14 +831,16 @@ export function startSessionWatcher(
             key,
             watchProcessExit(execHostFor(row.execution_host), row.pid, () => {
               processes.delete(key);
-              schedule();
+              schedule([], row.backend);
             }),
           );
       } else if (!row.pid && row.backend === "codex") {
         // Advisory locks can be released on process exit without changing any watched file.
         nextExpiration = Math.min(nextExpiration, Date.now() + 30_000);
+        expiring.add(row.backend);
       } else if (!row.pid && row.status === "running" && row.last_activity_at) {
         const expires = row.last_activity_at.getTime() + 30_050;
+        expiring.add(row.backend);
         nextExpiration = Math.min(
           nextExpiration,
           expires > Date.now() ? expires : Date.now() + 1_000,
@@ -819,7 +855,12 @@ export function startSessionWatcher(
       }
     clearTimeout(expiration);
     if (Number.isFinite(nextExpiration)) {
-      expiration = setTimeout(schedule, Math.max(1, nextExpiration - Date.now()));
+      expiration = setTimeout(
+        () => {
+          for (const backend of expiring) schedule([], backend);
+        },
+        Math.max(1, nextExpiration - Date.now()),
+      );
       expiration.unref();
     }
   };
@@ -835,10 +876,7 @@ export function startSessionWatcher(
     const watchLocal = (path: string, backend?: string) => {
       fileWatchers.push(
         watchResourcePath(path, (changed) =>
-          schedule(
-            changed.map((name) => join(path, name)),
-            backend,
-          ),
+          schedule(changed.length ? changed.map((name) => join(path, name)) : null, backend),
         ),
       );
     };
@@ -900,7 +938,9 @@ export function startSessionWatcher(
     schedule();
   };
   refreshWatchers = attach;
-  requestUsageFollowUp = schedule;
+  requestUsageFollowUp = (backend) => schedule([], backend);
+  const reconcile = setInterval(() => schedule(), RECONCILE_MS);
+  reconcile.unref();
   const unsubscribe = changes.subscribe(({ resources }) => {
     if (
       (!opts.adapters && resources.includes("settings")) ||
@@ -915,6 +955,7 @@ export function startSessionWatcher(
     unsubscribe();
     clearTimeout(debounce);
     clearTimeout(expiration);
+    clearInterval(reconcile);
     for (const stop of fileWatchers) stop();
     for (const stop of processes.values()) stop();
     synchronized = undefined;

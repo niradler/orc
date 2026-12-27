@@ -8,6 +8,12 @@ A memory is a short project or explicitly shared global fact (ports, conventions
 
 At work-unit completion, `orc-sdlc` directs the agent to the delivery section of `references/review-and-delivery.md`. It reviews actual memory changes, corrects contradictions within scope, and records verified reusable lessons in the relevant KB or maintained documentation. No durable learning means no new write. `orc-platform` supplies memory operations in `references/memory.md` and knowledge, embedding and document operations in `references/knowledge.md`. This is agent workflow guidance, not guaranteed review of every session from an external client.
 
+## Native project evidence
+
+The optional job setting `memory_digest.native_mode` is independent of manual transfers and the Claude sharing rule. Scheduled reviews compare a fingerprint of scoped source revisions and verified claims against the last successful review. The worker receives only canonical topic names. Its read-only review must finish before the runner rechecks the project, job, notes and committed evidence. Pi also needs successful scoped skill and memory reads. No raw notes enter the memory ledger or prompts.
+
+The native verifier accepts bounded typed facts. A job can update its own records. Conflicts with other writers stay in the run report. Maintain records a minimal recovery entry in Audit before same-width edits to Claude port values. If interrupted, compare the old and new digits and source revision before restoring anything. A failed run leaves review due. No native file deletion, broad synchronization or change to native recall is part of this process.
+
 ## Ordinary retrieval
 
 - `search` searches KB documents first, then memories and tasks. A KB failure is reported without discarding memory and task results.
@@ -60,7 +66,7 @@ Run the source daemon (`bun run --filter orc-ai dev-daemon:start`) to run the sc
 
 A scheduled run is skipped when the digest has completed before and nothing new happened since: no open comments, no memory audit entries and no session summaries in the KB's project. Before opening a session a run checks the backend it would actually get, not just the stored name: `claude` resolves to acpx when its preflight fails, and acpx cannot enforce the list. That is not an error; the run logs and records a warning naming the resolved backend, then continues without the whitelist.
 
-A run claims the KB (one run at a time), opens the backend with an explicit tool allowlist (KB reads and writes, comments, read-only memory, audit and task history, `WebFetch`), and sends the digest's instructions plus up to 100 open comments and the 30 most recent session summaries since the last completed run. Open comments come first. The agent cannot run shell commands, change KB settings or start other digests.
+A run first waits for a free `agent_loop.max_workers` slot (queued for up to 15 minutes, separate from the run timeout; a scheduled run re-checks for new input after the wait). It then claims the KB (one run at a time), opens the backend with an explicit tool allowlist (KB reads and writes, comments, read-only memory, audit and task history, `WebFetch`), and sends the digest's instructions plus up to 100 open comments and the 30 most recent session summaries since the last completed run. Open comments come first. The agent cannot run shell commands, change KB settings or start other digests.
 
 Only `digest_complete` with the run's token marks the run completed and moves the "since" point; a timeout, agent error or missing confirmation fails the run, and the next run repeats the work. Each run is recorded as a worker session with its trace, and completion or failure is audited. Job failures use the scheduler's normal circuit breaker.
 

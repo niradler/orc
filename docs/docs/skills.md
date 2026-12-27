@@ -19,6 +19,30 @@ Use `-g` for a global install. An agent connected through [MCP](./mcp.md) can di
 | `orc-platform` | Work with ORC projects, sessions, tasks and knowledge. |
 | `orc-sdlc` | Plan, implement and review changes in a connected project. |
 
+## Review work against a plan
+
+In chat, ask the agent to “Put the dialog and keyboard tasks in one plan.
+Show me how to verify each change before I approve it. Keep the export task separate.”
+
+With `orc-sdlc`, the agent links one [scratchpad](./desktop-and-web.md#scratchpads) to the
+related tasks. Review the proposed checks and keep the agreed text with your
+approval. Later edits to a pad do not establish a new agreement.
+
+Ask “What changed from the approved plan in this PR?” The reviewer checks
+the current revision, identifies deviations and links evidence for the items
+in scope. Missing proof stays visible. A review does not approve a merge.
+
+## Share a review
+
+In chat, ask “Draft a PR comment. What changed, what did you verify and
+where should I look? Include the before and after. Don’t post.”
+
+Read the draft in the report or ask for a separate pad per review round.
+Open earlier reviews from the task’s attachments. To publish,
+name the PR and authorize the exact draft and commit. The agent checks the
+current revision and shares only the reviewed text. A new commit needs a
+fresh check. Posting a comment leaves human sign-off pending.
+
 ## Manage skills in ORC
 
 Open **Library → Skills** to find and edit skills. Each skill has a `SKILL.md` file and may include supporting files. Use the CLI to import, validate, inspect history or export a skill:
@@ -30,7 +54,7 @@ orc skill import https://github.com/owner/repo
 orc skill export my-skill ./exported-skill
 ```
 
-User skills live under `~/.orc/skills/<name>/SKILL.md`; package skills live inside their package. Imported GitHub skills do not overwrite existing skills. Sync preserves local-only edits and pauses when upstream changes conflict.
+User skills live under `ORC_HOME/skills/<name>/SKILL.md` (default `~/.orc`); package skills live inside their package. Imported GitHub skills do not overwrite existing skills. Sync preserves local-only edits and pauses when upstream changes conflict.
 
 | Limit | Value |
 | --- | --- |

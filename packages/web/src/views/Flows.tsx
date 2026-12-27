@@ -48,11 +48,11 @@ type Selection = {
 const touch = "max-md:min-h-11 max-md:min-w-11";
 
 export default function Flows({ projectId }: { projectId: string }) {
-  const { data: project } = useProject(projectId);
+  const allProjects = projectId === "all";
+  const { data: project } = useProject(allProjects ? null : projectId);
   const { data, isPending, error } = useSavedFlows(projectId);
   const taskFlows = useProjectTaskFlowRuns(projectId);
   const localFlows = useFlows();
-  const allProjects = projectId === "all";
   const { data: projects } = useProjects();
   const projectName = (id: string) => projects?.find((p) => p.id === id)?.name ?? id;
   const [tab, setTab] = useState<"saved" | "templates">();
@@ -326,7 +326,11 @@ export default function Flows({ projectId }: { projectId: string }) {
               <SheetTitle>{selectedTask.name}</SheetTitle>
             </SheetHeader>
             <SheetBody>
-              <TaskFlowHistory key={selectedTaskFlow} runs={selectedTask.runs} />
+              <TaskFlowHistory
+                key={selectedTaskFlow}
+                runs={selectedTask.runs}
+                projectId={allProjects ? undefined : projectId}
+              />
             </SheetBody>
           </SheetContent>
         </Sheet>
@@ -334,6 +338,7 @@ export default function Flows({ projectId }: { projectId: string }) {
       {selectedTask && !selectedTask.runs.length && (
         <FlowDetailSheet
           flowName={selectedTask.name}
+          projectId={allProjects ? undefined : projectId}
           open
           onClose={() => selectTaskFlow(undefined)}
           emptyRunHistory={!taskFlows.isFetching && !taskFlows.error}
@@ -343,7 +348,13 @@ export default function Flows({ projectId }: { projectId: string }) {
   );
 }
 
-function TaskFlowHistory({ runs }: { runs: TaskFlowRunSummary[] }) {
+function TaskFlowHistory({
+  runs,
+  projectId,
+}: {
+  runs: TaskFlowRunSummary[];
+  projectId?: string | undefined;
+}) {
   const [runId, selectRun] = useState<string>();
   const selected = runs.find((run) => run.id === runId) ?? runs[0];
   return (
@@ -370,7 +381,13 @@ function TaskFlowHistory({ runs }: { runs: TaskFlowRunSummary[] }) {
           </Button>
         ))}
       </section>
-      <FlowRunPanel key={selected.id} taskId={selected.task_id} runId={selected.id} inline />
+      <FlowRunPanel
+        key={selected.id}
+        taskId={selected.task_id}
+        projectId={projectId}
+        runId={selected.id}
+        inline
+      />
     </div>
   );
 }

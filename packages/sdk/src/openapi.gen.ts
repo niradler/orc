@@ -615,6 +615,8 @@ export interface paths {
                 query?: {
                     path?: string;
                     host?: "" | string;
+                    offset?: number | null;
+                    filter?: string;
                 };
                 header?: never;
                 path: {
@@ -1113,7 +1115,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1261,6 +1263,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -1293,6 +1303,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -1304,11 +1316,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -1334,6 +1350,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -1345,11 +1363,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -1377,7 +1399,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -1395,6 +1417,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -1416,6 +1439,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -1595,6 +1619,7 @@ export interface paths {
             parameters: {
                 query?: {
                     path?: string;
+                    q?: string;
                     threadId?: string;
                     host?: string;
                     cwd?: string;
@@ -1605,7 +1630,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Files and folders in that folder */
+                /** @description Files and folders in that folder, or files matching q across the checkout */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1758,6 +1783,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             supportsToolAllowlist: boolean;
                         };
@@ -1823,7 +1856,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1971,6 +2004,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2003,6 +2044,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2014,11 +2057,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -2044,6 +2091,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -2055,11 +2104,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -2087,7 +2140,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -2105,6 +2158,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -2126,6 +2180,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2251,7 +2306,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Include chats whose session a human hid from the list */
+                    /** @description Include chats a human hid from the list */
                     include_hidden?: "true" | "false";
                 };
                 header?: never;
@@ -2293,7 +2348,9 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -2347,7 +2404,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2495,6 +2552,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2527,6 +2592,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2538,11 +2605,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -2568,6 +2639,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -2579,11 +2652,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -2611,7 +2688,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -2629,6 +2706,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -2650,6 +2728,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2772,9 +2851,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -2804,7 +2886,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2952,6 +3034,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2984,6 +3074,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2995,11 +3087,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -3025,6 +3121,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -3036,11 +3134,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -3068,7 +3170,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -3086,6 +3188,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -3107,6 +3210,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -3224,6 +3328,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/threads/{id}/tools/{toolId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read one stored tool call in full, after a windowed read clipped its output. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    toolId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored tool call */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            type: "tool";
+                            id: string;
+                            name: string;
+                            input: string;
+                            result?: string;
+                            resultChars?: number;
+                            isError?: boolean;
+                            startedAt?: number;
+                            contentOffset?: number;
+                            /** @enum {string} */
+                            background?: "command" | "subagent";
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/threads/by-message/{id}": {
         parameters: {
             query?: never;
@@ -3264,7 +3420,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3412,6 +3568,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -3444,6 +3608,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -3455,11 +3621,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -3485,6 +3655,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -3496,11 +3668,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -3528,7 +3704,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -3546,6 +3722,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -3567,6 +3744,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -3783,7 +3961,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3931,6 +4109,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -3963,6 +4149,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -3974,11 +4162,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -4004,6 +4196,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -4015,11 +4209,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -4047,7 +4245,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -4065,6 +4263,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -4086,6 +4285,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4249,7 +4449,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -4397,6 +4597,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -4429,6 +4637,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -4440,11 +4650,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -4470,6 +4684,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -4481,11 +4697,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -4513,7 +4733,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -4531,6 +4751,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -4552,6 +4773,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4693,6 +4915,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            title: string;
                             changed: boolean;
                             running: boolean;
                             /** Format: uuid */
@@ -4751,7 +4974,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Session analytics for this chat: message, turn and tool counts from the stored transcript, plus context and cache usage recorded by the agent. */
+        /** @description Session analytics for this chat: message, turn and tool counts plus a context content breakdown from the stored transcript, and context and cache usage recorded by the agent. */
         get: {
             parameters: {
                 query?: never;
@@ -4943,6 +5166,28 @@ export interface paths {
                                     }[] | null;
                                 };
                             } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
+                            } | null;
                         };
                     };
                 };
@@ -4975,7 +5220,9 @@ export interface paths {
         /** @description Rebuild the conversation from its native session transcript. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5005,7 +5252,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5153,6 +5400,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -5185,6 +5440,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -5196,11 +5453,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -5226,6 +5487,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -5237,11 +5500,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -5269,7 +5536,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -5287,6 +5554,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -5308,6 +5576,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -5508,6 +5777,7 @@ export interface paths {
                                 args: string[];
                             };
                         };
+                        providerId?: string;
                         model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
@@ -5536,7 +5806,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5684,6 +5954,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -5716,6 +5994,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -5727,11 +6007,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -5757,6 +6041,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -5768,11 +6054,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -5800,7 +6090,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -5818,6 +6108,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -5839,6 +6130,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -5959,8 +6251,9 @@ export interface paths {
         };
         get: {
             parameters: {
-                query: {
-                    before: number;
+                query?: {
+                    before?: number;
+                    beforeId?: string;
                     view?: "inventory";
                 };
                 header?: never;
@@ -5971,7 +6264,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Older native transcript messages */
+                /** @description Older messages: stored ones before beforeId, then the native transcript before before */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -6007,6 +6300,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -6018,11 +6313,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -6048,6 +6347,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -6059,11 +6360,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -6091,7 +6396,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -6109,6 +6414,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -6130,6 +6436,7 @@ export interface paths {
                                 }[];
                             }[];
                             before: number | null;
+                            beforeId?: string | null;
                         };
                     };
                 };
@@ -6191,7 +6498,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -6339,6 +6646,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -6371,6 +6686,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -6382,11 +6699,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -6412,6 +6733,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -6423,11 +6746,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -6455,7 +6782,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -6473,6 +6800,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -6494,6 +6822,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -6706,7 +7035,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -6854,6 +7183,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -6886,6 +7223,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -6897,11 +7236,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -6927,6 +7270,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -6938,11 +7283,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -6970,7 +7319,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -6988,6 +7337,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -7009,6 +7359,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -7190,6 +7541,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -7201,11 +7554,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -7231,6 +7588,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -7242,11 +7601,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -7274,7 +7637,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -7292,6 +7655,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -9666,7 +10030,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preview a bounded file inside a trusted session workspace */
+        /** Preview a bounded file inside a trusted session workspace, or an absolute path the conversation named */
         get: {
             parameters: {
                 query: {
@@ -9733,6 +10097,54 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desktop-preview/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attach a bounded workspace image or prepare a text file link for a chat reply */
+        get: {
+            parameters: {
+                query: {
+                    session_id: string;
+                    target: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Desktop preview result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            type: "image";
+                            mimeType: string;
+                            data: string;
+                        } | {
+                            /** @enum {string} */
+                            type: "file";
+                            markdown: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -12954,6 +13366,7 @@ export interface paths {
                     limit?: number;
                     offset?: number | null;
                     unread?: "true" | "false";
+                    action?: "true" | "false";
                     project_id?: string;
                 };
                 header?: never;
@@ -13039,6 +13452,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
+                    session_id?: string;
                     project_id?: string;
                 };
                 header?: never;
@@ -13724,6 +14138,7 @@ export interface paths {
                             theme?: "dark" | "light";
                             terminal_font?: string;
                             attention_retention_hours?: number;
+                            notify_external_sessions?: boolean;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
                             monitor_retention_days?: number;
@@ -13735,6 +14150,7 @@ export interface paths {
                             /** @enum {string} */
                             database_size_action?: "warn" | "prune";
                             scratchpad_expiry_grace_days?: number;
+                            ai_session_titles?: boolean;
                             chat?: {
                                 providerId?: string;
                                 /** @default codex */
@@ -13746,7 +14162,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -13891,6 +14307,7 @@ export interface paths {
                         theme?: "dark" | "light";
                         terminal_font?: string;
                         attention_retention_hours?: number;
+                        notify_external_sessions?: boolean;
                         notification_retention_days?: number;
                         audit_retention_days?: number;
                         monitor_retention_days?: number;
@@ -13902,6 +14319,7 @@ export interface paths {
                         /** @enum {string} */
                         database_size_action?: "warn" | "prune";
                         scratchpad_expiry_grace_days?: number;
+                        ai_session_titles?: boolean;
                         chat?: {
                             providerId?: string;
                             /** @default codex */
@@ -13913,7 +14331,7 @@ export interface paths {
                                 agent: string;
                                 id: string;
                             }[];
-                            /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                            /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                             system?: string;
                             /** @default false */
                             autoApprove?: boolean;
@@ -14048,6 +14466,7 @@ export interface paths {
                             theme?: "dark" | "light";
                             terminal_font?: string;
                             attention_retention_hours?: number;
+                            notify_external_sessions?: boolean;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
                             monitor_retention_days?: number;
@@ -14059,6 +14478,7 @@ export interface paths {
                             /** @enum {string} */
                             database_size_action?: "warn" | "prune";
                             scratchpad_expiry_grace_days?: number;
+                            ai_session_titles?: boolean;
                             chat?: {
                                 providerId?: string;
                                 /** @default codex */
@@ -14070,7 +14490,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -14618,7 +15038,7 @@ export interface paths {
                             /** @default [] */
                             types?: string[];
                             /** @default [] */
-                            categories?: ("human" | "agent" | "job")[];
+                            categories?: ("human" | "agent" | "job" | "monitor")[];
                             /** @default [] */
                             levels?: ("needs-you" | "done")[];
                             /** @default [] */
@@ -14688,6 +15108,7 @@ export interface paths {
                                 key: string;
                                 label: string;
                                 env: string;
+                                env_set: boolean;
                             }[];
                             documentation: string;
                             capabilities: {
@@ -14838,7 +15259,7 @@ export interface paths {
                                     /** @default [] */
                                     types: string[];
                                     /** @default [] */
-                                    categories: ("human" | "agent" | "job")[];
+                                    categories: ("human" | "agent" | "job" | "monitor")[];
                                     /** @default [] */
                                     levels: ("needs-you" | "done")[];
                                     /** @default [] */
@@ -15024,7 +15445,7 @@ export interface paths {
                                 /** @default [] */
                                 types?: string[];
                                 /** @default [] */
-                                categories?: ("human" | "agent" | "job")[];
+                                categories?: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels?: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -15167,7 +15588,7 @@ export interface paths {
                                     /** @default [] */
                                     types: string[];
                                     /** @default [] */
-                                    categories: ("human" | "agent" | "job")[];
+                                    categories: ("human" | "agent" | "job" | "monitor")[];
                                     /** @default [] */
                                     levels: ("needs-you" | "done")[];
                                     /** @default [] */
@@ -15288,7 +15709,27 @@ export interface paths {
             };
         };
         post?: never;
-        delete?: never;
+        /** Remove a channel connection, its routes and stored credentials */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Connection removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -15341,7 +15782,7 @@ export interface paths {
                                 /** @default [] */
                                 types: string[];
                                 /** @default [] */
-                                categories: ("human" | "agent" | "job")[];
+                                categories: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -15538,7 +15979,7 @@ export interface paths {
                                 /** @default [] */
                                 types: string[];
                                 /** @default [] */
-                                categories: ("human" | "agent" | "job")[];
+                                categories: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -20351,7 +20792,7 @@ export interface paths {
                                 /** @default [] */
                                 rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                                 /** @default [] */
-                                routines: ("morning-brief" | "memory-digest")[];
+                                routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
                             }[];
                             invalid: string[];
                             channelSessions: {
@@ -20500,7 +20941,7 @@ export interface paths {
                             /** @default [] */
                             rules?: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines?: ("morning-brief" | "memory-digest")[];
+                            routines?: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                         previous?: {
                             /**
@@ -20607,7 +21048,7 @@ export interface paths {
                             /** @default [] */
                             rules?: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines?: ("morning-brief" | "memory-digest")[];
+                            routines?: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                     };
                 };
@@ -20724,7 +21165,7 @@ export interface paths {
                             /** @default [] */
                             rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines: ("morning-brief" | "memory-digest")[];
+                            routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                     };
                 };
@@ -20866,7 +21307,7 @@ export interface paths {
                             /** @default [] */
                             rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
                             /** @default [] */
-                            routines: ("morning-brief" | "memory-digest")[];
+                            routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
                         };
                     };
                 };
@@ -20921,7 +21362,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -21069,6 +21510,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -21101,6 +21550,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -21112,11 +21563,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -21142,6 +21597,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -21153,11 +21610,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -21185,7 +21646,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -21203,6 +21664,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -21224,6 +21686,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -21418,7 +21881,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Read and share session links. Preserve and link shared scratchpads. Use session_attach_image for screenshots. In the named project update verified short facts in place with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -21566,6 +22029,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -21598,6 +22069,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -21609,11 +22082,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -21639,6 +22116,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -21650,11 +22129,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -21682,7 +22165,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -21700,6 +22183,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -21721,6 +22205,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -22809,6 +23294,7 @@ export interface paths {
                 query?: {
                     q?: string;
                     source?: "builtin" | "user" | "project";
+                    project_id?: string;
                     reload?: "0" | "1" | "true" | "false";
                 };
                 header?: never;
@@ -22889,7 +23375,9 @@ export interface paths {
         /** Read a flow definition */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    project_id?: string;
+                };
                 header?: never;
                 path: {
                     name: string;
@@ -22997,7 +23485,7 @@ export interface paths {
                         "application/json": components["schemas"]["FlowRun"];
                     };
                 };
-                /** @description No flow run for this task */
+                /** @description That flow run belongs to another task */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -24145,6 +24633,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",
@@ -24204,14 +24694,8 @@ export interface paths {
                             /** @enum {string} */
                             kind: "github_pr";
                             url: string;
-                            /**
-                             * @default [
-                             *       "checks_failed",
-                             *       "review",
-                             *       "conflict",
-                             *       "closed"
-                             *     ]
-                             */
+                            /** @enum {string} */
+                            wait_for?: "checks";
                             events?: ("checks_failed" | "review" | "conflict" | "closed")[];
                         } | {
                             /** @enum {string} */
@@ -24247,6 +24731,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",
@@ -24327,6 +24813,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",
@@ -24420,6 +24908,8 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "github_pr";
                                     url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
                                     /**
                                      * @default [
                                      *       "checks_failed",
@@ -24754,6 +25244,42 @@ export interface paths {
                     content: {
                         "application/json": {
                             links: components["schemas"]["TaskLink"][];
+                            attachments: ({
+                                /** @enum {string} */
+                                kind: "pad";
+                                id: string;
+                                label: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                                project_id: string;
+                                label: string;
+                            })[];
+                            watched_task?: {
+                                /** @enum {string} */
+                                kind: "pad";
+                                id: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                                project_id?: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "kb";
+                                kb_id: string;
+                                document_id: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "url";
+                                /** Format: uri */
+                                url: string;
+                                label?: string;
+                            };
                         };
                     };
                 };
@@ -24818,6 +25344,131 @@ export interface paths {
             responses: {
                 /** @description Deleted */
                 204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scratchpads/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List tasks attached to a pad */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attached tasks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            attachments: ({
+                                /** @enum {string} */
+                                kind: "pad";
+                                id: string;
+                                label: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                                project_id: string;
+                                label: string;
+                            })[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{taskId}/links/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Attach a resource to a task */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    kind: "pad";
+                    id: string;
+                    taskId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attachment updated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unavailable endpoint */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Detach a resource from a task */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    kind: "pad";
+                    id: string;
+                    taskId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attachment updated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unavailable endpoint */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -27573,6 +28224,8 @@ export interface paths {
                             /** @enum {string} */
                             type: "manual";
                         };
+                        min_items?: number;
+                        max_age_minutes?: number;
                         enabled?: boolean;
                         timeout_secs?: number;
                     };
@@ -28972,6 +29625,8 @@ export interface paths {
                     /** @description Also return the subagent sessions of the listed sessions; limit counts top-level sessions only */
                     include_children?: "true" | "false";
                     limit?: number;
+                    /** @description Comma-separated session ids: return only those that match the other filters; not with task_id or include_children */
+                    ids?: string;
                 };
                 header?: never;
                 path?: never;
@@ -28989,6 +29644,13 @@ export interface paths {
                             sessions: components["schemas"]["LiveSession"][];
                         };
                     };
+                };
+                /** @description ids combined with task_id or include_children */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -29533,6 +30195,28 @@ export interface paths {
                                     }[] | null;
                                 };
                             } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
+                            } | null;
                         };
                     };
                 };
@@ -29763,8 +30447,10 @@ export interface paths {
                             turns: {
                                 index: number;
                                 /** @enum {string} */
-                                role: "user" | "assistant" | "tool" | "system";
+                                role: "user" | "assistant" | "tool" | "system" | "compaction";
                                 time: string | null;
+                                /** @enum {string} */
+                                outcome?: "interrupted" | "failed" | "completed";
                                 blocks: ({
                                     /** @enum {string} */
                                     type: "text";
@@ -29780,11 +30466,13 @@ export interface paths {
                                     input: string;
                                     id?: string;
                                     result?: string;
+                                    isError?: boolean;
                                 } | {
                                     /** @enum {string} */
                                     type: "tool_result";
                                     text: string;
                                     forId?: string;
+                                    isError?: boolean;
                                 })[];
                             }[];
                         };
@@ -30006,6 +30694,7 @@ export interface paths {
                                 name: string;
                                 path: string;
                                 directory: boolean;
+                                ignored?: boolean;
                             }[] | null;
                             content: string | null;
                             binary: boolean;
@@ -30512,7 +31201,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -30530,6 +31219,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -30605,6 +31295,7 @@ export interface paths {
                             /** @enum {string} */
                             kind: "task";
                             id: string;
+                            project_id?: string;
                             label?: string;
                         } | {
                             /** @enum {string} */
@@ -30646,7 +31337,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -30664,6 +31355,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -30741,6 +31433,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/live/{id}/ui-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report the result of a pressed chat button to the chat that offered it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        press_id: string;
+                        results: {
+                            /** @enum {string} */
+                            action: "task.update" | "task.comment" | "task.delete" | "job.run" | "job.setEnabled";
+                            params: {
+                                [key: string]: unknown;
+                            };
+                            /** @enum {string} */
+                            outcome: "success" | "error" | "cancelled";
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Recorded event and its target; a repeated press_id returns the first one */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: {
+                                id: string;
+                                project_id: string | null;
+                                target_session_id: string;
+                                target_native_id: string | null;
+                                target_backend: string;
+                                /** @enum {string} */
+                                sender_kind: "session" | "human" | "channel" | "system";
+                                sender_session_id: string | null;
+                                sender_native_id: string | null;
+                                sender_backend: string | null;
+                                sender_label: string;
+                                body: string;
+                                delivery?: {
+                                    id?: string;
+                                    /** @enum {string} */
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
+                                    session_id?: string | null;
+                                    title: string;
+                                    /** @enum {string} */
+                                    outcome?: "finished" | "failed" | "stopped" | "waiting" | "interrupted";
+                                    /** @enum {string} */
+                                    waiting_for?: "question" | "approval";
+                                    summary: string;
+                                    body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
+                                    /** @enum {string} */
+                                    sender_kind?: "session" | "human" | "channel" | "system";
+                                    hop?: number;
+                                    timestamp?: number;
+                                } | null;
+                                position: number;
+                                hop: number;
+                                /** @enum {string} */
+                                state: "queued" | "delivering" | "delivered" | "cancelled" | "interrupted" | "failed";
+                                /** @enum {string|null} */
+                                delivered_via: "hook" | "chat" | "resume" | "steer" | null;
+                                delivery_error: string | null;
+                                request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
+                                created_at: number;
+                                updated_at: number;
+                                delivered_at: number | null;
+                            };
+                            target: {
+                                session_id: string;
+                                backend: string;
+                                status: string;
+                                /** @enum {string} */
+                                delivery: "hook" | "resume" | "unsupported" | "chat" | "steer";
+                            };
+                            receipt?: {
+                                /** @enum {string} */
+                                status: "queued" | "steered" | "resumed" | "unsupported" | "failed";
+                                note: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Agent sessions cannot report button presses */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The press_id was already used for a different result */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session-messages": {
         parameters: {
             query?: never;
@@ -30778,6 +31627,7 @@ export interface paths {
                             /** @enum {string} */
                             kind: "task";
                             id: string;
+                            project_id?: string;
                             label?: string;
                         } | {
                             /** @enum {string} */
@@ -30819,7 +31669,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay" | "notify";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -30837,6 +31687,7 @@ export interface paths {
                                         /** @enum {string} */
                                         kind: "task";
                                         id: string;
+                                        project_id?: string;
                                         label?: string;
                                     } | {
                                         /** @enum {string} */
@@ -30957,7 +31808,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay" | "notify";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -30975,6 +31826,7 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "task";
                                     id: string;
+                                    project_id?: string;
                                     label?: string;
                                 } | {
                                     /** @enum {string} */
@@ -31082,7 +31934,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay" | "notify";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -31100,6 +31952,7 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "task";
                                     id: string;
+                                    project_id?: string;
                                     label?: string;
                                 } | {
                                     /** @enum {string} */
@@ -31200,7 +32053,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay" | "notify";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -31218,6 +32071,7 @@ export interface paths {
                                     /** @enum {string} */
                                     kind: "task";
                                     id: string;
+                                    project_id?: string;
                                     label?: string;
                                 } | {
                                     /** @enum {string} */
@@ -33056,6 +33910,8 @@ export interface paths {
                 query?: {
                     path?: string;
                     host?: "" | string;
+                    offset?: number | null;
+                    filter?: string;
                 };
                 header?: never;
                 path?: never;
@@ -33074,6 +33930,7 @@ export interface paths {
                             path: string;
                             parent: string | null;
                             directories: string[];
+                            total?: number;
                         };
                     };
                 };
@@ -33677,11 +34534,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Browse or preview files inside a terminal or session checkout */
+        /**
+         * Browse or preview files inside a terminal or session checkout
+         * @description Lists one directory at a time. Dependencies, caches, worktrees and entries matched by .gitignore are left out unless `ignored=1`, which returns them flagged as `ignored`.
+         */
         get: {
             parameters: {
                 query?: {
                     path?: string;
+                    ignored?: "0" | "1";
                 };
                 header?: never;
                 path: {
@@ -33704,6 +34565,7 @@ export interface paths {
                                 name: string;
                                 path: string;
                                 directory: boolean;
+                                ignored?: boolean;
                             }[] | null;
                             content: string | null;
                             binary: boolean;
@@ -33749,6 +34611,59 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminals/{id}/files/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve a mentioned path to an existing file inside a terminal or session checkout
+         * @description Accepts absolute, `~/`, `file://`, working-folder-relative and checkout-relative paths. A relative path that is not found directly falls back to the closest tracked or untracked file ending with it.
+         */
+        get: {
+            parameters: {
+                query: {
+                    target: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Checkout-relative path of the existing entry */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            path: string;
+                            directory: boolean;
+                        };
+                    };
+                };
+                /** @description No matching file in this checkout */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -35174,6 +36089,14 @@ export interface components {
                     value: string;
                     label: string;
                 }[];
+                tools?: {
+                    builtin?: string[];
+                    mcp: {
+                        name: string;
+                        status?: string;
+                        tools: string[];
+                    }[];
+                };
             };
             /**
              * @description How the backend reaches its agent: in-process needs no external tool, cli spawns a binary, http calls a service.
@@ -35246,6 +36169,7 @@ export interface components {
             path: string;
             parent: string | null;
             directories: string[];
+            total?: number;
         };
         HealthResponse: {
             /** @enum {string} */
@@ -35285,6 +36209,7 @@ export interface components {
             id: string;
             type: string;
             source_id: string;
+            session_id?: string | null;
             title: string;
             body: string;
             /** @enum {string} */
@@ -35986,7 +36911,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             nodes: components["schemas"]["FlowNodeRun"][];
-        };
+        } | null;
         FlowNodeRun: {
             node_id: string;
             node_kind: string;
@@ -36423,7 +37348,7 @@ export interface components {
              */
             parent_id: string | null;
             /**
-             * @description Live session id of the session that started this one as an independent session (Claude Desktop start_session)
+             * @description Session that started this independent conversation through ORC or the coding agent. Display only.
              * @default null
              */
             spawned_from_id: string | null;
@@ -36684,6 +37609,7 @@ export interface components {
             next_offset: number | null;
         };
         Job: {
+            system: boolean;
             id: string;
             name: string;
             description: string | null;
@@ -36826,6 +37752,27 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
+                };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
             } | {
@@ -37007,6 +37954,27 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
+                };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
             } | {
@@ -37192,6 +38160,27 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
+                };
                 /** @enum {string} */
                 mcp?: "none" | "meta" | "full" | "restricted";
             } | {

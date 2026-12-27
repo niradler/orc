@@ -16,12 +16,12 @@ import { bumpWorkspace, manifests } from "./bump-version.js";
 import { publishDockerRelease } from "./release-docker.js";
 import {
   BINARIES,
-  bumpPatch,
   collectDesktopUpdateAssets,
   completeStep,
   desktopMatrix,
   hostTarget,
   installerName,
+  nextReleaseVersion,
   run,
   sha256,
   TARGETS,
@@ -55,6 +55,8 @@ const { values } = parseArgs({
     check: { type: "boolean" },
     verify: { type: "boolean" },
     "ci-matrix": { type: "boolean" },
+    version: { type: "string" },
+    "skip-install": { type: "string" },
     help: { type: "boolean" },
   },
 });
@@ -102,8 +104,14 @@ function validate(): void {
 }
 
 async function verifyRelease(state: State, runtime: boolean): Promise<void> {
-  for (const stage of RELEASE_STAGES)
+  for (const stage of RELEASE_STAGES) {
+    if (stage === "install") {
+      if (!state.completed.includes("install") && !state.install_waiver?.trim())
+        throw new Error("Release stage is incomplete: install");
+      continue;
+    }
     if (!state.completed.includes(stage)) throw new Error(`Release stage is incomplete: ${stage}`);
+  }
   const artifact =
     state.npm ??
     npmArtifact(join(ROOT, ".orc", `release-${state.version}`, `orc-ai-${state.version}.tgz`));
@@ -128,18 +136,43 @@ async function verifyRelease(state: State, runtime: boolean): Promise<void> {
         revision: state.docker_revision ?? state.commit,
       });
   }
-  await verifyInstalledDesktop(state.version);
+  const installed = state.completed.includes("install");
+  if (installed) await verifyInstalledDesktop(state.version);
+  else
+    console.log(
+      `Local desktop installation skipped under recorded waiver: ${state.install_waiver?.trim()}`,
+    );
   console.log(
-    "Verified GitHub, npm, Docker version/latest, both image platforms, and the installed desktop/daemon.",
+    installed
+      ? "Verified GitHub, npm, Docker version/latest, both image platforms, and the installed desktop/daemon."
+      : "Verified GitHub, npm, Docker version/latest and both image platforms; local desktop installation was not performed.",
   );
 }
 
 async function main(): Promise<void> {
   if (values.help) {
     console.log(
-      "bun run release [--yes | --prepare --yes | --check | --verify | --resume --yes]\nDefault: print plan. --check: run all checks without bump/publish.\n--prepare --yes: test, bump patch and build locally; stop before tag push or publication.\n--verify: verify the checkpointed public release and installed desktop; no publication or installation.\n--yes: test, bump patch, build, tag, release, npm, Docker runtime checks, update desktop, verify.\n--resume --yes: continue the same version after a failure. Only the tag is pushed; no branch push.",
+      "bun run release [--yes | --prepare --yes | --check | --verify | --resume --yes]\nDefault: print plan. --check: run all checks without bump/publish.\n--prepare --yes: test, bump patch and build locally; stop before tag push or publication.\n--verify: verify the checkpointed public release and installed desktop; no publication or installation.\n--yes: test, bump patch, build, tag, release, npm, Docker runtime checks, update desktop, verify.\n--resume --yes: continue the same version after a failure. Only the tag is pushed; no branch push.\n--version <x.y.z>: release an explicit newer version instead of the next patch.\n--skip-install <reason>: record an install waiver and publish/verify without updating this desktop; requires --yes.",
     );
     return;
+  }
+  const skipInstall = values["skip-install"]?.trim();
+  if (values["skip-install"] !== undefined && !skipInstall)
+    throw new Error("--skip-install requires a non-empty waiver reason");
+  if (
+    skipInstall &&
+    (!values.yes || values.verify || values.check || values.prepare || values["ci-matrix"])
+  )
+    throw new Error(
+      "--skip-install requires --yes and cannot be combined with --verify, --check, --prepare or --ci-matrix",
+    );
+  if (values.version !== undefined) {
+    if (values.resume)
+      throw new Error(
+        "--version cannot be combined with --resume; the checkpoint owns its version",
+      );
+    if (values.check || values.verify || values["ci-matrix"])
+      throw new Error("--version is only valid for release planning or execution");
   }
   if (values.prepare && (!values.yes || values.verify || values.check || values["ci-matrix"]))
     throw new Error(
@@ -172,7 +205,9 @@ async function main(): Promise<void> {
   const current = readJson<Manifest>(join(ROOT, "package.json")).version;
   const target = hostTarget();
   if (!TARGETS.some((t) => t.id === target)) throw new Error(`Unsupported release host: ${target}`);
-  const version = values.resume ? readJson<State>(STATE).version : bumpPatch(current);
+  const version = values.resume
+    ? readJson<State>(STATE).version
+    : nextReleaseVersion(current, values.version);
   if (!values.yes) {
     console.log(
       `Release v${version}: full checks → patch bump + lockfile → local CLI binaries + ${target} installer + smoke → version commit + tag push → Actions (${TARGETS.filter(
@@ -195,6 +230,13 @@ async function main(): Promise<void> {
       (state.commit && state.commit !== command("git", ["rev-parse", "HEAD"], ROOT, true))
     )
       throw new Error("Resume requires the original release commit, version and host.");
+    if (skipInstall) {
+      if (state.completed.includes("install"))
+        throw new Error("Release already installed; cannot record a skip-install waiver.");
+      if (state.install_waiver && state.install_waiver !== skipInstall)
+        throw new Error("Release checkpoint already records a different install waiver.");
+      state.install_waiver = skipInstall;
+    }
   } else {
     if (existsSync(STATE)) {
       const previous = readJson<State>(STATE);
@@ -218,7 +260,13 @@ async function main(): Promise<void> {
     if (command("git", ["tag", "--list", `v${version}`], ROOT, true))
       throw new Error(`Tag v${version} already exists.`);
     validate();
-    state = { version, target, completed: ["checks"], verification_required: true };
+    state = {
+      version,
+      target,
+      completed: ["checks"],
+      verification_required: true,
+      ...(skipInstall ? { install_waiver: skipInstall } : {}),
+    };
     mkdirSync(join(ROOT, ".orc"), { recursive: true });
     writeJson(STATE, state);
   }
@@ -415,18 +463,24 @@ async function main(): Promise<void> {
     await publishNpmArtifact(version, state.npm, save);
   });
   await step("docker", () => publishDockerRelease(ROOT, state, save));
-  await step("install", () =>
-    installDesktop({
-      version,
-      installer: join(DESKTOP, "release", installerName(version, target)),
-    }),
-  );
+  if (state.install_waiver?.trim() && !state.completed.includes("install")) {
+    console.log(`\n→ install skipped under recorded waiver: ${state.install_waiver.trim()}`);
+  } else {
+    await step("install", () =>
+      installDesktop({
+        version,
+        installer: join(DESKTOP, "release", installerName(version, target)),
+      }),
+    );
+  }
   await verifyRelease(state, false);
   publishReleaseNotes(ROOT, state);
   if (!state.completed.includes("verify")) state.completed.push("verify");
   save();
   console.log(
-    `\nReleased, installed and verified ${tag}: https://github.com/niradler/orc/releases/tag/${tag}`,
+    state.completed.includes("install")
+      ? `\nReleased, installed and verified ${tag}: https://github.com/niradler/orc/releases/tag/${tag}`
+      : `\nReleased and verified ${tag} (local desktop installation skipped under waiver): https://github.com/niradler/orc/releases/tag/${tag}`,
   );
 }
 

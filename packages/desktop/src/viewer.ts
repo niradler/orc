@@ -8,17 +8,19 @@ import {
   PREVIEW_PROFILES_EVENT,
   PREVIEW_SETTINGS_EVENT,
   PreviewBoundsSchema,
+  type PreviewBrowserImportResult,
   PreviewPreferencesSchema,
   PreviewProfileChoiceSchema,
   previewWebUrl,
 } from "@orcai/core/desktop-preview";
-import { app, type BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { app, type BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from "electron";
 import { z } from "zod";
 import { webOrigin } from "./connection-settings.js";
 import { PreviewBrowser } from "./preview-browser.js";
 import { PreviewLocalFiles } from "./preview-files.js";
 import { PreviewImport } from "./preview-import.js";
 import { PreviewChatPreferencesStore, PreviewPreferencesStore } from "./preview-preferences.js";
+import { type PreviewDataTarget, PreviewProfileData } from "./preview-profile-data.js";
 import { PreviewProfiles } from "./preview-profiles.js";
 import { PreviewStoreImport } from "./preview-store-import.js";
 
@@ -51,8 +53,44 @@ const commandSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("import_transfer"),
       source_id: z.string().uuid(),
-      profile_id: z.union([z.literal("default"), z.string().uuid()]),
+      profile_id: z.union([z.literal("default"), z.literal("temporary"), z.string().uuid()]),
+      session_id: sessionId.optional(),
       sites: z.array(z.string().url().max(8192)).min(1).max(1000),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("import_browser_data"),
+      source_id: z.string().uuid(),
+      profile_id: z.union([z.literal("default"), z.literal("temporary"), z.string().uuid()]),
+      session_id: sessionId.optional(),
+      kinds: z
+        .object({ bookmarks: z.boolean(), history: z.boolean(), passwords: z.boolean() })
+        .strict()
+        .refine((kinds) => kinds.bookmarks || kinds.history || kinds.passwords, {
+          message: "Choose at least one data kind",
+        }),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("browser_data"),
+      profile_id: z.union([z.literal("default"), z.literal("temporary"), z.string().uuid()]),
+      session_id: sessionId.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("clear_browser_data"),
+      profile_id: z.union([z.literal("default"), z.literal("temporary"), z.string().uuid()]),
+      session_id: sessionId.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("fill_login"),
+      session_id: sessionId,
+      login_id: z.string().uuid(),
     })
     .strict(),
   z.object({ action: z.literal("profiles") }).strict(),
@@ -175,6 +213,7 @@ type PreviewHost = {
   profiles: PreviewProfiles;
   importer: PreviewImport;
   storeImporter: PreviewStoreImport;
+  data: PreviewProfileData;
   imports: Promise<void>;
   removingProfiles: Set<string>;
   dirty: boolean;
@@ -188,6 +227,18 @@ export function attachDesktopPreview(
   origin: string,
   localOrigin: () => string | null,
 ): void {
+  const data = new PreviewProfileData(join(app.getPath("userData"), "browser-data.json"), {
+    encrypt(plain: string): string {
+      if (!safeStorage.isEncryptionAvailable())
+        throw new Error("Saved password encryption is unavailable on this computer");
+      return safeStorage.encryptString(plain).toString("base64");
+    },
+    decrypt(sealed: string): string {
+      if (!safeStorage.isEncryptionAvailable())
+        throw new Error("Saved password decryption is unavailable on this computer");
+      return safeStorage.decryptString(Buffer.from(sealed, "base64"));
+    },
+  });
   const host: PreviewHost = {
     window,
     origin,
@@ -204,9 +255,23 @@ export function attachDesktopPreview(
     profiles: new PreviewProfiles(join(app.getPath("userData"), "browser-profiles.json"), origin),
     importer: new PreviewImport(origin),
     storeImporter: new PreviewStoreImport(),
+    data,
     imports: Promise.resolve(),
     removingProfiles: new Set(),
     dirty: false,
+  };
+  const dataTarget = (profileId: string, session?: string): PreviewDataTarget => {
+    if (profileId === "temporary") {
+      if (!session || host.profiles.selected(session) !== "temporary")
+        throw new Error("This chat no longer uses the temporary browser profile");
+      return { kind: "temporary", session };
+    }
+    if (
+      profileId !== "default" &&
+      !host.profiles.list().some((profile) => profile.id === profileId)
+    )
+      throw new Error("Unknown browser profile");
+    return { kind: "profile", id: profileId };
   };
   host.browser = new PreviewBrowser(
     window,
@@ -238,6 +303,7 @@ export function attachDesktopPreview(
       active?.importer.cancel();
       active?.storeImporter.cancel();
       host.browser.dispose();
+      host.data.clearTemporary();
       host.files.clear();
       if (active?.window === window) active.dirty = false;
     }
@@ -246,6 +312,7 @@ export function attachDesktopPreview(
     active?.importer.cancel();
     active?.storeImporter.cancel();
     host.browser.dispose();
+    host.data.clearTemporary();
     if (active?.window === window) active = null;
   });
   if (installed) return;
@@ -282,10 +349,17 @@ export function attachDesktopPreview(
         host.storeImporter.cancel();
         return host.importer.discover(input.port);
       case "import_transfer": {
+        if (
+          input.profile_id === "temporary" &&
+          (!input.session_id || host.profiles.selected(input.session_id) !== "temporary")
+        )
+          throw new Error("This chat no longer uses the temporary browser profile");
         const profile =
           input.profile_id === "default"
             ? { name: "the ORC browser" }
-            : host.profiles.list().find((profile) => profile.id === input.profile_id);
+            : input.profile_id === "temporary"
+              ? { name: "this chat's temporary browser profile" }
+              : host.profiles.list().find((profile) => profile.id === input.profile_id);
         const hosts = [...new Set(input.sites.map((site) => new URL(site).hostname))];
         const confirm = await dialog.showMessageBox(host.window, {
           type: "question",
@@ -299,7 +373,11 @@ export function attachDesktopPreview(
         const work = host.imports.then(() => {
           if (host.removingProfiles.has(input.profile_id))
             throw new Error("This browser profile is being removed");
-          const target = session.fromPartition(host.profiles.partition(input.profile_id));
+          const partition =
+            input.profile_id === "temporary"
+              ? host.browser.temporaryPartition(input.session_id as string)
+              : host.profiles.partition(input.profile_id);
+          const target = session.fromPartition(partition);
           return host.storeImporter.has(input.source_id)
             ? host.storeImporter.transfer(input.source_id, input.sites, target)
             : host.importer.transfer(input.source_id, input.sites, target);
@@ -309,6 +387,69 @@ export function attachDesktopPreview(
           () => {},
         );
         return work;
+      }
+      case "import_browser_data": {
+        dataTarget(input.profile_id, input.session_id);
+        const sourceName = host.storeImporter.name(input.source_id);
+        const profile =
+          input.profile_id === "default"
+            ? { name: "the ORC browser" }
+            : input.profile_id === "temporary"
+              ? { name: "this chat's temporary browser profile" }
+              : host.profiles.list().find((profile) => profile.id === input.profile_id);
+        const labels = [
+          ...(input.kinds.bookmarks ? ["bookmarks"] : []),
+          ...(input.kinds.history ? ["browsing history"] : []),
+          ...(input.kinds.passwords ? ["saved passwords"] : []),
+        ];
+        const confirm = await dialog.showMessageBox(host.window, {
+          type: "question",
+          buttons: ["Cancel", "Import data"],
+          defaultId: 0,
+          cancelId: 0,
+          message: `Import browser data into ${profile?.name ?? "browser profile"}?`,
+          detail: `${labels.join(", ")} from ${sourceName} will be merged into this browser profile.${input.kinds.passwords ? " Saved passwords are stored encrypted on this computer and are never shown to agents." : ""}`,
+        });
+        if (confirm.response !== 1) throw new Error("Import cancelled");
+        const work = host.imports.then(async (): Promise<PreviewBrowserImportResult> => {
+          if (host.removingProfiles.has(input.profile_id))
+            throw new Error("This browser profile is being removed");
+          const activeTarget = dataTarget(input.profile_id, input.session_id);
+          const imported = await host.storeImporter.importData(input.source_id, input.kinds);
+          const stored = host.data.merge(activeTarget, {
+            bookmarks: imported.bookmarks,
+            history: imported.history,
+            logins: imported.logins,
+          });
+          return {
+            bookmarks: stored.bookmarks,
+            history: stored.history,
+            passwords: stored.passwords,
+            skipped: imported.skipped + stored.skipped,
+            ...(imported.warnings.length ? { warnings: imported.warnings } : {}),
+          };
+        });
+        host.imports = work.then(
+          () => {},
+          () => {},
+        );
+        return work;
+      }
+      case "browser_data":
+        return host.data.get(dataTarget(input.profile_id, input.session_id));
+      case "clear_browser_data":
+        host.data.remove(dataTarget(input.profile_id, input.session_id));
+        return;
+      case "fill_login": {
+        const choice = host.profiles.selected(input.session_id);
+        const target: PreviewDataTarget =
+          choice === "temporary"
+            ? { kind: "temporary", session: input.session_id }
+            : { kind: "profile", id: choice };
+        const origin = host.browser.pageOrigin(input.session_id);
+        const login = host.data.login(target, input.login_id, origin);
+        await host.browser.fillLogin(input.session_id, origin, login.username, login.password);
+        return;
       }
       case "profiles":
         return host.profiles.list();
@@ -350,6 +491,7 @@ export function attachDesktopPreview(
           await isolated.clearCache();
           isolated.flushStorageData();
           if (!builtin) host.profiles.remove(input.profile_id);
+          host.data.remove({ kind: "profile", id: input.profile_id });
           host.window.webContents.send(PREVIEW_PROFILES_EVENT, host.profiles.list());
           return true;
         } finally {
@@ -365,6 +507,7 @@ export function attachDesktopPreview(
         if (input.profile_id !== undefined) {
           host.profiles.select(input.session_id, input.profile_id);
           host.browser.closeSession(input.session_id);
+          host.data.removeTemporary(input.session_id);
         }
         return host.profiles.selected(input.session_id);
       }

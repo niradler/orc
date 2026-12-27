@@ -11,7 +11,7 @@ import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { MonitorStore } from "@orcai/db/monitors";
 import { notificationProjectLabel, publishNotification } from "@orcai/db/notification-producers";
-import { NotificationStore } from "@orcai/db/notifications";
+import { assistantResultPath, NotificationStore } from "@orcai/db/notifications";
 import { pruneRuleStorage } from "@orcai/db/rules";
 import { notify, sessionWaitingMessage } from "./push/service.js";
 import { activeTurns, turnKey } from "./sessions/turns.js";
@@ -121,6 +121,7 @@ export function recordChatNotification(
     return;
   publishNotification(sqlite, {
     type: `agent.${kind}`,
+    session_id: thread.spawnedBy?.sessionId ?? thread.id,
     source_key: `chat:${thread.id}:${eventId}`,
     source_id: thread.id,
     title: thread.title || "Chat session",
@@ -133,12 +134,29 @@ export function recordChatNotification(
     requires_action: waiting,
     project_id: thread.projectId ?? null,
     cwd: thread.cwd,
-    path: `/chat?chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
+    path:
+      thread.assistant && !waiting
+        ? assistantResultPath(thread.assistant.id, thread.projectId)
+        : `/chat?chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
   });
 }
 
 export function resolveChatNotification(threadId: string, eventId: string): void {
   new NotificationStore(getSqlite()).resolve(`chat:${threadId}:${eventId}`);
+}
+
+export function answerChatNotification(threadId: string, eventId: string): void {
+  const sqlite = getSqlite();
+  const key = `chat:${threadId}:${eventId}`;
+  new NotificationStore(sqlite).resolve(key);
+  const read = sqlite
+    .query(
+      `UPDATE notifications SET read_at=? WHERE read_at IS NULL AND (source_key=? OR source_key IN
+        (SELECT 'human:'||id FROM human_requests WHERE status NOT IN ('pending','unavailable')
+         AND json_extract(payload,'$.origin.chat_thread_id')=?))`,
+    )
+    .run(Date.now(), key, threadId);
+  if (read.changes) changes.publish("notifications");
 }
 
 export function recordObservedNotification(
@@ -175,26 +193,42 @@ export function recordObservedNotification(
         : null;
   if (!kind) return;
   const backends = sessionBackends(event.backend);
-  const managed = () =>
-    backends.some((backend) => {
-      const threads = new ChatStore(sqlite).byRuntime(backend, event.host, event.nativeId);
+  const shouldSuppress = () => {
+    const chat = new ChatStore(sqlite);
+    const threads = backends.flatMap((backend) =>
+      chat.byRuntime(backend, event.host, event.nativeId),
+    );
+    if (!threads.length && !loadConfig().preferences.notify_external_sessions) return true;
+    if (
+      sqlite
+        .query(
+          "SELECT 1 FROM gateway_sessions WHERE id=? AND (parent_session_id IS NOT NULL OR native_starter_id IS NOT NULL OR spawned_from_session_id IS NOT NULL)",
+        )
+        .get(event.id)
+    )
+      return true;
+
+    return backends.some((backend) => {
       return (
         activeTurns.has(turnKey(event.host, backend, event.nativeId)) ||
         threads.some(
           (thread) =>
+            thread.spawnedBy ||
+            (thread.turn?.origin && thread.turn.origin !== "human") ||
             activeTurns.has(thread.id) ||
             (kind === "finished" && thread.updatedAt >= event.activity - 10_000),
         )
       );
     });
-  if (managed()) return;
+  };
+  if (shouldSuppress()) return;
   const transitionId = ulid();
   const previous = observedTimers.get(event.id);
   if (previous) clearTimeout(previous);
   const timer = setTimeout(() => {
     observedTimers.delete(event.id);
     try {
-      if (!stillCurrent() || managed()) return;
+      if (!stillCurrent() || shouldSuppress()) return;
       if (
         kind === "question" &&
         backends.some((backend) =>
@@ -287,6 +321,7 @@ export function maintainNotifications(sqlite: Database = getSqlite()): void {
 }
 
 export function startNotificationMaintenance(): () => void {
+  new NotificationStore(getSqlite()).syncAssistantResultPaths();
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   const scheduleWake = () => {
     clearTimeout(wakeTimer);

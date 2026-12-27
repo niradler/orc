@@ -139,7 +139,12 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
               id: z.string(),
               name: z.string(),
               credentials: z.array(
-                z.object({ key: z.string(), label: z.string(), env: z.string() }),
+                z.object({
+                  key: z.string(),
+                  label: z.string(),
+                  env: z.string(),
+                  env_set: z.boolean(),
+                }),
               ),
               documentation: z.string(),
               capabilities: z.record(z.string(), z.boolean()),
@@ -149,7 +154,16 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
         ),
       },
     }),
-    (c) => c.json(channelProviderInfo),
+    (c) =>
+      c.json(
+        channelProviderInfo.map((provider) => ({
+          ...provider,
+          credentials: provider.credentials.map((field) => ({
+            ...field,
+            env_set: !!process.env[field.env],
+          })),
+        })),
+      ),
   );
   app.openapi(
     createRoute({
@@ -197,6 +211,20 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
       if (input.id !== c.req.valid("param").id)
         throw new ValidationError("Connection ID must match the URL");
       return c.json(await service().save(input));
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/channels/{id}",
+      tags: ["Channels"],
+      summary: "Remove a channel connection, its routes and stored credentials",
+      request: { params: id },
+      responses: { 204: { description: "Connection removed" } },
+    }),
+    async (c) => {
+      await service().remove(c.req.valid("param").id);
+      return c.body(null, 204);
     },
   );
   app.openapi(

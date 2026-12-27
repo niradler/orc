@@ -32,6 +32,7 @@ export type PreviewRecording = {
 /** Browser state and actions for the inspector's desktop-only Browser tab. */
 export interface DesktopBrowserPaneValue {
   state: PreviewBrowserState | null;
+  sessionId: string;
   address: string;
   setAddress(value: string): void;
   files: PreviewFileTab[];

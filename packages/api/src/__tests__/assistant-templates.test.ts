@@ -178,13 +178,13 @@ test("the delete preset alone asks for tool_invoke deletes and ignores other too
   rmSync(workspace, { recursive: true, force: true });
 });
 
-test("assistant skills are discovered as built-ins", async () => {
+test("the Assistant is an agent and only its reusable digest is a built-in skill", async () => {
   const response = await req(app, "GET", "/skills?source=builtin");
   expect(response.status).toBe(200);
   const names = ((await response.json()) as { skills: { name: string }[] }).skills.map(
     (skill) => skill.name,
   );
-  expect(names).toContain("orc-assistant");
+  expect(names).not.toContain("orc-assistant");
   expect(names).toContain("memory-digest");
 });
 
@@ -192,12 +192,9 @@ test("assistant job templates parse and create through the jobs API", async () =
   const project = await req(app, "POST", "/projects", { name: "assistant", scope: root });
   expect(project.status).toBe(201);
   const { id } = (await project.json()) as { id: string };
-  for (const template of [
-    memoryDigestJob(id, "assistant", "codex"),
-    morningBriefJob(id, "codex"),
-  ]) {
+  for (const template of [memoryDigestJob(id, "claude"), morningBriefJob(id, "claude")]) {
     expect(template.action).toMatchObject({
-      agent: "codex",
+      agent: "claude",
       permissions: "read_only",
       mcp: "meta",
     });
@@ -208,7 +205,7 @@ test("assistant job templates parse and create through the jobs API", async () =
       name: template.name,
       cron_expr: template.cron_expr,
       project_id: id,
-      action: { type: "agent", agent: "codex", permissions: "read_only", mcp: "meta" },
+      action: { type: "agent", agent: "claude", permissions: "read_only", mcp: "meta" },
     });
   }
 });

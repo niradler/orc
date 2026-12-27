@@ -587,3 +587,75 @@ test("shows a notify card inline at its chronological position and keeps it afte
   );
   expect(await page.getByTestId("chat-message").count()).toBe(2);
 });
+
+test("@sanity a pressed button changes the job and wakes the agent once with the result", async ({
+  page,
+  request,
+}, info) => {
+  const created = await request.post("/api/jobs", {
+    headers,
+    data: {
+      name: "Nightly backup",
+      command: "echo ok",
+      trigger_type: "cron",
+      cron_expr: "0 2 * * *",
+      enabled: false,
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id: jobId } = await created.json();
+  const threadId = crypto.randomUUID();
+  const now = Date.now();
+  const block = {
+    root: "b",
+    elements: {
+      b: {
+        type: "Button",
+        props: { label: "Enable job", variant: "primary" },
+        on: { press: { action: "job.setEnabled", params: { id: jobId, enabled: true } } },
+      },
+    },
+  };
+  seedThread(
+    makeThread(threadId, "Nightly backup", [
+      { id: `${threadId}-u`, role: "user", content: "Is the backup on?", timestamp: now - 2000 },
+      {
+        id: `${threadId}-a`,
+        role: "assistant",
+        content: `The backup job is off. Turn it on?\n\n\`\`\`orc-ui\n${JSON.stringify(block)}\n\`\`\``,
+        timestamp: now - 1000,
+      },
+    ]),
+  );
+  try {
+    await openChatThread(page, threadId, 1440, 900);
+    const other = await page.context().newPage();
+    await openChatThread(other, threadId, 1440, 900);
+    await expect(other.getByTestId("chat-ui-button")).toBeVisible();
+    await page.getByTestId("chat-ui-button").click();
+    await expect(page.getByTestId("chat-ui-action-result")).toHaveText("Job enabled");
+
+    const card = page.getByTestId("chat-delivery-card");
+    await expect(card).toHaveCount(1);
+    await expect(card).toHaveAttribute("data-kind", "ui_action");
+    await expect(card.getByTestId("chat-delivery-title")).toHaveText("Button: Job enabled");
+    const answer = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+    await expect(answer).not.toContainText("The backup job is off");
+    await page.screenshot({ path: info.outputPath("button-result-desktop.png") });
+    const job = await (await request.get(`/api/jobs/${jobId}`, { headers })).json();
+    expect(job.enabled).toBe(true);
+
+    await page.reload();
+    await expect(page.getByTestId("chat-delivery-card")).toHaveCount(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: info.outputPath("button-result-phone.png") });
+    const { messages } = await (
+      await request.get(`/api/sessions/live/${threadId}/messages`, { headers })
+    ).json();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ state: "delivered", delivery: { kind: "ui_action" } });
+    await other.close();
+  } finally {
+    await request.delete(`/api/jobs/${jobId}`, { headers });
+  }
+});

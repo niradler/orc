@@ -158,10 +158,18 @@ async function startParent(
 const as = (sessionId: string) => ({ "X-ORC-Session": sessionId });
 
 /** Send a message from the human into an existing chat and stop reading at its thread event. */
-async function humanSend(threadId: string, content: string): Promise<ChatThread> {
+async function humanSend(
+  threadId: string,
+  content: string,
+  desktopClientId?: string,
+): Promise<ChatThread> {
   const response = await app.request("/api/chat/stream", {
     method: "POST",
-    headers: { Authorization: "Bearer test-secret", "Content-Type": "application/json" },
+    headers: {
+      Authorization: "Bearer test-secret",
+      "Content-Type": "application/json",
+      ...(desktopClientId ? { "X-Orc-Desktop-Client": desktopClientId } : {}),
+    },
     body: JSON.stringify({ threadId, messages: [{ role: "user", content }] }),
   });
   const reader = response.body?.getReader();
@@ -266,6 +274,25 @@ afterAll(() => {
 });
 
 describe("agent session control", () => {
+  test("desktop routing belongs to one turn, even when web resumes the same conversation", async () => {
+    const thread = await startParent("routing: start", repo);
+    const first = await turnFor("routing: start");
+    expect(chatControl().desktopClient?.(thread.id)).toBeUndefined();
+    first.release();
+    await until(() => !chatControl().running(thread.id), "initial turn idle");
+    const clientId = crypto.randomUUID();
+    await humanSend(thread.id, "routing: desktop", clientId);
+    const desktop = await turnFor("routing: desktop");
+    expect(chatControl().desktopClient?.(thread.id)).toBe(clientId);
+    expect(desktop.prompt).not.toContain(clientId);
+    desktop.release();
+    await until(() => !chatControl().running(thread.id), "desktop turn idle");
+    await humanSend(thread.id, "routing: web");
+    const web = await turnFor("routing: web");
+    expect(chatControl().desktopClient?.(thread.id)).toBeUndefined();
+    expect(JSON.stringify(new ChatStore(getSqlite()).get(thread.id))).not.toContain(clientId);
+    web.release();
+  });
   test("should launch an inventory specialist as a temporary child without rebinding its parent", async () => {
     const parent = await startParent("inventory-parent: check patch", repo);
     const directory = join(repo, ".apm", "agents");
@@ -459,6 +486,13 @@ describe("agent session control", () => {
     const waited = await (await waiting).json<SessionStatus & { timed_out: boolean }>();
     expect(waited).toMatchObject({ status: "idle", timed_out: false });
     expect(waited.last_message).toContain("done: child: fix the flaky");
+    expect(
+      getSqlite()
+        .query(
+          "SELECT 1 FROM notifications WHERE source_id=? AND type IN ('agent.finished','agent.failed')",
+        )
+        .get(child.session_id),
+    ).toBeNull();
     const mails = new SessionMessageStore(getSqlite());
     const inFlight = mails.create(
       { session_id: child.session_id, body: "external follow-up", mode: "queue" },
@@ -2061,6 +2095,46 @@ describe("session notify policy (#767)", () => {
     parentTurn.release();
     for (const turn of turns) turn.release();
     await until(() => !chatControl().running(parent.id), "parent idle");
+  });
+
+  test("a button press waits for the busy chat, wakes it once and a cancel wakes nothing", async () => {
+    const chat = await startParent("button chat: offer a job", repo);
+    const current = await turnFor("button chat: offer a job");
+    const press = {
+      press_id: crypto.randomUUID(),
+      results: [
+        { action: "job.setEnabled", params: { id: "job1", enabled: true }, outcome: "success" },
+      ],
+    };
+    const report = (body: Record<string, unknown>) =>
+      req(app, "POST", `/sessions/live/${chat.id}/ui-actions`, body);
+    const pressed = () => turns.filter((turn) => turn.prompt.includes("Result: Job enabled"));
+
+    const sent = (await (await report(press)).json<SessionMessageResult>()).message;
+    await deliverIdleSessionMessages();
+    expect(current.steers).toHaveLength(0);
+    expect(pressed()).toHaveLength(0);
+    expect((await inbox(chat.id)).find((row) => row.id === sent.id)?.state).toBe("queued");
+
+    current.release();
+    await until(() => !chatControl().running(chat.id), "chat idle");
+    const wake = await wakeUntil(() => pressed()[0], "button press wake");
+    wake.release();
+    await until(() => !chatControl().running(chat.id), "chat idle again");
+    await report(press);
+    await report({
+      press_id: crypto.randomUUID(),
+      results: [{ action: "job.run", params: { id: "job1" }, outcome: "cancelled" }],
+    });
+    const before = turns.length;
+    await deliverIdleSessionMessages();
+    await Bun.sleep(150);
+    expect(turns).toHaveLength(before);
+    expect(pressed()).toHaveLength(1);
+    const stored = new ChatStore(getSqlite()).get(chat.id);
+    expect(stored?.messages.flatMap((message) => message.deliveries ?? [])).toMatchObject([
+      { kind: "ui_action", title: "Button: Job enabled" },
+    ]);
   });
 
   test("notify never wakes a child and never enters its turn", async () => {

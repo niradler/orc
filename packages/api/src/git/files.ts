@@ -1,5 +1,5 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
@@ -302,18 +302,29 @@ function insideCheckout(path: string): boolean {
   return !path.split("/").some((part) => part.toLowerCase() === ".git");
 }
 
-function normalizeTarget(target: string, local: boolean): string {
-  let input = target.trim();
-  if (/^file:/i.test(input)) {
-    try {
-      const url = new URL(input);
-      if (url.search || url.hash || (url.hostname && url.hostname !== "localhost"))
-        throw new Error("file URL authority");
-      input = local ? fileURLToPath(url) : decodeURIComponent(url.pathname);
-    } catch {
-      throw new ValidationError("Invalid file URL for this checkout");
-    }
+/** Decode once for the session host. URL parsing alone normalizes away traversal segments. */
+export function fileUrlPath(value: string, local: boolean): string | null {
+  // Some Windows tools prepend file:// directly to a drive path.
+  if (local && process.platform === "win32" && /^file:\/\/\/?[a-z]:[\\/]/i.test(value))
+    value = value.replaceAll("\\", "/").replace(/^file:\/\/([a-z]:)/i, "file:///$1");
+  if (
+    !/^file:(?:\/\/(?:localhost)?)?\/(?!\/)/i.test(value) ||
+    /[\\?#\r\n\t]|%(?:2f|5c|00)|\/(?:\.|%2e){2}(?:\/|$)/i.test(value)
+  )
+    return null;
+  try {
+    const url = new URL(value);
+    if (url.hostname) return null;
+    return local ? fileURLToPath(url) : decodeURIComponent(url.pathname);
+  } catch {
+    return null;
   }
+}
+
+function normalizeTarget(target: string, local: boolean): string {
+  const raw = target.trim();
+  const input = /^file:/i.test(raw) ? fileUrlPath(raw, local) : raw;
+  if (input === null) throw new ValidationError("Invalid file URL for this checkout");
   if (!input || input.includes("\0") || input.startsWith("//") || input.startsWith("\\\\"))
     throw new ValidationError("Choose a file inside this checkout");
   return input;
@@ -419,6 +430,33 @@ async function remoteResolve(
   if (kind !== "file" && kind !== "dir") return null;
   if (!insideCheckout(path)) return "outside";
   return { path, directory: kind === "dir" };
+}
+
+export async function searchCheckoutFiles(
+  host: ExecHost,
+  cwd: string,
+  query: string,
+  limit = 50,
+): Promise<string[]> {
+  const needle = query.toLowerCase();
+  const root = await checkoutRoot(host, cwd);
+  const cwdInside =
+    host.kind === "ssh"
+      ? posix.relative(root, cwd)
+      : relative(await realpath(root), await realpath(cwd).catch(() => cwd)).replace(/\\/g, "/");
+  const prefix = cwdInside && !cwdInside.startsWith("..") ? `${cwdInside}/` : "";
+  return (await listCheckoutFiles(host, root))
+    .filter((file) => file.startsWith(prefix))
+    .map((file) => file.slice(prefix.length))
+    .filter((file) => file.toLowerCase().includes(needle))
+    .sort(
+      (a, b) =>
+        Number(basename(b).toLowerCase().includes(needle)) -
+          Number(basename(a).toLowerCase().includes(needle)) ||
+        a.length - b.length ||
+        a.localeCompare(b),
+    )
+    .slice(0, limit);
 }
 
 export async function resolveCheckoutFile(

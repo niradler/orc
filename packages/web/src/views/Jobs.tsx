@@ -44,6 +44,14 @@ const TRIGGER_TYPES: JobTriggerType[] = [
   "bridge-msg",
 ];
 
+function SystemLabel({ job }: { job: Job }) {
+  return job.system ? (
+    <span data-testid="job-system" className="ms-2 text-xs font-normal text-on-surface-variant">
+      System
+    </span>
+  ) : null;
+}
+
 export default function Jobs({ projectId: savedProjectId }: { projectId: string }) {
   const desktop = useBreakpoint("xl");
   const [query, setQuery] = useViewParam<string>("jobQuery", "");
@@ -271,6 +279,7 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                   onClick={() => openJobDetail(job.id)}
                 >
                   {job.name}
+                  <SystemLabel job={job} />
                 </button>
                 <Button
                   type="button"
@@ -327,7 +336,7 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                     {triggerJob.isPending && triggerJob.variables === job.id ? "Starting…" : "Run"}
                   </Button>
                 )}
-                {job.command !== PICKUP_COMMAND && (
+                {!job.system && job.command !== PICKUP_COMMAND && (
                   <Button
                     data-testid="job-delete"
                     aria-label={`Delete ${job.name}`}
@@ -405,6 +414,7 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                       }}
                     >
                       {job.name}
+                      <SystemLabel job={job} />
                     </button>
                     {job.description && (
                       <div className="font-body text-sm text-outline mt-0.5 truncate max-w-[200px]">
@@ -486,7 +496,7 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                       >
                         <Pencil size={16} />
                       </Button>
-                      {job.command !== PICKUP_COMMAND && (
+                      {!job.system && job.command !== PICKUP_COMMAND && (
                         <Button
                           type="button"
                           data-testid="job-delete"

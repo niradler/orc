@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
-import { gotoView, repoRoot } from "./_helpers";
+import { gotoView, repoRoot, toggleThemeInPlace } from "./_helpers";
 
 test.use({ serviceWorkers: "allow" });
 
@@ -146,8 +146,12 @@ for (const width of [1440, 390]) {
       await page.route("**/api/projects**", (route) =>
         route.fulfill({
           json: {
-            projects: [{ id: "demo-project", name: "Demo project", status: "active" }],
-            total: 1,
+            projects: [
+              { id: "demo-project", name: "Checkout", status: "active" },
+              { id: "catalog", name: "Product catalog", status: "active" },
+              { id: "release", name: "Release tools", status: "active" },
+            ],
+            total: 3,
             has_more: false,
           },
         }),
@@ -163,11 +167,7 @@ for (const width of [1440, 390]) {
         true,
       );
       const topics = ["attention", "chat", "jobs"].map((topic) => `push-topic-${topic}`);
-      for (const id of [
-        ...topics,
-        "notification-sound-enabled",
-        "notification-mute-demo-project",
-      ]) {
+      for (const id of [...topics, "notification-sound-enabled"]) {
         const label = page.locator("label").filter({ has: page.getByTestId(id) });
         await expect(label).toBeVisible();
         const box = await label.boundingBox();
@@ -177,6 +177,50 @@ for (const width of [1440, 390]) {
           expect(box.width, id).toBeGreaterThanOrEqual(44);
         } else expect(box.height, id).toBeLessThanOrEqual(32);
       }
+      const search = page.getByTestId("notification-mute-search");
+      await expect(search).toBeEnabled();
+      if (width === 390) expect((await search.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await search.fill("CHECK");
+      await expect(page.getByTestId("notification-mute-catalog")).toHaveCount(0);
+      await search.press("Enter");
+      const chip = page.getByTestId("notification-mute-remove-demo-project");
+      await expect(chip).toHaveText("Checkout");
+      await search.fill("catalog");
+      const option = page.getByTestId("notification-mute-catalog");
+      if (width === 390) await option.tap();
+      else await option.click();
+      const catalog = page.getByTestId("notification-mute-remove-catalog");
+      await expect(catalog).toBeVisible();
+      await search.press("Escape");
+      await page.reload();
+      await expect(chip).toBeVisible();
+      await expect(catalog).toBeVisible();
+      await search.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await search.fill("nothing matches");
+      await expect(page.getByText("No matching projects")).toBeVisible();
+      await search.fill("release");
+      await expect(page.getByTestId("notification-mute-release")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      if (process.env.ORC_SCREENSHOT_DIR) {
+        for (const theme of ["dark", "light"]) {
+          if ((await page.locator("html").getAttribute("data-theme")) !== theme)
+            await toggleThemeInPlace(page);
+          await page.screenshot({
+            path: `${process.env.ORC_SCREENSHOT_DIR}/muted-${theme}-${width}.png`,
+            animations: "disabled",
+          });
+        }
+      }
+      await search.press("Escape");
+      if (width === 390) await chip.tap();
+      else await chip.click();
+      await expect(chip).toHaveCount(0);
+      await search.press("Escape");
+      await page.reload();
+      await expect(catalog).toBeVisible();
+      await expect(chip).toHaveCount(0);
       if (process.env.PW_REVIEW_SCREENSHOTS === "1")
         await page.screenshot({
           path: `${repoRoot()}/.claude/docs/pr222-jobs-notifications-${width}.png`,

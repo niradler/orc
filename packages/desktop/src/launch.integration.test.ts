@@ -21,7 +21,7 @@ type Snapshot = {
   ready: boolean;
   secondInstances: number;
   action: string;
-  windows: { visible: boolean; minimized: boolean }[];
+  windows: { visible: boolean; minimized: boolean; focused: boolean }[];
   loginChecked: boolean;
 };
 
@@ -111,7 +111,7 @@ setInterval(() => {
  }
  writeFileSync(${JSON.stringify(report)}, JSON.stringify({
  pid: process.pid, launchId: process.env.ORC_LAUNCH_TEST_ID, ready: globalThis.launchReady === true, secondInstances, action,
- windows: BrowserWindow.getAllWindows().map(w => ({visible:w.isVisible(),minimized:w.isMinimized()})),
+ windows: BrowserWindow.getAllWindows().map(w => ({visible:w.isVisible(),minimized:w.isMinimized(),focused:w.isFocused()})),
  loginChecked: Menu.getApplicationMenu()?.getMenuItemById("start-at-login")?.checked ?? false
 }));
 }, 50).unref();
@@ -220,7 +220,10 @@ export async function ensureDaemon() {
       await relaunch(["--hidden"]);
       expect(snapshot().windows.every((w) => !w.visible)).toBe(true);
       await relaunch([]);
-      await until("reopen hidden window", () => snapshot().windows.some((w) => w.visible));
+      // On Windows show precedes activation. A pending focus can undo a minimize.
+      await until("reopen hidden window", () =>
+        snapshot().windows.some((w) => w.visible && (process.platform !== "win32" || w.focused)),
+      );
       expect(snapshot().windows).toHaveLength(1);
       await act("minimize");
       await until("minimized", () => snapshot().windows.some((w) => w.minimized));

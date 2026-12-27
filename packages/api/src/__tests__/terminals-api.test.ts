@@ -228,6 +228,32 @@ describe("per-terminal hosts", () => {
     expect(ptys).toHaveLength(before);
   });
 
+  test("browse filters before paging and keeps folders beyond the first thousand reachable", async () => {
+    const parent = join(root, "large-listing");
+    mkdirSync(parent);
+    for (let i = 0; i < 1001; i++) mkdirSync(join(parent, `project-${String(i).padStart(4, "0")}`));
+    mkdirSync(join(parent, ".hidden"));
+    writeFileSync(join(parent, "project-file"), "");
+    const url = `/terminals/browse?host=&path=${encodeURIComponent(parent)}`;
+    const first = await (await req(app, "GET", url)).json<{
+      directories: string[];
+      total: number;
+    }>();
+    expect(first.total).toBe(1001);
+    expect(first.directories).toHaveLength(1000);
+    expect(first.directories.at(-1)).toBe("project-0999");
+    expect(await (await req(app, "GET", `${url}&offset=1000`)).json()).toMatchObject({
+      total: 1001,
+      directories: ["project-1000"],
+    });
+    expect(await (await req(app, "GET", `${url}&filter=JECT-1000`)).json()).toMatchObject({
+      total: 1,
+      directories: ["project-1000"],
+    });
+    for (const invalid of ["offset=-1", "offset=0.5", "offset=abc", `filter=${"a".repeat(256)}`])
+      expect((await req(app, "GET", `${url}&${invalid}`)).status).toBe(400);
+  });
+
   test("should create one new folder in the browsed folder and reject bad names and duplicates", async () => {
     const parent = join(root, "new-folder-parent");
     mkdirSync(parent, { recursive: true });

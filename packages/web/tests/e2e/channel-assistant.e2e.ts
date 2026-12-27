@@ -86,7 +86,7 @@ for (const width of [1440, 390]) {
     const before = await read();
     const open = async () => {
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit ${name}`, exact: true }).click();
     };
     await open();

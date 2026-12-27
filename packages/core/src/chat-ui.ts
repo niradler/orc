@@ -10,6 +10,7 @@ export const CHAT_UI_HTML_MAX_LENGTH = 20_000;
 /** Per-type caps keep one answer from stacking dozens of heavy frames or charts. */
 export const CHAT_UI_MAX_CHARTS = 8;
 export const CHAT_UI_MAX_HTML = 4;
+export const CHAT_UI_MAX_PRESS_ACTIONS = 10;
 
 const TaskStatus = z.enum([
   "todo",
@@ -221,6 +222,65 @@ export const CHAT_UI_CONFIRMED_ACTIONS: ReadonlySet<ChatUiActionName> = new Set(
   "job.run",
 ]);
 
+export const ChatUiActionOutcomeSchema = z.enum(["success", "error", "cancelled"]);
+export type ChatUiActionOutcome = z.infer<typeof ChatUiActionOutcomeSchema>;
+
+const ChatUiActionResultSchema = z
+  .object({
+    action: z.enum(
+      Object.keys(chatUiCatalog.data.actions) as [ChatUiActionName, ...ChatUiActionName[]],
+    ),
+    params: z.record(z.string(), z.unknown()),
+    outcome: ChatUiActionOutcomeSchema,
+    error: z.string().trim().min(1).max(1000).optional(),
+  })
+  .strict()
+  .superRefine((result, context) => {
+    const params = chatUiCatalog.data.actions[result.action]?.params.safeParse(result.params);
+    if (params && !params.success)
+      context.addIssue({
+        code: "custom",
+        path: ["params"],
+        message: `Invalid ${result.action} parameters`,
+      });
+    if ((result.outcome === "error") !== (result.error !== undefined))
+      context.addIssue({
+        code: "custom",
+        path: ["error"],
+        message: "Send error exactly when the outcome is error",
+      });
+  });
+export type ChatUiActionResult = z.infer<typeof ChatUiActionResultSchema>;
+
+/** What a pressed Button did, reported by the browser that ran it. */
+export const ChatUiActionReportSchema = z
+  .object({
+    /** One id per press, so a retried report is recorded once. */
+    press_id: z.string().uuid(),
+    /** One entry per action the Button ran, in order. */
+    results: z.array(ChatUiActionResultSchema).min(1).max(CHAT_UI_MAX_PRESS_ACTIONS),
+  })
+  .strict();
+export type ChatUiActionReport = z.infer<typeof ChatUiActionReportSchema>;
+
+export function chatUiActionSuccessText(
+  name: ChatUiActionName,
+  params: Record<string, unknown>,
+): string {
+  switch (name) {
+    case "task.update":
+      return "Task updated";
+    case "task.comment":
+      return "Comment added";
+    case "task.delete":
+      return "Task deleted";
+    case "job.run":
+      return "Job run started";
+    case "job.setEnabled":
+      return params.enabled ? "Job enabled" : "Job disabled";
+  }
+}
+
 export type ChatUiParseResult =
   | { ok: true; spec: Spec }
   | { ok: false; error: string; padId?: string };
@@ -237,7 +297,12 @@ const ElementSchema = z
     type: z.string(),
     props: z.record(z.string(), z.unknown()).default({}),
     children: z.array(z.string()).max(CHAT_UI_MAX_ELEMENTS).default([]),
-    on: z.record(z.string(), z.union([BindingSchema, z.array(BindingSchema).max(10)])).optional(),
+    on: z
+      .record(
+        z.string(),
+        z.union([BindingSchema, z.array(BindingSchema).max(CHAT_UI_MAX_PRESS_ACTIONS)]),
+      )
+      .optional(),
   })
   .strict();
 const SpecSchema = z

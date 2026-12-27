@@ -84,6 +84,9 @@ test("session artifact links resolve chat, live and native IDs and exclude other
   const task = await req(app, "POST", "/tasks", { title: "Check discounts" }, headers);
   expect(task.status).toBe(201);
   const taskId = (await task.json()).id;
+  const before = await req(app, "GET", `/tasks/${taskId}/flow`);
+  expect(before.status).toBe(200);
+  expect(await before.json()).toBeNull();
   const attached = await req(app, "POST", `/tasks/${taskId}/flow`, {
     start: true,
     definition: {

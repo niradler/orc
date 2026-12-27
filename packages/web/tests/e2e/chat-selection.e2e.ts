@@ -148,7 +148,11 @@ test("offers the same actions in the message menu for keyboard use", async ({ pa
   await page.keyboard.press("Enter");
   const menu = page.getByTestId("chat-message-selection-actions");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveCount(5);
+  await expect(menu.getByTestId("chat-message-copy")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("chat-message-fork")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("chat-message-selection-ask")).toBeFocused();
   await expect(menu.getByTestId("chat-message-pin")).toHaveText("Pin to Inspector");
   await page.keyboard.press("Enter");
 
@@ -188,6 +192,15 @@ test("saves the selection to a linked scratchpad", async ({ page, request }) => 
 
 test("keeps the toolbar and the menu path inside a phone viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          document.body.dataset.copied = value;
+        },
+      },
+    }),
+  );
   const { assistant, reply } = await openChatWithReply(page);
   await selectReply(reply);
   const toolbar = page.getByTestId("chat-selection-toolbar");
@@ -207,6 +220,10 @@ test("keeps the toolbar and the menu path inside a phone viewport", async ({ pag
   await trigger.click();
   await expect(page.getByTestId("chat-message-selection-actions")).toBeVisible();
   await expect(page.getByTestId("chat-message-selection-copy")).toBeVisible();
+  await page.getByTestId("chat-message-selection-actions").getByTestId("chat-message-copy").click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", /^SELECTION-SOURCE\s*$/);
+  await expect(trigger).toHaveAccessibleName("Copied");
+  await expect(trigger).toHaveAccessibleName("Message actions");
 });
 
 test.describe("touch", () => {
@@ -275,11 +292,14 @@ test("completed replies keep local actions and inventory when the saved thread c
 }) => {
   await page.goto("/tasks?chat=full");
   let failed = 0;
-  await page.route(/\/api\/chat\/threads\/[^/?]+$/, (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    failed++;
-    return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
-  });
+  await page.route(
+    (url) => /^\/api\/chat\/threads\/[^/]+$/.test(url.pathname),
+    (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      failed++;
+      return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
+    },
+  );
   await page
     .getByTestId("chat-input")
     .fill("Respond after 100ms. Review https://example.org/review");

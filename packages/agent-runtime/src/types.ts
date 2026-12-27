@@ -262,6 +262,12 @@ export type BackendDescription = {
 
 export interface AgentBackend {
   readonly name: AgentBackendName;
+  /** Optional tool-free, non-persistent naming request for a new local chat. */
+  suggestTitle?(
+    opening: string,
+    providerId: string | undefined,
+    cwd: string,
+  ): Promise<string | null>;
   /** Enforcement belongs to the live backend, never to a saved chat's capabilities. */
   readonly isolation?: readonly NonNullable<SessionOpts["isolation"]>[];
   readonly capabilities?: AgentCapabilities | undefined;
@@ -294,4 +300,12 @@ export interface AgentBackend {
    * Backends that do not implement it are still reported, just with less detail.
    */
   describe?(): Promise<BackendDescription> | BackendDescription;
+}
+
+/** Only for a confirmed refusal or a steer that never left the adapter. */
+export class SteerNotConsumedError extends Error {
+  constructor(message = "The agent did not consume the steering message.") {
+    super(message);
+    this.name = "SteerNotConsumedError";
+  }
 }

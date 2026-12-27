@@ -193,8 +193,10 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("task-submit").click();
     await expect(page.getByTestId("task-title-input")).toBeFocused();
     const title = tid("step-task");
+    const body = "Acceptance checks survive step navigation.";
     await page.getByTestId("task-title-input").fill(title);
-    await page.getByTestId("task-body-input").fill("Acceptance checks survive step navigation.");
+    await page.getByTestId("task-body-input").fill(body);
+    await expect(page.getByTestId("task-body-input-native")).toHaveValue(body);
     await page.getByTestId("form-step-next").click();
     expect(writes).toEqual({ posts: 0, patches: 0 });
     await dialog.getByLabel("Skill override", { exact: true }).fill("step-skill");

@@ -85,30 +85,42 @@ export function chatItemActivity(item: ChatItem): ChatActivity | null {
   return { type: "status", id: item.id, text: item.text };
 }
 
+const toolActivities = new WeakMap<ToolItem, ChatTool>();
+
 function toolItemActivity(item: ToolItem): ChatTool {
-  return {
+  const cached = toolActivities.get(item);
+  if (cached) return cached;
+  const tool: ChatTool = {
     type: "tool",
     id: item.id,
     name: item.name,
     input: item.input,
     ...(item.result === undefined ? {} : { result: item.result }),
+    ...(item.resultChars === undefined ? {} : { resultChars: item.resultChars }),
     ...(item.isError === undefined ? {} : { isError: item.isError }),
   };
+  toolActivities.set(item, tool);
+  return tool;
 }
 
 function isTool(item: ChatItem): item is ToolItem {
   return item.kind === "tool";
 }
 
-function toolKind(tool: ToolItem): ToolView["kind"] {
-  return toolView(toolItemActivity(tool)).kind;
+// Keep only the classification for filters, not the generated diff for each closed turn.
+const toolKinds = new WeakMap<ToolItem, ToolView["kind"]>();
+
+function classifyTool(tool: ToolItem): ToolView {
+  const view = toolView(toolItemActivity(tool));
+  toolKinds.set(tool, view.kind);
+  return view;
 }
 
 /** Which filters a tool call belongs to; a failed edit is both a change and a failure. */
 function inFilter(tool: ToolItem, filter: ActivityFilter): boolean {
   if (filter === "all") return true;
   if (filter === "failed") return tool.isError === true;
-  const kind = toolKind(tool);
+  const kind = toolKinds.get(tool) ?? classifyTool(tool).kind;
   if (filter === "changes") return kind === "edit" || kind === "write";
   return kind === "run";
 }
@@ -178,8 +190,8 @@ export function foldTurn(items: ChatItem[], timing: TurnTiming = {}): TurnFold {
   let commands = 0;
   for (const tool of tools) {
     if (tool.isError) continue;
-    const view = toolView(toolItemActivity(tool));
-    if (view.kind === "edit" || view.kind === "write")
+    const view = classifyTool(tool);
+    if ((view.kind === "edit" || view.kind === "write") && tool.result !== undefined)
       for (const file of view.files) {
         files.add(file.path);
         added += file.added;

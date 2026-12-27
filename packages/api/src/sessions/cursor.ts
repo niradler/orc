@@ -5,6 +5,7 @@ import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host
 import { userHome } from "@orcai/core/home";
 import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { activityAdvanced, oneLine, statusFromMtime } from "./common.js";
+import { FileIndex } from "./file-index.js";
 import { readRange } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 import { lifetimeUsage } from "./usage-parsers.js";
@@ -111,6 +112,8 @@ export function cursorAdapter(
 ): SessionAdapter {
   const runtime = opts.runtime ?? hostRuntime(LOCAL_HOST);
   const workspaceCache = new Map<string, { mtime: number; folder: string | null; ids: string[] }>();
+  const index = new FileIndex();
+  const prompts = new Map<string, { mtime: number; prompt: string | null }>();
   const workspaceFolders = async (stateDb: string): Promise<Map<string, string>> => {
     const storage = join(dirname(dirname(stateDb)), "workspaceStorage");
     const folders = new Map<string, string>();
@@ -148,7 +151,7 @@ export function cursorAdapter(
   return {
     backend: "cursor",
     minIntervalMs: 30_000,
-    async list(known) {
+    async list(known, changed) {
       const byId = new Map<string, SessionRecord>();
       const home = await runtime.home();
       const projectsDir =
@@ -214,16 +217,29 @@ export function cursorAdapter(
         }
       }
       if (projectsDir) {
-        for (const file of await runtime.listFiles(projectsDir)) {
+        const listed = await index.list(runtime, projectsDir, changed);
+        if (!changed) {
+          const paths = new Set(listed.map((file) => file.path));
+          for (const path of prompts.keys()) if (!paths.has(path)) prompts.delete(path);
+        }
+        for (const file of listed) {
           const match = /[\\/]([^\\/]+)[\\/]agent-transcripts[\\/]([^\\/]+)[\\/]\2\.jsonl$/.exec(
             file.path,
           );
           if (!match?.[1] || !match[2]) continue;
-          const prompt = firstQueryFromText(
-            new TextDecoder().decode(
-              await readRange(runtime, file.path, 0, Math.min(file.size, 240_000)),
-            ),
-          );
+          let cached = prompts.get(file.path);
+          if (cached?.mtime !== file.mtimeMs) {
+            cached = {
+              mtime: file.mtimeMs,
+              prompt: firstQueryFromText(
+                new TextDecoder().decode(
+                  await readRange(runtime, file.path, 0, Math.min(file.size, 240_000)),
+                ),
+              ),
+            };
+            prompts.set(file.path, cached);
+          }
+          const prompt = cached.prompt;
           const r: SessionRecord = {
             backend: "cursor",
             externalId: match[2],

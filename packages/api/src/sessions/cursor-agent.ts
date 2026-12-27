@@ -3,6 +3,7 @@ import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host
 import { userHome } from "@orcai/core/home";
 import { z } from "zod";
 import { oneLine } from "./common.js";
+import { FileIndex } from "./file-index.js";
 import type { SessionAdapter, SessionRecord } from "./types.js";
 
 export const CURSOR_CHATS_DIR = join(userHome(), ".cursor", "chats");
@@ -17,13 +18,14 @@ export function cursorAgentAdapter(
   root: string | undefined = undefined,
   runtime: HostRuntime = hostRuntime(LOCAL_HOST),
 ): SessionAdapter {
+  const index = new FileIndex();
   return {
     backend: "cursor-agent",
     minIntervalMs: 30_000,
-    async list() {
+    async list(_known, changed) {
       const chats = root ?? join(await runtime.home(), ".cursor", "chats");
       const records: SessionRecord[] = [];
-      for (const file of await runtime.listFiles(chats)) {
+      for (const file of await index.list(runtime, chats, changed)) {
         if (!/[\\/]meta\.json$/.test(file.path)) continue;
         const id = file.path.split(/[\\/]/).at(-2);
         if (!id) continue;

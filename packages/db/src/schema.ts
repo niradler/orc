@@ -1,5 +1,5 @@
 import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
-import { type JobAction, upgradeJobAction } from "@orcai/core/job-actions";
+import { type JobAction, type Routine, upgradeJobAction } from "@orcai/core/job-actions";
 import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
 import type { SessionHandoffRequest } from "@orcai/core/session-handoff";
 import type { WorkspaceEnvironment } from "@orcai/core/workspace-settings";
@@ -13,6 +13,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { chatSummary } from "./chat-summary.js";
 
 const jobAction = customType<{ data: JobAction | null; driverData: string | null }>({
   dataType: () => "text",
@@ -33,7 +34,23 @@ export const chat_threads = sqliteTable(
     updated_at: integer("updated_at").notNull(),
     data: text("data").notNull(),
   },
-  (t) => [index("chat_threads_updated_idx").on(t.updated_at)],
+  (t) => [
+    index("chat_threads_updated_idx").on(t.updated_at),
+    index("chat_threads_summary_idx").on(
+      t.updated_at,
+      t.id,
+      ...chatSummary.expressions.map((expression) => sql.raw(expression)),
+    ),
+    index("chat_threads_source_idx")
+      .on(sql`json_extract(${t.data}, '$.sourceId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_runtime_idx")
+      .on(sql`json_extract(${t.data}, '$.runtimeId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_parent_idx")
+      .on(sql`json_extract(${t.data}, '$.spawnedBy.sessionId')`)
+      .where(sql`json_valid(${t.data})`),
+  ],
 );
 
 export const projects = sqliteTable(
@@ -187,6 +204,7 @@ export const jobs = sqliteTable(
     description: text("description"),
     command: text("command").notNull(),
     action: jobAction("action"),
+    system_routine: text("system_routine").$type<Routine>(),
     skill_name: text("skill_name"),
     prompt_vars: text("prompt_vars", { mode: "json" }).$type<Record<string, string>>(),
     inject_context: integer("inject_context", { mode: "boolean" }).default(true).notNull(),
@@ -347,6 +365,7 @@ export const gateway_sessions = sqliteTable(
     mode: text("mode").notNull(),
     runtime_session_id: text("runtime_session_id"),
     parent_session_id: text("parent_session_id"),
+    native_starter_id: text("native_starter_id"),
     spawned_from_session_id: text("spawned_from_session_id"),
     notify: text("notify", { enum: ["auto", "all", "final", "none"] }),
     execution_host: text("execution_host"),
@@ -387,6 +406,7 @@ export const gateway_sessions = sqliteTable(
   (t) => [
     index("gateway_sessions_chat_idx").on(t.chat_id, t.updated_at),
     index("gateway_sessions_parent_idx").on(t.backend, t.parent_session_id),
+    index("gateway_sessions_native_starter_idx").on(t.backend, t.native_starter_id),
     index("gateway_sessions_spawned_from_idx").on(t.backend, t.spawned_from_session_id),
   ],
 );

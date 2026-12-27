@@ -11,6 +11,7 @@ import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import { excludeOrcWorktrees, gitRunner, repoRoot, worktreePath } from "@orcai/core/session-dir";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
+import { slotWaiterQueuedBefore } from "./agent-slots.js";
 import { executeFactoryAgent, readFactoryReport } from "./factory-agent.js";
 import { projectForFactory } from "./factory-catalog.js";
 import { executeFactoryEffect, reconcileFactoryEffect } from "./factory-effects.js";
@@ -437,6 +438,7 @@ function claim(id: string, now: number, readDefinition: typeof definition) {
     if (s.kind === "agent") {
       if (
         getActiveWorkerCount() >= max ||
+        slotWaiterQueuedBefore(now) ||
         getActiveWorkerCount(row.project_id) >= (project.max_workers ?? max)
       )
         return;

@@ -1,12 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { apiPost, gotoView } from "./_helpers";
-import { test } from "./_terminal-fixture";
+import { removeTerminalDir, terminalDir, test } from "./_terminal-fixture";
 
-const cwd = mkdtempSync(join(tmpdir(), "orc-perf-"));
-test.afterAll(() => rmSync(cwd, { recursive: true, force: true }));
+const cwd = terminalDir("orc-perf-");
+test.afterAll(() => removeTerminalDir(cwd));
 
 interface PerfProbe {
   received: string;

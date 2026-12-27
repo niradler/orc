@@ -115,8 +115,8 @@ mentioning your own user id are marked `is_mention` and keep their text for
 keyword rules; route them with `session: "thread"` for in-thread agent
 conversations. No button interactions (controls render as typeable commands),
 no file attachments, and messages sent during a socket reconnect are not
-replayed. A rejected session surfaces `session_expired`; paste a fresh token
-and cookie and save to reconnect. Connection config also accepts
+replayed. A rejected session reports that Slack rejected the user session;
+paste a fresh token and cookie and save to reconnect. Connection config also accepts
 `{"transport": "auto" | "rtm" | "gateway"}`. This is an unofficial transport
 outside Slack's API terms; prefer the bot provider where an app is allowed.
 

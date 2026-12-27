@@ -38,6 +38,7 @@ function peerSource(wireFile: string, cwdFile: string, withModels: boolean): str
   return `import {createInterface} from 'node:readline';
 import {writeFileSync,appendFileSync} from 'node:fs';
 if(process.argv.includes('--version')){console.log('fake-cursor 1');process.exit(0);}
+if(process.argv.includes('--hold-open'))setTimeout(()=>{},8000);
 const emit=value=>console.log(JSON.stringify({jsonrpc:'2.0',...value}));
 const models=${JSON.stringify(EXACT)};
 const select={id:'model',name:'Model',category:'model',type:'select',currentValue:models[1].modelId,options:models.map(m=>({value:m.modelId,name:m.name}))};
@@ -169,6 +170,12 @@ test.skipIf(!Bun.which("cursor-agent"))(
 test("model discovery probes a throwaway folder, not the conversation's project", async () => {
   const cwd = workspace("orc-cursor-discovery-");
   const { cwdFile, script } = fakeCursor(cwd);
+  let executable = script;
+  if (process.platform === "win32") {
+    // Keep a child holding the probe cwd after stdin closes, like the Cursor launcher.
+    executable = join(cwd, "cursor-agent.cmd");
+    writeFileSync(executable, '@echo off\r\n"%~dp0cursor-agent.exe" --hold-open %*\r\n');
+  }
   const models = await discoverCursorModels(
     { kind: "local" },
     {
@@ -176,7 +183,7 @@ test("model discovery probes a throwaway folder, not the conversation's project"
       name: "Cursor discovery",
       agent: "cursor",
       enabled: true,
-      executable: script,
+      executable,
       model: "",
       environment: [],
     },

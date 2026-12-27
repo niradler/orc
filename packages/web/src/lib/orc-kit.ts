@@ -8,8 +8,9 @@
 // Copy the blocks from index.css when a token changes and bump ORC_KIT_VERSION (keeping the
 // previous CSS bundled as a retired version entry).
 
+import { type Background, customBackgroundTokens, isCustomBackground } from "./background";
 import { ORC_KIT_ELEMENTS_JS } from "./orc-kit-elements";
-import type { DarkBackground, Theme } from "./theme";
+import type { Theme } from "./theme";
 
 export const ORC_KIT_META_NAME = "orc-kit";
 export const ORC_KIT_VERSION = 3;
@@ -357,18 +358,22 @@ export function requestedKitVersion(html: string): { version: number; pinned: bo
  * Stylesheets, tab script and (for dark mode) the `.dark` class hook, inserted after any doctype
  * so the page keeps standards mode and the class is set before the body paints.
  */
-export function withOrcKit(
-  html: string,
-  theme: Theme,
-  darkBackground: DarkBackground = "charcoal",
-): string {
+export function withOrcKit(html: string, theme: Theme, background: Background = "black"): string {
   const { version } = requestedKitVersion(html);
+  const custom = isCustomBackground(background);
+  const darkBackground = custom ? "custom" : background;
+  // Doubled :root ties the kit's own `:root.dark` rule, so coming later makes it win.
+  const customCss = custom
+    ? `:root:root{${Object.entries(customBackgroundTokens(background, theme))
+        .map(([name, value]) => `${name}:${value};`)
+        .join("")}}`
+    : "";
   const dark =
     theme === "dark"
       ? `document.documentElement.classList.add("dark");document.documentElement.dataset.darkBackground=${JSON.stringify(darkBackground)};`
       : "";
   const tags =
-    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}${colorAliases}</style>` +
+    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}${colorAliases}${customCss}</style>` +
     `<script id="orc-kit-js">${dark}${ORC_KIT_JS}</script>`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   return doctype ? `${doctype[0]}${tags}${html.slice(doctype[0].length)}` : `${tags}${html}`;

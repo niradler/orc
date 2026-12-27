@@ -190,6 +190,11 @@ test("Saved lists every project's flows in the All projects view", async ({ page
       await apiPost(request, `/factory/drafts/${draft.id}/save`, {});
     }
     await gotoView(page, "skills");
+    const scopeLookups: string[] = [];
+    page.on("request", (event) => {
+      const path = new URL(event.url()).pathname;
+      if (path === "/api/projects/all") scopeLookups.push(path);
+    });
     await page.goto("/flows?project=all");
     await page.getByTestId("flow-tab-saved").click();
     for (const [i, project] of projects.entries()) {
@@ -197,6 +202,7 @@ test("Saved lists every project's flows in the All projects view", async ({ page
       await expect(row).toBeVisible();
       await expect(row.getByTestId("flow-row-project")).toHaveText(project.name);
     }
+    expect(scopeLookups).toEqual([]);
     const runs = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (

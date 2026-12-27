@@ -1,6 +1,7 @@
 import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import type { AgentCapabilities } from "@orcai/core/types";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
+import { showSessionSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
 const capabilities: AgentCapabilities = {
@@ -120,6 +121,17 @@ async function installInterjectionFixture(
                 emit({ type: "thread", thread, runId });
                 emit({ type: "capabilities", capabilities: thread.capabilities });
                 emit({ type: "text", text: "Part one." });
+                if (kind === "steer") {
+                  emit({ type: "system_status", text: "Context compacted." });
+                  emit({
+                    type: "tool_use",
+                    data: {
+                      id: "read-after",
+                      name: "read_file",
+                      input: JSON.stringify({ path: "src/cart.ts" }),
+                    },
+                  });
+                }
                 if (kind !== "steer") {
                   emit({
                     type: "question_request",
@@ -203,6 +215,112 @@ function fixtureThread(id: string, title: string): ChatThread {
   };
 }
 
+test("simultaneous replies keep their text across tab switches without rewriting drafts", async ({
+  page,
+}) => {
+  const first = fixtureThread(crypto.randomUUID(), "First stream");
+  const second = fixtureThread(crypto.randomUUID(), "Second stream");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(
+    ({ first, second, secret }) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+      localStorage.setItem(
+        "orc_chat_tabs",
+        JSON.stringify({ threads: [first.id, second.id], active: first.id }),
+      );
+      const original = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        for (const thread of [first, second]) {
+          if (url.pathname === `/api/chat/threads/${thread.id}`) return Response.json(thread);
+          if (url.pathname === `/api/chat/threads/${thread.id}/live`)
+            return new Response(null, { status: 204 });
+        }
+        if (url.pathname !== "/api/chat/stream") return original(input, init);
+        const { threadId } = JSON.parse(String(init?.body));
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              const text = (value: string) =>
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify({ type: "text", text: value })}\n\n`),
+                );
+              const thread = threadId === first.id ? first : second;
+              const event = { type: "thread", thread, runId: thread.id };
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+              text("Ready.");
+              window.addEventListener("stream-chunk", () => {
+                text(threadId === first.id ? " First" : " Second");
+                text(" chunk.");
+              });
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      };
+    },
+    { first, second, secret: API_SECRET },
+  );
+  await page.goto(`/chat?chatThread=${first.id}`);
+  const select = async (title: string) => {
+    await showSessionSection(page, "recents");
+    await page.getByTestId("chat-session-select").filter({ hasText: title }).click();
+  };
+  const input = page.getByTestId("chat-input").filter({ visible: true });
+  const rows = page.getByTestId("chat-message-content");
+  for (const thread of [first, second]) {
+    await select(thread.title);
+    await input.fill(`Start ${thread.title}`);
+    await input.press("Enter");
+    await expect(rows.last()).toContainText("Ready.");
+  }
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "orc_chat_tabs") sessionStorage.setItem("tabs-written", "true");
+      set.call(this, key, value);
+    };
+    window.dispatchEvent(new Event("stream-chunk"));
+  });
+  await expect(rows.last()).toContainText("Ready. Second chunk.");
+  expect(await page.evaluate(() => sessionStorage.getItem("tabs-written"))).toBeNull();
+  await select(first.title);
+  await expect(rows.last()).toContainText("Ready. First chunk.");
+
+  // Delay each response until the composer has moved on.
+  const steer = async (text: string) => {
+    const pending = Promise.withResolvers<Route>();
+    await page.route("**/api/chat/runs/*/steer", (route) => pending.resolve(route), { times: 1 });
+    await input.fill(text);
+    await input.press("Enter");
+    return pending.promise;
+  };
+  const refused = await steer("Send this without files");
+  await page.getByTestId("chat-file-input").setInputFiles({
+    name: "next.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("next draft"),
+  });
+  await refused.fulfill({ status: 409, json: { error: "Queue instead" } });
+  await expect(page.getByTestId("chat-queued-message")).toHaveCount(1);
+  await expect(page.getByTestId("chat-attachments")).toContainText("next.txt");
+  await page.getByTestId("chat-remove-attachment").click();
+
+  const failed = await steer("Retry in the first tab");
+  await select(second.title);
+  await failed.fulfill({ status: 500, json: { error: "Not delivered" } });
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(localStorage.getItem("orc_chat_tabs") ?? "{}").threadDrafts),
+    )
+    .toEqual({ [first.id]: "Retry in the first tab" });
+  await select(first.title);
+  await expect(input).toHaveValue("Retry in the first tab");
+  await select(second.title);
+  await expect(input).toHaveValue("");
+});
+
 for (const width of [390, 1440]) {
   test(`a steered message keeps its place in the stream at ${width}px @sanity`, async ({
     page,
@@ -227,6 +345,25 @@ for (const width of [390, 1440]) {
     await expect(
       page.getByTestId("chat-message-content").filter({ hasText: "Part one." }),
     ).toBeVisible();
+    const liveAnswer = page.getByTestId("chat-message-content").filter({ hasText: "Part one." });
+    await expect(liveAnswer.getByTestId("chat-turn-divider-compaction")).toHaveCount(1);
+    const latest = liveAnswer.getByTestId("chat-turn-fold");
+    await expect(latest).toHaveAttribute("data-live", "true");
+    const summary = latest.getByTestId("chat-turn-fold-summary");
+    await summary.click();
+    await expect(latest.getByTestId("chat-tool")).toContainText("src/cart.ts");
+    await summary.click();
+    expect(
+      await liveAnswer.evaluate((el) => {
+        const divider = el.querySelector('[data-testid="chat-turn-divider-compaction"]');
+        const fold = el.querySelector('[data-testid="chat-turn-fold"]');
+        return !!(
+          divider &&
+          fold &&
+          divider.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING
+        );
+      }),
+    ).toBe(true);
     await input.fill("Focus on tests");
     await page.getByTestId("chat-send-button").filter({ visible: true }).click();
     // While the turn keeps streaming, the steer sits after the prose it followed.

@@ -13,6 +13,7 @@ import {
 import { comments, job_runs, jobs } from "@orcai/db/schema";
 import { Cron } from "croner";
 import { desc, eq } from "drizzle-orm";
+import { failQueuedAgentRuns } from "./agent-slots.js";
 import { executeJob } from "./executor.js";
 import {
   initializeTaskPickup,
@@ -43,6 +44,7 @@ export async function startScheduler(): Promise<void> {
   await initializeTaskPickup();
   running = true;
   reconcileRuleActions();
+  failQueuedAgentRuns();
   ruleInterval = setInterval(() => {
     void drainRuleActions();
   }, 2000);

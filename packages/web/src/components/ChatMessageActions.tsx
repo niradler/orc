@@ -4,13 +4,13 @@ import {
   Check,
   ClipboardCopy,
   Copy,
+  Ellipsis,
   GitFork,
   LoaderCircle,
   MessageSquareText,
   Pin,
   RotateCcw,
   SquarePlus,
-  TextCursor,
 } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
@@ -28,11 +28,20 @@ import {
 import { CLIPBOARD_ERROR, copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
+const menuClass =
+  "flex min-h-11 w-full items-center gap-2 rounded px-2 text-left font-label text-[13px] text-on-surface hover:bg-surface-highest focus-visible:outline-2 focus-visible:outline-focus md:min-h-8 pointer-coarse:min-h-11 disabled:opacity-40";
 const button =
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 max-sm:size-11 pointer-coarse:size-11";
-// Touch and coarse pointers keep both actions discoverable without hover.
-const reveal =
-  "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100";
+  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-highest hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 max-md:size-11 pointer-coarse:size-11";
+const messageTime = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const messageTimeWithYear = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 /** Arrow keys, Home and End move between the items of an open menu. */
 function moveMenuFocus(event: React.KeyboardEvent<HTMLElement>) {
@@ -67,7 +76,7 @@ function menuItem(
       role="menuitem"
       data-testid={testId}
       onClick={onClick}
-      className="flex min-h-11 w-full items-center gap-2 rounded px-2 text-left font-label text-[13px] text-on-surface hover:bg-surface-highest focus-visible:outline-2 focus-visible:outline-focus sm:min-h-8"
+      className={menuClass}
     >
       {icon}
       <span>{label}</span>
@@ -130,6 +139,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   });
 
   async function copy(): Promise<void> {
+    setMenuOpen(false);
     if (await copyText(content)) {
       setCopied(true);
       setError(null);
@@ -179,6 +189,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
 
   async function fork(): Promise<void> {
     if (!threadId) return;
+    setMenuOpen(false);
     setForking(true);
     setError(null);
     try {
@@ -191,16 +202,44 @@ export const ChatMessageActions = memo(function ChatMessageActions({
   }
 
   const { pins, toggle } = useInventoryPins(threadId);
-  const selectionMenu = content.trim() ? (
+  const hasContent = !!content.trim();
+  const sent = timestamp !== undefined ? new Date(timestamp) : null;
+  const copyLabel = copied ? "Copied" : role === "user" ? "Copy your message" : "Copy response";
+  const forkLabel = "Fork to new session";
+  const menuLabel = "Message actions";
+  const TriggerIcon = copied ? Check : Ellipsis;
+  const forkAction = role === "assistant" && (
+    <button
+      type="button"
+      data-testid="chat-message-fork"
+      aria-label={forkLabel}
+      title={
+        forkDisabledReason ??
+        "Fork to a new session. Uses the agent's native session fork when supported."
+      }
+      disabled={!threadId || !!forkDisabledReason || forking}
+      onClick={() => void fork()}
+      role={hasContent ? "menuitem" : undefined}
+      className={hasContent ? menuClass : button}
+    >
+      {forking ? (
+        <LoaderCircle aria-hidden="true" size={14} className="motion-safe:animate-spin" />
+      ) : (
+        <GitFork aria-hidden="true" size={14} />
+      )}
+      {hasContent && forkLabel}
+    </button>
+  );
+  const selectionMenu = hasContent ? (
     <Popover open={menuOpen} onOpenChange={setMenuOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           data-testid="chat-message-selection-menu"
           data-can-pin={!!threadId}
-          aria-label="Selection actions"
+          aria-label={copied ? "Copied" : menuLabel}
           aria-haspopup="menu"
-          title="Selection actions"
+          title={menuLabel}
           onPointerDown={captureSelection}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown")
@@ -208,13 +247,13 @@ export const ChatMessageActions = memo(function ChatMessageActions({
           }}
           className={button}
         >
-          <TextCursor aria-hidden="true" size={14} />
+          <TriggerIcon aria-hidden size={16} />
         </button>
       </PopoverTrigger>
       <PopoverContent
         data-testid="chat-message-selection-actions"
         role="menu"
-        aria-label="Selection actions"
+        aria-label={menuLabel}
         align="end"
         sideOffset={4}
         collisionPadding={8}
@@ -227,6 +266,13 @@ export const ChatMessageActions = memo(function ChatMessageActions({
         }}
         onKeyDown={moveMenuFocus}
       >
+        {menuItem(
+          "chat-message-copy",
+          copied ? <Check aria-hidden size={14} /> : <Copy aria-hidden size={14} />,
+          copyLabel,
+          () => void copy(),
+        )}
+        {forkAction}
         {menuItem(
           "chat-message-selection-ask",
           <MessageSquareText aria-hidden="true" size={14} />,
@@ -276,26 +322,19 @@ export const ChatMessageActions = memo(function ChatMessageActions({
       {role === "assistant" && (
         <ChatTurnMeta turn={turn} model={model} tokens={tokens} cachedTokens={cachedTokens} />
       )}
-      <div
-        ref={actions}
-        data-testid="chat-message-actions"
-        className={cn("flex items-center gap-0.5", reveal)}
-      >
-        {content.trim() && (
-          <button
-            type="button"
-            data-testid="chat-message-copy"
-            aria-label={copied ? "Copied" : role === "user" ? "Copy your message" : "Copy response"}
-            title={copied ? "Copied" : "Copy message"}
-            onClick={() => void copy()}
-            className={button}
+      <div ref={actions} data-testid="chat-message-actions" className="flex items-center gap-0.5">
+        {sent && Number.isFinite(sent.getTime()) && (
+          <time
+            data-testid="chat-message-time"
+            dateTime={sent.toISOString()}
+            title={sent.toLocaleString()}
+            className="tabular-nums"
           >
-            {copied ? (
-              <Check aria-hidden="true" size={14} />
-            ) : (
-              <Copy aria-hidden="true" size={14} />
-            )}
-          </button>
+            {(sent.getFullYear() === new Date().getFullYear()
+              ? messageTime
+              : messageTimeWithYear
+            ).format(sent)}
+          </time>
         )}
         {role === "assistant" && onRetry && (
           <button
@@ -312,26 +351,7 @@ export const ChatMessageActions = memo(function ChatMessageActions({
             <RotateCcw aria-hidden="true" size={14} />
           </button>
         )}
-        {role === "assistant" && (
-          <button
-            type="button"
-            data-testid="chat-message-fork"
-            aria-label="Fork to new session"
-            title={
-              forkDisabledReason ??
-              "Fork to a new session. Uses the agent's native session fork when supported."
-            }
-            disabled={!threadId || !!forkDisabledReason || forking}
-            onClick={() => void fork()}
-            className={button}
-          >
-            {forking ? (
-              <LoaderCircle aria-hidden="true" size={14} className="motion-safe:animate-spin" />
-            ) : (
-              <GitFork aria-hidden="true" size={14} />
-            )}
-          </button>
-        )}
+        {!hasContent && forkAction}
         {selectionMenu}
       </div>
       {copied && (

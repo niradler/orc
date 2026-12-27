@@ -6,6 +6,9 @@ import {
   PREVIEW_OPEN_EVENT,
   PREVIEW_PROFILES_EVENT,
   PREVIEW_SETTINGS_EVENT,
+  type PreviewBrowserData,
+  type PreviewBrowserImportKinds,
+  type PreviewBrowserImportResult,
   type PreviewBrowserState,
   type PreviewFile,
   type PreviewImportResult,
@@ -13,6 +16,7 @@ import {
   type PreviewPreferences,
   type PreviewProfile,
   type PreviewProfileChoice,
+  type PreviewStoreProfile,
 } from "@orcai/core/desktop-preview";
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from "electron";
 import { NOTIFY_CHANNEL, type NotifyRequest, OPEN_CHANNEL } from "./notify.js";
@@ -54,7 +58,7 @@ contextBridge.exposeInMainWorld("orcDesktop", {
               files,
               ...(tab_id ? { tab_id } : {}),
             }),
-          importStores: (): Promise<{ id: string; name: string }[]> =>
+          importStores: (): Promise<PreviewStoreProfile[]> =>
             ipcRenderer.invoke(PREVIEW_COMMAND, { action: "import_stores" }),
           discoverStore: (source_id: string): Promise<PreviewImportSource> =>
             ipcRenderer.invoke(PREVIEW_COMMAND, { action: "import_store_discover", source_id }),
@@ -87,13 +91,48 @@ contextBridge.exposeInMainWorld("orcDesktop", {
             source_id: string,
             profile_id: string,
             sites: string[],
+            session_id?: string,
           ): Promise<PreviewImportResult> =>
             ipcRenderer.invoke(PREVIEW_COMMAND, {
               action: "import_transfer",
               source_id,
               profile_id,
               sites,
+              ...(session_id ? { session_id } : {}),
             }),
+          importBrowserData: (
+            source_id: string,
+            profile_id: PreviewProfileChoice,
+            kinds: PreviewBrowserImportKinds,
+            session_id?: string,
+          ): Promise<PreviewBrowserImportResult> =>
+            ipcRenderer.invoke(PREVIEW_COMMAND, {
+              action: "import_browser_data",
+              source_id,
+              profile_id,
+              kinds,
+              ...(session_id ? { session_id } : {}),
+            }),
+          browserData: (
+            profile_id: PreviewProfileChoice,
+            session_id?: string,
+          ): Promise<PreviewBrowserData> =>
+            ipcRenderer.invoke(PREVIEW_COMMAND, {
+              action: "browser_data",
+              profile_id,
+              ...(session_id ? { session_id } : {}),
+            }),
+          clearBrowserData: (
+            profile_id: PreviewProfileChoice,
+            session_id?: string,
+          ): Promise<void> =>
+            ipcRenderer.invoke(PREVIEW_COMMAND, {
+              action: "clear_browser_data",
+              profile_id,
+              ...(session_id ? { session_id } : {}),
+            }),
+          fillLogin: (session_id: string, login_id: string): Promise<void> =>
+            ipcRenderer.invoke(PREVIEW_COMMAND, { action: "fill_login", session_id, login_id }),
           profiles: (): Promise<PreviewProfile[]> =>
             ipcRenderer.invoke(PREVIEW_COMMAND, { action: "profiles" }),
           createProfile: (name: string): Promise<PreviewProfile> =>

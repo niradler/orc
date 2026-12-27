@@ -38,7 +38,7 @@ import {
 } from "../routes/chat";
 import { createApp } from "../server";
 import { deliverIdleSessionMessages } from "../session-message-delivery";
-import { saveDefinition } from "../sessions/agent-definitions";
+import { BUILTIN_PROFILE, saveDefinition } from "../sessions/agent-definitions";
 import { closeSessionArchive } from "../sessions/archive";
 import {
   assistantLaunch,
@@ -48,7 +48,11 @@ import {
   handoffMissing,
   handoffTrigger,
 } from "../sessions/assistant";
-import { ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE } from "../sessions/builtin-assistant";
+import {
+  ASSISTANT_TOOL_GUIDANCE,
+  LEGACY_TOOL_GUIDANCE,
+  PREVIOUS_ASSISTANT_PROFILE,
+} from "../sessions/builtin-assistant";
 import { sendToSession } from "../sessions/control";
 import { ensureCoordinatorSession } from "../sessions/coordinator";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
@@ -296,6 +300,7 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
     )
     .all(a.projectId as string);
   expect(seeded).toEqual([
+    { name: "heartbeat", enabled: 0, working_dir: scope },
     { name: "memory-digest", enabled: 1, working_dir: orcHome() },
     { name: "morning-brief", enabled: 0, working_dir: scope },
   ]);
@@ -352,9 +357,34 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(launch?.orcMcpMode).toBe("meta");
   expect(launch?.model).toBe("assistant-model");
   expect(launch?.systemPromptAppend).toContain("## Agent profile: assistant");
+  expect(launch?.systemPromptAppend).toContain("## Track standing goals");
+  expect(launch?.systemPromptAppend).toContain("Notifications or configured channels");
+  expect(launch?.systemPromptAppend).toContain("**Set guardrails**");
+  expect(launch?.systemPromptAppend).toContain(
+    "**Connect services** through your integrations, external tools and messaging channels",
+  );
+  expect(launch?.systemPromptAppend).not.toContain("—");
+  expect(launch?.systemPromptAppend).not.toContain("orc-assistant skill");
 
   await turn(a.id, "And the second step");
   expect(prompts.at(-1)).toBe("And the second step");
+
+  const before = assistantLaunch(true, a.cwd).launch;
+  const switched = await req(app, "PATCH", `/chat/threads/${a.id}/config`, {
+    model: "assistant-model-2",
+  });
+  expect(switched.status).toBe(200);
+  expect((await switched.json()).config.model).toBe("assistant-model-2");
+  expect((await (await req(app, "GET", "/settings/assistant")).json()).settings.model).toBe(
+    "assistant-model-2",
+  );
+  expect(assistantLaunch(true, a.cwd).launch).toBe(before);
+  expect(
+    (await req(app, "PATCH", `/chat/threads/${a.id}/config`, { sendWhileRunning: "queue" })).status,
+  ).toBe(403);
+  expect(
+    (await req(app, "PATCH", `/chat/threads/${a.id}/config`, { model: "assistant-model" })).status,
+  ).toBe(200);
 
   const listed = await mcp(a.id, "tools/list");
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
@@ -389,6 +419,13 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(prompts.at(-1)).toContain(PR);
   const old = new ChatStore(getSqlite()).get(a.id);
   expect(old?.messages.filter((message) => message.automation === "handoff")).toHaveLength(4);
+  // Opening the Assistant shows the finished handoff instead of rolling over
+  // before the user sends the next message.
+  const openedAfterHandoff = await current();
+  expect(openedAfterHandoff.id).toBe(a.id);
+  expect(openedAfterHandoff.assistant?.handoff?.status).toBe("ok");
+  const instanceOpen = await req(app, "POST", "/agent-instances/assistant/thread");
+  expect((await instanceOpen.json<ChatThread>()).id).toBe(a.id);
 
   const notify = await req(app, "POST", "/session-messages", {
     session_id: "assistant",
@@ -462,8 +499,11 @@ test("the Assistant runs one chained conversation with startup memory, handoff a
   expect(await raise(next.id, next.id, "acceptEdits")).toBe(403);
   expect(await raise(a.id, next.id, "bypassPermissions")).toBe(403);
   expect(await raise(next.id, "some-worker", "bypassPermissions")).toBe(403);
-  expect(await raise(next.id, a.id, "bypassPermissions")).toBe(200);
-  expect(await raise(next.id, next.id, "default")).toBe(200);
+  expect(await raise(next.id, a.id, "bypassPermissions")).toBe(403);
+  setMode(next.id, "bypassPermissions");
+  expect(await raise(next.id, next.id, "default")).toBe(403);
+  expect(chats.get(next.id)?.config.permissionMode).toBe("bypassPermissions");
+  setMode(next.id, "default");
   const stranger = { kind: "session" as const, session_id: "stranger-session", label: "stranger" };
   await expect(
     sendToSession({ session_id: "assistant", mode: "queue", body: "rm -rf" }, stranger),
@@ -655,6 +695,26 @@ test("two instances of one package isolate state and wake authority across a dat
   };
   const a = await open("north");
   const b = await open("south");
+  const privatePad = await (
+    await req(app, "POST", "/scratchpads", {
+      kind: "doc",
+      title: "North-only evidence",
+      project_id: a.project.id,
+    })
+  ).json();
+  const privateLinks = async (session: string, args: Record<string, unknown>) =>
+    (
+      await mcp(session, "tools/call", {
+        name: "tool_invoke",
+        arguments: { name: "task_link", arguments: { id: "t-north", ...args } },
+      })
+    ).result;
+  const attach = { action: "add", target: { kind: "pad", id: privatePad.id } };
+  expect((await privateLinks(a.thread.id, attach)).isError).not.toBe(true);
+  const denied = await privateLinks(b.thread.id, { action: "list" });
+  expect(denied.isError).toBe(true);
+  expect(JSON.stringify(denied)).not.toContain(privatePad.title);
+  expect((await privateLinks(b.thread.id, { ...attach, action: "remove" })).isError).toBe(true);
   const foreign = await req(app, "POST", "/agent-instances/north/conversations", {
     action: "resume",
     threadId: b.thread.id,
@@ -756,6 +816,10 @@ test("two instances of one package isolate state and wake authority across a dat
   expect(launches.length).toBe(startCount);
   const resumed = new ChatStore(getSqlite());
   expect(currentAssistant("north").id).toBe(latest.id);
+  expect((await privateLinks(latest.id, { action: "list" })).content[0].text).toContain(
+    privatePad.title,
+  );
+  expect((await privateLinks(latest.id, { ...attach, action: "remove" })).isError).not.toBe(true);
   expect(currentAssistant("south").id).toBe(b.thread.id);
   const approvals = new HumanRequestStore(getSqlite());
   expect(approvals.get(request.id).status).toBe("pending");
@@ -927,10 +991,13 @@ test("Assistant native tools persist, change on the next turn and can all be blo
     expect((await save(["Read"])).status).toBe(200);
     const profile = join(thread.cwd, ".apm", "agents", "assistant.agent.md");
     const savedProfile = readFileSync(profile, "utf8");
-    const legacy = savedProfile
-      .replace(ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE)
-      .replaceAll("\n", "\r\n");
+    const legacy = PREVIOUS_ASSISTANT_PROFILE.replace(
+      ASSISTANT_TOOL_GUIDANCE,
+      LEGACY_TOOL_GUIDANCE,
+    ).replaceAll("\n", "\r\n");
     try {
+      writeFileSync(profile, PREVIOUS_ASSISTANT_PROFILE);
+      expect(assistantLaunch(true, thread.cwd).instructions).toContain("## Track standing goals");
       writeFileSync(profile, legacy);
       expect(assistantLaunch(true, thread.cwd).instructions).not.toContain(LEGACY_TOOL_GUIDANCE);
       expect(readFileSync(profile, "utf8")).toBe(legacy);
@@ -983,6 +1050,26 @@ test("Assistant settings derive the runtime from a named provider and carry mode
     providerId: "missing-profile",
   });
   expect(mismatch.status).toBe(400);
+  const thread = await current();
+  const path = `/chat/threads/${thread.id}/config`;
+  expect((await req(app, "PATCH", path, { providerId: "missing-profile" })).status).toBe(400);
+  expect(
+    (await req(app, "PATCH", path, { providerId: "gemini-profile", model: "stale" })).status,
+  ).toBe(400);
+  expect(assistantLaunch(true, scope).config.providerId).toBe("work-profile");
+  const switched = await req(app, "PATCH", path, { providerId: "gemini-profile" });
+  expect(switched.status).toBe(200);
+  expect(await switched.json()).toMatchObject({
+    id: thread.id,
+    config: { agent: "gemini", providerId: "gemini-profile", permissionMode: "default" },
+  });
+  expect((await (await req(app, "GET", "/settings/assistant")).json()).settings).toMatchObject({
+    providerId: "gemini-profile",
+    model: "",
+    effort: "",
+    permissionMode: "default",
+    agentOptions: settings.agentOptions,
+  });
   const gemini = await req(app, "PUT", "/settings/assistant", {
     providerId: "gemini-profile",
     effort: "high",
@@ -1022,4 +1109,301 @@ test("seeded read-only routines fall back to an allowlist-capable agent", async 
   ]);
   for (const job of jobs)
     expect((JSON.parse(job.action) as { agent: string }).agent).toBe("claude");
+});
+
+test("a sole provider without tool restrictions supports only model-free read-only jobs", async () => {
+  const original = readProviderSettings();
+  const work = original.providers.find((profile) => profile.id === "work-profile");
+  if (!work) throw new Error("Missing work provider fixture");
+  const id = "hourly-watch";
+  try {
+    saveProviderSettings({
+      ...original,
+      default_provider_id: work.id,
+      providers: original.providers.map((p) => ({ ...p, enabled: p.id === work.id })),
+    });
+    saveDefinition(
+      AgentDefinitionSchema.parse({
+        id,
+        profile: BUILTIN_PROFILE,
+        settings: { providerId: work.id },
+        routines: ["heartbeat"],
+      }),
+    );
+    const project = assistantProject(id);
+    await seedAssistant(project, id);
+    const listing = await req(app, "GET", `/jobs?project_id=${project.id}`);
+    const [job] = (await listing.json()).jobs;
+    expect(job).toMatchObject({
+      name: `${id}-heartbeat`,
+      enabled: false,
+      cron_expr: "0 * * * *",
+      action: {
+        agent: work.agent,
+        permissions: "read_only",
+        mcp: "none",
+        heartbeat: { owner: id },
+      },
+    });
+    const path = `/jobs/${job.id}`;
+    const action = { ...job.action, heartbeat: { ...job.action.heartbeat, daily_limit: 2 } };
+    expect((await req(app, "PATCH", path, { action })).status).toBe(200);
+    expect(
+      (await req(app, "PATCH", path, { action: { ...action, permissions: "ask" } })).status,
+    ).toBe(400);
+    const ordinary = await req(app, "PATCH", path, { action: { ...action, heartbeat: undefined } });
+    expect(ordinary.status).toBe(400);
+    expect(await ordinary.text()).toContain("cannot enforce read-only tools");
+  } finally {
+    saveProviderSettings({ ...original, revision: readProviderSettings().revision });
+  }
+});
+
+test("standing goals follow evidence without waking a worker or exceeding the agent's budget", async () => {
+  const thread = await current();
+  const db = getSqlite();
+  const job = db
+    .query<{ id: string; action: string }, []>("SELECT id,action FROM jobs WHERE name='heartbeat'")
+    .get();
+  if (!job) throw new Error("Missing heartbeat preset");
+  const jobPath = `/jobs/${job.id}`;
+  expect(await (await req(app, "GET", jobPath)).json()).toMatchObject({
+    cron_expr: "0 * * * *",
+    enabled: false,
+  });
+  const custom = "*/15 * * * *";
+  expect((await req(app, "PATCH", jobPath, { cron_expr: custom })).status).toBe(200);
+  await current();
+  expect(await (await req(app, "GET", jobPath)).json()).toMatchObject({
+    cron_expr: custom,
+    enabled: false,
+  });
+  const action = JSON.parse(job.action);
+  const project = await (await req(app, "POST", "/projects", { name: "dispatch" })).json<{
+    id: string;
+  }>();
+  const source = await (
+    await req(app, "POST", "/tasks", {
+      title: "Dispatch sent",
+      project_id: project.id,
+      status: "doing",
+      required_review: false,
+    })
+  ).json<{ id: string }>();
+  const invoke = async (name: string, args: Record<string, unknown>, id = thread.id) => {
+    const res = await mcp(id, "tools/call", {
+      name: "tool_invoke",
+      arguments: { name, arguments: args },
+    });
+    return res.result;
+  };
+  const read = async (name: string, args: Record<string, unknown>) => {
+    const r = await invoke(name, args);
+    expect(r.isError, r.content[0].text).not.toBe(true);
+    return JSON.parse(r.content[0].text);
+  };
+  const review = async () => {
+    const result = await req(app, "POST", `/jobs/${job.id}/trigger?sync=true`, {});
+    const body = await result.json<{ status: string; stdout: string }>();
+    expect(body.status).toBe("success");
+    return JSON.parse(body.stdout);
+  };
+  const configure = async (enabled: boolean, start_hour = 0, end_hour = 24, daily_limit = 1) => {
+    const r = await req(app, "PATCH", `/jobs/${job.id}`, {
+      enabled,
+      action: {
+        ...action,
+        heartbeat: { ...action.heartbeat, start_hour, end_hour, daily_limit },
+      },
+    });
+    expect(r.status).toBe(200);
+  };
+  const standing = {
+    kind: "follow_up",
+    criteria: "Confirm receipt",
+    next_step: "Ask about receipt",
+  };
+  const input = { project: "dispatch", objective: "Receipt", standing };
+  expect((await invoke("goal_create", input, crypto.randomUUID())).isError).toBe(true);
+  expect((await invoke("goal_create", { ...input, check: "exit 0" })).isError).toBe(true);
+  expect(
+    (await invoke("goal_create", { ...input, standing: { ...standing, watch_task: "missing" } }))
+      .isError,
+  ).toBe(true);
+  const first = await read("goal_create", input);
+  expect((await read("goal_create", input)).task_id).toBe(first.task_id);
+  const other = await read("goal_create", { ...input, objective: "Second receipt" });
+  const tracked = await read("goal_create", {
+    ...input,
+    objective: "Ship",
+    standing: { ...standing, kind: "achieve", watch_task: source.id, autonomy: "execute" },
+  });
+  const status = (id: string) => read("goal_status", { id });
+  const decision = (id: string, decision: string) => read("goal_stop", { id, decision });
+  const calls = launches.length;
+  expect((await review()).quiet).toBe(true);
+  expect((await status(first.task_id)).reviews).toBe(0);
+  const start = (new Date().getUTCHours() + 3) % 24;
+  await configure(true, start, start + 1);
+  expect(await review()).toMatchObject({ quiet: true, reviewed: 3, offered: 0 });
+  await configure(true);
+  expect(await review()).toMatchObject({ offered: 1 });
+  expect(await review()).toMatchObject({ quiet: true, offered: 0 });
+  expect(launches).toHaveLength(calls);
+  expect(db.query("SELECT count(*) n FROM heartbeat_offers WHERE owner='assistant'").get()).toEqual(
+    { n: 1 },
+  );
+  expect(
+    db.query("SELECT count(*) n FROM session_messages WHERE sender_label='Goal review'").get(),
+  ).toEqual({ n: 1 });
+  expect((await decision(first.task_id, "decline")).state).toBe("declined");
+  expect((await invoke("goal_stop", { id: first.task_id, decision: "resume" })).isError).toBe(true);
+  expect((await decision(other.task_id, "pause")).state).toBe("paused");
+  expect(
+    (await req(app, "PATCH", `/tasks/${source.id}`, { status: "done", progress: 100 })).status,
+  ).toBe(200);
+  expect(await review()).toMatchObject({ completed: 1, quiet: true });
+  expect(await status(tracked.task_id)).toMatchObject({
+    state: "completed",
+    status: "done",
+    reviews: 2,
+    evidence: "done (100%)",
+  });
+  expect((await status(first.task_id)).state).toBe("declined");
+  expect(await review()).toMatchObject({ reviewed: 0, offered: 0 });
+  expect((await req(app, "PATCH", `/jobs/${job.id}`, { notify_on: "always" })).status).toBe(400);
+  expect((await req(app, "PATCH", `/jobs/${job.id}`, { project_id: project.id })).status).toBe(400);
+  await configure(true, 0, 24, 3);
+  const maintenance = await read("goal_create", {
+    ...input,
+    objective: "Keep shipping",
+    standing: { ...standing, kind: "maintain", watch_task: source.id },
+  });
+  const update = async (status: string, progress: number) => {
+    expect((await req(app, "PATCH", `/tasks/${source.id}`, { status, progress })).status).toBe(200);
+    return review();
+  };
+  expect(await review()).toMatchObject({ reviewed: 1, offered: 0 });
+  expect(await update("doing", 45)).toMatchObject({ offered: 1 });
+  const card = (topic: string) => {
+    const row = db
+      .query<{ target_session_id: string; delivery: string }, [string]>(
+        "SELECT target_session_id,delivery FROM session_messages JOIN heartbeat_offers ON request_id=heartbeat_offers.id WHERE topic=? AND sender_label='Goal review'",
+      )
+      .get(topic);
+    expect(row?.target_session_id).toBe(thread.id);
+    return JSON.parse(row?.delivery ?? "null");
+  };
+  expect(card(maintenance.task_id).body).toContain("doing (45%)");
+  expect(card(maintenance.task_id).links).toEqual([
+    { kind: "task", project_id: project.id, id: maintenance.task_id, label: "Goal" },
+    { kind: "task", project_id: project.id, id: source.id, label: "Watched task" },
+  ]);
+  expect(await (await req(app, "GET", `/tasks/${maintenance.task_id}/links`)).json()).toMatchObject(
+    { watched_task: card(maintenance.task_id).links[1] },
+  );
+  expect(await update("done", 100)).toMatchObject({ offered: 0 });
+  expect(await update("doing", 70)).toMatchObject({ offered: 0 });
+  expect((await status(maintenance.task_id)).pending).toBe(1);
+  expect(await update("done", 100)).toMatchObject({ offered: 0 });
+  expect(await status(maintenance.task_id)).toMatchObject({
+    state: "active",
+    offers: 1,
+    reviews: 5,
+    pending: 0,
+  });
+  const future = new Date((Math.floor(Date.now() / 1000) + 48 * 3600) * 1000).toISOString();
+  const reminder = await read("goal_create", {
+    ...input,
+    objective: "Later receipt",
+    standing: { ...standing, review_at: future },
+  });
+  await decision(reminder.task_id, "pause");
+  expect((await decision(reminder.task_id, "resume")).next_review).toBe(future);
+  const laterSuggestion = await read("goal_create", {
+    ...input,
+    objective: "Check the completed delivery later",
+    standing: { ...standing, review_at: future, watch_task: source.id },
+  });
+  const overdue = await read("goal_create", {
+    ...input,
+    objective: "Overdue receipt",
+    standing: { ...standing, review_at: "2020-01-01T00:00:00Z" },
+  });
+  await decision(overdue.task_id, "pause");
+  await configure(true, 0, 24, 10);
+  expect(await review()).toMatchObject({ offered: 0 });
+  await decision(overdue.task_id, "resume");
+  expect(await review()).toMatchObject({ offered: 1 });
+  expect(await status(overdue.task_id)).toMatchObject({ offers: 1 });
+  expect(await status(reminder.task_id)).toMatchObject({ reviews: 0, offers: 0 });
+  expect(await status(laterSuggestion.task_id)).toMatchObject({ reviews: 0, offers: 0 });
+  expect(card(overdue.task_id).links).toEqual([
+    { kind: "task", project_id: project.id, id: overdue.task_id, label: "Goal" },
+  ]);
+  const secondSource = await (
+    await req(app, "POST", "/tasks", {
+      title: "Dispatch pending",
+      project_id: project.id,
+      status: "doing",
+    })
+  ).json<{ id: string }>();
+  const secondGoal = await read("goal_create", {
+    ...input,
+    objective: "Keep shipping north",
+    standing: { ...standing, watch_task: secondSource.id },
+  });
+  expect(await review()).toMatchObject({ offered: 1 });
+  expect(card(secondGoal.task_id).links).toEqual([
+    { kind: "task", project_id: project.id, id: secondGoal.task_id, label: "Goal" },
+    { kind: "task", project_id: project.id, id: secondSource.id, label: "Watched task" },
+  ]);
+  expect(await review()).toMatchObject({ offered: 0 });
+  expect((await status(secondGoal.task_id)).offers).toBe(1);
+  expect(card(maintenance.task_id).body).toContain("doing (45%)");
+  const observe = await read("goal_create", {
+    ...input,
+    objective: "Observe dispatch",
+    standing: { ...standing, watch_task: source.id, autonomy: "observe" },
+  });
+  expect(await review()).toMatchObject({ offered: 0 });
+  expect((await status(observe.task_id)).offers).toBe(0);
+  for (const scenario of ["missing", "foreign", "self"]) {
+    const goal = await read("goal_create", {
+      ...input,
+      objective: `Confirm ${scenario}`,
+      standing: { ...standing, watch_task: source.id },
+    });
+    const watch =
+      scenario === "self" ? goal.task_id : scenario === "foreign" ? first.task_id : "gone";
+    if (scenario === "foreign") db.run("UPDATE tasks SET project_id=NULL WHERE id=?", [watch]);
+    db.run("UPDATE standing_goals SET spec=json_set(spec,'$.watch_task',?) WHERE task_id=?", [
+      watch,
+      goal.task_id,
+    ]);
+    expect(await review()).toMatchObject({ offered: 1 });
+    expect(card(goal.task_id).links).toEqual([
+      { kind: "task", project_id: project.id, id: goal.task_id, label: "Goal" },
+    ]);
+    if (scenario === "foreign")
+      db.run("UPDATE tasks SET project_id=? WHERE id=?", [project.id, watch]);
+  }
+  const receiptBefore = card(secondGoal.task_id);
+  await closeSessionArchive();
+  closeDb();
+  resetConfig();
+  app = createApp();
+  expect(await review()).toMatchObject({ offered: 0 });
+  expect(
+    getSqlite()
+      .query(
+        "SELECT delivery FROM session_messages JOIN heartbeat_offers ON request_id=heartbeat_offers.id WHERE topic=?",
+      )
+      .all(secondGoal.task_id),
+  ).toEqual([{ delivery: JSON.stringify(receiptBefore) }]);
+  await configure(false);
+  expect((await decision(first.task_id, "reopen")).state).toBe("active");
+  expect((await decision(other.task_id, "abandon")).state).toBe("abandoned");
+  expect((await review()).quiet).toBe(true);
+  expect(launches).toHaveLength(calls);
 });

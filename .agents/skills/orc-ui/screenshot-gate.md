@@ -2,6 +2,38 @@
 
 Every PR that changes user-visible UI must include visual proof of the changed states for Nir to review and approve before merge. Passing unit/E2E tests or token lint does **not** replace visual inspection.
 
+## Before and after review
+
+Show Nir the comparison locally first. Label both images **Before** and
+**After** on the comparison itself, including the revision or mock label.
+Wait for agreement on the final version before uploading screenshots to
+the PR. Keep intermediate iterations local and publish only the agreed set.
+
+Use this format for design proposals and the final PR review. Show the proposal
+before substantial visual changes. A mock must be clearly labeled. For final
+review, replace it with the actual candidate and identify both revisions.
+
+1. Capture **Before** and **After** with the same realistic synthetic content,
+   route, theme, viewport, pane width, scroll anchor and interaction state.
+   Keep saved font, text size and width preferences identical. For chat, include
+   a populated long turn on desktop and phone. Check a narrow side chat and
+   supported width settings. When streaming changes, compare the same answer
+   during streaming, after completion and on reload.
+2. Keep **Before** clean. Provide a clean **After** and a **marked After**.
+   Put numbered outlines or pointers directly on the changed regions of the
+   After image. Add a short text label for each mark in a clear margin or a
+   keyed legend. Keep controls, code, errors and focus rings unobscured.
+   Use a separate image for each state when a single frame gets crowded.
+3. Include a numbered **What to look for** list beside the pair. Match every
+   number to the image. Say what moved, appeared or disappeared, how to reach
+   it now, and whether it costs another tap. Distinguish existing behavior,
+   approved decisions, fixes and the specific choices still awaiting direction.
+   For example, “1. Message actions — Copy and Fork move into ⋯ on phones.
+   One extra tap. Retry stays visible.”
+4. Verify the marks against the actual controls at display size and open every
+   link. Inspect both clean and marked captures yourself. Keep private content,
+   credentials and local reference material out of all images and captions.
+
 ## 1. Capture rules
 
 - **Synthetic demo data only**: capture from a dev server or Playwright fixture using isolated synthetic data (fake project names, temp `ORC_HOME`, mocked/seeded API responses). **Never capture from a real workspace or real user data.**
@@ -40,7 +72,7 @@ Fix any visual defect first, re-run tests, and re-capture before posting.
 
 ## 3. Attach to the PR and flag Nir's approval gate
 
-Upload the screenshots in a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
+After local approval, upload the agreed screenshots in a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
 
 ```bash
 bash .agents/skills/orc-ui/scripts/attach-screenshots.sh <pr-number> \
@@ -51,5 +83,5 @@ bash .agents/skills/orc-ui/scripts/attach-screenshots.sh <pr-number> \
 
 - **Never commit approval screenshots to the repository.**
 - Only update `docs/public/screens/` when a `docs/docs/` page actively references that screenshot (and recapture stale docs screenshots from demo data in the same PR).
-- Always end the screenshot PR comment with an explicit note that **Nir's visual review of the attached desktop and phone states is the remaining UI approval gate**.
-- After review rework that alters UI, re-capture and post updated screenshots citing the new commit SHA.
+- State the revision Nir reviewed and any outstanding hands-on testing in the PR comment.
+- After a UI change, repeat the local comparison and approval before updating the PR images.

@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { ORC_HANDOFF_PREAMBLE } from "@orcai/core/chat-context";
 import {
   type HostRuntime,
   hostAlias,
@@ -66,6 +67,7 @@ export function oneLine(text: string, max: number): string {
 
 export function promptText(text: string | null | undefined): string {
   const plain = stripVTControlCharacters(text ?? "")
+    .replace(ORC_HANDOFF_PREAMBLE, "")
     .replace(
       /<(system-reminder|ide_opened_file|ide_selection|local-command-stdout|local-command-stderr|local-command-caveat|command-message)>[\s\S]*?<\/\1>/g,
       "",

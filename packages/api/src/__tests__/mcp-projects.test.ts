@@ -30,7 +30,7 @@ beforeAll(async () => {
   process.env.ORC_API_BASE = `http://127.0.0.1:${server.port}`;
   resetConfig();
   updateGlobalConfig((raw) => {
-    raw.skills = { hidden_builtins: ["memory-digest", "orc-assistant"] };
+    raw.skills = { hidden_builtins: ["memory-digest"] };
   });
   const sqlite = getSqlite();
   sqlite.exec(

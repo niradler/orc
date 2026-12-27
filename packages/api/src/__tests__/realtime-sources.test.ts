@@ -21,6 +21,17 @@ async function waitForChange(count: () => number, previous: number): Promise<voi
   expect(count()).toBeGreaterThan(previous);
 }
 
+async function waitForQuiet(count: () => number): Promise<number> {
+  const deadline = Date.now() + 3000;
+  let settled: number;
+  do {
+    settled = count();
+    await Bun.sleep(400);
+  } while (count() !== settled && Date.now() < deadline);
+  expect(count()).toBe(settled);
+  return settled;
+}
+
 test("should watch a missing resource directory and its later file changes", async () => {
   const root = mkdtempSync(join(tmpdir(), "orc-resource-watch-"));
   const target = join(root, "skills");
@@ -117,11 +128,11 @@ test("should name only the session whose transcript changed when its metadata do
   const stop = startSessionWatcher({
     adapters: [
       {
-        backend: "unchanged-metadata",
+        backend: "claude",
         minIntervalMs: 0,
         list: async () => [
           {
-            backend: "unchanged-metadata",
+            backend: "claude",
             externalId: "native-unchanged",
             title: "Unchanged",
             status: "stopped",
@@ -138,15 +149,24 @@ test("should name only the session whose transcript changed when its metadata do
   const events: ResourceChange[] = [];
   let unsubscribe = (): void => {};
   try {
+    for (
+      let i = 0;
+      i < 40 &&
+      !getSqlite()
+        .query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'native-unchanged'")
+        .get();
+      i++
+    )
+      await Bun.sleep(50);
     await Bun.sleep(300);
     unsubscribe = changes.subscribe((event) => {
       if (event.resources.some((resource) => resource.startsWith("session"))) events.push(event);
     });
     writeFileSync(join(root, "unrelated.json"), "{}");
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events).toEqual([]);
     writeFileSync(transcript, '{"message":"new output"}\n');
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events.length).toBeGreaterThan(0);
     expect(events).toContainEqual({
       resources: ["session-activity"],
@@ -168,11 +188,11 @@ test("should name a session whose activity moved and its token count when no cha
   const stop = startSessionWatcher({
     adapters: [
       {
-        backend: "moving-activity",
+        backend: "claude",
         minIntervalMs: 0,
         list: async () => [
           {
-            backend: "moving-activity",
+            backend: "claude",
             externalId: "native-moving",
             title: "Moving",
             status: "stopped",
@@ -190,12 +210,21 @@ test("should name a session whose activity moved and its token count when no cha
   const events: ResourceChange[] = [];
   let unsubscribe = (): void => {};
   try {
+    for (
+      let i = 0;
+      i < 40 &&
+      !getSqlite()
+        .query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'native-moving'")
+        .get();
+      i++
+    )
+      await Bun.sleep(50);
     await Bun.sleep(300);
     unsubscribe = changes.subscribe((event) => {
       if (event.resources.some((resource) => resource.startsWith("session"))) events.push(event);
     });
     writeFileSync(join(root, "unrelated.json"), "{}");
-    await Bun.sleep(400);
+    await Bun.sleep(800);
     expect(events).toContainEqual({
       resources: ["session-activity"],
       sessions: expect.arrayContaining(["native-moving"]),
@@ -268,21 +297,51 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
   const unsubscribe = changes.subscribe((change) => {
     if (change.resources.includes("files")) files++;
   });
-  const release = retainChangeSources();
+  let release = retainChangeSources();
   try {
-    observeCheckout(LOCAL_HOST, plain);
-    await Bun.sleep(500);
-    const before = files;
+    await observeCheckout(LOCAL_HOST, plain);
+    // Checkouts observed by earlier suites reopen here and report ready asynchronously.
+    const before = await waitForQuiet(() => files);
     writeFileSync(join(plain, "deep", "nested", "ignored.txt"), "x");
     await Bun.sleep(400);
     expect(files).toBe(before);
     writeFileSync(join(plain, "top.txt"), "x");
     await waitForChange(() => files, before);
-    observeCheckout(LOCAL_HOST, repo);
-    await Bun.sleep(500);
-    const shallow = files;
+    const nested = join(repo, ".orc", "worktrees", "feature");
+    mkdirSync(nested, { recursive: true });
+    expect(Bun.spawnSync(["git", "init", "-q", nested]).exitCode).toBe(0);
+    const refs = join(repo, ".git", "refs", "remotes", "origin");
+    mkdirSync(refs, { recursive: true });
+    const beforeScan = files;
+    await observeCheckout(LOCAL_HOST, repo);
+    await waitForChange(() => files, beforeScan);
+    await observeCheckout(LOCAL_HOST, `${repo.replaceAll("\\", "/")}/.`);
+    // The initial refresh can precede native registration and queued .git changes.
+    // Require a real nested write, then a quiet window before testing ignored paths.
+    const registered = files;
+    writeFileSync(join(repo, "deep", "nested", "ready.txt"), "ready");
+    await waitForChange(() => files, registered);
+    const shallow = await waitForQuiet(() => files);
+    writeFileSync(join(nested, "ignored.txt"), "x");
+    writeFileSync(join(repo, ".git", "objects", "ignored"), "x");
+    writeFileSync(join(refs, "main.lock"), "x");
+    await Bun.sleep(400);
+    expect(files).toBe(shallow);
     writeFileSync(join(repo, "deep", "nested", "seen.txt"), "x");
     await waitForChange(() => files, shallow);
+    const beforeDirectory = files;
+    mkdirSync(join(repo, "deep", "added"));
+    await waitForChange(() => files, beforeDirectory);
+    const beforeRef = files;
+    writeFileSync(join(refs, "main"), "a".repeat(40));
+    await waitForChange(() => files, beforeRef);
+
+    release();
+    release = retainChangeSources();
+    await observeCheckout(LOCAL_HOST, nested);
+    const reopened = files;
+    writeFileSync(join(nested, "ignored.txt"), "updated");
+    await waitForChange(() => files, reopened);
   } finally {
     release();
     unsubscribe();

@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { withOrcKit } from "@/lib/orc-kit";
-import { useAppearance, useTheme } from "@/lib/theme";
+import { useBackground, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { isolatedHtml } from "./sandboxed-html";
 
@@ -38,7 +38,7 @@ export function HtmlBlock({
     if (data) port.current?.postMessage(data);
   }, [data]);
   const { theme } = useTheme();
-  const { darkBackground } = useAppearance();
+  const background = useBackground();
   const frame = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {
     const element = frame.current;
@@ -72,7 +72,7 @@ export function HtmlBlock({
       referrerPolicy="no-referrer"
       loading="lazy"
       srcDoc={isolatedHtml(
-        withOrcKit(html, theme, darkBackground),
+        withOrcKit(html, theme, background),
         theme,
         data ? channelId : undefined,
       )}

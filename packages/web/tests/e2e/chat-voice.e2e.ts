@@ -87,6 +87,7 @@ for (const [label, size] of [
     test("streams mic audio, plays speech, barges in and releases on stop", async ({ page }) => {
       const voice = await openVoiceChat(page);
       const button = page.getByTestId("chat-voice-button");
+      await expect(button).toBeVisible();
       if (label === "phone")
         expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       await button.click();
@@ -160,5 +161,6 @@ test("voice mode stays hidden when the server has no voice provider", async ({ p
   await gotoView(page, "tasks");
   await page.goto(`/chat?project=all&chatThread=${NOTIFY_CHAT_THREAD}`);
   await expect(page.getByTestId("chat-dictation-button")).toHaveAttribute("data-available", "true");
+  await expect(page.getByTestId("chat-attach-button")).toBeVisible();
   await expect(page.getByTestId("chat-voice-button")).toHaveCount(0);
 });

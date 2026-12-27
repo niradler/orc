@@ -28,6 +28,7 @@ import {
   ChatSettingsSchema,
   type ChatThread,
   ChatThreadSchema,
+  chatSystemPrompt,
 } from "@orcai/core/chat";
 import { globalConfigPath, loadConfig, resetConfig, updateGlobalConfig } from "@orcai/core/config";
 import { userHome } from "@orcai/core/home";
@@ -47,6 +48,7 @@ import { setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
 let original: AgentBackend;
+let suggestTitle: AgentBackend["suggestTitle"];
 const CODEX_CAPABILITIES = createBackend("codex-cli").capabilities;
 const calls: { id: string | null; opts: SessionOpts; prompt?: string }[] = [];
 const home = mkdtempSync(join(tmpdir(), "orc-chat-runtime-"));
@@ -77,9 +79,11 @@ let identityWithoutResult = false;
 let identitylessResult = false;
 let systemSlotInstructions = false;
 let failedTurn = false;
+let bigToolResults = 0;
 let resultIdentity: string | undefined;
 let resultDurationMs: number | undefined;
 let narrateBeforeTool = false;
+let nativeBreak = "";
 let reportedModel: string | undefined;
 let planUpdate: { status: "pending" | "in_progress" | "completed" | "failed"; content: string }[] =
   [];
@@ -212,6 +216,18 @@ function session(call: (typeof calls)[number]): AgentSession {
         await permission;
         return;
       }
+      if (bigToolResults) {
+        for (let i = 0; i < bigToolResults; i++) {
+          yield { type: "tool_use", data: { id: `big-${i}`, name: "shell", input: "{}" } };
+          yield {
+            type: "tool_result",
+            data: { toolUseId: `big-${i}`, content: "x".repeat(600_000), isError: false },
+          };
+        }
+        yield { type: "text", data: "Read everything." };
+        yield { type: "result", data: { runtimeSessionId: call.id ?? "native-fixture" } };
+        return;
+      }
       if (failedTurn) {
         yield { type: "error", data: "usage limit reached" };
         yield { type: "result", data: { runtimeSessionId: call.id ?? "native-fixture" } };
@@ -296,7 +312,7 @@ function session(call: (typeof calls)[number]): AgentSession {
         type: "tool_result",
         data: { toolUseId: "tool-1", content: "Workspace context", isError: false },
       };
-      yield { type: "text", data: "Hello from the native session" };
+      yield { type: "text", data: `${nativeBreak}Hello from the native session` };
       if (failBeforeResult) {
         yield { type: "error", data: "Native turn failed" };
         return;
@@ -357,6 +373,7 @@ beforeAll(() => {
   registerBackend("codex-cli", () => ({
     name: "codex-cli",
     capabilities: CODEX_CAPABILITIES,
+    suggestTitle: async (prompt, provider, cwd) => suggestTitle?.(prompt, provider, cwd) ?? null,
     preflight: async () => ({ ok: true }),
     stop: async () => {},
     startSession: async (opts) => {
@@ -645,26 +662,31 @@ describe("native chat runtime", () => {
       calls.length = 0;
     }
   });
-  test("should keep pre-tool prose in the reply instead of folding it as narration", async () => {
-    narrateBeforeTool = true;
-    try {
-      const result = await turn({ messages: [{ role: "user", content: "Inspect and summarize" }] });
-      const opened = result.events.find((event) => event.type === "thread");
-      if (opened?.type !== "thread") throw new Error("Missing thread");
-      const stored = ChatThreadSchema.parse(
-        await (await request(`/chat/threads/${opened.thread.id}`)).json(),
-      );
-      expect(stored.messages.at(-1)?.content).toBe(
-        "First I will inspect the workspace.\n\nHello from the native session",
-      );
-      expect(stored.messages.at(-1)?.activity ?? []).not.toContainEqual(
-        expect.objectContaining({ type: "status", text: "First I will inspect the workspace." }),
-      );
-    } finally {
-      narrateBeforeTool = false;
-      calls.length = 0;
-    }
-  });
+  for (const separator of ["", "\n\n"])
+    test(`should keep pre-tool prose with one paragraph break for ${separator ? "separated" : "plain"} native text`, async () => {
+      narrateBeforeTool = true;
+      nativeBreak = separator;
+      try {
+        const result = await turn({
+          messages: [{ role: "user", content: "Inspect and summarize" }],
+        });
+        const opened = result.events.find((event) => event.type === "thread");
+        if (opened?.type !== "thread") throw new Error("Missing thread");
+        const stored = ChatThreadSchema.parse(
+          await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+        );
+        expect(stored.messages.at(-1)?.content).toBe(
+          "First I will inspect the workspace.\n\nHello from the native session",
+        );
+        expect(stored.messages.at(-1)?.activity ?? []).not.toContainEqual(
+          expect.objectContaining({ type: "status", text: "First I will inspect the workspace." }),
+        );
+      } finally {
+        nativeBreak = "";
+        narrateBeforeTool = false;
+        calls.length = 0;
+      }
+    });
   test("should freeze per-turn token usage at turn end", async () => {
     const transcript = join(home, "usage-fixture.jsonl");
     writeFileSync(
@@ -965,6 +987,38 @@ describe("native chat runtime", () => {
       calls.length = 0;
     }
   });
+  test("a turn past max_turn_bytes trims tool output and still finishes", async () => {
+    process.env.ORC_AGENT_MAX_TURN_BYTES = String(1024 * 1024);
+    resetConfig();
+    bigToolResults = 3;
+    try {
+      const result = await turn({ messages: [{ role: "user", content: "read big files" }] });
+      expect(result.events.some((event) => event.type === "error")).toBe(false);
+      expect(result.events.at(-1)?.type).toBe("done");
+      const opened = result.events[0];
+      if (opened?.type !== "thread") throw new Error("No conversation identity");
+      const stored = (await (
+        await request(`/chat/threads/${opened.thread.id}`)
+      ).json()) as ChatThread;
+      const last = stored.messages.at(-1);
+      expect(last?.content).toContain("Read everything.");
+      const results = (last?.activity ?? []).flatMap((item) =>
+        item.type === "tool" && typeof item.result === "string" ? [item.result] : [],
+      );
+      expect(results).toHaveLength(3);
+      expect(results[0]).toHaveLength(600_000);
+      for (const trimmed of results.slice(1)) {
+        expect(trimmed).toContain("agent_output.max_turn_bytes");
+        expect(trimmed.length).toBeLessThan(5000);
+      }
+    } finally {
+      bigToolResults = 0;
+      delete process.env.ORC_AGENT_MAX_TURN_BYTES;
+      resetConfig();
+      calls.length = 0;
+    }
+  });
+
   test("a failed first turn continues on a fresh agent with the transcript, not silently", async () => {
     failBeforeResult = true;
     const failed = await turn({
@@ -1368,6 +1422,134 @@ describe("native chat runtime", () => {
       "<orc-context>\nsource: webchat\nroute: /tasks\n</orc-context>\n\n/var/log/app.log shows 500s",
     );
   });
+  test("only consecutive native text turns on the same dashboard route reuse context", async () => {
+    const context = { source: "webchat", route: "/chat?project=all" };
+    const messages = [{ role: "user", content: "where am I?" }];
+    const opened = (await turn({ context, messages })).events[0];
+    if (opened?.type !== "thread") throw new Error("No conversation");
+    expect(calls.at(-1)?.prompt).toContain("route: /chat?project=all");
+    const threadId = opened.thread.id;
+    const follow = async (next = context, content = "again") => {
+      await turn({ threadId, context: next, messages: [{ role: "user", content }] });
+      return calls.at(-1)?.prompt;
+    };
+    expect(await follow()).toBe("again");
+    const changed = { ...context, route: "/tasks" };
+    expect(await follow(changed)).toContain("route: /tasks");
+    expect(await follow(changed)).toBe("again");
+    const voice = { ...changed, voice: true };
+    expect(await follow(voice)).toContain("voice:");
+    expect(await follow(voice)).toContain("voice:");
+    expect(await follow(changed)).toContain("route: /tasks");
+    expect(await follow(changed, "/compact")).toBe("/compact");
+    expect(await follow(changed)).toContain("route: /tasks");
+    failResume = true;
+    try {
+      expect(await follow(changed)).toContain("route: /tasks");
+    } finally {
+      failResume = false;
+    }
+    await turn({ context: changed, messages });
+    expect(calls.at(-1)?.prompt).toContain("route: /tasks");
+  });
+  test("a new chat gets a concise topic without changing the request or a later rename", async () => {
+    const prompt =
+      "Hi!\nCould you please fix checkout rounding on mobile? Check the totals in both currencies.";
+    const opened = (
+      await turn({
+        context: { source: "webchat", route: "/chat" },
+        messages: [{ role: "user", content: prompt }],
+      })
+    ).events[0];
+    if (opened?.type !== "thread") throw new Error("No conversation");
+    const id = opened.thread.id;
+    expect(opened.thread.title).toBe("Fix checkout rounding on mobile");
+    const read = async () =>
+      ChatThreadSchema.parse(await (await request(`/chat/threads/${id}`)).json());
+    const saved = await read();
+    expect(saved.title).toBe(opened.thread.title);
+    expect(saved.messages[0]?.content).toBe(prompt);
+    expect(calls.at(-1)?.prompt).toContain(prompt);
+    const renamed = await app.request(`/api/sessions/live/${id}`, {
+      method: "PATCH",
+      headers: AUTH,
+      body: JSON.stringify({ display_title: "Payment accuracy" }),
+    });
+    expect(renamed.status).toBe(200);
+    await turn({ threadId: id, messages: [{ role: "user", content: "Review the patch" }] });
+    expect((await read()).title).toBe("Payment accuracy");
+  });
+
+  test("titles run once in the background and an opt-out or rename wins", async () => {
+    const context = { source: "webchat", route: "/chat" };
+    const prompt = "Please check rounding. Use cents.";
+    const start = async () => {
+      const first = (await turn({ context, messages: [{ role: "user", content: prompt }] }))
+        .events[0];
+      if (first?.type !== "thread") throw new Error("No conversation");
+      return first.thread.id;
+    };
+    const store = new ChatStore(getSqlite());
+    const settings = async (enabled: boolean) => {
+      const response = await app.request("/api/settings", {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ ai_session_titles: enabled }),
+      });
+      expect(response.status).toBe(200);
+      expect(loadConfig().preferences.ai_session_titles).toBe(enabled);
+    };
+    const requested: string[] = [];
+    let pending = Promise.withResolvers<string>();
+    suggestTitle = async (opening, provider) => {
+      requested.push(opening);
+      expect(provider).toBe("codex");
+      return pending.promise;
+    };
+    try {
+      const id = await start();
+      expect(store.get(id)?.title).toBe("Check rounding");
+      const before = store.get(id);
+      if (!before) throw new Error("Missing chat before title generation");
+      pending.resolve("Checkout precision");
+      await Bun.sleep(0);
+      expect(store.get(id)).toEqual({ ...before, title: "Checkout precision" });
+      await turn({ threadId: id, context, messages: [{ role: "user", content: "And refunds?" }] });
+      expect(store.get(id)?.title).toBe("Checkout precision");
+      expect(requested).toEqual([prompt]);
+
+      pending = Promise.withResolvers<string>();
+      const manual = await start();
+      const response = await app.request(`/api/sessions/live/${manual}`, {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ display_title: "Billing" }),
+      });
+      expect(response.status).toBe(200);
+      pending.resolve("Late result");
+      await Bun.sleep(0);
+      expect(store.get(manual)?.title).toBe("Billing");
+
+      pending = Promise.withResolvers<string>();
+      const optingOut = await start();
+      await settings(false);
+      pending.resolve("Ignored after opt-out");
+      await Bun.sleep(0);
+      expect(store.get(optingOut)?.title).toBe("Check rounding");
+      expect(store.get(await start())?.title).toBe("Check rounding");
+      expect(requested).toEqual([prompt, prompt, prompt]);
+
+      await settings(true);
+      suggestTitle = async () => {
+        throw new Error("Provider unavailable");
+      };
+      expect(store.get(await start())?.title).toBe("Check rounding");
+    } finally {
+      suggestTitle = undefined;
+      await settings(true);
+    }
+  });
+
   test("web chat context reaches the agent but is not stored in the conversation", async () => {
     const result = await turn({
       messages: [{ role: "user", content: "what am I looking at?" }],
@@ -1382,7 +1564,7 @@ describe("native chat runtime", () => {
       await request(`/chat/threads/${opened.thread.id}`)
     ).json()) as ChatThread;
     expect(stored.messages[0]?.content).toBe("what am I looking at?");
-    expect(stored.title).toBe("what am I looking at?");
+    expect(stored.title).toBe("What am I looking at");
     for (const context of [
       { source: "telegram" },
       { source: "webchat", route: "//evil.example" },
@@ -1479,6 +1661,42 @@ describe("native chat runtime", () => {
       (await request("/chat/models?agent=codex&threadId=00000000-0000-4000-8000-000000000999"))
         .status,
     ).toBe(404);
+  });
+
+  test("saved chat history can grow past five million characters but still has a bound", async () => {
+    const first = (await turn({ messages: [{ role: "user", content: "Start history" }] }))
+      .events[0];
+    if (first?.type !== "thread") throw new Error("No conversation");
+    const store = new ChatStore(getSqlite());
+    const threadId = first.thread.id;
+    const thread = store.get(threadId);
+    if (!thread) throw new Error("Missing chat");
+    const next = { threadId, messages: [{ role: "user", content: "Continue history" }] };
+    const large = {
+      id: crypto.randomUUID(),
+      role: "assistant" as const,
+      timestamp: Date.now(),
+      content: "",
+    };
+    // Keep the imported prefix out of the budget and fill the counted history exactly.
+    thread.importedMessages = thread.messages.length;
+    large.content = "a".repeat(20_000_000 - JSON.stringify([large]).length);
+    thread.messages.push(large);
+    store.save(thread);
+    expect((await turn(next)).response.status).toBe(200);
+    const continued = store.get(threadId);
+    if (!continued) throw new Error("Missing chat after continuation");
+    expect(continued.messages.find((m) => m.id === large.id)?.content.length).toBe(
+      large.content.length,
+    );
+    const count = calls.length;
+    const refused = await request("/chat/stream", next);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: "This chat reached its history size limit. Start a new chat.",
+    });
+    expect(calls).toHaveLength(count);
+    expect(store.get(threadId)?.messages).toHaveLength(continued.messages.length);
   });
 
   test("loads 500 native turns, pages older history and continues beyond the old count/size caps", async () => {
@@ -1669,6 +1887,67 @@ describe("native chat runtime", () => {
     expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(404);
   });
 
+  test("opening a chat rebuilt from its transcript keeps its title in the list", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    const transcript = join(home, "titled-native.jsonl");
+    writeFileSync(
+      transcript,
+      ["user", "assistant"]
+        .map(
+          (role) =>
+            `${JSON.stringify({
+              type: "response_item",
+              payload: {
+                type: "message",
+                role,
+                content: [{ type: role === "user" ? "input_text" : "output_text", text: role }],
+              },
+            })}\n`,
+        )
+        .join(""),
+    );
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "source-titled",
+        backend: "codex",
+        mode: "direct",
+        status: "stopped",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "titled-native",
+        title: "New session",
+        cwd: home,
+        transcript_path: transcript,
+      })
+      .run();
+    const thread: ChatThread = {
+      id: crypto.randomUUID(),
+      title: "Fix the login flow",
+      config: ChatSettingsSchema.parse({ agent: "codex" }),
+      backend: "codex-cli",
+      runtimeId: "titled-native",
+      cwd: home,
+      host: null,
+      sourceId: "source-titled",
+      messages: [],
+      updatedAt: Date.now(),
+    };
+    new ChatStore(getSqlite()).save(thread);
+    const listed = async () =>
+      (
+        (await (await request("/chat/threads")).json()) as {
+          threads: { id: string; title: string }[];
+        }
+      ).threads.find((item) => item.id === thread.id)?.title;
+    expect(await listed()).toBe("Fix the login flow");
+    expect((await request(`/chat/threads/${thread.id}/refresh`, {})).status).toBe(200);
+    expect(await listed()).toBe("Fix the login flow");
+  });
+
   test("should not flag an OpenCode session as changed when another session writes the shared database", async () => {
     getDb()
       .insert(bridge_chats)
@@ -1738,6 +2017,82 @@ describe("native chat runtime", () => {
     expect(await changed()).toBe(false);
   }, 20_000);
 
+  test("should keep OpenCode 2.5 session_part assistant replies when refreshing from the native transcript", async () => {
+    getDb()
+      .insert(bridge_chats)
+      .values({ id: LIVE_CHAT_ID, platform: "telegram", chat_id: "chat-fixture" })
+      .onConflictDoNothing()
+      .run();
+    const now = Date.now();
+    const dbPath = join(home, "opencode-parts.db");
+    const db = new Database(dbPath);
+    db.run(
+      "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)",
+    );
+    db.run(
+      "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, data TEXT NOT NULL)",
+    );
+    db.run(
+      "CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))",
+    );
+    db.run("INSERT INTO session_v2 VALUES ('ses_parts_saved', NULL, ?, 'Saved parts', ?, ?)", [
+      home,
+      now - 3000,
+      now - 1000,
+    ]);
+    db.run("INSERT INTO session_message VALUES ('msg_u', 'ses_parts_saved', 'user', 1, ?, ?)", [
+      now - 3000,
+      JSON.stringify({ text: "did the reply survive?" }),
+    ]);
+    db.run(
+      "INSERT INTO session_message VALUES ('msg_a', 'ses_parts_saved', 'assistant', 2, ?, ?)",
+      [now - 2000, JSON.stringify({ content: [] })],
+    );
+    db.run(
+      "INSERT INTO session_part VALUES ('msg_a', 'ses_parts_saved', 0, 'text', NULL, ?, ?, ?)",
+      [now - 2000, now - 2000, JSON.stringify({ type: "text", text: "Yes, it survived." })],
+    );
+    db.close();
+    getDb()
+      .insert(gateway_sessions)
+      .values({
+        id: "source-opencode-parts",
+        backend: "opencode",
+        mode: "direct",
+        status: "stopped",
+        chat_id: LIVE_CHAT_ID,
+        runtime_session_id: "ses_parts_saved",
+        title: "Saved parts",
+        cwd: home,
+        transcript_path: dbPath,
+        last_activity_at: new Date(now - 1000),
+      })
+      .run();
+    try {
+      const thread = (await (
+        await request("/chat/threads", { sourceSessionId: "source-opencode-parts" })
+      ).json()) as ChatThread;
+      expect(thread.messages.map((message) => [message.role, message.content])).toEqual([
+        ["user", "did the reply survive?"],
+        ["assistant", "Yes, it survived."],
+      ]);
+      const native = new Database(dbPath);
+      const prefix = chatSystemPrompt(thread.config.system, { webchat: true });
+      native.run("UPDATE session_message SET data = ? WHERE id = 'msg_u'", [
+        JSON.stringify({ text: `${prefix}\n\ndid the reply survive?` }),
+      ]);
+      native.close();
+      const refreshed = await request(`/chat/threads/${thread.id}/refresh`, {});
+      expect(refreshed.status).toBe(200);
+      expect(((await refreshed.json()) as ChatThread).messages.map((m) => m.content)).toEqual([
+        "did the reply survive?",
+        "Yes, it survived.",
+      ]);
+    } finally {
+      rmSync(dbPath);
+    }
+  });
+
   test("should settle a stale running claim instead of showing the session as working", async () => {
     const registry = join(home, ".claude", "sessions");
     const projects = join(home, ".claude", "projects", "-tmp-stale-claim");
@@ -1803,6 +2158,81 @@ describe("native chat runtime", () => {
     });
     expect(row?.status).toBe("stopped");
   });
+
+  for (const agent of ["claude", "opencode"] as const) {
+    test(`should not report a ${agent} session as running once its chat turn completed`, async () => {
+      const originalBackend = createBackend(agent);
+      registerBackend(agent, () => ({
+        ...originalBackend,
+        preflight: async () => ({ ok: true }),
+        startSession: async (opts) => session({ id: null, opts }),
+        resumeSession: async (id, opts) => session({ id, opts }),
+      }));
+      const nativeId = `turn-end-${agent}`;
+      resultIdentity = nativeId;
+      try {
+        const first = await turn({
+          agent,
+          messages: [{ role: "user", content: "Reply with exactly: alpha" }],
+        });
+        const opened = first.events.find((event) => event.type === "thread");
+        if (opened?.type !== "thread") throw new Error("Missing thread");
+        getDb()
+          .insert(gateway_sessions)
+          .values({
+            id: `source-turn-end-${agent}`,
+            backend: agent,
+            mode: "direct",
+            status: "running",
+            chat_id: LIVE_CHAT_ID,
+            runtime_session_id: nativeId,
+            cwd: home,
+            last_activity_at: new Date(Date.now() - 1_000),
+          })
+          .run();
+        const state = (await (
+          await request(`/chat/threads/${opened.thread.id}/session`)
+        ).json()) as { running: boolean; live: { status: string } | null };
+        expect(state.running).toBe(false);
+        expect(state.live?.status).not.toBe("running");
+        const followUp = await turn({
+          threadId: opened.thread.id,
+          messages: [{ role: "user", content: "Reply with exactly: beta" }],
+        });
+        expect(followUp.response.status).toBe(200);
+        const stored = ChatThreadSchema.parse(
+          await (await request(`/chat/threads/${opened.thread.id}`)).json(),
+        );
+        const sent = stored.messages.filter((entry) => entry.role === "user");
+        expect(sent.map((entry) => entry.content)).toEqual([
+          "Reply with exactly: alpha",
+          "Reply with exactly: beta",
+        ]);
+        expect(sent.every((entry) => !entry.deliveries?.length)).toBe(true);
+        await Bun.sleep(1_100);
+        getDb()
+          .update(gateway_sessions)
+          .set({ status: "running", last_activity_at: new Date() })
+          .where(eq(gateway_sessions.id, `source-turn-end-${agent}`))
+          .run();
+        await Bun.sleep(1_100);
+        const configured = await app.request(`/api/chat/threads/${opened.thread.id}/config`, {
+          method: "PATCH",
+          headers: AUTH,
+          body: JSON.stringify({ agentOptions: {} }),
+        });
+        expect(configured.status).toBe(200);
+        const resumed = (await (
+          await request(`/chat/threads/${opened.thread.id}/session`)
+        ).json()) as { live: { status: string } | null };
+        expect(resumed.live?.status).toBe("running");
+      } finally {
+        registerBackend(agent, () => originalBackend);
+        resultIdentity = undefined;
+        calls.length = 0;
+      }
+    });
+  }
 
   test("should trust a fresh running claim without probing the native store", async () => {
     const registry = join(home, ".claude", "sessions");
@@ -2855,6 +3285,7 @@ describe("native chat runtime", () => {
   test("permission replies unblock the correct run and concurrent sends are refused", async () => {
     waitPermission = true;
     const response = await request("/chat/stream", {
+      sendWhileRunning: "queue",
       messages: [{ role: "user", content: "wait for approval" }],
     });
     const reader = response.body?.getReader();
@@ -2894,7 +3325,7 @@ describe("native chat runtime", () => {
         await app.request(`/api/chat/threads/${opened.thread.id}/config`, {
           method: "PATCH",
           headers: AUTH,
-          body: JSON.stringify({ sendWhileRunning: "queue" }),
+          body: JSON.stringify({ sendWhileRunning: "steer" }),
         })
       ).status,
     ).toBe(200);
@@ -2919,6 +3350,8 @@ describe("native chat runtime", () => {
     }
     reader.releaseLock();
     expect(decision).toBe("denied");
+    const saved = (await (await request(`/chat/threads/${opened.thread.id}`)).json()) as ChatThread;
+    expect(saved.config.sendWhileRunning).toBe("steer");
     expect(
       (
         await request(`/chat/runs/${opened.runId}/permission`, {
@@ -4442,6 +4875,71 @@ for await(const line of createInterface({input:process.stdin})) { const m=JSON.p
     });
     expect(continued.events).toContainEqual({ type: "text", text: "OpenCode through API" });
     expect(continued.events.filter((event) => event.type === "error")).toEqual([]);
+  } finally {
+    writeFileSync(globalConfigPath(), previous);
+    resetConfig();
+  }
+});
+
+test("opencode chat starts on the agent default when the saved model was removed", async () => {
+  const previous = readFileSync(globalConfigPath(), "utf8");
+  const source = join(home, "opencode-stale-model.ts");
+  const script = process.platform === "win32" ? join(home, "opencode-stale-model.exe") : source;
+  writeFileSync(
+    source,
+    `#!/usr/bin/env bun
+import {createInterface} from 'node:readline';
+const emit=value=>console.log(JSON.stringify({jsonrpc:'2.0',...value}));
+const configOptions=[{id:'model',name:'Model',category:'model',type:'select',currentValue:'custom-provider/live-model',options:[{value:'custom-provider/live-model',name:'Live model'}]}];
+for await(const line of createInterface({input:process.stdin})) { const m=JSON.parse(line);
+ if(m.method==='initialize')emit({id:m.id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,promptCapabilities:{image:true},mcpCapabilities:{http:true}}}});
+ if(m.method==='session/new')emit({id:m.id,result:{sessionId:'stale-opencode-session',configOptions}});
+ if(m.method==='session/set_config_option')emit({id:m.id,error:{code:-32602,message:'Invalid params: model not found: '+m.params.value}});
+ if(m.method==='session/prompt'){emit({method:'session/update',params:{sessionId:'stale-opencode-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Started on default model'}}}});emit({id:m.id,result:{stopReason:'end_turn'}});}
+}`,
+    { mode: 0o755 },
+  );
+  if (process.platform === "win32")
+    expect(
+      Bun.spawnSync([process.execPath, "build", source, "--compile", "--outfile", script], {
+        timeout: 30_000,
+      }).exitCode,
+    ).toBe(0);
+  const initial = readProviderSettings();
+  saveProviderSettings({
+    ...initial,
+    providers: [
+      ...initial.providers.filter((profile) => profile.agent !== "opencode"),
+      {
+        id: "opencode",
+        name: "OpenCode stale model fixture",
+        agent: "opencode",
+        enabled: true,
+        executable: script,
+        model: "removed-provider/gone-model",
+        environment: [],
+      },
+    ],
+  });
+  const prefs = loadConfig().preferences;
+  updateGlobalConfig((raw) => {
+    raw.preferences = { ...prefs, chat: { ...prefs.chat, model: "", mcp: "native" } };
+  });
+  try {
+    const result = await turn({
+      agent: "opencode",
+      messages: [{ role: "user", content: "Hello after model removal" }],
+    });
+    expect(result.response.status).toBe(200);
+    expect(result.events).toContainEqual({ type: "text", text: "Started on default model" });
+    expect(
+      result.events.some(
+        (event) =>
+          event.type === "system_status" &&
+          event.text.includes('Model "removed-provider/gone-model" is not available'),
+      ),
+    ).toBe(true);
+    expect(result.events.filter((event) => event.type === "error")).toEqual([]);
   } finally {
     writeFileSync(globalConfigPath(), previous);
     resetConfig();

@@ -25,7 +25,7 @@ for (const width of [1440, 390]) {
       const origin = new URL(page.url()).origin;
       const path = `/knowledge/scratchpads/${pad.id}`;
       const now = Date.now();
-      await page.route(`**/api/chat/threads/${HOME.chatA}`, (r) =>
+      await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (r) =>
         r.fulfill({
           json: {
             id: HOME.chatA,

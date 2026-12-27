@@ -31,6 +31,7 @@ import {
   type ChannelTransport,
   ProviderFailure,
   type ProviderIdentity,
+  providerFailureMessage,
   type SlackContextOptions,
   safeProviderCode,
   type TransportFactory,
@@ -328,10 +329,41 @@ export class ChannelService {
     await this.reconcile();
     return this.list().find((c) => c.id === parsed.id) as ChannelView;
   }
+  async remove(id: string): Promise<void> {
+    this.connection(id);
+    this.store.db
+      .transaction(() => {
+        this.store.deleteConnection(id);
+        new NotificationDeliveryStore(this.store.db).removeConnection(id);
+      })
+      .immediate();
+    await this.stopConnection(id);
+    this.errors.delete(id);
+    this.conflicts.delete(id);
+    this.transportFailures.delete(id);
+    this.connectionFailures.delete(id);
+    this.restarts.delete(id);
+    this.forced.delete(id);
+    const prefix = `${JSON.stringify([id]).slice(0, -1)},`;
+    for (const key of this.quotas.keys()) if (key.startsWith(prefix)) this.quotas.delete(key);
+    for (const key of this.turnEpoch.keys()) if (key.startsWith(prefix)) this.turnEpoch.delete(key);
+    changes.publish("channels");
+    await this.reconcile();
+  }
   async verify(id: string) {
     const c = this.connection(id);
     const transport = this.factory(c, this.credentials(c));
-    return transport.identity();
+    try {
+      return await transport.identity();
+    } catch (error) {
+      if (error instanceof ProviderFailure)
+        throw new ProviderFailure(
+          error.providerCode,
+          error.ambiguous,
+          providerFailureMessage(c.provider, error.providerCode),
+        );
+      throw error;
+    }
   }
   async start() {
     this.stopped = false;
@@ -516,7 +548,7 @@ export class ChannelService {
                 });
                 this.transportFailures.delete(c.id);
               }
-              if (live) live.error = code || null;
+              if (live) live.error = code ? providerFailureMessage(c.provider, code) : null;
               if (code.includes("409")) {
                 this.conflicts.add(c.id);
                 this.errors.set(
@@ -546,7 +578,7 @@ export class ChannelService {
       } catch (error) {
         const code =
           error instanceof ProviderFailure
-            ? safeProviderCode(error.message)
+            ? safeProviderCode(error.providerCode)
             : error instanceof ConflictError
               ? "connection_conflict"
               : error instanceof ValidationError
@@ -564,11 +596,11 @@ export class ChannelService {
         if (!pause || this.now() >= pause.until) this.backoff(c.id);
         this.errors.set(
           c.id,
-          error instanceof ProviderFailure ||
-            error instanceof ConflictError ||
-            error instanceof ValidationError
-            ? error.message
-            : "Unable to connect; verify credentials and permissions.",
+          error instanceof ProviderFailure
+            ? providerFailureMessage(c.provider, error.providerCode)
+            : error instanceof ConflictError || error instanceof ValidationError
+              ? error.message
+              : "Unable to connect; verify credentials and permissions.",
         );
       }
     }
@@ -695,7 +727,7 @@ export class ChannelService {
           : "unknown";
       receipt.error =
         error instanceof ProviderFailure
-          ? error.message
+          ? providerFailureMessage(c.provider, error.providerCode)
           : "Delivery failed; inspect provider status before retrying.";
     }
     this.store.save(receipt);
@@ -765,7 +797,7 @@ export class ChannelService {
           : "unknown";
       receipt.error =
         error instanceof ProviderFailure
-          ? error.message
+          ? providerFailureMessage(c.provider, error.providerCode)
           : "Editing interrupted; inspect the provider message before retrying.";
       this.store.save(receipt);
     }
@@ -1003,7 +1035,9 @@ export class ChannelService {
   async receive(message: ChannelInbound, durable = false): Promise<undefined | "busy"> {
     const c = this.connection(message.connection);
     if (!c.enabled || !this.acceptsGitHubIdentity(c, message)) return;
+    const system = message.event === "system";
     const pairing =
+      !system &&
       message.kind === "message" &&
       message.is_direct &&
       message.text.match(/^(?:\/start(?:@\w+)? orc_|orc-pair )([A-Za-z0-9_-]{32})$/);
@@ -1021,10 +1055,14 @@ export class ChannelService {
     if (!target || !message.message_id) return;
     const claim = () => this.store.claim(c.id, message.message_id);
     if (durable ? this.store.claimed(c.id, message.message_id) : !claim()) return;
-    message.is_followup = this.followup?.(message) ?? false;
+    message.is_followup = !system && !!this.followup?.(message);
     const conversation = inboundSenderKey(message);
     const epoch = this.turnEpoch.get(conversation) ?? 0;
-    if (!message.retry && (await this.control?.(message, target, durable ? claim : undefined)))
+    if (
+      !system &&
+      !message.retry &&
+      (await this.control?.(message, target, durable ? claim : undefined))
+    )
       return;
     if (epoch !== (this.turnEpoch.get(conversation) ?? 0)) return;
     const routedAt = new Date();
@@ -1051,11 +1089,12 @@ export class ChannelService {
             ? this.pendingThreadRoutes.get(pendingRouteKey(candidate, recipient))?.text
             : undefined),
       );
-    if (message.thread && threadKey && this.turns.has(threadKey)) message.is_followup = true;
+    if (!system && message.thread && threadKey && this.turns.has(threadKey))
+      message.is_followup = true;
     const route = selectRoute(c, target, true);
     if (message.retry && !this.validRetry(message, target, route)) return;
     if (!route) {
-      if (message.kind === "message") await this.unmatched?.(message, target);
+      if (!system && message.kind === "message") await this.unmatched?.(message, target);
       return;
     }
     const project = this.routeProject(route);
@@ -1110,11 +1149,12 @@ export class ChannelService {
           deferred = true;
           return;
         }
-        const current = this.connection(c.id);
+        const current = this.connections().find((channel) => channel.id === c.id);
+        if (!current) return;
         const recipient = current.targets.find(
           (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
         );
-        message.is_followup = this.followup?.(message) ?? false;
+        message.is_followup = !system && !!this.followup?.(message);
         const selected = recipient && selectRoute(current, recipient);
         const selectedProject = selected && this.routeProject(selected);
         if (

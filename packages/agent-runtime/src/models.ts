@@ -308,6 +308,19 @@ export function parseAgentModels(
   return [...models.values()];
 }
 
+const CODEX_CONFIG_READ_ID = 100;
+
+function withConfiguredDefault(models: AgentModel[], configured: unknown): AgentModel[] {
+  if (typeof configured !== "string" || !configured.trim()) return models;
+  const marked = models.map(
+    ({ isDefault: _default, ...model }): AgentModel =>
+      model.id === configured ? { ...model, isDefault: true } : model,
+  );
+  return marked.some((model) => model.isDefault)
+    ? marked
+    : [{ id: configured, label: configured, isDefault: true }, ...marked];
+}
+
 /** Metadata handshake only: never sends a user prompt or starts an inference turn. */
 export async function discoverAgentModels(
   agent: string,
@@ -370,7 +383,7 @@ export async function discoverAgentModels(
   return readAgentModelCatalog(agent, host, [...command, ...protocolArgs], cwd, environment);
 }
 
-async function agentCommand(
+export async function agentCommand(
   agent: string,
   host: ExecHost,
   profile: ReturnType<typeof providerForAgent>,
@@ -432,7 +445,12 @@ export async function readOpenCodeCommands(
   environment: Record<string, string> = {},
 ): Promise<ChatAgentCommand[]> {
   const password = crypto.randomUUID();
-  const env = { ...environment, OPENCODE_SERVER_PASSWORD: password };
+  // OpenCode 2.6 prefers OPENCODE_PASSWORD and still accepts the legacy name.
+  const env = {
+    ...environment,
+    OPENCODE_PASSWORD: password,
+    OPENCODE_SERVER_PASSWORD: password,
+  };
   const child = await hostSpawn(
     host,
     [...command, "serve", "--port", "0", "--hostname", "127.0.0.1"],
@@ -462,13 +480,55 @@ export async function readOpenCodeCommands(
         if (text.length > 64 * 1024) throw new Error("The agent did not start its server.");
         const url = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(text)?.[1];
         if (!url) continue;
-        const result = await hostExec(host, ["curl", "-sfS", "-K", "-"], {
-          input: `user = "opencode:${password}"\nurl = "${url}/command?directory=${encodeURIComponent(cwd)}"\n`,
-          timeoutMs: 10_000,
-          login: false,
-        });
-        if (result.code !== 0) throw new Error("The agent could not list its commands.");
-        return parseAgentCommands(JSON.parse(result.stdout), "opencode");
+        const fetchLocation = async (path: string): Promise<unknown[]> => {
+          const result = await hostExec(host, ["curl", "-sfS", "-K", "-"], {
+            input: `user = "opencode:${password}"\nurl = "${url}/api/${path}?location%5Bdirectory%5D=${encodeURIComponent(cwd)}"\n`,
+            timeoutMs: 10_000,
+            login: false,
+          });
+          if (result.code !== 0) throw new Error("The agent could not list its commands.");
+          const parsed = object(JSON.parse(result.stdout));
+          if (!parsed || !Array.isArray(parsed.data))
+            throw new Error("The agent returned no command catalog.");
+          return parsed.data;
+        };
+        // OpenCode 2.6+ merges configured commands, the built-in /compact and
+        // skills into one slash-command menu; read both catalogs from its server.
+        const [commandRows, skillRows] = await Promise.all([
+          fetchLocation("command"),
+          fetchLocation("skill"),
+        ]);
+        const commands = commandRows
+          .map((row) => object(row))
+          .filter((row): row is Record<string, unknown> => row !== null)
+          .filter((row) => row.name !== "compact")
+          .map(
+            (row): Record<string, unknown> => ({
+              ...row,
+              source: typeof row.source === "string" && row.source ? row.source : "command",
+            }),
+          );
+        const commandNames = new Set(
+          commands.flatMap((row) => (typeof row.name === "string" ? [row.name] : [])),
+        );
+        const skills = skillRows
+          .map((row) => object(row))
+          .filter((row): row is Record<string, unknown> => row !== null)
+          .filter((row) => typeof row.id === "string" && row.id !== "compact")
+          .filter((row) => !commandNames.has(row.id as string))
+          .map((row) => ({
+            name: row.id,
+            description: row.description,
+            source: "skill",
+          }));
+        return parseAgentCommands(
+          [
+            ...commands,
+            { name: "compact", description: "Compact the session", source: "builtin" },
+            ...skills,
+          ],
+          "opencode",
+        );
       }
     };
     return await Promise.race([
@@ -678,6 +738,11 @@ export async function readAgentCatalog(
               : parseAgentCommands(catalog?.commands, agent);
           }
           if (message.id !== 1 && message.id !== requestId) continue;
+          if (message.id === CODEX_CONFIG_READ_ID)
+            return withConfiguredDefault(
+              models,
+              object(object(object(message.result)?.config))?.model,
+            );
           if (message.error) throw new Error(`The agent could not list its ${kind}.`);
           if (message.id === 1) {
             send({ method: "initialized", params: {} });
@@ -701,7 +766,15 @@ export async function readAgentCatalog(
           } else {
             const result = object(message.result);
             models.push(...parseAgentModels(result?.data, agent));
-            if (!result?.nextCursor) return models;
+            if (!result?.nextCursor) {
+              requestId = CODEX_CONFIG_READ_ID;
+              send({
+                id: requestId,
+                method: "config/read",
+                params: { cwd, includeLayers: false },
+              });
+              continue;
+            }
             if (requestId >= 11 || typeof result.nextCursor !== "string")
               throw new Error("The agent model catalog has too many pages.");
             requestId++;

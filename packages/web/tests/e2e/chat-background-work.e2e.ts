@@ -198,9 +198,16 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`stop reads Stopping until the turn ends at ${width}px`, async ({ page }) => {
+  test(`stop retries a failed request then reads Stopping until the turn ends at ${width}px`, async ({
+    page,
+  }) => {
     await installStreamControl(page);
-    await page.route("**/api/chat/runs/*/cancel", (route) => route.fulfill({ json: { ok: true } }));
+    let attempts = 0;
+    await page.route("**/api/chat/runs/*/cancel", (route) =>
+      ++attempts === 1
+        ? route.fulfill({ status: 503, json: { error: "Unable to stop" } })
+        : route.fulfill({ json: { ok: true } }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/?chat=open");
     await page.getByTestId("chat-input").fill("Refactor the parser");
@@ -208,10 +215,19 @@ for (const width of [1440, 390]) {
     await expect
       .poll(() => page.evaluate(() => (window as unknown as StreamWindow).chatStreams))
       .toBe(1);
-    await push(page, 0, [{ type: "thread", thread: fakeThread(), runId: crypto.randomUUID() }]);
+    const announce = () =>
+      push(page, 0, [{ type: "thread", thread: fakeThread(), runId: crypto.randomUUID() }]);
+    if (width === 1440) await announce();
     const stop = page.getByTestId("chat-cancel-button");
     await expect(stop).toHaveAttribute("aria-label", "Stop response");
     await stop.click();
+    // Also exercise Stop before the first thread event delivers the run ID.
+    if (width === 390) await announce();
+    await expect(page.getByTestId("chat-error")).toContainText("Unable to stop");
+    await expect(stop).toBeEnabled();
+    await stop.click();
+    await expect.poll(() => attempts).toBe(2);
+    await expect(page.getByTestId("chat-error")).toHaveCount(0);
     // Cooperative stop: the request is acknowledged, but the turn keeps running
     // until the agent ends it, so the button must not look clickable again.
     await expect(stop).toHaveAttribute("aria-label", "Stopping response");

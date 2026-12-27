@@ -12,7 +12,7 @@ import { HumanRequestStore } from "./human-requests.js";
 import { installKnowledgeBases } from "./kb.js";
 import { installMcpPrompts } from "./mcp-prompts.js";
 import { installMcpTasks } from "./mcp-tasks.js";
-import { installMemories } from "./memories.js";
+import { installMemories, upgradeMemoryDigests } from "./memories.js";
 import { installMonitors } from "./monitors.js";
 import { NotificationStore } from "./notifications.js";
 import { installProjectSecrets } from "./project-secrets.js";
@@ -142,6 +142,11 @@ function setupDb(sqlite: Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS job_runs_job_id_idx ON job_runs(job_id);
+
+    CREATE TABLE IF NOT EXISTS native_digest_reviews (
+      run_id TEXT PRIMARY KEY REFERENCES job_runs(id) ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS job_run_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -342,6 +347,27 @@ function setupDb(sqlite: Database): void {
     CREATE INDEX IF NOT EXISTS flow_node_runs_run_idx ON flow_node_runs(flow_run_id, created_at);
     CREATE INDEX IF NOT EXISTS flow_node_runs_status_idx ON flow_node_runs(status);
 
+    CREATE TABLE IF NOT EXISTS standing_goals (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      owner TEXT NOT NULL,
+      spec TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'active',
+      next_review INTEGER NOT NULL,
+      evidence TEXT,
+      pending INTEGER NOT NULL DEFAULT 0,
+      reviews INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS standing_due ON standing_goals(owner,state,next_review);
+    CREATE TABLE IF NOT EXISTS heartbeat_offers (
+      id TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      sent_at INTEGER NOT NULL,
+      day TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS heartbeat_history ON heartbeat_offers(owner,sent_at);
+
     CREATE TABLE IF NOT EXISTS goals (
       id TEXT PRIMARY KEY,
       task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -451,6 +477,7 @@ function setupDb(sqlite: Database): void {
     "ALTER TABLE gateway_sessions ADD COLUMN a2a_url TEXT",
     "ALTER TABLE tasks ADD COLUMN skill_name TEXT",
     "ALTER TABLE jobs ADD COLUMN skill_name TEXT",
+    "ALTER TABLE jobs ADD COLUMN system_routine TEXT",
     "ALTER TABLE jobs ADD COLUMN action TEXT",
     "ALTER TABLE jobs ADD COLUMN settings TEXT",
     "ALTER TABLE jobs ADD COLUMN environment TEXT",
@@ -506,6 +533,7 @@ function setupDb(sqlite: Database): void {
     "UPDATE usage_events SET resolution='rollup' WHERE resolution IN ('day','model')",
     "CREATE INDEX IF NOT EXISTS usage_events_raw_ts_idx ON usage_events(ts) WHERE resolution='request'",
     "ALTER TABLE gateway_sessions ADD COLUMN parent_session_id TEXT",
+    "ALTER TABLE gateway_sessions ADD COLUMN native_starter_id TEXT",
     "ALTER TABLE gateway_sessions ADD COLUMN spawned_from_session_id TEXT",
     "ALTER TABLE gateway_sessions ADD COLUMN notify TEXT",
     // Deleting a project archives it first; the maintenance sweep purges it once
@@ -702,6 +730,7 @@ const INDEXES = `
   CREATE INDEX IF NOT EXISTS gateway_sessions_status_role_idx ON gateway_sessions(status, role);
   CREATE INDEX IF NOT EXISTS gateway_sessions_project_idx ON gateway_sessions(project_id);
   CREATE INDEX IF NOT EXISTS gateway_sessions_parent_idx ON gateway_sessions(backend, parent_session_id);
+  CREATE INDEX IF NOT EXISTS gateway_sessions_native_starter_idx ON gateway_sessions(backend, native_starter_id);
   CREATE INDEX IF NOT EXISTS gateway_sessions_spawned_from_idx ON gateway_sessions(backend, spawned_from_session_id);
   CREATE UNIQUE INDEX IF NOT EXISTS gateway_sessions_live_native_idx
     ON gateway_sessions(backend, IFNULL(execution_host, ''), runtime_session_id)
@@ -852,6 +881,7 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   installSessionArchive(sqlite);
   installSkillHistory(sqlite);
   installMemories(sqlite);
+  upgradeMemoryDigests(sqlite);
   installRules(sqlite);
   installScratchpads(sqlite);
   installMcpPrompts(sqlite);
@@ -881,6 +911,15 @@ export function createTestDb(): OrcDb {
 export function getSqlite(db?: OrcDb): Database {
   const d = db ?? getDb();
   return (d as unknown as { $client: Database }).$client;
+}
+
+export function projectFolder(projectId: string | null | undefined): string | null {
+  if (!projectId) return null;
+  return (
+    getSqlite()
+      .query<{ scope: string | null }, [string]>("SELECT scope FROM projects WHERE id = ?")
+      .get(projectId)?.scope ?? null
+  );
 }
 
 export type DbStorageStats = {

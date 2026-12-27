@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Launch } from "../terminals/launch.js";
@@ -47,6 +47,7 @@ function setup(
     answerDeviceAttributes?: boolean;
     onPreviewUrl?: (info: { id: string }, url: string) => void;
     onTerminalClosed?: (info: { id: string }) => void;
+    statePath?: string;
   } = {},
 ) {
   const ptys: FakePty[] = [];
@@ -63,6 +64,7 @@ function setup(
     answerDeviceAttributes: over.answerDeviceAttributes,
     onPreviewUrl: over.onPreviewUrl,
     onTerminalClosed: over.onTerminalClosed,
+    statePath: over.statePath,
   });
   return { manager, ptys };
 }
@@ -422,6 +424,9 @@ describe("TerminalManager", () => {
     ptys[0]?.exit(0);
     await tick();
     expect(closed).toEqual([id]);
+    expect(manager.get(id).preview_url).toBeNull();
+    manager.remove(id);
+    expect(closed).toEqual([id]);
   });
 
   test("shutdown kills everything", () => {
@@ -465,5 +470,51 @@ describe("tickets", () => {
 
   test("minting for an unknown terminal fails", () => {
     expect(() => setup().manager.mintTicket("nope")).toThrow(/not found/);
+  });
+});
+
+describe("restart", () => {
+  test("terminals from before a restart come back as exited with a notice", async () => {
+    const statePath = join(stagingDir(), "terminals.json");
+    const before = setup({ statePath });
+    const running = before.manager.create({ launch: launch(), name: "build" });
+    const done = before.manager.create({ launch: launch({ cwd: "/work/other" }) });
+    before.ptys[1]?.exit(3);
+    await tick();
+    before.manager.shutdown();
+    await tick();
+
+    const after = setup({ statePath });
+    const list = after.manager.list();
+    expect(list.map((t) => [t.id, t.name, t.cwd, t.status, t.exit_code, t.pid])).toEqual([
+      [running.id, "build", "/work/app", "exited", null, null],
+      [done.id, done.name, "/work/other", "exited", 3, null],
+    ]);
+    const { s, out, exits } = sink();
+    after.manager.attach(running.id, s);
+    expect(out.join("")).toContain("ORC restarted; this terminal is no longer running.");
+    expect(exits).toEqual([null]);
+    expect(after.ptys).toHaveLength(0);
+  });
+
+  test("the saved terminal list is private to the user", () => {
+    const statePath = join(stagingDir(), "terminals.json");
+    setup({ statePath }).manager.create({ launch: launch() });
+    // POSIX mode bits are not honored on Windows; privacy there comes from ACLs.
+    if (process.platform !== "win32") expect(statSync(statePath).mode & 0o777).toBe(0o600);
+  });
+
+  test("a closed terminal does not come back", () => {
+    const statePath = join(stagingDir(), "terminals.json");
+    const before = setup({ statePath });
+    const info = before.manager.create({ launch: launch() });
+    before.manager.remove(info.id);
+    expect(setup({ statePath }).manager.list()).toEqual([]);
+  });
+
+  test("an unreadable state file starts empty", () => {
+    const statePath = join(stagingDir(), "terminals.json");
+    writeFileSync(statePath, "{not json");
+    expect(setup({ statePath }).manager.list()).toEqual([]);
   });
 });

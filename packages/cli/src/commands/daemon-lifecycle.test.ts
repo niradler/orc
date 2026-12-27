@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalPath, isProcessAlive, readDaemonRuntime } from "@orcai/core/daemon-runtime";
@@ -141,3 +141,59 @@ test("orc daemon start, status and stop on an isolated home release the port", a
     rmSync(home, { recursive: true, force: true });
   }
 }, 180_000);
+
+async function runCli(args: string[], env: Record<string, string | undefined>) {
+  const proc = Bun.spawn(["bun", CLI, ...args], {
+    env: { ...process.env, ORC_DB_PATH: undefined, ORC_API_SECRET: SECRET, ...env },
+    timeout: 60_000,
+    windowsHide: true,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { stdout, stderr, exitCode: await proc.exited };
+}
+
+test("orc daemon start on a taken port exits 1 with one line and leaves no pid file", async () => {
+  const home = mkdtempSync(join(tmpdir(), "orc-daemon-taken-port-"));
+  const holder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  try {
+    const result = await runCli(
+      ["--port", String(holder.port), "--host", "127.0.0.1", "daemon", "start"],
+      { ORC_HOME: home },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.trim().split("\n")).toEqual([
+      `Failed to start server. Is port ${holder.port} in use?`,
+    ]);
+    expect(existsSync(join(home, "daemon.pid"))).toBe(false);
+  } finally {
+    holder.stop(true);
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "orc api on a read-only home names the database it cannot open",
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), "orc-readonly-home-"));
+    chmodSync(home, 0o555);
+    try {
+      const result = await runCli(["--port", String(freePort()), "--host", "127.0.0.1", "api"], {
+        ORC_HOME: home,
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).not.toContain("Could not move MCP prompts");
+      expect(result.stderr.trim()).toBe(
+        `Cannot open the database at ${join(home, "orc.db")}: unable to open database file`,
+      );
+    } finally {
+      chmodSync(home, 0o755);
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);

@@ -78,6 +78,16 @@ test("should fold a finished turn into duration, tool count, churn and unique ch
   expect(foldCounts(fold, false)).toEqual(["5 tools", "2 files changed (+3 −3)"]);
 });
 
+test("pending edits do not count as changed files", () => {
+  const tool: ChatActivity = {
+    type: "tool",
+    id: "pending",
+    name: "Edit",
+    input: '{"path":"pending.ts","new_string":"added"}',
+  };
+  expect(foldTurn(items([tool]))).toMatchObject({ files: [], added: 0, removed: 0, running: 1 });
+});
+
 test("should describe writes as changes and fall back to a command count", () => {
   const write: ChatActivity = {
     type: "tool",

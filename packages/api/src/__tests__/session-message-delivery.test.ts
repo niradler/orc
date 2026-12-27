@@ -143,6 +143,19 @@ test("keeps a queued message when the target is still live", async () => {
   }
 });
 
+test("a queued monitor wake is an automated turn", async () => {
+  const { db, store, deps, options } = fixture();
+  try {
+    store.create(
+      { session_id: "session-a", body: "Checks finished" },
+      { kind: "system", session_id: "monitor-1", label: "ORC monitor" },
+    );
+    await deliverIdleSessionMessages(deps);
+    expect(options[0]).toMatchObject({ origin: "system" });
+  } finally {
+    db.close();
+  }
+});
 test("attributes the whole batch to the human in either order when a human relay is present", async () => {
   const relay = { session_id: "session-a", body: "human relay note" };
   const request = {

@@ -2,11 +2,19 @@ import * as Popover from "@radix-ui/react-popover";
 import { Search, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-export function TeamAgentPicker({
+export function SearchMultiSelect({
+  label: fieldLabel,
+  noun,
+  testId,
+  showIds = false,
   choices,
   value,
   onChange,
 }: {
+  label: string;
+  noun: string;
+  testId: string;
+  showIds?: boolean;
   choices: { id: string; label: string }[];
   value: string[];
   onChange: (next: string[]) => void;
@@ -35,13 +43,13 @@ export function TeamAgentPicker({
     setQuery("");
     setIndex(0);
     input.current?.focus();
-    if (results.length === 1 && !query) toggle(false);
+    if (choices.every((c) => c.id === id || value.includes(c.id))) toggle(false);
   }
   return (
     <div>
       <Popover.Root open={open} onOpenChange={toggle}>
         <label htmlFor={`${list}-input`} className="mb-1 block text-sm">
-          Agents
+          {fieldLabel}
         </label>
         <Popover.Anchor asChild>
           <div
@@ -55,7 +63,7 @@ export function TeamAgentPicker({
                   type="button"
                   key={id}
                   aria-label={`Remove ${label}`}
-                  data-testid={`team-remove-${id}`}
+                  data-testid={`${testId}-remove-${id}`}
                   className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-md bg-surface-high px-2 text-sm hover:bg-surface-highest md:min-h-7"
                   onClick={() => {
                     onChange(value.filter((v) => v !== id));
@@ -73,15 +81,15 @@ export function TeamAgentPicker({
               <input
                 id={`${list}-input`}
                 ref={input}
-                data-testid="team-agent-search"
+                data-testid={`${testId}-search`}
                 autoComplete="off"
-                placeholder="Search agents"
+                placeholder={`Search ${noun}`}
                 role="combobox"
                 aria-autocomplete="list"
                 aria-expanded={open}
                 aria-controls={open ? list : undefined}
                 aria-activedescendant={open && current ? `${list}-${index}` : undefined}
-                className="h-9 w-full min-w-0 bg-transparent text-base outline-hidden placeholder:text-muted-foreground md:h-7 md:text-sm"
+                className="h-11 w-full min-w-0 bg-transparent text-base outline-hidden placeholder:text-muted-foreground md:h-7 md:text-sm"
                 value={query}
                 onFocus={() => setOpen(true)}
                 onClick={() => setOpen(true)}
@@ -138,7 +146,7 @@ export function TeamAgentPicker({
             <div
               id={list}
               role="listbox"
-              aria-label="Available agents"
+              aria-label={`Available ${noun}`}
               className="max-h-[min(15rem,var(--radix-popover-content-available-height))] overflow-auto"
             >
               {results.map((a, i) => (
@@ -148,20 +156,22 @@ export function TeamAgentPicker({
                   key={a.id}
                   aria-selected={i === index}
                   id={`${list}-${i}`}
-                  data-testid={`team-agent-${a.id}`}
+                  data-testid={`${testId}-${a.id}`}
                   tabIndex={-1}
                   className="flex min-h-11 w-full items-center justify-between gap-2 rounded px-2 text-left hover:bg-surface-high aria-selected:bg-surface-high md:min-h-9"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => add(a.id)}
                 >
                   <span className="truncate">{a.label}</span>
-                  <span className="truncate text-xs text-muted-foreground">{a.id}</span>
+                  {showIds && (
+                    <span className="truncate text-xs text-muted-foreground">{a.id}</span>
+                  )}
                 </button>
               ))}
             </div>
             {!results.length && (
               <div role="status" className="p-2 text-muted-foreground">
-                {query ? "No matching agents" : "No more agents"}
+                {query ? `No matching ${noun}` : `No more ${noun}`}
               </div>
             )}
           </Popover.Content>

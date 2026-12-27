@@ -1,4 +1,4 @@
-import type { ChatActivity } from "@orcai/core/chat";
+import { type ChatActivity, toolKey } from "@orcai/core/chat";
 import { ChevronRight, CircleDashed, type LucideIcon, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
@@ -8,7 +8,6 @@ import { useNow } from "@/hooks/useNow";
 import { AGENT_STATES } from "@/lib/agent-state";
 import { formatClock } from "@/lib/chat-activity";
 import { backgroundSummary, type ChatBackgroundItem } from "@/lib/chat-background";
-import { toolKey } from "@/lib/chat-tools";
 import { cn } from "@/lib/utils";
 
 const TRAIL_LIMIT = 4;

@@ -1,6 +1,6 @@
 type FolderProject = { id: string; scope?: string | null };
 
-function normalized(path: string): string {
+export function normalizedProjectPath(path: string): string {
   const value =
     path
       .trim()
@@ -17,15 +17,16 @@ export function projectForFolder<T extends FolderProject>(
   projects: readonly T[],
 ): T | undefined {
   if (!cwd?.trim()) return undefined;
-  const path = normalized(cwd);
+  const path = normalizedProjectPath(cwd);
   return projects
     .filter((project) => {
       if (!project.scope?.trim()) return false;
-      const root = normalized(project.scope);
+      const root = normalizedProjectPath(project.scope);
       return path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
     })
     .sort(
       (left, right) =>
-        normalized(right.scope as string).length - normalized(left.scope as string).length,
+        normalizedProjectPath(right.scope as string).length -
+        normalizedProjectPath(left.scope as string).length,
     )[0];
 }

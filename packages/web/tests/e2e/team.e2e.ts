@@ -32,14 +32,14 @@ test("Team settings grant only the selected agents and retain a separate Assista
   await expect(by("agent-team")).toHaveCount(0);
   await expect(by("agent-assistant")).toBeVisible();
   await search.press("Enter");
-  await expect(by("remove-assistant")).toBeVisible();
+  await expect(by("agent-remove-assistant")).toBeVisible();
   await search.press("Escape");
   await expect(by("trusted")).not.toBeChecked();
   await by("trusted").check();
   await expect(by("project")).toHaveCount(0);
   await search.fill("Team Ass");
   await by("agent-team").click();
-  await expect(by("remove-team")).toBeVisible();
+  await expect(by("agent-remove-team")).toBeVisible();
   await search.press("Escape");
   await expect(by("trusted")).toHaveCount(0);
   await by("project").selectOption(project.id);
@@ -79,14 +79,14 @@ test("Team settings grant only the selected agents and retain a separate Assista
       animations: "disabled",
     });
   }
-  await by("remove-team").click();
+  await by("agent-remove-team").click();
   await expect(by("trusted")).not.toBeChecked();
   await search.fill("nonexistent");
   await search.press("Enter");
-  await expect(by("remove-team")).toHaveCount(0);
+  await expect(by("agent-remove-team")).toHaveCount(0);
   await search.fill("team");
   await by("agent-team").click();
-  await expect(by("remove-team")).toBeVisible();
+  await expect(by("agent-remove-team")).toBeVisible();
   await search.press("Escape");
   await by("grants-help").click();
   await expect(by("grants-help-content")).toBeVisible();

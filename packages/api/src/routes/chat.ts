@@ -5,13 +5,16 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   type AgentSession,
   type AgentUnexpectedExit,
+  agentEventSize,
   backendSupportsToolAllowlist,
   beginManagerTurn,
+  boundAgentEvent,
   chatBackendFor,
   createBackend,
   discoverAgentCommands,
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
+  NativeSessionUnavailableError,
   type PromptCacheObservation,
   type RuleGap,
   type SessionOpts,
@@ -55,6 +58,7 @@ import {
   type ChatSpawn,
   type ChatThread,
   ChatThreadSchema,
+  ChatToolSchema,
   type ChatTurn,
   ChatWorkspaceSchema,
   chatAnswerText,
@@ -91,12 +95,14 @@ import {
   hostAlias,
   hostHome,
   hostRuntime,
+  hostWorkingDir,
   listHostEntries,
   resolveExecHost,
   resolveProjectHost,
 } from "@orcai/core/exec-host";
 import { GithubIssueUrlSchema, githubIssueReference } from "@orcai/core/github-sync";
 import { orcHome, userHome } from "@orcai/core/home";
+import { legacyMemoryDigestPrompt, RoutineSchema } from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import { notificationTitle } from "@orcai/core/notifications";
 import { AgentSetupSchema } from "@orcai/core/package-launch";
@@ -139,6 +145,7 @@ import { ChatStore } from "@orcai/db/chat";
 import { getDb, getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { McpPromptStore } from "@orcai/db/mcp-prompts";
+import { upgradeMemoryDigests } from "@orcai/db/memories";
 import { notificationProjectLabel } from "@orcai/db/notification-producers";
 import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
 import { RuleStore } from "@orcai/db/rules";
@@ -148,7 +155,8 @@ import { SkillHistory } from "@orcai/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import { heartbeatJob, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import { searchCheckoutFiles } from "../git/files.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
 import { queuedAnswers } from "../human-request-delivery.js";
@@ -157,6 +165,7 @@ import { createRouter } from "../lib/router.js";
 import { unbufferedSSE } from "../lib/sse.js";
 import { isDraining } from "../lifecycle.js";
 import {
+  answerChatNotification,
   recordChatNotification,
   resolveChatNotification,
   retireChatNotifications,
@@ -170,9 +179,11 @@ import {
   inventoryInstructions,
   inventoryTools,
   requireProfile,
+  saveAgentSettings,
 } from "../sessions/agent-definitions.js";
 import { scheduleSessionIndexing } from "../sessions/archive-local.js";
 import {
+  assistantConfig,
   assistantDefinition,
   assistantLaunch,
   assistantProject,
@@ -194,7 +205,9 @@ import { listSessionAssociations, updateSessionAssociation } from "../sessions/a
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
-import { isClaudeProcessName } from "../sessions/claude.js";
+import { initialChatTitle } from "../sessions/chat-title.js";
+import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
+import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
   childWorkCounts,
@@ -219,7 +232,7 @@ import {
 import { ModelCatalogCache } from "../sessions/model-catalog.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
-import { resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
+import { nativeLaunchFamily, resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
 import {
   parseTranscriptBytes,
   readTranscriptBytes,
@@ -231,7 +244,7 @@ import { selectedTerminalHost } from "../terminals/host.js";
 import { launchDeps, sessionDirDeps } from "../terminals/service.js";
 import { voiceNotice } from "../voice.js";
 import { projectFolderOn, workspaceLaunch } from "../workspaces/service.js";
-import { jobsRouter } from "./jobs.js";
+import { createRoutineJob } from "./jobs.js";
 
 const logger = createLogger("api:chat");
 
@@ -265,6 +278,7 @@ const store = () => new ChatStore(getSqlite());
 const sessionGrants = new Map<string, Set<string>>();
 type ChatFrame = string | Extract<ChatEvent, { type: "text" }>;
 interface ChatRun {
+  desktopClientId?: string | undefined;
   session: AgentSession | null;
   permissions: Map<string, string>;
   questions: Map<string, ChatQuestion>;
@@ -311,6 +325,8 @@ interface ChatRun {
   settleHeld?: () => Promise<void>;
 }
 const runs = new Map<string, ChatRun>();
+// Each save rewrites the thread as JSON. Bound its growth independently of provider context.
+const MAX_CHAT_HISTORY_CHARS = 20_000_000;
 
 /**
  * A turn is stopped after `idleMs` without any agent event, re-checking every
@@ -353,6 +369,14 @@ type ResidentSessionEntry = {
 
 const MAX_RESIDENT_SESSIONS = 2;
 const residentSessions = new Map<string, ResidentSessionEntry>();
+// Only the immediately preceding successful native turn can supply the route.
+// Keep a bounded digest in this daemon, never a stored copy of a dashboard URL.
+const deliveredRoutes = new Map<string, string>();
+function routeDigest(thread: ChatThread, epoch: number, context: ChatTurnContext) {
+  return createHash("sha256")
+    .update(JSON.stringify([epoch, thread.backend, thread.host, thread.runtimeId, context.route]))
+    .digest("hex");
+}
 let residentReaper: ReturnType<typeof setInterval> | null = null;
 let drainingChatTurns = false;
 
@@ -1166,6 +1190,9 @@ function writeThroughRuntimeId(
   persistProviderRef(thread, runId);
 }
 const params = z.object({ id });
+const windowQuery = z.object({ window: z.literal("tail").optional() });
+const windowed = (thread: ChatThread, window: "tail" | undefined) =>
+  window ? tailThread(thread) : thread;
 const modelCatalogs = new ModelCatalogCache();
 
 export function requireThread(id: string): ChatThread {
@@ -1204,16 +1231,79 @@ app.openapi(
   (c) => c.json(saveAssistantSettings(c.req.valid("json"))),
 );
 
+function reanchorAssistantHost(thread: ChatThread, execAlias: string | null): ChatThread {
+  // A native session from the old host cannot be resumed, so the next turn
+  // starts fresh on the configured host (the transcript is preserved).
+  return {
+    ...thread,
+    host: execAlias,
+    runtimeId: null,
+    sourceId: null,
+    systemPromptDelivered: undefined,
+  };
+}
+
+function assistantOpenContext(instanceId: string) {
+  const project = assistantProject(instanceId);
+  const execAlias = hostAlias(resolveExecHost());
+  let existing = store().latestAssistant(instanceId);
+  if (existing && (existing.projectId !== project.id || existing.cwd !== project.scope))
+    throw new ConflictError("Persistent agent conversation ownership mismatch.");
+  if (existing && existing.host !== execAlias) {
+    // Re-anchor a thread created before the Assistant followed the execution host;
+    // spawned children would otherwise inherit the stale local host and run in the
+    // container. The transcript is preserved for the next turn on the configured host.
+    existing = reanchorAssistantHost(existing, execAlias);
+    store().save(existing);
+  }
+  void seedAssistant(project, instanceId);
+  return { project, execAlias, existing };
+}
+
+function createAssistantThread(
+  instanceId: string,
+  project: { id: string; name: string; scope: string },
+  execAlias: string | null,
+  previousId: string | null,
+  fresh: boolean,
+): ChatThread {
+  const config = assistantConfig(assistantSettings(instanceId).settings);
+  const thread: ChatThread = {
+    id: crypto.randomUUID(),
+    title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
+    assistant: { id: instanceId },
+    config,
+    backend: chatBackendFor(config.agent),
+    runtimeId: null,
+    cwd: project.scope,
+    // The Assistant executes on the configured execution host like any chat; its
+    // ORC-side profile stays in project.scope. The session working folder on an
+    // SSH host is resolved in beginTurn (project.scope is container-local there).
+    host: execAlias,
+    sourceId: null,
+    messages: [],
+    updatedAt: Date.now(),
+    projectId: project.id,
+  };
+  return store().saveAssistant(thread, previousId, fresh);
+}
+
 export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
   return openAssistant(instanceId);
 }
 
+/**
+ * Reads the current Assistant conversation without rolling a completed handoff
+ * over to a new session. Opening the panel shows the handoff; sending the next
+ * message rolls over through currentAssistant.
+ */
+export function latestAssistantThread(instanceId = ASSISTANT_ID): ChatThread {
+  const { project, execAlias, existing } = assistantOpenContext(instanceId);
+  return existing ?? createAssistantThread(instanceId, project, execAlias, null, false);
+}
+
 export function openAssistant(instanceId: string, selection?: AssistantSelection): ChatThread {
-  const project = assistantProject(instanceId);
-  const existing = store().latestAssistant(instanceId);
-  if (existing && (existing.projectId !== project.id || existing.cwd !== project.scope))
-    throw new ConflictError("Persistent agent conversation ownership mismatch.");
-  void seedAssistant(project, instanceId);
+  const { project, execAlias, existing } = assistantOpenContext(instanceId);
   if (selection && existing && threadRun(existing.id))
     throw new ConflictError("Wait for the current reply to finish before switching sessions.");
   if (selection?.action === "resume") {
@@ -1224,27 +1314,23 @@ export function openAssistant(instanceId: string, selection?: AssistantSelection
       selected.cwd !== project.scope
     )
       throw new NotFoundError("Conversation", selection.threadId);
-    const resumed = store().activateAssistant(instanceId, selected.id);
+    let resumed = store().activateAssistant(instanceId, selected.id);
+    if (resumed.host !== execAlias) {
+      resumed = reanchorAssistantHost(resumed, execAlias);
+      store().save(resumed);
+    }
     rearmAssistantHandoff(instanceId);
     changes.publish("sessions");
     return resumed;
   }
   if (!selection && existing && !existing.assistant?.handoff) return existing;
-  const thread: ChatThread = {
-    id: crypto.randomUUID(),
-    title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
-    assistant: { id: instanceId },
-    config: ChatSettingsSchema.parse({ agent: "claude" }),
-    backend: "claude",
-    runtimeId: null,
-    cwd: project.scope,
-    host: null,
-    sourceId: null,
-    messages: [],
-    updatedAt: Date.now(),
-    projectId: project.id,
-  };
-  const created = store().saveAssistant(thread, existing?.id ?? null, selection?.action === "new");
+  const created = createAssistantThread(
+    instanceId,
+    project,
+    execAlias,
+    existing?.id ?? null,
+    selection?.action === "new",
+  );
   if (existing && created.id !== existing.id) {
     clearTimeout(assistantHandoffTimers.get(existing.id));
     assistantHandoffTimers.delete(existing.id);
@@ -1276,9 +1362,25 @@ async function seedAssistantJobs(
     const definition = assistantDefinition(instanceId);
     const seeded = new Set(assistantState(instanceId)?.seeded_jobs ?? []);
     const builtin = instanceId === ASSISTANT_ID;
-    const routines: readonly string[] = definition?.routines ?? ["memory-digest", "morning-brief"];
+    const routines = new Set(
+      definition?.routines ?? [
+        RoutineSchema.enum["memory-digest"],
+        RoutineSchema.enum["morning-brief"],
+      ],
+    );
+    // Existing installations predate the disabled preset.
+    if (builtin) routines.add(RoutineSchema.enum.heartbeat);
     const jobName = (key: string) => (builtin ? key : `${instanceId}-${key}`);
-    if (routines.every((key) => seeded.has(jobName(key)))) return;
+    const needsSeed = [...routines].some((key) => !seeded.has(jobName(key)));
+    if (
+      !needsSeed &&
+      !sqlite
+        .query(
+          "SELECT 1 FROM jobs WHERE project_id=? AND system_routine IS NULL AND action IS NOT NULL LIMIT 1",
+        )
+        .get(project.id)
+    )
+      return;
     const assistantAgent =
       assistantProvider(assistantSettings(instanceId).settings, chatMockEnabled())?.agent ??
       "claude";
@@ -1293,10 +1395,20 @@ async function seedAssistantJobs(
     const owner = sqlite.query<{ project_id: string | null }, [string]>(
       "SELECT project_id FROM jobs WHERE name = ?",
     );
+    // Routines execute on the configured execution host; on an SSH host the
+    // container-local project scope / orcHome do not exist there, so run in the
+    // host home instead.
+    const routineHost = resolveExecHost();
+    const remoteFolder =
+      needsSeed && routineHost.kind === "ssh" ? await hostHome(routineHost) : null;
     for (const template of [
       {
-        ...memoryDigestJob(project.id, project.name, agent),
-        working_dir: builtin ? orcHome() : project.scope,
+        ...heartbeatJob(project.id, agent, instanceId),
+        working_dir: remoteFolder ?? project.scope,
+      },
+      {
+        ...memoryDigestJob(project.id, agent),
+        working_dir: remoteFolder ?? (builtin ? orcHome() : project.scope),
       },
       {
         ...morningBriefJob(
@@ -1305,12 +1417,32 @@ async function seedAssistantJobs(
           definition?.profile === BUILTIN_PROFILE ? "assistant" : definition?.profile,
           instanceId,
         ),
-        working_dir: project.scope,
+        working_dir: remoteFolder ?? project.scope,
       },
     ]) {
-      if (!routines.includes(template.name)) continue;
+      if (!routines.has(template.name)) continue;
       const key = jobName(template.name);
-      if (seeded.has(key)) continue;
+      if (seeded.has(key)) {
+        // Legacy receipts contain a name only. Require the owning project and
+        // original action as well, so a user job with the same name stays theirs.
+        if (template.action?.type === "agent")
+          sqlite
+            .query(`UPDATE jobs SET system_routine=? WHERE project_id=? AND name IN (?,?)
+            AND system_routine IS NULL AND json_extract(action,'$.type')='agent'
+            AND json_extract(action,'$.prompt') IN (?,?) AND description=?`)
+            .run(
+              template.name,
+              project.id,
+              key,
+              `${key}-${project.id}`,
+              template.action.prompt,
+              template.action.memory_digest ? legacyMemoryDigestPrompt(project.name) : null,
+              template.description ?? null,
+            );
+        if (template.action?.type === "agent" && template.action.memory_digest)
+          upgradeMemoryDigests(sqlite);
+        continue;
+      }
       // Job names are globally unique. Only a job in the bound project
       // can satisfy a preset after a crash between creation and its receipt.
       const fallback = `${key}-${project.id}`;
@@ -1322,15 +1454,12 @@ async function seedAssistantJobs(
           logger.warn("Assistant job names already in use", { instanceId, key });
           continue;
         }
-        const res = await jobsRouter.request("/jobs", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(job),
-        });
-        if (!res.ok) {
+        try {
+          await createRoutineJob(job, template.name);
+        } catch (error) {
           logger.warn("Assistant job seed failed", {
             job: job.name,
-            status: res.status,
+            error: error instanceof Error ? error.message : String(error),
           });
           continue;
         }
@@ -1360,10 +1489,9 @@ app.openapi(
     tags: ["Chat"],
     responses: response,
   }),
-  (c) => {
-    const latest = store().latestAssistant();
-    return c.json(latest ?? currentAssistant());
-  },
+  // Re-anchor a thread created before the Assistant followed the execution host,
+  // but keep a finished handoff open until the next message starts a new session.
+  (c) => c.json(latestAssistantThread()),
 );
 
 function chatPush(thread: ChatThread, status: string, body: string): PushMessage {
@@ -1494,20 +1622,27 @@ app.openapi(
               "Use a path inside the working directory",
             )
             .default(""),
+          q: z.string().trim().max(200).optional(),
           ...chatTargetQuery,
         })
         .strict(),
     },
     responses: {
       200: {
-        description: "Files and folders in that folder",
+        description: "Files and folders in that folder, or files matching q across the checkout",
         content: { "application/json": { schema: ChatFilesSchema } },
       },
     },
   }),
   async (c) => {
-    const { threadId, host: requestedHost, cwd, path } = c.req.valid("query");
+    const { threadId, host: requestedHost, cwd, path, q } = c.req.valid("query");
     const target = await chatTarget(threadId ? requireThread(threadId) : null, requestedHost, cwd);
+    if (q)
+      return c.json({
+        entries: (await searchCheckoutFiles(target.host, target.cwd, q).catch(() => [])).map(
+          (name) => ({ name, directory: false }),
+        ),
+      });
     const folder =
       target.host.kind === "ssh" ? posix.join(target.cwd, path) : join(target.cwd, path);
     return c.json({ entries: await listHostEntries(target.host, folder) });
@@ -1704,12 +1839,7 @@ async function steerRun(
   deliveries?: SessionDelivery[],
   origin?: { kind: SessionTurnOrigin; sessionId?: string | null; requestIds?: string[] },
 ): Promise<ChatThread> {
-  if (run.permissions.size || run.questions.size)
-    throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
-  if (!steerable(run))
-    throw new ConflictError("This response cannot be steered. Queue a message instead.");
-  if (input.trim() === "/compact")
-    throw new ConflictError("Wait for this turn to finish before compacting context.");
+  // A repeated request keeps its original outcome even if steering has since closed.
   const previous = run.steering.get(requestId);
   if (previous) {
     if (previous.input !== input)
@@ -1719,6 +1849,12 @@ async function steerRun(
       );
     return previous.result;
   }
+  if (run.permissions.size || run.questions.size)
+    throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
+  if (!steerable(run))
+    throw new ConflictError("This response cannot be steered. Queue a message instead.");
+  if (input.trim() === "/compact")
+    throw new ConflictError("Wait for this turn to finish before compacting context.");
   if (run.steering.size >= STEER_LIMIT)
     throw new ConflictError(
       "This response has reached its steering limit. Queue a message instead.",
@@ -2080,6 +2216,7 @@ async function importTranscript(thread: ChatThread, source: NativeSource): Promi
     source.backend,
     thread.runtimeModel ?? thread.config.model,
     { threadId: thread.id, offset: turns.length - recent.length },
+    thread.config.system,
   );
   thread.importedMessages = thread.messages.length;
   thread.historyBefore = turns.length > recent.length ? turns.length - recent.length : null;
@@ -2292,7 +2429,7 @@ app.openapi(
           .optional()
           .default("false")
           .transform((v) => v === "true")
-          .openapi({ description: "Include chats whose session a human hid from the list" }),
+          .openapi({ description: "Include chats a human hid from the list" }),
       }),
     },
     responses: {
@@ -2329,6 +2466,7 @@ app.openapi(
   async (c) => {
     const { include_hidden } = c.req.valid("query");
     const threads = store().list();
+    const hiddenIds = store().hiddenIds();
     const sourceIds = [
       ...new Set(threads.flatMap((thread) => (thread.sourceId ? [thread.sourceId] : []))),
     ];
@@ -2350,13 +2488,15 @@ app.openapi(
     const sourceById = new Map(sources.map((row) => [row.id, row]));
     const sourceTitle = (thread: { title: string; sourceId: string | null; resumed: number }) => {
       const source = thread.sourceId ? sourceById.get(thread.sourceId) : undefined;
-      const title = source && (source.display_title ?? source.title);
+      const title = source && storedTitle(source.display_title ?? source.title, source.cwd);
       if (!title) return null;
       return thread.resumed || isClaudeProcessName(thread.title, source.cwd) ? title : null;
     };
     const visible = threads.filter(
       (thread) =>
-        include_hidden || !(thread.sourceId && sourceById.get(thread.sourceId)?.hidden_at),
+        include_hidden ||
+        (!hiddenIds.has(thread.id) &&
+          !(thread.sourceId && sourceById.get(thread.sourceId)?.hidden_at)),
     );
     // One batched rollup for the whole list; summaries carry no strict thread parse,
     // so legacy and corrupt rows keep listing with zero counts.
@@ -2391,10 +2531,39 @@ app.openapi(
     method: "get",
     path: "/chat/threads/{id}",
     tags: ["Chat"],
-    request: { params },
+    description:
+      "Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history.",
+    request: { params, query: windowQuery },
     responses: response,
   }),
-  async (c) => c.json(await linkNativeSource(requireThread(c.req.valid("param").id))),
+  async (c) =>
+    c.json(
+      windowed(
+        await linkNativeSource(requireThread(c.req.valid("param").id)),
+        c.req.valid("query").window,
+      ),
+    ),
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/chat/threads/{id}/tools/{toolId}",
+    tags: ["Chat"],
+    description: "Read one stored tool call in full, after a windowed read clipped its output.",
+    request: { params: params.extend({ toolId: z.string().min(1).max(512) }) },
+    responses: {
+      200: {
+        description: "Stored tool call",
+        content: { "application/json": { schema: ChatToolSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const { id, toolId } = c.req.valid("param");
+    const tool = findTool(requireThread(id).messages, toolId);
+    if (!tool) throw new NotFoundError("Tool call", toolId);
+    return c.json(ChatToolSchema.parse(tool));
+  },
 );
 app.openapi(
   createRoute({
@@ -2642,6 +2811,7 @@ app.openapi(
         content: {
           "application/json": {
             schema: z.object({
+              title: z.string(),
               changed: z.boolean(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
@@ -2694,9 +2864,20 @@ app.openapi(
     const source = await nativeSource(thread);
     // A stale watcher "running" claim must not pop the working panel on an idle
     // session: verify it against the native store before the chat trusts it.
-    const liveStatus = source && !running ? await settleStaleRun(source) : source?.status;
+    const turnEnded =
+      !running &&
+      !!thread.turn &&
+      thread.turn.status !== "running" &&
+      (source?.last_activity_at?.getTime() ?? 0) <= (thread.turn.lastHeartbeatAt ?? 0);
+    const liveStatus =
+      source && turnEnded && source.status === "running"
+        ? "idle"
+        : source && !running
+          ? await settleStaleRun(source)
+          : source?.status;
     const childWork = childWorkCounts(thread.id);
     return c.json({
+      title: thread.title,
       changed,
       running,
       ...(thread.turn?.automation === "idle_compaction"
@@ -2745,7 +2926,7 @@ app.openapi(
     path: "/chat/threads/{id}/analytics",
     tags: ["Chat"],
     description:
-      "Session analytics for this chat: message, turn and tool counts from the stored transcript, plus context and cache usage recorded by the agent.",
+      "Session analytics for this chat: message, turn and tool counts plus a context content breakdown from the stored transcript, and context and cache usage recorded by the agent.",
     request: { params },
     responses: {
       200: {
@@ -2780,7 +2961,7 @@ app.openapi(
     path: "/chat/threads/{id}/refresh",
     tags: ["Chat"],
     description: "Rebuild the conversation from its native session transcript.",
-    request: { params },
+    request: { params, query: windowQuery },
     responses: response,
   }),
   async (c) => {
@@ -2794,7 +2975,7 @@ app.openapi(
     if (!source || !(await importTranscript(thread, source)))
       throw new NotFoundError("Native transcript", thread.id);
     store().save(thread);
-    return c.json(thread);
+    return c.json(windowed(thread, c.req.valid("query").window));
   },
 );
 app.openapi(
@@ -2810,13 +2991,18 @@ app.openapi(
             schema: z
               .object({
                 agentOptions: ChatAgentOptionsMapSchema.optional(),
+                providerId: ProviderIdSchema.optional(),
                 model: ChatModelSchema.optional(),
                 sendWhileRunning: z.enum(["steer", "queue"]).optional(),
               })
               .strict()
               .refine(
                 (body) => Object.values(body).some((value) => value !== undefined),
-                "Provide model, agentOptions or sendWhileRunning",
+                "Provide providerId, model, agentOptions or sendWhileRunning",
+              )
+              .refine(
+                (body) => body.providerId === undefined || Object.keys(body).length === 1,
+                "Change the Assistant provider separately from other settings",
               ),
           },
         },
@@ -2827,8 +3013,33 @@ app.openapi(
   (c) => {
     const thread = requireThread(c.req.valid("param").id);
     const body = c.req.valid("json");
-    if (thread.assistant)
-      throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
+    if (body.providerId !== undefined) {
+      if (
+        thread.assistant?.id !== ASSISTANT_ID ||
+        !thread.projectId ||
+        assistantState(ASSISTANT_ID)?.project_id !== thread.projectId
+      )
+        throw new ForbiddenError("Only the built-in Assistant can switch providers here.");
+      const key = thread.runtimeId
+        ? turnKey(thread.host, thread.backend, thread.runtimeId)
+        : thread.id;
+      if (busyTurnFor(thread, key) || threadRun(thread.id))
+        throw new ConflictError("Wait for the current reply to finish before switching providers.");
+      const { settings } = saveAssistantSettings({
+        ...assistantSettings().settings,
+        providerId: body.providerId,
+        model: "",
+        effort: "",
+        permissionMode: "default",
+      });
+      // The old native identity and launch fingerprint belong together until
+      // beginTurn hands the transcript to the new provider.
+      thread.config = assistantConfig(settings);
+    }
+    if (thread.assistant) {
+      if (body.agentOptions !== undefined || body.sendWhileRunning !== undefined)
+        throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
+    }
     // Launch options rebuild the next turn, so they wait for the running one. The
     // send preference only steers the composer and applies immediately.
     if (body.agentOptions !== undefined) {
@@ -2851,11 +3062,19 @@ app.openapi(
           "This conversation is running on another process. Try again when the turn ends.",
         );
       thread.config.model = body.model;
+      if (thread.assistant) {
+        const id = thread.assistant.id;
+        const settings = { ...assistantSettings(id).settings, model: body.model };
+        if (id === ASSISTANT_ID) saveAssistantSettings(settings);
+        else saveAgentSettings(id, settings);
+      }
     }
     // A send preference is not conversation activity, so it does not reorder recents.
     if (body.agentOptions !== undefined) thread.updatedAt = Date.now();
     store().save(thread);
     if (run && body.model !== undefined) run.thread.config.model = body.model;
+    if (run && body.sendWhileRunning !== undefined)
+      run.thread.config.sendWhileRunning = body.sendWhileRunning;
     return c.json(thread);
   },
 );
@@ -2868,20 +3087,44 @@ app.openapi(
     request: {
       params,
       query: z.object({
-        before: z.coerce.number().int().positive().max(2147483647),
+        before: z.coerce.number().int().positive().max(2147483647).optional(),
+        beforeId: z.string().min(1).max(256).optional(),
         view: z.literal("inventory").optional(),
       }),
     },
     responses: {
       200: {
-        description: "Older native transcript messages",
+        description:
+          "Older messages: stored ones before beforeId, then the native transcript before before",
         content: { "application/json": { schema: ChatHistoryPageSchema } },
       },
     },
   }),
   async (c) => {
     const thread = requireThread(c.req.valid("param").id);
-    const { before, view } = c.req.valid("query");
+    const { before, beforeId, view } = c.req.valid("query");
+    const inventory = (messages: ChatMessage[]) =>
+      view === "inventory"
+        ? messages.filter(
+            (message) =>
+              /https?:\/\/|orc-ui|mermaid/i.test(message.content) ||
+              message.activity?.some(
+                (item) => item.type === "tool" && /image|base64/i.test(item.result ?? ""),
+              ),
+          )
+        : messages;
+    if (beforeId !== undefined) {
+      const end = thread.messages.findIndex((message) => message.id === beforeId);
+      if (end === -1)
+        throw new ConflictError("The conversation changed. Reopen it to load its history.");
+      const page = chatWindow(thread.messages, end, CHAT_WINDOW.page);
+      return c.json({
+        messages: inventory(page.messages),
+        before: page.olderId ? null : (thread.historyBefore ?? null),
+        beforeId: page.olderId,
+      });
+    }
+    if (before === undefined) throw new ValidationError("Pass before or beforeId.");
     if (before > (thread.historyBefore ?? 0))
       throw new ValidationError("No older history is available at this position.");
     const source = await nativeSource(thread);
@@ -2922,20 +3165,9 @@ app.openapi(
       source.backend,
       thread.runtimeModel ?? thread.config.model,
       { threadId: thread.id, offset },
+      thread.config.system,
     );
-    return c.json({
-      messages:
-        view === "inventory"
-          ? messages.filter(
-              (message) =>
-                /https?:\/\/|orc-ui|mermaid/i.test(message.content) ||
-                message.activity?.some(
-                  (item) => item.type === "tool" && /image|base64/i.test(item.result ?? ""),
-                ),
-            )
-          : messages,
-      before: offset > 0 ? offset : null,
-    });
+    return c.json({ messages: inventory(messages), before: offset > 0 ? offset : null });
   },
 );
 app.openapi(
@@ -2944,6 +3176,7 @@ app.openapi(
     path: "/chat/threads",
     tags: ["Chat"],
     request: {
+      query: windowQuery,
       body: {
         content: {
           "application/json": {
@@ -3037,7 +3270,7 @@ app.openapi(
       if (body.sourceSessionId) await getHandoffService().markResumed(body.sourceSessionId);
     }
     store().save(thread);
-    return c.json(thread);
+    return c.json(windowed(thread, c.req.valid("query").window));
   },
 );
 const FORK_HISTORY_MAX_MESSAGES = 5_000;
@@ -3106,7 +3339,13 @@ async function forkPrefix(
     turns.reverse();
     return {
       messages: [
-        ...chatHistory(turns, thread.config.agent, thread.runtimeModel ?? thread.config.model),
+        ...chatHistory(
+          turns,
+          thread.config.agent,
+          thread.runtimeModel ?? thread.config.model,
+          undefined,
+          thread.config.system,
+        ),
         ...loaded,
       ],
       partial: start > 0,
@@ -3310,7 +3549,7 @@ app.openapi(
     run.permissions.delete(requestId);
     run.pending.delete(requestId);
     run.resolved.add(requestId);
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true });
   },
@@ -3440,7 +3679,7 @@ app.openapi(
         message: "The answer was delivered, but it could not be saved to the conversation.",
       });
     }
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true, message });
   },
@@ -3643,14 +3882,26 @@ async function startChat(
   body: z.infer<typeof requestSchema>,
   uploads: UploadFile[] = [],
 ) {
-  return follow(c, await openChat(body, uploads));
+  const desktopClientId = z
+    .string()
+    .uuid()
+    .optional()
+    .safeParse(c.req.header("X-Orc-Desktop-Client"));
+  return follow(c, await openChat(body, uploads, { desktopClientId: desktopClientId.data }));
 }
 
 async function openChat(
   body: z.infer<typeof requestSchema>,
   uploads: UploadFile[] = [],
-  spawnedBy?: ChatSpawn,
-  toolAllowlist?: string[],
+  {
+    spawnedBy,
+    toolAllowlist,
+    desktopClientId,
+  }: {
+    spawnedBy?: ChatSpawn;
+    toolAllowlist?: string[] | undefined;
+    desktopClientId?: string | undefined;
+  } = {},
 ): Promise<ChatRun> {
   const instanceId = body.threadId && store().assistantOwner(body.threadId);
   if (body.threadId && instanceId) {
@@ -3894,6 +4145,7 @@ async function openChat(
         })}\n\n${input}`
       : input;
   const started = beginTurn(thread, agentInput, {
+    desktopClientId,
     context: body.context,
     messageId: body.clientMessageId,
     title: input,
@@ -3940,6 +4192,7 @@ async function openChat(
 }
 
 type TurnSetup = {
+  desktopClientId?: string | undefined;
   context?: ChatTurnContext | undefined;
   reserved?: boolean;
   messageId?: string | undefined;
@@ -4031,7 +4284,10 @@ async function beginTurn(
   }
   if (setup.messageId && thread.messages.some((message) => message.id === setup.messageId))
     throw new ConflictError("This message was already sent.");
-  if (JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length > 5000000)
+  if (
+    JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length >
+    MAX_CHAT_HISTORY_CHARS
+  )
     throw new ValidationError("This chat reached its history size limit. Start a new chat.");
   const turnModel = thread.config.model;
   const mock = chatMockEnabled();
@@ -4106,6 +4362,7 @@ async function beginTurn(
     markFinalized = resolve;
   });
   const run: ChatRun = {
+    desktopClientId: setup.desktopClientId,
     session: null,
     permissions: new Map(),
     questions: new Map(),
@@ -4169,10 +4426,21 @@ async function beginTurn(
       ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
       timestamp: Date.now(),
     });
-  if (!setup.background && thread.title === "New chat") {
-    const firstDelivery = setup.deliveries?.[0];
-    thread.title = (firstDelivery ? firstDelivery.title : (setup.title ?? input)).slice(0, 100);
+  const newChat = !setup.background && thread.messages.length === 1 && thread.title === "New chat";
+  const opening = setup.title ?? input;
+  const titleRequest =
+    newChat &&
+    setup.context?.source === "webchat" &&
+    !setup.deliveries?.length &&
+    !thread.spawnedBy &&
+    !thread.sourceId &&
+    !thread.assistant;
+  if (newChat) {
+    thread.title = titleRequest
+      ? initialChatTitle(opening)
+      : (setup.deliveries?.[0]?.title ?? opening).slice(0, 100);
   }
+  const initialTitle = thread.title;
   const startedAt = Date.now();
   run.startedAt = startedAt;
   run.lastActivityAt = startedAt;
@@ -4238,6 +4506,8 @@ async function beginTurn(
   const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
+  const notifyUser =
+    !setup.idleCompaction && (!setup.origin || setup.origin === "human") && !thread.spawnedBy;
   try {
     delete thread.issueStart;
     leaseEpoch = store().claimTurn(
@@ -4292,6 +4562,7 @@ async function beginTurn(
     let timedOut = false;
     let receivedResult = false;
     let commandTurn = false;
+    let webContext: ChatTurnContext | undefined;
     let preserveResidentWork = false;
     let toolsPending = 0;
     const subagents = new Map<string, string>();
@@ -4364,7 +4635,11 @@ async function beginTurn(
       // assistant's words render as a regular message instead of being folded into
       // the collapsed activity block as narration.
       if (event.type === "text") {
-        const text = proseInterrupted && assistant.content ? `\n\n${event.text}` : event.text;
+        // Codex already separates distinct native messages, including commentary before tools.
+        const text =
+          proseInterrupted && assistant.content && !event.text.startsWith("\n\n")
+            ? `\n\n${event.text}`
+            : event.text;
         proseInterrupted = false;
         assistant.content += text;
         if (checkpointId !== assistant.id) checkpoint();
@@ -4390,7 +4665,11 @@ async function beginTurn(
           return;
         }
       }
-      assistant.activity = appendChatActivity(assistant.activity ?? [], event);
+      assistant.activity = appendChatActivity(
+        assistant.activity ?? [],
+        event,
+        assistant.content.length,
+      );
       publish(run, event);
     };
     const recordObservedModel = async (observed: string | undefined) => {
@@ -4482,6 +4761,10 @@ async function beginTurn(
           ...(projectWorkspace?.env ?? {}),
           ...injectedSecrets.env,
         };
+        // The profile is still read from thread.cwd above; only the working folder
+        // moves. A container-local cwd (the Assistant's profile scope, or a child that
+        // inherited it) does not exist on an SSH execution host.
+        const sessionCwd = await hostWorkingDir(execHostFor(thread.host), thread.cwd);
         const opts: SessionOpts = {
           ...(Object.keys(launchEnv).length ? { env: launchEnv } : {}),
           providerId: thread.config.providerId,
@@ -4490,7 +4773,10 @@ async function beginTurn(
           chatAgentOptions: thread.config.agentOptions[thread.config.agent],
           interactive: true,
           attentionContext: { chatThreadId: thread.id, sessionTitle: thread.title },
-          cwd: thread.cwd,
+          ...(thread.projectId
+            ? { humanRequestContext: { projectId: thread.projectId, notify: [] } }
+            : {}),
+          cwd: sessionCwd,
           executionHost: thread.host,
           autoApprove: thread.config.autoApprove,
           permissionMode: createBackend(thread.backend).capabilities?.permissionModes
@@ -4687,6 +4973,14 @@ async function beginTurn(
         thread.capabilities = run.session.capabilities ??
           backend.capabilities ?? { ...UNKNOWN_CAPABILITIES };
         await emit({ type: "capabilities", capabilities: thread.capabilities });
+        let nativeSessionUnavailable = null as string | null;
+        const canHandOff = () => !!runtimeIdAtStart && !handedOff && !setup.idleCompaction;
+        let requestTitle =
+          titleRequest &&
+          !commandTurn &&
+          !thread.host &&
+          !Object.keys(launchEnv).length &&
+          loadConfig().preferences.ai_session_titles !== false;
         const consumeSessionEvents = async (promptToSend: string) => {
           if (setup.idleCompaction) {
             await emit({
@@ -4698,11 +4992,50 @@ async function beginTurn(
               throw new ConflictError("Idle compaction is no longer eligible.");
             run.idleCompactionPending = false;
           }
-          if (!setup.background) await run.session?.send(promptToSend);
+          if (!setup.background) {
+            try {
+              await run.session?.send(promptToSend);
+            } catch (error) {
+              if (
+                !canHandOff() ||
+                !(
+                  error instanceof NativeSessionUnavailableError ||
+                  (error instanceof Error && error.cause instanceof NativeSessionUnavailableError)
+                )
+              )
+                throw error;
+              nativeSessionUnavailable = error.message;
+              return;
+            }
+          }
           setup.onSent?.(true);
           delete setup.onSent;
+          if (requestTitle && backend.suggestTitle && thread.title === initialTitle) {
+            requestTitle = false;
+            void backend
+              .suggestTitle(opening, opts.providerId, sessionCwd)
+              .then((title) => {
+                if (
+                  !title ||
+                  thread.title !== initialTitle ||
+                  loadConfig().preferences.ai_session_titles === false
+                )
+                  return;
+                if (store().suggestTitle(thread.id, runId, initialTitle, title)) {
+                  thread.title = title;
+                  changes.publish("sessions");
+                }
+              })
+              .catch(() => logger.debug("Keeping local session title", { threadId: thread.id }));
+          }
           let outputBytes = 0;
-          for await (const event of run.session?.events() ?? []) {
+          const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
+          for await (const raw of run.session?.events() ?? []) {
+            const event = boundAgentEvent(raw, outputBytes, maxTurnBytes);
+            if (event.type === "error" && event.nativeSessionUnavailable && canHandOff()) {
+              nativeSessionUnavailable = event.data;
+              break;
+            }
             if (held && event.type !== "text") await settleHeld();
             if (event.type === "result") {
               const duration = event.data.durationMs;
@@ -4781,8 +5114,7 @@ async function beginTurn(
             }
             if (event.type === "tool_use") toolsPending++;
             else if (event.type === "tool_result") toolsPending = Math.max(0, toolsPending - 1);
-            outputBytes += event.type === "text" ? event.data.length : JSON.stringify(event).length;
-            if (outputBytes > 2000000) throw new Error("Response exceeded the chat output limit.");
+            if (event.type !== "subagent") outputBytes += agentEventSize(event);
             if (event.type === "text" && spoken.size) {
               held += event.data;
               continue;
@@ -4866,7 +5198,24 @@ async function beginTurn(
           await settleHeld();
         };
 
-        await consumeSessionEvents(sent);
+        if (
+          setup.context &&
+          !setup.context.voice &&
+          !commandTurn &&
+          !setup.background &&
+          !setup.idleCompaction &&
+          (thread.backend === "codex-cli" || thread.backend === "claude")
+        )
+          webContext = setup.context;
+        const sameRoute =
+          webContext &&
+          runtimeIdAtStart &&
+          !handedOff &&
+          !prefix &&
+          !recoveryNote &&
+          thread.runtimeId === runtimeIdAtStart &&
+          deliveredRoutes.get(thread.id) === routeDigest(thread, observedEpoch, webContext);
+        await consumeSessionEvents(sameRoute ? turn : sent);
 
         const isEmptyTurn = () =>
           receivedResult &&
@@ -4883,20 +5232,12 @@ async function beginTurn(
           sealedSegments.length === 0 &&
           [...run.backgroundTasks.keys()].every((id) => inheritedTasks.has(id));
 
-        if (
-          isEmptyTurn() &&
-          !run.backgroundTasks.size &&
-          runtimeIdAtStart &&
-          !handedOff &&
-          !setup.idleCompaction
-        ) {
-          logger.warn(
-            "Resumed turn completed with empty output; retrying once via transcript handoff",
-            {
-              threadId: thread.id,
-              runtimeId: runtimeIdAtStart,
-            },
-          );
+        if (nativeSessionUnavailable !== null && !stopped) {
+          logger.warn("Native session is unavailable; retrying once via transcript handoff", {
+            threadId: thread.id,
+            runtimeId: runtimeIdAtStart,
+            reason: nativeSessionUnavailable,
+          });
           await run.session?.close().catch(() => {});
           run.session = null;
           receivedResult = false;
@@ -4909,7 +5250,7 @@ async function beginTurn(
           thread.recovery = {
             at: Date.now(),
             mode: "transcript_handoff",
-            reason: "Resumed session returned an empty turn with no response.",
+            reason: nativeSessionUnavailable.slice(0, 500),
           };
           await emit({ type: "system_status", text: CHAT_RECOVERY_NOTICE });
           if (stopped) return;
@@ -5116,7 +5457,7 @@ async function beginTurn(
       thread.updatedAt = Date.now();
       for (const requestId of [...run.permissions.keys(), ...run.questions.keys()])
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
-      if (!setup.idleCompaction && !stopped && (completed || failure))
+      if (notifyUser && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
       if (!quietStops.delete(thread.id) && !setup.idleCompaction)
         notifySpawner(
@@ -5132,7 +5473,7 @@ async function beginTurn(
         );
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
-      if (timedOut && !setup.idleCompaction) recordChatNotification(thread, runId, "failed");
+      if (timedOut && notifyUser) recordChatNotification(thread, runId, "failed");
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
@@ -5141,6 +5482,20 @@ async function beginTurn(
           thread.turn.backgroundTasks = items.length ? items : undefined;
         } else if (thread.turn) delete thread.turn.backgroundTasks;
         store().saveTurn(thread, leaseEpoch);
+        if (
+          webContext &&
+          thread.runtimeId &&
+          receivedResult &&
+          !noResumableSession &&
+          !compacted &&
+          turnOutcome === "completed"
+        ) {
+          deliveredRoutes.set(thread.id, routeDigest(thread, leaseEpoch, webContext));
+          if (deliveredRoutes.size > 128) {
+            const oldest = deliveredRoutes.keys().next().value;
+            if (oldest !== undefined) deliveredRoutes.delete(oldest);
+          }
+        }
         if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
           if (
@@ -5159,7 +5514,7 @@ async function beginTurn(
           }
         }
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
-        if (!setup.idleCompaction && !stopped && assistant.content)
+        if (notifyUser && !stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
         if (setup.idleCompaction) {
           logger.info("Idle compaction finished", {
@@ -5439,17 +5794,19 @@ async function startChild(
     ...(input.request_id ? { requestId: input.request_id } : {}),
   };
   if (runs.size >= 4) return queueChild(body, input, spawnedBy, childAllowlist);
-  const run = await openChat(body, [], spawnedBy, childAllowlist).catch((error) => {
-    if (error instanceof ConflictError && runs.size >= 4) return null;
-    logger.error("Failed to spawn child session", {
-      parentId,
-      agent: body.agent,
-      providerId: body.providerId,
-      cwd: body.workspace?.cwd,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    throw error;
-  });
+  const run = await openChat(body, [], { spawnedBy, toolAllowlist: childAllowlist }).catch(
+    (error) => {
+      if (error instanceof ConflictError && runs.size >= 4) return null;
+      logger.error("Failed to spawn child session", {
+        parentId,
+        agent: body.agent,
+        providerId: body.providerId,
+        cwd: body.workspace?.cwd,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    },
+  );
   if (!run) return queueChild(body, input, spawnedBy, childAllowlist);
   if (input.title) {
     run.thread.title = input.title;
@@ -5765,10 +6122,10 @@ export async function voiceTurn(threadId: string, text: string): Promise<"sent" 
   return "sent";
 }
 
-export function chatStatus(id: string): SessionStatus {
-  const resolved = resolveSessionRef(id);
+export function chatStatus(id: string, resolved = resolveSessionRef(id)): SessionStatus {
   if (!resolved) throw new NotFoundError("Session", id);
 
+  const { starter: nativeStarter, children: launched } = nativeLaunchFamily(resolved.gateway);
   if (resolved.thread) {
     const thread = resolved.thread;
     const run = threadRun(thread.id)?.[1];
@@ -5841,10 +6198,11 @@ export function chatStatus(id: string): SessionStatus {
       waiting_for: waitingFor,
       last_message: last?.content || startError || interruptionReason || null,
       queue,
-      parent_session_id: thread.spawnedBy?.sessionId ?? null,
+      parent_session_id: thread.spawnedBy?.sessionId ?? nativeStarter ?? null,
       children: store()
         .children([thread.id])
-        .map((child) => child.id),
+        .map((child) => child.id)
+        .concat(launched),
       working_children: childWork.working,
       waiting_children: childWork.waiting,
       stopping: run?.stopping === true,
@@ -5902,10 +6260,12 @@ export function chatStatus(id: string): SessionStatus {
     waiting_for: waitingFor,
     last_message: startError ?? row.summary ?? null,
     queue,
-    parent_session_id: row.parent_session_id ?? row.spawned_from_session_id ?? null,
+    parent_session_id:
+      row.parent_session_id ?? row.spawned_from_session_id ?? nativeStarter ?? null,
     children: store()
       .children(childIds)
-      .map((child) => child.id),
+      .map((child) => child.id)
+      .concat(launched),
     working_children: childWork.working,
     waiting_children: childWork.waiting,
     stopping: false,
@@ -6058,6 +6418,7 @@ function nativeRun(target: ChatTarget): [string, ChatRun] | undefined {
 
 registerChatControl({
   currentAssistant,
+  desktopClient: (id) => threadRun(id)?.[1].desktopClientId,
   turn: (target, prompt, options) => {
     const addressed =
       "threadId" in target

@@ -108,17 +108,23 @@ describe.skipIf(!win)("ensureOnWindowsUserPath", () => {
       "base64",
     ).toString("utf16le");
 
-  test("adds the directory to the user PATH once and can be undone", () => {
+  test("adds the directory to the user PATH once and can be undone", async () => {
     const dir = join(tmpdir(), `orc-path-quoted'-שלום-${process.pid}`);
     const original = userPath();
     try {
       const started = Date.now();
-      expect(ensureOnWindowsUserPath(dir)).toBe(true);
+      const installing = ensureOnWindowsUserPath(dir);
+      const first = await Promise.race([
+        installing.then(() => "installer"),
+        new Promise((resolve) => setTimeout(() => resolve("timer"), 0)),
+      ]);
+      expect(await installing).toBe(true);
+      expect(first).toBe("timer");
       expect(Date.now() - started).toBeLessThan(10000);
       const prefix = original.replace(/;+$/, "");
       expect(userPath()).toBe(prefix ? `${prefix};${dir}` : dir);
       expect(userPath().split(";")).toContain(dir);
-      expect(ensureOnWindowsUserPath(dir)).toBe(false);
+      expect(await ensureOnWindowsUserPath(dir)).toBe(false);
     } finally {
       const result = spawnSync(
         "powershell",

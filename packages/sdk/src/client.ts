@@ -7,7 +7,6 @@ import type {
   ChannelSend,
   ChannelView,
 } from "@orcai/core/channels";
-import { loadConfig, resolveApiBase } from "@orcai/core/config";
 import type { GithubSyncState } from "@orcai/core/github-sync";
 import type {
   HumanRequest,
@@ -105,6 +104,7 @@ import type {
   SkillSyncResult,
 } from "@orcai/core/skill-import-types";
 import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orcai/core/usage";
+import { resolveApiBase, resolveApiSecret } from "./config.js";
 import type {
   AgentBackendInfo,
   AgentFull,
@@ -279,9 +279,8 @@ async function call<T>(
 }
 
 export function createOrcClient(options?: OrcClientOptions) {
-  const config = loadConfig();
-  const baseUrl = options?.baseUrl ?? resolveApiBase(config);
-  const secret = options?.secret ?? config.api.secret;
+  const baseUrl = options?.baseUrl ?? resolveApiBase();
+  const secret = options?.secret ?? resolveApiSecret();
   const headers = {
     ...identityHeaders(options),
     ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
@@ -373,6 +372,7 @@ export function createOrcClient(options?: OrcClientOptions) {
       providers: () => c<ChannelProviderInfo[]>("GET", "/channels/providers"),
       save: (input: ChannelConnection) =>
         c<ChannelView>("PUT", `/channels/${encodeURIComponent(input.id)}`, input),
+      remove: (id: string) => c<void>("DELETE", `/channels/${encodeURIComponent(id)}`),
       verify: (id: string) =>
         c<{ id: string; name: string }>("POST", `/channels/${encodeURIComponent(id)}/verify`),
       targets: (id: string, project_id?: string) =>
@@ -561,8 +561,22 @@ export function createOrcClient(options?: OrcClientOptions) {
           }[];
         }>("GET", `/tasks/${id}/comments`),
 
-      listLinks: (id: string) => c<{ links: TaskLink[] }>("GET", `/tasks/${id}/links`),
+      listLinks: (id: string) =>
+        c<{
+          links: TaskLink[];
+          watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+          attachments: import("@orcai/core/session-messages").AttachmentLink[];
+        }>("GET", `/tasks/${id}/links`),
 
+      setAttachment: (
+        taskId: string,
+        target: import("@orcai/core/session-messages").AttachmentTarget,
+        attached: boolean,
+      ) =>
+        c<null>(
+          attached ? "PUT" : "DELETE",
+          `/tasks/${encodeURIComponent(taskId)}/links/${target.kind}/${encodeURIComponent(target.id)}`,
+        ),
       addLink: (id: string, input: CreateTaskLinkInput) =>
         c<TaskLink>("POST", `/tasks/${id}/links`, input),
 
@@ -674,6 +688,11 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     scratchpads: {
+      listLinks: (id: string) =>
+        c<{ attachments: import("@orcai/core/session-messages").AttachmentLink[] }>(
+          "GET",
+          `/scratchpads/${encodeURIComponent(id)}/links`,
+        ),
       list: (params?: {
         kind?: ScratchpadKind | undefined;
         project_id?: string | undefined;
@@ -965,7 +984,7 @@ export function createOrcClient(options?: OrcClientOptions) {
           `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
         ),
 
-      list: (params?: { q?: string; source?: FlowSource; reload?: boolean }) =>
+      list: (params?: { q?: string; source?: FlowSource; reload?: boolean; project_id?: string }) =>
         c<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
           "GET",
           "/flows",
@@ -973,7 +992,8 @@ export function createOrcClient(options?: OrcClientOptions) {
           params as Record<string, string | number | boolean | undefined>,
         ),
 
-      read: (name: string) => c<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`),
+      read: (name: string, project_id?: string) =>
+        c<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`, undefined, { project_id }),
 
       create: (input: CreateFlowInput) => c<FlowFull>("POST", "/flows", input),
 

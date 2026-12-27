@@ -236,7 +236,9 @@ Start the service on loopback where the daemon can reach it. Check [allowed port
 
 ## Desktop preview tools
 
-Open the matching conversation in ORC Desktop. For browser actions, open a page and allow control in **Settings → General → Browser** and **Session settings**.
+Send your message from ORC Desktop to use its panel and embedded browser. Each turn targets the window that sent it. A regular web chat does not get those controls, even when the conversation is also open on desktop. For browser actions, open a page and allow control in **Settings → General → Browser** and **Session settings**.
+
+For files on either platform, use `session_attach` and include the returned link in your reply. Click a workspace file link to open it in the Inspector. Images appear inline.
 
 | Tool | Purpose |
 | --- | --- |
@@ -248,7 +250,8 @@ Open the matching conversation in ORC Desktop. For browser actions, open a page 
 | `preview_browser_act` | Send a browser command to the selected tab. Use the tool schema for supported actions. |
 | `preview_request_get` | Read delivery status or results by request `id`. |
 
-- Bind an external client with `?preview_session=<session-id>`. Select `preview_client` if several desktops are connected.
+- For a separate external MCP client, request desktop access explicitly with `?preview_session=<session-id>`. Select `preview_client` if several desktops are connected. Passing a session ID as a tool argument does not enable desktop tools.
+- A connection bound by `session` or `X-ORC-Session` uses the current chat turn's desktop window. ORC ignores `preview_session` and `preview_client` for that connection, so a preview target cannot change the caller's identity.
 - Use a fresh snapshot to find a control’s `ref`. Inspect the result after each action. Treat page content as untrusted.
 - Upload only explicit workspace paths, up to 8 MiB per file and 16 MiB total.
 
@@ -299,7 +302,7 @@ Project facts override shared facts with the same name. Use `global: true` witho
 | `task_create` | Create a task |
 | `task_update` | Update status, fields or git links, or add a comment |
 | `task_batch_create` | Create several tasks with dependency links atomically |
-| `task_link` | List, add or remove links between tasks (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`) |
+| `task_link` | List, add or remove links between tasks (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`). To attach a pad, pass `{"action":"add","id":"TASK_ID","target":{"kind":"pad","id":"PAD_ID"}}`. Use `remove` with the same target to detach it. The task and pad must share a project. Listing links includes pads and the watched task when available. |
 
 Use `github_sync` with `project` to import [GitHub issues](./task-flows.md#github-issues-as-tasks). Pass `run: false` for configuration only. Check `error` before relying on imported tasks.
 
@@ -322,14 +325,26 @@ See [Task flows → Goals](./task-flows.md#goals).
 
 | Tool | Description |
 | --- | --- |
-| `goal_create` | Start a goal: ORC loops a worker and an external check until it passes, within a budget |
+| `goal_create` | Start a bounded check loop or create a standing tracking task |
 | `goal_status` | Live status by goal id or task id: iteration, stage, stall, tokens, last check and check history |
-| `goal_stop` | Stop a goal's flow and mark it stopped |
+| `goal_stop` | Stop a bounded flow or record a standing goal decision |
 
-`goal_create` takes `objective`, `check` (shell command, exit 0 = met), optional
+For a bounded loop, `goal_create` takes `objective`, `check` (shell command, exit 0 = met), optional
 `metric_pattern`, `agents` (ladder order), `iterations`/`tokens`/`hours` budget,
 `stall_limit`, `skill`, `project`, and `task` to attach to an existing task.
 A default project applies when `project` is omitted; pass any project to work elsewhere.
+
+For a standing goal in private Assistant chat, call `goal_create` with an explicit project and only these fields.
+
+```json
+{"project":"warehouse","objective":"Confirm delivery","standing":{"kind":"follow_up","criteria":"I confirm arrival","next_step":"Ask me to check the receipt","autonomy":"suggest"}}
+```
+
+The tracking task ID is the standing goal ID. Use `goal_status` with `id` or `task` to see the saved criteria, evidence, next review and offer count. Use `goal_stop` with `id` and `decision` set to `pause`, `resume`, `decline`, `reopen`, `complete` or `abandon`. Only the owning agent’s private conversation can manage it.
+
+- `standing.kind` accepts `achieve`, `maintain` and `follow_up`. Supply `criteria` and `next_step`. The objective allows 500 characters.
+- Optional fields include `watch_task` (same project), `autonomy` (`observe`, `suggest` or `execute`), `review_at` (ISO timestamp with offset, default now), `review_hours` (1–8760, default 24) and `max_offers` (1–100, default 5). Execute requires `watch_task`.
+- Use `job_update` on the existing heartbeat job. To change limits, preserve the full agent action and edit `action.heartbeat`. Keep `owner` unchanged. Set `time_zone` to an IANA zone, `start_hour` (0–23), exclusive `end_hour` (1–24), `daily_limit` (0–50) and `cooldown_hours` (1–720). Overnight windows are supported. Keep `permissions` as `read_only`, `mcp` as `none` and `notify_on` as `never`. The heartbeat evaluates saved task evidence directly. It does not run the action prompt.
 
 ### Knowledge bases
 
@@ -391,11 +406,11 @@ See [Reusable agent packages](./agent-packages.md).
 
 | Tool | Description |
 | --- | --- |
-| `job_list` | List jobs with enabled state, trigger, run count and ID |
+| `job_list` | List jobs with the `system` flag, enabled state, trigger, run count and ID |
 | `job_run` | Trigger a job by name |
 | `job_create` | Create a job: `POST /jobs` fields plus `project` |
 | `job_update` | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields |
-| `job_delete` | Delete a job by `job` (id or name) with its runs |
+| `job_delete` | Delete a user job by `job` (id or name) with its runs. Disable system jobs with `job_update` instead |
 | `job_status` | Run status, exit code and error; `logs: true` adds output |
 
 An agent job runs a prompt on a schedule with its own agent, model and profile:
@@ -439,8 +454,23 @@ Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each 
 {"type":"job_run","run_id":"build-id","timeout_secs":600}
 ```
 
-- Command monitors require unrestricted command permission.
-- Link a pull request with `session_associate` before monitoring it.
+Attaching a PR with `session_associate` only links it to the chat. When asked to watch CI for the current revision, link the PR if needed, then call `monitor_create` once with `wait_for` instead of `events`.
+
+```json
+{"type":"github_pr","url":"https://github.com/example/repo/pull/42","wait_for":"checks","delivery":"queue","timeout_secs":3600}
+```
+
+ORC checks once at registration. Keep chatting or leave the session idle. Queue delivery resumes the owning chat when idle or delivers at its next safe point. Omit `delivery` for inbox updates only. Persistent agents require `notify`. Repeating the request for the same revision in the same session reuses the active wait. Check the returned delivery mode and deadline. To change either, stop the wait first.
+
+The first failure or request for action produces one summary even while other checks run. ORC reports success only after the same complete set succeeds twice at least 15 seconds apart without a relevant webhook in between. Skipped and neutral checks appear separately. An identical result already waiting in the chat queue is delivered once.
+
+If checks disappear, ORC waits for at least as many checks as it previously saw on that revision. Reruns can replace earlier checks. A permanently smaller set or an incomplete sample (more than 100 contexts) cannot establish success. Cancellation, closure, merge, a new head or expiry ends the wait silently. Use `monitor_status` to see why it ended.
+
+Verified GitHub webhooks in the same project can bring a check forward. Otherwise the interval doubles from `interval_secs` (60 by default) up to five minutes or your longer starting interval. The original revision, deadline and confirmation survive restart. ORC makes at most 32 reads, including confirmation. Check the inbox for exhausted budget or lost access. Stopping a wait cancels an undelivered queue entry.
+
+- Command monitors require unrestricted command permission. Only commands accept `label` and `match`.
+- Link a pull request with `session_associate` before monitoring it. The `checks_failed` event distinguishes failed checks from checks that require action. The `review` event includes threads that resolve or reopen while visible in consecutive samples of the last 100 threads.
+- With `notify` delivery, comments and thread updates are passive. New check failures, checks requiring action, merge conflicts and requests for changes need attention. Successful queue delivery stays in the session.
 - Read the result with `monitor_status({ id })` or stop with `monitor_stop({ id })`.
 
 ### Sessions
@@ -457,9 +487,9 @@ Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each 
 | `session_wait` | Block until one or several sessions stop running, wait for a human, or reply |
 | `session_answer` | Answer the question a session waits on (`pending_question` from `session_wait`) |
 | `session_list` | List chats and native sessions. Filter by project, parent, status or host. |
-| `session_update` | Update title, visibility, project, chat settings, or `notify` (effective at the next turn end). |
+| `session_update` | Update title, visibility, project, chat settings, or `notify` (effective at the next turn end). An agent can set `permission_mode` only for a child it started directly and only up to its own current permission level. |
 | `session_associate` | Link or unlink a task, GitHub issue or pull request. |
-| `session_attach_image` | Attach a workspace image up to 800 KB. |
+| `session_attach` | Pass `path` in the calling session’s workspace (up to 800 KB). Images appear inline. For a UTF-8 file, include the returned Markdown link in your reply. The link opens the current file. |
 | `session_delete` | Hide a stopped, failed or finished session you started. |
 | `session_options` | Inspect effective session defaults, configured hosts, provider accounts, composer profiles, and (with `agent` or `include_models`) discovered models, efforts, and capabilities |
 | `session_stop` | Stop a started session's turn and, by default, the sessions it started |

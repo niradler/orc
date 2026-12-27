@@ -231,3 +231,30 @@ for (const width of [1440, 390]) {
     await expect(page.getByTestId("job-agent-permissions")).toHaveValue("read_only");
   });
 }
+
+test("read-only permissions are unavailable for a backend that cannot enforce them", async ({
+  page,
+}) => {
+  await gotoView(page, "jobs");
+  await page.getByTestId("new-job-button").click();
+  await page.getByTestId("job-name-input").fill(tid("codex-read-only"));
+  await page.getByTestId("form-step-destination").click();
+  await page.getByTestId("job-action-type").selectOption("agent");
+  const readOnly = page.getByTestId("job-agent-permissions").locator('option[value="read_only"]');
+  await page.getByTestId("job-agent-model-button").click();
+  if (await page.getByTestId("job-picker-tab-agent").isVisible())
+    await page.getByTestId("job-picker-tab-agent").click();
+  await page.getByTestId("job-agent-option-claude").click();
+  if (await page.getByTestId("job-agent-model-picker").isVisible())
+    await page.keyboard.press("Escape");
+  await expect(readOnly).toBeEnabled();
+  await page.getByTestId("job-agent-model-button").click();
+  if (await page.getByTestId("job-picker-tab-agent").isVisible())
+    await page.getByTestId("job-picker-tab-agent").click();
+  await page.getByTestId("job-agent-option-codex").click();
+  if (await page.getByTestId("job-agent-model-picker").isVisible())
+    await page.keyboard.press("Escape");
+  await expect(page.getByTestId("job-agent-current")).toHaveText(/Codex/);
+  await expect(readOnly).toBeDisabled();
+  await expect(readOnly).toContainText("unsupported");
+});

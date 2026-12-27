@@ -195,6 +195,7 @@ export type MemoryExportPlan = components["schemas"]["MemoryExportPlan"];
 export type MemoryExportResult = components["schemas"]["MemoryExportResult"];
 
 export type Job = {
+  system?: boolean;
   schedule_timezone?: string;
   settings?: JobSettings | null;
   environment?: JobEnvironment;
@@ -337,11 +338,13 @@ export type TranscriptBlock =
       input: string;
       id?: string;
       result?: string;
+      isError?: boolean;
     }
-  | { type: "tool_result"; text: string; forId?: string };
+  | { type: "tool_result"; text: string; forId?: string; isError?: boolean };
 export type TranscriptTurn = {
   index: number;
-  role: "user" | "assistant" | "tool" | "system";
+  outcome?: "interrupted" | "failed" | "completed";
+  role: "user" | "assistant" | "tool" | "system" | "compaction";
   time: string | null;
   blocks: TranscriptBlock[];
 };

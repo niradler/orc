@@ -18,6 +18,7 @@ import type {
 } from "@orcai/core/chat";
 import type { ChatAnalytics } from "@orcai/core/chat-analytics";
 import type { TerminalLaunchOptions } from "@orcai/core/chat-options";
+import type { ChatUiActionReport } from "@orcai/core/chat-ui";
 import type { PreviewFile, PreviewRequest } from "@orcai/core/desktop-preview";
 import type { FactoryDraft, FactoryFlow, FactoryRun } from "@orcai/core/factory";
 import type { GithubSyncState } from "@orcai/core/github-sync";
@@ -106,6 +107,8 @@ import type {
   LinkedPullStatus,
   SessionArtifacts,
 } from "@orcai/sdk/types";
+import type { ChatCursor } from "@/lib/chat-cursor";
+import type { ChatTool } from "@/lib/chat-tools";
 import { API_ACCESS_CHANGED, type WorkspacePreferences } from "../lib/api-credentials";
 import { activeApiHeaders, readApiUrl } from "../lib/api-hosts";
 
@@ -375,6 +378,7 @@ export type HostDirectoryListing = {
   path: string;
   parent: string | null;
   directories: string[];
+  total?: number;
 };
 
 export type SshState = {
@@ -525,6 +529,8 @@ export type CreateWebhookInput = {
   actions?: string[];
   enabled?: boolean;
 };
+
+export const PROXY_SIGN_IN = "PROXY_SIGN_IN";
 
 export class ApiError extends Error {
   constructor(
@@ -708,9 +714,16 @@ export async function req<T>(
     method,
     headers,
     credentials: "include",
+    redirect: "manual",
     signal: opts?.signal,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))
+    throw new ApiError(
+      "The sign-in to the proxy in front of ORC expired. Reload the page to sign in again.",
+      res.status,
+      PROXY_SIGN_IN,
+    );
   if (res.status === 401) window.dispatchEvent(new Event(API_ACCESS_CHANGED));
   if (res.status === 204) return null as T;
   // "Not there yet" is a normal state for some resources (a task that has never
@@ -893,6 +906,7 @@ export const api = {
     providers: () => req<ChannelProviderInfo[]>("GET", "/channels/providers"),
     save: (input: ChannelConnection) =>
       req<ChannelView>("PUT", `/channels/${enc(input.id)}`, input),
+    remove: (id: string) => req<void>("DELETE", `/channels/${enc(id)}`),
     verify: (id: string) =>
       req<{ id: string; name: string }>("POST", `/channels/${enc(id)}/verify`),
     send: (input: ChannelSend) => req<ChannelReceipt>("POST", "/channels/messages", input),
@@ -1042,12 +1056,13 @@ export const api = {
         cwd,
         providerId,
       }),
-    files: (path: string, threadId?: string, host?: string | null, cwd?: string) =>
+    files: (path: string, threadId?: string, host?: string | null, cwd?: string, q?: string) =>
       req<import("@orcai/core/chat").ChatFiles>("GET", "/chat/files", undefined, {
         path,
         threadId,
         host: host === null ? "__local__" : host,
         cwd,
+        q,
       }),
     list: (includeHidden = false) =>
       req<{
@@ -1066,14 +1081,27 @@ export const api = {
           sourceId?: string | null;
           host?: string | null;
           projectId?: string | null;
+          spawnedFrom?: string | null;
         }[];
       }>("GET", "/chat/threads", undefined, includeHidden ? { include_hidden: true } : undefined),
     cancel: (runId: string) =>
       req<{ ok: boolean }>("POST", `/chat/runs/${encodeURIComponent(runId)}/cancel`),
     get: (id: string, signal?: AbortSignal) =>
-      req<ChatThread>("GET", `/chat/threads/${encodeURIComponent(id)}`, undefined, undefined, {
-        signal,
-      }),
+      req<ChatThread>(
+        "GET",
+        `/chat/threads/${encodeURIComponent(id)}`,
+        undefined,
+        { window: "tail" },
+        { signal },
+      ),
+    tool: (id: string, toolId: string, signal?: AbortSignal) =>
+      req<ChatTool>(
+        "GET",
+        `/chat/threads/${encodeURIComponent(id)}/tools/${encodeURIComponent(toolId)}`,
+        undefined,
+        undefined,
+        { signal },
+      ),
     issueSessions: (url: string, projectId?: string) =>
       req<{ sessions: IssueSession[] }>("GET", "/chat/github-issue/sessions", undefined, {
         url,
@@ -1104,6 +1132,7 @@ export const api = {
       req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/fork`, { messageId }),
     session: (id: string) =>
       req<{
+        title: string;
         changed: boolean;
         running: boolean;
         idleCompactionRunId?: string;
@@ -1127,22 +1156,25 @@ export const api = {
         queued: { id: string; title: string }[];
       }>("GET", `/chat/threads/${encodeURIComponent(id)}/session`),
     refresh: (id: string) =>
-      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/refresh`),
+      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/refresh`, undefined, {
+        window: "tail",
+      }),
     configure: (
       id: string,
       patch: {
+        providerId?: string;
         model?: ChatThread["config"]["model"];
         agentOptions?: ChatThread["config"]["agentOptions"];
         sendWhileRunning?: ChatThread["config"]["sendWhileRunning"];
       },
     ) => req<ChatThread>("PATCH", `/chat/threads/${encodeURIComponent(id)}/config`, patch),
-    history: (id: string, before: number, view?: "inventory") =>
+    history: (id: string, before: ChatCursor, view?: "inventory") =>
       req<ChatHistoryPage>("GET", `/chat/threads/${encodeURIComponent(id)}/history`, undefined, {
-        before,
+        ...(typeof before === "string" ? { beforeId: before } : { before }),
         view,
       }),
     resume: (sourceSessionId: string) =>
-      req<ChatThread>("POST", "/chat/threads", { sourceSessionId }),
+      req<ChatThread>("POST", "/chat/threads", { sourceSessionId }, { window: "tail" }),
     fromSetup: (setup: AgentSetup) => req<ChatThread>("POST", "/chat/threads", { setup }),
     permission: (
       runId: string,
@@ -1390,7 +1422,21 @@ export const api = {
     addComment: (id: string, content: string, author = "human") =>
       req<Comment>("POST", `/tasks/${id}/comments`, { content, author }),
     listComments: (id: string) => req<{ comments: Comment[] }>("GET", `/tasks/${id}/comments`),
-    listLinks: (id: string) => req<{ links: TaskLink[] }>("GET", `/tasks/${id}/links`),
+    listLinks: (id: string) =>
+      req<{
+        links: TaskLink[];
+        watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+        attachments: import("@orcai/core/session-messages").AttachmentLink[];
+      }>("GET", `/tasks/${id}/links`),
+    setAttachment: (
+      taskId: string,
+      target: import("@orcai/core/session-messages").AttachmentTarget,
+      attached: boolean,
+    ) =>
+      req<null>(
+        attached ? "PUT" : "DELETE",
+        `/tasks/${encodeURIComponent(taskId)}/links/${target.kind}/${encodeURIComponent(target.id)}`,
+      ),
     addLink: (id: string, data: CreateTaskLinkInput) =>
       req<TaskLink>("POST", `/tasks/${id}/links`, data),
     deleteLink: (id: string, linkId: string) => req<null>("DELETE", `/tasks/${id}/links/${linkId}`),
@@ -1463,14 +1509,15 @@ export const api = {
         "GET",
         `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
       ),
-    list: (params?: { q?: string; source?: FlowSource }) =>
+    list: (params?: { q?: string; source?: FlowSource; project_id?: string }) =>
       req<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
         "GET",
         "/flows",
         undefined,
         params as Record<string, string | number | boolean | undefined>,
       ),
-    get: (name: string) => req<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`),
+    get: (name: string, project_id?: string) =>
+      req<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`, undefined, { project_id }),
   },
 
   goals: {
@@ -1547,6 +1594,11 @@ export const api = {
   },
 
   scratchpads: {
+    listLinks: (id: string) =>
+      req<{ attachments: import("@orcai/core/session-messages").AttachmentLink[] }>(
+        "GET",
+        `/scratchpads/${encodeURIComponent(id)}/links`,
+      ),
     list: (params: ScratchpadListParams) =>
       req<{ scratchpads: ScratchpadListItem[]; total: number }>(
         "GET",
@@ -1778,6 +1830,7 @@ export const api = {
       include_hidden?: boolean;
       include_children?: boolean;
       limit?: number;
+      ids?: string;
     }) =>
       req<{ sessions: LiveSession[] }>(
         "GET",
@@ -1829,6 +1882,12 @@ export const api = {
       req<SessionMessageResult>("POST", `/sessions/live/${encodeURIComponent(id)}/messages`, {
         body,
       }),
+    reportUiAction: (id: string, report: ChatUiActionReport) =>
+      req<SessionMessageResult>(
+        "POST",
+        `/sessions/live/${encodeURIComponent(id)}/ui-actions`,
+        report,
+      ),
     cancelMessage: (messageId: string) =>
       req<SessionMessage>("POST", `/session-messages/${encodeURIComponent(messageId)}/cancel`),
     moveMessage: (messageId: string, direction: "up" | "down") =>
@@ -2015,10 +2074,18 @@ export const api = {
   },
   notifications: {
     list: (
-      query: { limit?: number; offset?: number; unread?: boolean; project_id?: string } = {},
+      query: {
+        limit?: number;
+        offset?: number;
+        unread?: boolean;
+        action?: boolean;
+        project_id?: string;
+      } = {},
     ) => req<NotificationPage>("GET", "/notifications", undefined, query),
     update: (id: string, update: NotificationUpdate) =>
       req<OrcNotification>("PATCH", `/notifications/${encodeURIComponent(id)}`, update),
+    markSessionRead: (session_id: string) =>
+      req<{ ok: true }>("POST", "/notifications/read", undefined, { session_id }),
     markAllRead: (projectId?: string) =>
       req<{ ok: true }>("POST", "/notifications/read", undefined, { project_id: projectId }),
   },
@@ -2212,17 +2279,24 @@ export const api = {
         "POST",
         `/terminals/${encodeURIComponent(id)}/ticket`,
       ),
-    browse: (path?: string, host?: string | null) => {
+    browse: (
+      path?: string,
+      host?: string | null,
+      options?: { filter?: string; offset?: number; signal?: AbortSignal },
+    ) => {
       const remote = remoteTarget(host);
-      if (remote)
-        return req<HostDirectoryListing>("GET", `/remote-hosts/${remote.id}/browse`, undefined, {
+      return req<HostDirectoryListing>(
+        "GET",
+        remote ? `/remote-hosts/${remote.id}/browse` : "/terminals/browse",
+        undefined,
+        {
           path,
-          host: remote.host ?? "",
-        });
-      return req<HostDirectoryListing>("GET", "/terminals/browse", undefined, {
-        path,
-        host: host === null ? "" : host,
-      });
+          host: remote ? (remote.host ?? "") : host === null ? "" : host,
+          filter: options?.filter || undefined,
+          offset: options?.offset || undefined,
+        },
+        { signal: options?.signal },
+      );
     },
     createFolder: (host: string | null, parent: string, name: string) => {
       const remote = remoteTarget(host);

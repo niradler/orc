@@ -20,10 +20,12 @@ export function SessionTaskLink({
   session,
   linkTestId = "open-task",
   showTasks = true,
+  actionClass,
 }: {
   session: LiveSession;
   linkTestId?: string;
   showTasks?: boolean;
+  actionClass?: string;
 }) {
   const [params] = useSearchParams();
   const [open, setOpen] = useState(false);
@@ -74,7 +76,10 @@ export function SessionTaskLink({
           <button
             type="button"
             data-testid="link-task"
-            className="inline-flex min-h-9 items-center gap-1.5 text-xs text-outline hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
+            className={
+              actionClass ??
+              "inline-flex min-h-9 items-center gap-1.5 text-xs text-outline hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
+            }
           >
             <Link2 size={13} />
             Attach task

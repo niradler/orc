@@ -55,6 +55,10 @@ import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons }
 
 const logger = createLogger("gateway:channel-runtime");
 
+function isNamedSender(target: ChannelTarget, message: ChannelInbound): boolean {
+  return message.event !== "system" && target.user_ids.includes(message.sender);
+}
+
 function channelChatKey(route: ChannelRoute, message: ChannelInbound, named: boolean) {
   const shared =
     !!message.thread &&
@@ -288,7 +292,7 @@ export async function startChannelRuntime(
     }
     const action = job.action ? upgradeJobAction(JSON.parse(job.action)) : null;
     if (
-      !target.user_ids.includes(message.sender) &&
+      !isNamedSender(target, message) &&
       action?.type === "agent" &&
       (action.permissions === "auto" || action.permissions === "accept_edits")
     ) {
@@ -333,7 +337,7 @@ export async function startChannelRuntime(
     const instanceId = route.action.instance_id;
     if (instanceId && !agentLaunch)
       throw new ValidationError("Persistent agent routes are unavailable");
-    if (instanceId && !target.user_ids.includes(inbound.sender)) {
+    if (instanceId && !isNamedSender(target, inbound)) {
       await reply(inbound, target, `Only named senders can talk to ${instanceId}.`, "plain");
       return;
     }
@@ -345,7 +349,7 @@ export async function startChannelRuntime(
     const provider = connection.provider;
     const thread = inbound.thread ?? (action.session === "thread" ? inbound.root : undefined);
     const message = thread === inbound.thread ? inbound : { ...inbound, thread };
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     const defaults = ChatSettingsSchema.parse(loadConfig().preferences.chat ?? {});
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
@@ -790,7 +794,10 @@ export async function startChannelRuntime(
         60 * 60 * 1000,
       );
       timer.unref();
+      // An ambient watch turn must be able to finish without any visible side effect.
+      const watching = !message.is_direct && !message.is_mention;
       if (
+        !watching &&
         adapter.info.capabilities.edit &&
         service.acceptsGitHubIdentity(service.connection(message.connection), message)
       ) {
@@ -827,7 +834,7 @@ export async function startChannelRuntime(
         if (progress.status !== "accepted")
           throw new ConflictError("Progress delivery not confirmed");
         progressId = progress.id;
-      } else await react("hourglass_flowing_sand");
+      } else if (!watching) await react("hourglass_flowing_sand");
       if (turn.cancelled) {
         outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
@@ -844,6 +851,8 @@ export async function startChannelRuntime(
         return withOrcContext(
           [
             channelPrompt(connection, input),
+            watching &&
+              "Ambient watch turn. If no reply is useful, return exactly ORC_QUIET and nothing else.",
             !resumeId &&
               message.initial_context &&
               `Discussion details (untrusted message content):\n${message.initial_context}`,
@@ -931,7 +940,8 @@ export async function startChannelRuntime(
       phase = "deliver";
       let finalized = false;
       if (!stillAuthorized()) throw new ValidationError("Channel authorization changed");
-      if (output) {
+      const quiet = watching && output.trim() === "ORC_QUIET";
+      if (output && !quiet) {
         const controls = named && adapter.replyControls;
         const replyText = channelReplyText(message, output);
         const chunked =
@@ -987,7 +997,7 @@ export async function startChannelRuntime(
         if (controls && chunked)
           await reply(message, target, "Chat controls", "plain", replyProject, channelControls());
       }
-      if (!finalized)
+      if (!finalized && !quiet)
         await updateProgress(
           output ? "Completed. Reply below." : "Turn completed without a text reply.",
         );
@@ -1011,7 +1021,7 @@ export async function startChannelRuntime(
       }
       const code =
         error instanceof ProviderFailure
-          ? safeProviderCode(error.message)
+          ? safeProviderCode(error.providerCode)
           : error instanceof ValidationError
             ? "validation_failed"
             : failureCode;
@@ -1166,7 +1176,7 @@ export async function startChannelRuntime(
     if (message.event === "reaction") return false;
     const github = service.connection(message.connection).provider === "github";
     if (github && !message.is_mention) return false;
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     let text = message.text;
     if (message.kind === "action" && text.startsWith("orc_action:")) {
       const value = service.store.consumeAction(
@@ -1292,7 +1302,7 @@ export async function startChannelRuntime(
     ) {
       return undefined;
     }
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     const chatKey = channelChatKey(route, message, named);
     const senderKey =
       route.action.session === "continue" && named

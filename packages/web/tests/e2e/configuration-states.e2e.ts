@@ -69,7 +69,7 @@ for (const scenario of pages) {
     try {
       await gotoView(page, scenario.view);
       if (scenario.view === "settings") {
-        await settingsSection(page, "execution");
+        await settingsSection(page, "hosts");
         await page.getByTestId("ssh-host-change").click();
       }
       await expect(loading.first()).toBeVisible();

@@ -296,10 +296,10 @@ test("phone snooze bottom sheet, 44px touch targets, zero overflow, and session 
       messages: threadMessages,
       updatedAt: Date.now(),
     };
-    await page.route(`**/api/chat/threads/${threadId}`, (route) =>
+    await page.route(`**/api/chat/threads/${threadId}{,?window=tail}`, (route) =>
       route.fulfill({ json: mockedThread }),
     );
-    await page.route(`**/api/chat/threads/${threadId}/refresh`, (route) =>
+    await page.route(`**/api/chat/threads/${threadId}/refresh{,?window=tail}`, (route) =>
       route.fulfill({ json: mockedThread }),
     );
     await page.route(`**/api/chat/threads/${threadId}/live`, (route) =>

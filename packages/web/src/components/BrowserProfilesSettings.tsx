@@ -1,22 +1,17 @@
-import type { PreviewImportSource, PreviewProfile } from "@orcai/core/desktop-preview";
+import type { PreviewProfile, PreviewProfileChoice } from "@orcai/core/desktop-preview";
 import { useEffect, useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { desktopBridge } from "@/lib/desktop-bridge";
+import { BrowserImportPanel } from "./BrowserImportPanel";
 
 export function BrowserProfilesSettings() {
   const bridge = desktopBridge()?.preview;
   const [profiles, setProfiles] = useState<PreviewProfile[]>([]);
   const [name, setName] = useState("");
   const [rename, setRename] = useState("");
-  const [selected, setSelected] = useState("default");
-  const [port, setPort] = useState("9222");
-  const [stores, setStores] = useState<{ id: string; name: string }[]>([]);
-  const [store, setStore] = useState("");
-  const [source, setSource] = useState<PreviewImportSource | null>(null);
-  const [sites, setSites] = useState<string[]>([]);
+  const [selected, setSelected] = useState<PreviewProfileChoice>("default");
   const [busy, setBusy] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   useEffect(() => {
@@ -24,14 +19,14 @@ export function BrowserProfilesSettings() {
       ?.profiles()
       .then(setProfiles)
       .catch(() => setError("Browser profiles could not be loaded"));
-    return () => {
-      void bridge?.cancelImport();
-    };
   }, [bridge]);
-  async function run(work: () => Promise<void>, importWork = false): Promise<void> {
+  const targetLabel =
+    selected === "default"
+      ? "the ORC browser"
+      : (profiles.find((profile) => profile.id === selected)?.name ?? "saved browser profile");
+  async function run(work: () => Promise<void>): Promise<void> {
     if (busy) return;
     setBusy(true);
-    setImporting(importWork);
     setError(null);
     setStatus(null);
     try {
@@ -40,7 +35,6 @@ export function BrowserProfilesSettings() {
       setError(cause instanceof Error ? cause.message : "Browser profile operation failed");
     } finally {
       setBusy(false);
-      setImporting(false);
     }
   }
   return (
@@ -145,170 +139,11 @@ export function BrowserProfilesSettings() {
         </Button>
       </div>
       <details open className="mt-4" data-testid="browser-import-settings">
-        <summary className="cursor-pointer text-sm">
-          <span className="inline-flex items-center gap-1">
-            Import logins from Chrome, Edge, Brave, Arc, Firefox or Safari
-            <HelpPopover label="Importing logins" testId="browser-import-help">
-              Copies selected sites' logins into the profile above. Close the source browser first;
-              OS keychain approval may be needed. Sources: Chrome-family, Firefox or Safari.
-            </HelpPopover>
-          </span>
-        </summary>
-        <div className="my-2 flex flex-wrap gap-2">
-          <Button
-            disabled={busy || !selected}
-            data-testid="browser-import-stores"
-            onClick={() =>
-              void run(async () => {
-                if (!bridge) return;
-                setSource(null);
-                setSites([]);
-                setStore("");
-                setStores([]);
-                const found = await bridge.importStores();
-                setStores(found);
-                if (!found.length)
-                  setStatus(
-                    "No supported cookie stores found. Use the live-browser connection below; Windows Chrome/Edge app-bound cookies require it.",
-                  );
-              }, true)
-            }
-          >
-            Scan browser profiles
-          </Button>
-          {stores.length > 0 && (
-            <select
-              aria-label="Source browser profile"
-              disabled={busy}
-              className="form-control form-control-single min-w-0"
-              value={store}
-              onChange={(event) => setStore(event.target.value)}
-            >
-              <option value="">Choose source profile</option>
-              {stores.map((value) => (
-                <option key={value.id} value={value.id}>
-                  {value.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {store && (
-            <Button
-              disabled={busy || !selected}
-              data-testid="browser-import-store-discover"
-              onClick={() =>
-                void run(async () => {
-                  if (!bridge) return;
-                  setSource(null);
-                  setSites([]);
-                  setSource(await bridge.discoverStore(store));
-                }, true)
-              }
-            >
-              Choose source sites
-            </Button>
-          )}
+        <summary className="cursor-pointer text-sm">Import from another browser</summary>
+        <div className="mt-2">
+          <BrowserImportPanel targetProfileId={selected} targetLabel={targetLabel} />
         </div>
-        <a
-          className="text-xs underline"
-          href="https://developer.chrome.com/blog/chrome-devtools-mcp-debug-your-browser-session"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Chrome connection instructions
-        </a>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input
-            type="number"
-            min={1024}
-            max={65535}
-            aria-label="Source browser debugging port"
-            data-testid="browser-import-port"
-            className="form-control form-control-single w-28"
-            value={port}
-            onChange={(event) => setPort(event.target.value)}
-          />
-          <Button
-            disabled={busy || !selected}
-            data-testid="browser-import-discover"
-            onClick={() =>
-              void run(async () => {
-                if (!bridge) return;
-                setSource(null);
-                setSites([]);
-                setSource(await bridge.discoverImport(Number(port)));
-              }, true)
-            }
-          >
-            Find source sites
-          </Button>
-          <HelpPopover label="Live browser connection" testId="browser-import-live-help">
-            Connect a Chrome/Edge profile with local debugging enabled, then pick sites. Only those
-            sites' cookies are copied; passwords and device-bound sessions are not. Some sites need
-            a fresh sign-in.
-          </HelpPopover>
-        </div>
-        {source && (
-          <div className="mt-3">
-            <p className="text-xs text-muted-foreground">
-              {source.name} · Select sites to copy into{" "}
-              {selected === "default"
-                ? "the ORC browser"
-                : profiles.find((profile) => profile.id === selected)?.name}
-            </p>
-            <label className="mt-2 flex min-h-9 items-center gap-2 text-xs font-medium">
-              <input
-                type="checkbox"
-                data-testid="browser-import-all"
-                checked={sites.length === source.sites.length}
-                onChange={(event) => setSites(event.target.checked ? source.sites : [])}
-              />
-              All {source.sites.length} sites
-            </label>
-            <div className="max-h-48 overflow-y-auto">
-              {source.sites.map((site) => (
-                <label key={site} className="flex min-h-9 items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={sites.includes(site)}
-                    onChange={(event) =>
-                      setSites((old) =>
-                        event.target.checked
-                          ? [...old, site]
-                          : old.filter((value) => value !== site),
-                      )
-                    }
-                  />
-                  {site}
-                </label>
-              ))}
-            </div>
-            <Button
-              className="mt-2"
-              disabled={busy || !selected || !sites.length}
-              data-testid="browser-import-transfer"
-              onClick={() =>
-                void run(async () => {
-                  if (!bridge) return;
-                  const result = await bridge.transferImport(source.id, selected, sites);
-                  setSource(null);
-                  setSites([]);
-                  setStatus(
-                    `Imported ${result.imported} cookies; skipped ${result.skipped}. Check the selected sites in ORC; import does not guarantee a login.`,
-                  );
-                }, true)
-              }
-            >
-              Import selected sites
-            </Button>
-          </div>
-        )}
       </details>
-      {importing && (
-        <Button variant="ghost" onClick={() => void bridge?.cancelImport()}>
-          Cancel import
-        </Button>
-      )}
       {busy && (
         <p role="status" className="mt-2 text-xs">
           Working…

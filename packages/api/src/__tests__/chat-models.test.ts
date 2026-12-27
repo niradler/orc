@@ -36,6 +36,7 @@ const emit = (msg) => console.log(JSON.stringify(msg));
 for await (const line of createInterface({ input: process.stdin })) {
   const m = JSON.parse(line);
   if (m.method === "initialize") { emit({ id: m.id, result: {} }); continue; }
+  if (m.method === "config/read") { emit({ id: m.id, result: { config: {} } }); continue; }
   if (m.method !== "model/list" && m.type !== "control_request") continue;
   appendFileSync("probes", "started\\n");
   while (existsSync("hold")) await Bun.sleep(10);

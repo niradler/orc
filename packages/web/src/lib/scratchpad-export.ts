@@ -1,7 +1,13 @@
 import { SCRATCHPAD_FILES, type Scratchpad, scratchpadFilename } from "@orcai/core/scratchpad";
+import {
+  type Background,
+  backgroundColor,
+  customBackgroundTokens,
+  isCustomBackground,
+} from "./background";
 import { withOrcKit } from "./orc-kit";
 import { saveFile } from "./save-file";
-import type { DarkBackground, Theme } from "./theme";
+import type { Theme } from "./theme";
 
 /**
  * Scratchpad export turns a pad's saved content into a downloadable file: the original, a
@@ -18,6 +24,16 @@ const MARGIN_PT = 36;
 export function scratchpadExportName(title: string, kind: Scratchpad["kind"], extension: string) {
   return scratchpadFilename(title, kind).replace(/\.[^.]+$/, extension);
 }
+
+/** Print stylesheet variables and the app token each follows on a custom background. */
+const DOCUMENT_TOKENS = {
+  "--doc-bg": "--background",
+  "--doc-fg": "--foreground",
+  "--doc-muted": "--muted-foreground",
+  "--doc-border": "--border",
+  "--doc-code-bg": "--surface",
+  "--doc-link": "--progress",
+};
 
 const DOCUMENT_CSS = `
 * { box-sizing: border-box; }
@@ -100,9 +116,9 @@ async function diagramBody(content: string): Promise<string> {
 async function exportDocument(
   pad: Scratchpad,
   theme: Theme,
-  darkBackground: DarkBackground,
+  background: Background,
 ): Promise<string> {
-  if (pad.kind === "html") return withOrcKit(pad.content, theme, darkBackground);
+  if (pad.kind === "html") return withOrcKit(pad.content, theme, background);
   const body =
     pad.kind === "diagram" ? await diagramBody(pad.content) : await markdownBody(pad.content);
   const title = pad.title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -118,12 +134,8 @@ type Rendered = { dataUrl: string; width: number; height: number };
  * Renders the export document offscreen and rasterizes it. The iframe is same-origin but
  * script-free, so we can measure the real layout without running the pad's markup.
  */
-async function render(
-  pad: Scratchpad,
-  theme: Theme,
-  darkBackground: DarkBackground,
-): Promise<Rendered> {
-  const html = await exportDocument(pad, theme, darkBackground);
+async function render(pad: Scratchpad, theme: Theme, background: Background): Promise<Rendered> {
+  const html = await exportDocument(pad, theme, background);
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-same-origin");
   frame.setAttribute("aria-hidden", "true");
@@ -141,7 +153,12 @@ async function render(
     // the .dark class and data-dark-background drive both the kit tokens and the print CSS.
     if (theme === "dark") {
       doc.documentElement.classList.add("dark");
-      doc.documentElement.dataset.darkBackground = darkBackground;
+      doc.documentElement.dataset.darkBackground = background;
+    }
+    if (isCustomBackground(background)) {
+      const tokens = customBackgroundTokens(background, theme);
+      for (const [name, token] of Object.entries(DOCUMENT_TOKENS))
+        doc.documentElement.style.setProperty(name, `rgb(${tokens[token]})`);
     }
     await doc.fonts.ready;
     // The frame has no height of its own; give the content room so nothing is clipped.
@@ -151,8 +168,7 @@ async function render(
     const dataUrl = await toPng(doc.body, {
       width: Math.ceil(width),
       height: Math.ceil(doc.body.scrollHeight),
-      backgroundColor:
-        theme === "dark" ? (darkBackground === "black" ? "#000000" : "#1f1f1e") : "#ffffff",
+      backgroundColor: background === "default" ? "#ffffff" : backgroundColor(background, theme),
       pixelRatio: 2,
     });
     return { dataUrl, width: Math.ceil(width), height: Math.ceil(doc.body.scrollHeight) };
@@ -169,12 +185,8 @@ export function downloadScratchpadOriginal(pad: Scratchpad) {
   );
 }
 
-export async function downloadScratchpadPng(
-  pad: Scratchpad,
-  theme: Theme,
-  darkBackground: DarkBackground,
-) {
-  const { dataUrl } = await render(pad, theme, darkBackground);
+export async function downloadScratchpadPng(pad: Scratchpad, theme: Theme, background: Background) {
+  const { dataUrl } = await render(pad, theme, background);
   const blob = await (await fetch(dataUrl)).blob();
   saveFile(blob, scratchpadExportName(pad.title, pad.kind, ".png"));
 }
@@ -182,12 +194,8 @@ export async function downloadScratchpadPng(
 /**
  * Clips each slice of the rasterized pad to the printable area on its A4 sheet.
  */
-export async function downloadScratchpadPdf(
-  pad: Scratchpad,
-  theme: Theme,
-  darkBackground: DarkBackground,
-) {
-  const { dataUrl, width, height } = await render(pad, theme, darkBackground);
+export async function downloadScratchpadPdf(pad: Scratchpad, theme: Theme, background: Background) {
+  const { dataUrl, width, height } = await render(pad, theme, background);
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "pt", format: "a4", orientation: "portrait" });
   const usableWidth = A4_WIDTH_PT - MARGIN_PT * 2;

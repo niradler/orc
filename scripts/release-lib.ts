@@ -36,6 +36,18 @@ export function bumpPatch(version: string): string {
   return `${major}.${minor}.${(patch ?? 0) + 1}`;
 }
 
+export function nextReleaseVersion(current: string, requested?: string): string {
+  bumpPatch(current);
+  const version = requested ?? bumpPatch(current);
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Expected stable semver: ${version}`);
+  const left = version.split(".").map(Number);
+  const right = current.split(".").map(Number);
+  const comparison = left.findIndex((part, index) => part !== right[index]);
+  if (comparison === -1 || (left[comparison] ?? 0) < (right[comparison] ?? 0))
+    throw new Error(`Release version ${version} must be newer than ${current}`);
+  return version;
+}
+
 export function hostTarget(): string {
   const platform =
     process.platform === "darwin" ? "mac" : process.platform === "win32" ? "windows" : "linux";

@@ -101,7 +101,6 @@ test.describe("Skills", () => {
     const { skills } = await apiGet<{ skills: SkillMeta[] }>(request, "/skills?source=builtin");
     expect(skills.map((skill) => skill.name).sort()).toEqual([
       "memory-digest",
-      "orc-assistant",
       "orc-platform",
       "orc-sdlc",
     ]);

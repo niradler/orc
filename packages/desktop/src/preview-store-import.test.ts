@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
 import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto";
-import { decryptCookie, safariCookies } from "./preview-store-import.js";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  decryptCookie,
+  PreviewStoreImport,
+  safariCookies,
+  windowsAppBoundReason,
+} from "./preview-store-import.js";
 
 test("should authenticate Chromium GCM and host-bound CBC cookies, and reject corrupt/foreign/app-bound ciphertext", () => {
   const host = ".example.test",
@@ -70,4 +79,192 @@ test("should preserve Safari host-only scope, secure/HttpOnly flags and expiry w
   corrupt.writeUInt32LE(8, 20);
   expect(() => safariCookies(corrupt)).toThrow();
   expect(() => safariCookies(Buffer.from("not cookies"))).toThrow();
+});
+
+test("should describe Windows app-bound cookie encryption only when metadata carries the key", () => {
+  expect(windowsAppBoundReason("Chrome", undefined)).toBeUndefined();
+  expect(windowsAppBoundReason("Chrome", { os_crypt: { encrypted_key: "DPAPI" } })).toBeUndefined();
+  expect(windowsAppBoundReason("Edge", { os_crypt: { app_bound_encrypted_key: "abc" } })).toContain(
+    "Edge on Windows uses app-bound cookie encryption",
+  );
+  expect(windowsAppBoundReason("Edge", { os_crypt: { app_bound_encrypted_key: "abc" } })).toContain(
+    "Bookmarks, history and saved passwords can still be imported directly.",
+  );
+});
+
+async function withBrowserFixture(
+  run: (options: {
+    folder: string;
+    local: string;
+    appdata: string;
+    env: NodeJS.ProcessEnv;
+  }) => Promise<void>,
+): Promise<void> {
+  const folder = await mkdtemp(join(tmpdir(), "orc-store-import-"));
+  const local = join(folder, "Local");
+  const appdata = join(folder, "Roaming");
+  try {
+    await run({
+      folder,
+      local,
+      appdata,
+      env: { ...process.env, LOCALAPPDATA: local, APPDATA: appdata },
+    });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+test("should list Windows Chromium profiles with app-bound cookie blocks but importable data", async () => {
+  await withBrowserFixture(async ({ folder, local, appdata, env }) => {
+    const chrome = join(local, "Google/Chrome/User Data");
+    const chromeDefault = join(chrome, "Default");
+    await mkdir(join(chromeDefault, "Network"), { recursive: true });
+    await writeFile(
+      join(chrome, "Local State"),
+      JSON.stringify({ os_crypt: { app_bound_encrypted_key: "bound" } }),
+    );
+    await writeFile(join(chromeDefault, "Network/Cookies"), "");
+    await writeFile(join(chromeDefault, "Bookmarks"), "{}");
+    await writeFile(join(chromeDefault, "History"), "");
+    await writeFile(join(chromeDefault, "Login Data"), "");
+    const profileOne = join(chrome, "Profile 1");
+    await mkdir(profileOne, { recursive: true });
+    await writeFile(join(profileOne, "Bookmarks"), "{}");
+    await mkdir(join(chrome, "Crashpad"), { recursive: true });
+
+    const edge = join(local, "Microsoft/Edge/User Data");
+    const edgeDefault = join(edge, "Default");
+    await mkdir(join(edgeDefault, "Network"), { recursive: true });
+    await writeFile(
+      join(edge, "Local State"),
+      JSON.stringify({ os_crypt: { encrypted_key: "DPAPI" } }),
+    );
+    await writeFile(join(edgeDefault, "Network/Cookies"), "");
+
+    const firefox = join(appdata, "Mozilla/Firefox/Profiles/abc");
+    await mkdir(firefox, { recursive: true });
+    await writeFile(join(firefox, "cookies.sqlite"), "");
+
+    const importer = new PreviewStoreImport({ platform: "win32", home: folder, env });
+    const profiles = await importer.list();
+    const chromeDefaultProfile = profiles.find((profile) => profile.name === "Chrome · Default");
+    expect(chromeDefaultProfile).toBeDefined();
+    expect(chromeDefaultProfile?.blockedReason).toContain("app-bound cookie encryption");
+    expect(chromeDefaultProfile?.capabilities).toEqual({
+      cookies: true,
+      bookmarks: true,
+      history: true,
+      passwords: true,
+    });
+    await expect(importer.discover(chromeDefaultProfile?.id ?? "")).rejects.toThrow(
+      "app-bound cookie encryption",
+    );
+    expect(profiles.find((profile) => profile.name === "Chrome · Profile 1")?.capabilities).toEqual(
+      { cookies: false, bookmarks: true, history: false, passwords: false },
+    );
+    expect(profiles.some((profile) => profile.name === "Chrome · Crashpad")).toBe(false);
+    const edgeDefaultProfile = profiles.find((profile) => profile.name === "Edge · Default");
+    expect(edgeDefaultProfile?.blockedReason).toBeUndefined();
+    expect(edgeDefaultProfile?.capabilities.cookies).toBe(true);
+    const firefoxProfile = profiles.find((profile) => profile.name === "Firefox · abc");
+    expect(firefoxProfile?.capabilities).toEqual({
+      cookies: true,
+      bookmarks: false,
+      history: false,
+      passwords: false,
+    });
+  });
+});
+
+test("should read Chrome bookmarks, History and v10 saved logins while rejecting v20 passwords", async () => {
+  await withBrowserFixture(async ({ folder, local, env }) => {
+    const chromeDefault = join(local, "Google/Chrome/User Data/Default");
+    await mkdir(join(chromeDefault, "Network"), { recursive: true });
+    await writeFile(join(chromeDefault, "Network/Cookies"), "");
+    await writeFile(
+      join(chromeDefault, "Bookmarks"),
+      JSON.stringify({
+        roots: {
+          bookmark_bar: {
+            children: [{ type: "url", name: "Docs", url: "https://docs.example.test/guide" }],
+          },
+        },
+      }),
+    );
+    const history = new DatabaseSync(join(chromeDefault, "History"));
+    history.exec("CREATE TABLE urls (url TEXT, title TEXT, last_visit_time INTEGER)");
+    history.exec(
+      "INSERT INTO urls (url, title, last_visit_time) VALUES ('https://docs.example.test/guide', 'Guide', 13344473600000000)",
+    );
+    history.close();
+    const logins = new DatabaseSync(join(chromeDefault, "Login Data"));
+    logins.exec(
+      "CREATE TABLE logins (origin_url TEXT, username_value TEXT, password_value BLOB, blacklisted_by_user INTEGER)",
+    );
+    logins
+      .prepare(
+        "INSERT INTO logins (origin_url, username_value, password_value, blacklisted_by_user) VALUES (?, ?, ?, 0)",
+      )
+      .run(
+        "https://docs.example.test/",
+        "alice",
+        Buffer.concat([Buffer.from("v10"), Buffer.from("cipher")]),
+      );
+    logins
+      .prepare(
+        "INSERT INTO logins (origin_url, username_value, password_value, blacklisted_by_user) VALUES (?, ?, ?, 0)",
+      )
+      .run(
+        "https://bound.example.test/",
+        "bob",
+        Buffer.concat([Buffer.from("v20"), Buffer.from("sealed")]),
+      );
+    logins.close();
+    const importer = new PreviewStoreImport({
+      platform: "win32",
+      home: folder,
+      env,
+      unprotectWindows: async (blobs) =>
+        blobs.map((blob) => (blob.toString() === "cipher" ? Buffer.from("secret-pass") : null)),
+    });
+    const profiles = await importer.list();
+    const chromeProfile = profiles.find((profile) => profile.name === "Chrome · Default");
+    expect(chromeProfile).toBeDefined();
+    const result = await importer.importData(chromeProfile?.id ?? "", {
+      bookmarks: true,
+      history: true,
+      passwords: true,
+    });
+    expect(result.bookmarks).toEqual([
+      { title: "Docs", url: "https://docs.example.test/guide", folder: "Bookmarks bar" },
+    ]);
+    expect(result.history).toEqual([
+      { title: "Guide", url: "https://docs.example.test/guide", visitedAt: 1700000000000 },
+    ]);
+    expect(result.logins).toEqual([
+      { origin: "https://docs.example.test", username: "alice", password: "secret-pass" },
+    ]);
+    expect(result.skipped).toBe(1);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("app-bound encryption");
+  });
+});
+
+test("should reject non-Chromium non-cookie imports with a clear error", async () => {
+  await withBrowserFixture(async ({ folder, appdata, env }) => {
+    const firefox = join(appdata, "Mozilla/Firefox/Profiles/abc");
+    await mkdir(firefox, { recursive: true });
+    await writeFile(join(firefox, "cookies.sqlite"), "");
+    const importer = new PreviewStoreImport({ platform: "win32", home: folder, env });
+    const profiles = await importer.list();
+    const firefoxProfile = profiles.find((profile) => profile.name === "Firefox · abc");
+    await expect(
+      importer.importData(firefoxProfile?.id ?? "", {
+        bookmarks: true,
+        history: false,
+        passwords: false,
+      }),
+    ).rejects.toThrow("only be imported from Chromium browsers");
+  });
 });

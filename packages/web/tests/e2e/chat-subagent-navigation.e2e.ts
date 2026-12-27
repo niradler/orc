@@ -48,7 +48,7 @@ test.beforeEach(async ({ page, request }) => {
       },
     }),
   );
-  await page.route("**/api/chat/threads", (route) => {
+  await page.route("**/api/chat/threads{,?window=tail}", (route) => {
     if (route.request().method() !== "POST") return route.continue();
     return route.fulfill({
       json: {

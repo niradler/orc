@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { join } from "node:path";
 import { loadConfig, type OrcConfig } from "@orcai/core/config";
 import { ConflictError, ForbiddenError, ValidationError } from "@orcai/core/errors";
 import {
@@ -18,7 +19,7 @@ import {
   sshArgv,
   writeHostFile,
 } from "@orcai/core/exec-host";
-import { userHome } from "@orcai/core/home";
+import { orcHome, userHome } from "@orcai/core/home";
 import { ulid } from "@orcai/core/ids";
 import { resolvePackageAgentBinary } from "@orcai/core/package-launch";
 import { excludeOrcWorktrees, gitRunner, type SessionDirDeps } from "@orcai/core/session-dir";
@@ -202,6 +203,7 @@ export function getTerminalManager(): TerminalManager {
       answerDeviceAttributes: process.platform !== "win32",
       onPreviewUrl: recordPreview,
       onTerminalClosed: forgetPreview,
+      statePath: join(orcHome(), "terminals.json"),
     });
   }
   return manager;

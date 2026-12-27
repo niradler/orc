@@ -1,3 +1,4 @@
+import { ActionHelp } from "@/components/ActionHelp";
 import { AGENT_STATES, type AgentState } from "@/lib/agent-state";
 import { cn } from "@/lib/utils";
 
@@ -26,16 +27,17 @@ export function StateBadge({
   );
   if (compact)
     return (
-      <span
-        data-testid={testId}
-        data-state={state}
-        role="img"
-        aria-label={name}
-        title={`${name}: ${help}`}
-        className={cn("inline-flex size-5 shrink-0 items-center justify-center", className)}
-      >
-        {icon}
-      </span>
+      <ActionHelp label={`${name}: ${help}`}>
+        <span
+          data-testid={testId}
+          data-state={state}
+          role="img"
+          aria-label={name}
+          className={cn("inline-flex size-5 shrink-0 items-center justify-center", className)}
+        >
+          {icon}
+        </span>
+      </ActionHelp>
     );
   return (
     <span

@@ -151,7 +151,7 @@ export function bootstrapAssistant() {
         id: "assistant",
         profile: "assistant",
         settings: loadConfig().assistant ?? {},
-        routines: ["morning-brief", "memory-digest"],
+        routines: ["morning-brief", "memory-digest", "heartbeat"],
       }),
     );
   const manifest = safePath(agentFolder("assistant"), "apm.yml");

@@ -225,6 +225,7 @@ describe("MCP agent and package tools", () => {
   const originalEnv = {
     HOME: process.env.HOME,
     USERPROFILE: process.env.USERPROFILE,
+    ORC_HOME: process.env.ORC_HOME,
     ORC_PACKAGES_DIR: process.env.ORC_PACKAGES_DIR,
   };
   let home: string;
@@ -233,6 +234,7 @@ describe("MCP agent and package tools", () => {
     home = realpathSync(mkdtempSync(join(tmpdir(), "orc-mcp-agents-")));
     process.env.HOME = home;
     process.env.USERPROFILE = home;
+    process.env.ORC_HOME = join(home, ".orc");
     process.env.ORC_PACKAGES_DIR = join(home, "packages");
     expect(getUserAgentsDir().startsWith(home)).toBe(true);
   });

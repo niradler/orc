@@ -162,6 +162,65 @@ describe("lifecycle parity", () => {
     }
   });
 
+  test("a native pass after a failed one restores the fields the registration overwrote", async () => {
+    const registry = join(root, "failed-native");
+    const record = {
+      backend: "codex",
+      externalId: "failed-native",
+      pid: process.pid,
+      status: "idle" as const,
+      title: "Registry",
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    writeRegistration(record, registry);
+    let failing = false;
+    const adapter = withLifecycle(
+      {
+        backend: "codex",
+        minIntervalMs: 60_000,
+        async list() {
+          if (failing) throw new Error("state database busy");
+          return [
+            {
+              backend: "codex",
+              externalId: record.externalId,
+              title: "Native",
+              status: "running" as const,
+              createdAt: new Date(1000),
+              lastActivityAt: new Date(10000),
+            },
+          ];
+        },
+      },
+      registry,
+    );
+    const stop = startSessionWatcher({
+      adapters: [adapter],
+      registryDir: null,
+      liveRegistryDir: registry,
+    });
+    try {
+      const stored = () =>
+        getSqlite()
+          .query("SELECT title,status FROM gateway_sessions WHERE runtime_session_id = ?")
+          .get(record.externalId);
+      await runSync([adapter], { force: true });
+      expect(stored()).toEqual({ title: "Native", status: "running" });
+      failing = true;
+      await runSync([adapter], { force: true });
+      expect(stored()).toEqual({ title: "Registry", status: "idle" });
+      failing = false;
+      await runSync([adapter], {
+        changedBackends: new Set(["codex"]),
+        changedPaths: new Map([["codex", new Set<string>()]]),
+      });
+      expect(stored()).toEqual({ title: "Native", status: "running" });
+    } finally {
+      stop();
+    }
+  });
+
   test.each(["claude", "codex", "cursor", "cursor-agent", "gemini", "pi"])(
     "should keep %s waiting without activity and stop on exit",
     async (backend) => {
@@ -690,8 +749,11 @@ test("session notices appear for a pending question and clear when the session c
 });
 
 test.each(["claude", "gemini"])(
-  "should show hooked %s waits and push once per episode across watcher restarts",
+  "opted-in external sessions show hooked %s waits and push once per episode across watcher restarts",
   async (backend) => {
+    expect((await req(app, "PATCH", "/settings", { notify_external_sessions: true })).status).toBe(
+      200,
+    );
     const registry = join(root, `${backend}-waiting`);
     const now = new Date();
     writeRegistration(
@@ -808,6 +870,7 @@ test.each(["claude", "gemini"])(
     } finally {
       globalThis.fetch = originalFetch;
       stop();
+      await req(app, "PATCH", "/settings", { notify_external_sessions: false });
     }
   },
   15000,

@@ -65,7 +65,7 @@ See [Configuration](./configuration.md#run-as-a-background-service).
 
 ## npm
 
-Needs [Bun](https://bun.sh) >= 1.4.4 on `PATH`.
+Needs [Bun](https://bun.sh) >= 1.4.5 on `PATH`.
 
 ```bash
 npm install -g orc-ai
@@ -89,7 +89,7 @@ docker run -d --name orc \
   niradler/orc:latest
 ```
 
-`orc-data` holds the database, config, secret key, knowledge and logs. Add `-v orc-home:/home/bun` to keep agent CLI logins and the user flows, agents and packages under `~/.orc`.
+`orc-data` holds the database, config, secret key, knowledge, logs, and your user flows, agents and packages. Add `-v orc-home:/home/bun` to keep agent CLI logins and session histories.
 
 Or, from a clone of the repository, with the bundled [`docker-compose.yml`](https://github.com/niradler/orc/blob/master/docker-compose.yml):
 
@@ -101,13 +101,17 @@ docker compose up -d
 | --- | --- |
 | Port | `7700`, bound to `0.0.0.0` inside the container |
 | Database, config, secret, knowledge and logs | `/data/` (`ORC_HOME`, mounted as `orc-data`) |
-| `/home/bun` | Optional: agent CLI logins, session histories, and user flows/agents/packages under `~/.orc` |
+| `/home/bun` | Optional: agent CLI logins and session histories |
 | Health check | `GET /api/health` every 30 s |
 | Bundled agent CLIs | Node, ACPX, Claude Code, Codex (versions pinned in the `Dockerfile`) |
 | Default backend | `claude` (Anthropic SDK) |
 
 ::: warning Set a secret before exposing the port
 Without `ORC_API_SECRET` every endpoint is open, including job execution, which runs shell commands. Keep the port on `127.0.0.1` or set a strong secret.
+:::
+
+::: warning Upgrading from an older image
+Earlier images kept user flows, agents and packages in `~/.orc` inside the container. Recent releases moved that state into `ORC_HOME` once on first start; that one-time move has been removed. If your container still has data under `/home/bun/.orc`, back up the data volume and copy those files into `/data` before starting the new image, then confirm your flows and agents. Package revision archives stay in `~/.orc/package-revisions`; copy that folder to `/data/package-revisions` if you keep the history.
 :::
 
 Agent credentials are not included:
@@ -180,7 +184,7 @@ bun run --filter @orcai/desktop dev         # run the app from source
 
 To start using automatic desktop updates, manually install a build that contains the updater once. Earlier desktop builds cannot update themselves into this feature.
 
-Database migrations run automatically when ORC opens the database. Back up `~/.orc/orc.db` first if you want a rollback point.
+Database migrations run automatically when ORC opens the database. Back up `ORC_HOME/orc.db` (the `orc-data` volume in Docker) first if you want a rollback point.
 
 | Method | Upgrade |
 | --- | --- |

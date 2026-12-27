@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { ASSISTANT_ID } from "@orcai/core/chat";
 import { loadConfig } from "@orcai/core/config";
 import { NotFoundError } from "@orcai/core/errors";
 import { ulid } from "@orcai/core/ids";
@@ -15,6 +16,7 @@ import {
 } from "@orcai/core/notifications";
 import { z } from "zod";
 import { AuditLog, installAudit, recordNotificationAudit } from "./audit.js";
+import { chatSummary } from "./chat-summary.js";
 
 type Row = Omit<OrcNotification, "requires_action" | "snooze_until"> & {
   requires_action: number;
@@ -23,9 +25,14 @@ type Row = Omit<OrcNotification, "requires_action" | "snooze_until"> & {
 };
 const ID_ATTEMPTS = 8;
 const COLUMNS =
-  "id,type,source_id,title,body,level,project_id,project_label,path,requires_action,created_at,expires_at,read_at,dismissed_at";
+  "id,type,source_id,session_id,title,body,level,project_id,project_label,path,requires_action,created_at,expires_at,read_at,dismissed_at";
 const QUALIFIED_COLUMNS =
-  "n.id,n.type,n.source_id,n.title,n.body,n.level,n.project_id,n.project_label,n.path,n.requires_action,n.created_at,n.expires_at,n.read_at,n.dismissed_at";
+  "n.id,n.type,n.source_id,n.session_id,n.title,n.body,n.level,n.project_id,n.project_label,n.path,n.requires_action,n.created_at,n.expires_at,n.read_at,n.dismissed_at";
+/** SQL form of `notificationGroup`. */
+const GROUP = `CASE WHEN type IN ('agent.finished','agent.failed') AND path GLOB '/chat[?]assistant=1&*' THEN 'assistant:'||path
+  WHEN session_id IS NOT NULL THEN 'session:'||session_id
+  WHEN type LIKE 'job.%' AND path LIKE '/jobs/_%?%' THEN 'job:'||substr(path,1,instr(path,'?')-1)
+  ELSE 'source:'||source_id END`;
 const NOT_SNOOZED = `NOT (type='human.request' AND EXISTS (
   SELECT 1 FROM human_requests hr
   WHERE hr.id=notifications.source_id AND hr.status='pending'
@@ -34,6 +41,17 @@ const NOT_SNOOZED = `NOT (type='human.request' AND EXISTS (
 const RELATED_SOURCES = `SELECT related.source_id FROM notification_session_sources related
   JOIN notification_session_sources current ON current.session_key=related.session_key
   WHERE current.source_id=?`;
+// UNION terminates even on cyclic legacy links. Never follow a link to another agent or project.
+const ASSISTANT_RESULTS = `type IN ('agent.finished','agent.failed') AND source_id IN (
+  WITH RECURSIVE chain(id,owner,project,previous) AS (
+    SELECT id,json_extract(data,'$.assistant.id'),json_extract(data,'$.projectId'),json_extract(data,'$.assistant.previous')
+    FROM chat_threads WHERE id=? AND json_valid(data) AND json_extract(data,'$.assistant.id') IS NOT NULL
+    UNION
+    SELECT t.id,c.owner,c.project,json_extract(t.data,'$.assistant.previous')
+    FROM chain c JOIN chat_threads t ON t.id=c.previous
+    WHERE json_valid(t.data) AND json_extract(t.data,'$.assistant.id')=c.owner
+      AND json_extract(t.data,'$.projectId') IS c.project
+  ) SELECT id FROM chain)`;
 const LATEST_FINISHED = `type<>'agent.finished' OR id=(SELECT latest.id FROM notifications latest
   WHERE latest.type='agent.finished' AND (latest.source_id=notifications.source_id OR latest.source_id IN (
     SELECT related.source_id FROM notification_session_sources related
@@ -82,6 +100,12 @@ export function folderLabel(cwd: string | null | undefined): string | null {
   return base && base !== "." && base !== ".." ? notificationLabel(base) : null;
 }
 
+export function assistantResultPath(instance: string, project: string | null | undefined): string {
+  const params = new URLSearchParams({ assistant: "1", project: project ?? "all" });
+  if (instance !== ASSISTANT_ID) params.set("agentInstance", instance);
+  return `/chat?${params}`;
+}
+
 /** A producer owns source_key; reading and delivery never manufacture another event. */
 export class NotificationStore {
   constructor(
@@ -108,6 +132,20 @@ export class NotificationStore {
     CREATE TABLE IF NOT EXISTS notification_session_sources (source_id TEXT PRIMARY KEY,session_key TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS notification_session_key ON notification_session_sources(session_key,source_id);`);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(notifications)").all();
+    if (!columns.some((column) => column.name === "session_id")) {
+      db.exec("ALTER TABLE notifications ADD COLUMN session_id TEXT");
+      db.exec("UPDATE notifications SET session_id=source_id WHERE type LIKE 'agent.%'");
+      if (
+        tableExists(db, "human_requests") &&
+        db.query("SELECT 1 FROM pragma_table_info('human_requests') WHERE name='payload'").get()
+      )
+        db.exec(
+          "UPDATE notifications SET session_id=(SELECT json_extract(payload,'$.origin.chat_thread_id') FROM human_requests WHERE id=notifications.source_id AND json_valid(payload)) WHERE type='human.request'",
+        );
+    }
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS notifications_session ON notifications(session_id,created_at)",
+    );
     if (!columns.some((column) => column.name === "project_label")) {
       db.exec("ALTER TABLE notifications ADD COLUMN project_label TEXT");
       // Rows recorded before labels existed can still name their project.
@@ -116,6 +154,27 @@ export class NotificationStore {
           SET project_label=(SELECT projects.name FROM projects WHERE projects.id=notifications.project_id)
           WHERE project_id IS NOT NULL AND project_label IS NULL`);
     }
+  }
+
+  // Repair legacy handoff links at startup using the summary index, without loading transcripts.
+  syncAssistantResultPaths(): void {
+    const rows = this.db
+      .query<{ id: string; instance: string; project_id: string | null }, []>(`
+      WITH assistants AS MATERIALIZED (
+        SELECT id, ${chatSummary.assistantId} AS instance FROM chat_threads INDEXED BY chat_threads_summary_idx
+        WHERE ${chatSummary.assistantId} IS NOT NULL
+      )
+      SELECT n.id, a.instance, n.project_id FROM notifications n JOIN assistants a ON a.id=n.source_id
+      WHERE n.type IN ('agent.finished','agent.failed') AND n.path GLOB '/chat[?]chatThread=*'`)
+      .all();
+    if (!rows.length) return;
+    const update = this.db.query("UPDATE notifications SET path=? WHERE id=?");
+    this.db
+      .transaction(() => {
+        for (const row of rows)
+          update.run(assistantResultPath(row.instance, row.project_id), row.id);
+      })
+      .immediate();
   }
 
   associateSession(sourceId: string, sessionKey: string): void {
@@ -179,8 +238,8 @@ export class NotificationStore {
           if (latest && latest.created_at >= input.created_at) return null;
         }
         const insert = this.db.query(`INSERT INTO notifications
-      (id,source_key,type,source_id,title,body,level,project_id,project_label,path,requires_action,created_at,expires_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_key) DO NOTHING`);
+      (id,source_key,type,source_id,session_id,title,body,level,project_id,project_label,path,requires_action,created_at,expires_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_key) DO NOTHING`);
         for (let attempt = 0; attempt < ID_ATTEMPTS; attempt++) {
           const id = this.generateId();
           let inserted: number;
@@ -190,6 +249,7 @@ export class NotificationStore {
               input.source_key,
               input.type,
               input.source_id,
+              input.session_id ?? (input.type.startsWith("agent.") ? input.source_id : null),
               input.title,
               input.body,
               input.level,
@@ -248,10 +308,17 @@ export class NotificationStore {
     this.resolveWhere("type=? AND source_id=?", [type, sourceId]);
   }
 
-  list(limit = 50, offset = 0, unreadOnly = false, projectId?: string | null): NotificationPage {
+  list(
+    limit = 50,
+    offset = 0,
+    unreadOnly = false,
+    projectId?: string | null,
+    actionOnly = false,
+  ): NotificationPage {
     z.number().int().min(1).max(100).parse(limit);
     z.number().int().min(0).max(1000000).parse(offset);
     z.boolean().parse(unreadOnly);
+    z.boolean().parse(actionOnly);
     if (projectId !== undefined && projectId !== null) z.string().min(1).max(256).parse(projectId);
     this.cleanup();
     const now = this.now();
@@ -273,7 +340,7 @@ export class NotificationStore {
     const projectBindings = projectId === undefined || projectId === null ? [] : [projectId];
     const snoozeFilter = snoozeAware ? ` AND ${NOT_SNOOZED}` : "";
     const snoozeBindings = snoozeAware ? [now, now] : [];
-    const filter = `expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND (${LATEST_FINISHED})${unreadOnly ? " AND read_at IS NULL" : ""}`;
+    const filter = `expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND (${LATEST_FINISHED})${unreadOnly ? " AND read_at IS NULL" : ""}${actionOnly ? " AND requires_action=1" : ""}`;
     const rows = this.db
       .query<Row, (number | string)[]>(
         `SELECT ${COLUMNS} FROM notifications WHERE ${filter} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,
@@ -282,7 +349,7 @@ export class NotificationStore {
     const unread =
       this.db
         .query<{ count: number }, (number | string)[]>(
-          `SELECT count(*) AS count FROM notifications WHERE expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND read_at IS NULL AND (${LATEST_FINISHED})`,
+          `SELECT count(DISTINCT ${GROUP}) AS count FROM notifications WHERE expires_at>? AND created_at>? AND dismissed_at IS NULL${project}${snoozeFilter} AND read_at IS NULL AND (${LATEST_FINISHED})`,
         )
         .get(now, cutoff, ...projectBindings, ...snoozeBindings)?.count ?? 0;
     const snoozedRows =
@@ -373,7 +440,8 @@ export class NotificationStore {
       .immediate();
   }
 
-  markAllRead(projectId?: string | null): void {
+  markAllRead(projectId?: string | null, sessionId?: string): void {
+    if (sessionId !== undefined) z.string().min(1).max(256).parse(sessionId);
     if (projectId !== undefined && projectId !== null) z.string().min(1).max(256).parse(projectId);
     const now = this.now();
     const cutoff = now - this.maximumAge();
@@ -388,13 +456,26 @@ export class NotificationStore {
     const snoozeAware = hasHumanRequestSnooze(this.db);
     const snoozeFilter = snoozeAware ? ` AND ${NOT_SNOOZED}` : "";
     const snoozeBindings = snoozeAware ? [now, now] : [];
+    const includeHandoffs = sessionId !== undefined && tableExists(this.db, "chat_threads");
+    const sessionFilter =
+      sessionId === undefined
+        ? ""
+        : ` AND (session_id=? OR session_id IN (${RELATED_SOURCES})${includeHandoffs ? ` OR (${ASSISTANT_RESULTS})` : ""})`;
     this.db
       .transaction(() => {
         const updated = this.db
           .query(
-            `UPDATE notifications SET read_at=? WHERE read_at IS NULL AND dismissed_at IS NULL AND expires_at>? AND created_at>?${project}${snoozeFilter}`,
+            `UPDATE notifications SET read_at=? WHERE read_at IS NULL AND dismissed_at IS NULL AND expires_at>? AND created_at>?${project}${snoozeFilter}${sessionFilter}`,
           )
-          .run(now, now, cutoff, ...projectBindings, ...snoozeBindings);
+          .run(
+            now,
+            now,
+            cutoff,
+            ...projectBindings,
+            ...snoozeBindings,
+            ...(sessionId === undefined ? [] : [sessionId, sessionId]),
+            ...(includeHandoffs ? [sessionId] : []),
+          );
         if (updated.changes)
           new AuditLog(this.db, { now: () => now }).record({
             action: "notification.read_all",
@@ -438,6 +519,14 @@ export class NotificationStore {
     const now = this.now();
     return this.db
       .transaction(() => {
+        const idle = now - 86400000;
+        this.db
+          .query(`UPDATE notifications SET read_at=? WHERE id IN (
+          SELECT n.id FROM notifications n WHERE n.level='done' AND n.requires_action=0 AND n.type<>'human.request'
+          AND n.read_at IS NULL AND n.dismissed_at IS NULL AND n.created_at<=?
+          AND n.session_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM notifications recent
+            WHERE recent.session_id=n.session_id AND recent.created_at>?) LIMIT ?)`)
+          .run(now, idle, idle, batchSize);
         const superseded = this.db
           .query<Row, [number]>(
             `DELETE FROM notifications WHERE id IN (SELECT id FROM notifications

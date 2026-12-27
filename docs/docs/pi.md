@@ -41,4 +41,10 @@ User settings are in `~/.pi/agent/porc.json`; project settings are in `.pi/porc.
 
 Available commands include `/orc`, `/orc-context`, `/orc-project`, `/orc-skills`, `/orc-remember`, `/orc-doctor`, `/orc-theme` and `/orc-reload`. Session flags include `--porc-api-base`, `--porc-project`, `--porc-no-context`, `--porc-no-recall` and `--porc-no-rules`.
 
+## Optional context checkpoints
+
+Start Pi with `PORC_CONTEXT_MODE=managed` to enable the `context_checkpoint` tool. When the conversation reaches 40,000 tokens, Pi prompts the agent to save a handoff note. Set `PORC_CONTEXT_LIMIT` to change that threshold.
+
+After a successful checkpoint, the model sees the original task, the note, the latest request and subsequent messages. Earlier details omitted from the note remain in the session file. Failed or incomplete checkpoints leave the previous context intact. Leave the mode unset to keep the default behavior.
+
 See [Connect agents](./connect-agents.md) for shared MCP setup.

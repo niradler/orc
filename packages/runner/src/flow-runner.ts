@@ -47,6 +47,7 @@ import {
   writeFlowTaskStatus,
   writeTaskComment,
 } from "@orcai/task-service";
+import { runningWorkerCount, slotWaiterQueuedBefore } from "./agent-slots.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:flow");
@@ -159,6 +160,7 @@ type NodeRunRow = {
   gateway_session_id: string | null;
   command_owner_pid: number | null;
   resume_session: number;
+  created_at: number;
 };
 
 function getTask(taskId: string): TaskRow | null {
@@ -1049,6 +1051,7 @@ function startFlowForTaskUnlocked(
     flowOverride: inlineOverride,
     flowName: opts?.flowName ?? task.flow_name,
     defaultFlowName: config.agent_loop.default_flow,
+    projectDir: projectScope(task.project_id),
   });
   if ("error" in resolved) {
     writeTaskComment(taskId, `Cannot start flow: ${resolved.error}`, "system");
@@ -2249,30 +2252,6 @@ async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean>
 // Draining pending nodes
 // ---------------------------------------------------------------------------
 
-function runningWorkerCount(projectId?: string | null): number {
-  const sqlite = getSqlite();
-  const catalog =
-    sqlite
-      .query<{ n: number }, [string | null]>(
-        "SELECT count(*) AS n FROM factory_steps s JOIN factory_runs r ON s.run_id=r.id WHERE s.status='running' AND s.kind='agent' AND r.project_id=coalesce(?,r.project_id)",
-      )
-      .get(projectId ?? null)?.n ?? 0;
-  if (projectId) {
-    const row = sqlite
-      .query(
-        "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running' AND project_id = ?",
-      )
-      .get(projectId) as { count: number } | null;
-    return catalog + (row?.count ?? 0);
-  }
-  const row = sqlite
-    .query(
-      "SELECT COUNT(*) as count FROM gateway_sessions WHERE role IN ('worker','reviewer') AND status = 'running'",
-    )
-    .get() as { count: number } | null;
-  return catalog + (row?.count ?? 0);
-}
-
 export function getActiveWorkerCount(projectId?: string | null): number {
   return runningWorkerCount(projectId);
 }
@@ -2350,7 +2329,11 @@ async function drainPendingNodesUnlocked(
     // agents rather than breaking — a check may sit behind them in the queue.
     const isCommand = nodeRun.node_kind === "command";
     if (isCommand && (command || commandBusy || attempted.has(nodeRun.id))) continue;
-    if (!isCommand && runningWorkerCount() >= maxWorkers) continue;
+    if (
+      !isCommand &&
+      (runningWorkerCount() >= maxWorkers || slotWaiterQueuedBefore(nodeRun.created_at))
+    )
+      continue;
 
     const task = getTask(nodeRun.task_id);
     if (!task) continue;
@@ -2705,6 +2688,66 @@ export async function cleanupStaleFlowSessions(): Promise<number> {
   }
 
   return reapable.length;
+}
+
+/**
+ * A task left in doing or queued with no running flow, factory run, or worker
+ * session has no owner, for example after an agent set the status by hand and
+ * stopped. Return it to todo after the worker lifetime ceiling so pickup can
+ * run it again and the board does not keep a stale in-progress item forever.
+ */
+export function recoverOrphanedTaskStatuses(
+  opts: { nowSecs?: number; graceSecs?: number } = {},
+): number {
+  const sqlite = getSqlite();
+  const now = opts.nowSecs ?? nowSecs();
+  const grace = Math.max(
+    0,
+    opts.graceSecs ?? loadConfig().agent_loop.session_max_lifetime_minutes * 60,
+  );
+  const cutoff = now - grace;
+  const stale = sqlite
+    .query<{ id: string; status: string }, [number]>(
+      `SELECT t.id, t.status FROM tasks t
+       WHERE t.status IN ('doing','queued')
+         AND t.updated_at < ?
+         AND NOT EXISTS (SELECT 1 FROM flow_runs fr WHERE fr.task_id = t.id AND fr.status = 'running')
+         AND NOT EXISTS (SELECT 1 FROM factory_links fl JOIN factory_runs fr ON fr.id = fl.run_id
+                         WHERE fl.task_id = t.id AND fr.status = 'running')
+         AND NOT EXISTS (SELECT 1 FROM gateway_sessions gs WHERE gs.task_id = t.id AND gs.status = 'running')`,
+    )
+    .all(cutoff);
+  let recovered = 0;
+  for (const task of stale) {
+    let released = false;
+    withTaskAudit(
+      sqlite,
+      [task.id],
+      () => {
+        released =
+          sqlite
+            .query(
+              `UPDATE tasks SET status = 'todo', claimed_by = NULL, updated_at = unixepoch()
+               WHERE id = ? AND status = ? AND updated_at < ?
+                 AND NOT EXISTS (SELECT 1 FROM flow_runs fr WHERE fr.task_id = tasks.id AND fr.status = 'running')
+                 AND NOT EXISTS (SELECT 1 FROM factory_links fl JOIN factory_runs fr ON fr.id = fl.run_id
+                                 WHERE fl.task_id = tasks.id AND fr.status = 'running')
+                 AND NOT EXISTS (SELECT 1 FROM gateway_sessions gs WHERE gs.task_id = tasks.id AND gs.status = 'running')`,
+            )
+            .run(task.id, task.status, cutoff).changes > 0;
+      },
+      { actor: "system" },
+    );
+    if (!released) continue;
+    writeTaskComment(
+      task.id,
+      `Returned stale ${task.status} status to todo: no active flow or worker session.`,
+      "system",
+    );
+    recovered++;
+  }
+  if (recovered) changes.publish("tasks");
+  return recovered;
 }
 
 const LIVENESS_GRACE_SECS = 30;

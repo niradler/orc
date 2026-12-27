@@ -23,6 +23,11 @@ export function getNotificationPrefs(): NotificationPrefs {
 }
 
 export function setNotificationPrefs(update: Partial<NotificationPrefs>): void {
+  if (update.sound === false) {
+    activeGain?.disconnect();
+    activeGain = undefined;
+    playingUntil = 0;
+  }
   const next = { ...getNotificationPrefs(), ...update };
   try {
     localStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(next));
@@ -51,6 +56,7 @@ export function useNotificationPrefs(): NotificationPrefs {
 
 let context: AudioContext | undefined;
 let playingUntil = 0;
+let activeGain: GainNode | undefined;
 
 /** Browsers only start audio after a gesture, so the context is created on the first one. */
 export function unlockNotificationSound(): void {
@@ -66,6 +72,7 @@ export function playNeedsYouSound(volume: number): void {
   if (start < playingUntil) return;
   playingUntil = start + 0.45;
   const gain = context.createGain();
+  activeGain = gain;
   gain.connect(context.destination);
   const peak = 0.25 * Math.min(1, volume);
   for (const [offset, frequency] of [

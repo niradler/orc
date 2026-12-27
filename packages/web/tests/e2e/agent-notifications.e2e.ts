@@ -23,6 +23,9 @@ test("Needs you: a permission prompt chimes and jumps the bell without stealing 
     sessions: [liveSession(0, "running")],
     requests: [],
   });
+  await page.addInitScript(() =>
+    localStorage.setItem("orc_notification_prefs", JSON.stringify({ sound: true })),
+  );
   const loaded = sourcesLoaded(page);
   await page.goto("/tasks");
   await loaded;
@@ -96,6 +99,9 @@ test("Needs you: no bell jump or chime for the session already in view", async (
     "data-pulse",
     "0",
   );
+  await expect
+    .poll(() => scenario.updates)
+    .toContainEqual({ id: "notification-notify-approval-0", body: { read: true } });
   expect(await scenario.chimeNotes()).toBe(0);
 });
 
@@ -364,6 +370,8 @@ test("sound preferences persist after reload and disabling sound keeps alerts si
   const loaded = sourcesLoaded(page);
   await page.goto("/settings?settingsSection=notifications");
   await loaded;
+  await expect(page.getByTestId("notification-sound-enabled")).not.toBeChecked();
+  await page.getByTestId("notification-sound-enabled").check();
   await page.getByTestId("notification-sound-volume").fill("35");
   await page.getByTestId("notification-sound-enabled").uncheck();
   await page.reload();

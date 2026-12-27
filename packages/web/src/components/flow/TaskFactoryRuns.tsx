@@ -44,7 +44,7 @@ export function TaskFactoryRuns({
         </details>
       )}
       {projectId && !current.length && <StartSavedFlow taskId={taskId} projectId={projectId} />}
-      <FlowRunPanel taskId={taskId} hideEmpty={runs.length > 0} />
+      <FlowRunPanel taskId={taskId} projectId={projectId} hideEmpty={runs.length > 0} />
     </>
   );
 }

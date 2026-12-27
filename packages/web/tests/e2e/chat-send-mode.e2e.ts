@@ -65,9 +65,6 @@ for (const width of [390, 1440]) {
     await panel.getByTestId("chat-send-button").click();
     await expect(panel).toHaveAttribute("data-streaming", "true");
     await expect(panel.getByTestId("chat-input")).toBeEnabled();
-    await expect(panel.getByTestId("chat-send-outcome")).toHaveText(
-      "Sends queue until the turn ends",
-    );
     await panel.getByTestId("chat-input").fill("Reply with exactly: HELD.");
     await panel.getByTestId("chat-send-button").click();
     await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending");

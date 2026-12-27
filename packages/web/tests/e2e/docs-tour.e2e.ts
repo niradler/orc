@@ -93,7 +93,7 @@ if (process.env.ORC_DOCS_CAPTURE === "1") {
         },
       }),
     );
-    await page.route("**/api/chat/threads", (r) =>
+    await page.route("**/api/chat/threads{,?window=tail}", (r) =>
       r.fulfill({
         json: {
           threads: [
@@ -137,7 +137,7 @@ if (process.env.ORC_DOCS_CAPTURE === "1") {
     ]
       .join("\n")
       .replaceAll("~~~", String.fromCharCode(96).repeat(3));
-    await page.route(`**/api/chat/threads/${HOME.chatA}`, (r) =>
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (r) =>
       r.fulfill({
         json: {
           id: HOME.chatA,

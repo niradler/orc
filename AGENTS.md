@@ -20,6 +20,22 @@ compaction or at a new work unit. Keep credentials in secure configuration or
 environment references, not command arguments. Connection does not authorize
 extra agents, production changes, publication, or imply hook enforcement.
 
+## Delivery and approvals
+
+When Nir asks to fix or implement something in ORC, carry the work through a
+ready-for-review PR unless he limits the scope. For example, “fix this” includes
+validating the change, committing it, pushing the feature branch through the
+normal pre-push gate and opening or updating a non-draft PR against `master`.
+Verify the PR head matches the tested commit and return the PR link. A local
+commit alone is unfinished. Keep working through recoverable failures and record
+any concrete blocker in the handoff. Investigation and review alone do not
+authorize publishing changes.
+
+For UI changes, inspect demo screenshots locally and open the PR while visual
+approval is pending. Upload only the images Nir approves and obtain his visual
+signoff before merge. Merging, releasing and deploying each require separate
+direction. A direct push to `master` always requires fresh consent for that push.
+
 ## Working in this repository
 
 - Use Bun workspaces (`bun install`), TypeScript strict/ESM, and Biome. Shared
@@ -38,7 +54,7 @@ extra agents, production changes, publication, or imply hook enforcement.
   session tests. Select it explicitly so checks do not inherit an expensive default.
   Use fixtures or catalog reads for model discovery and picker tests.
 - Tests are scoped to the change; never run the whole suite while iterating.
-  `bun run ci:pr` (pre-push hook and the PR CI job) diffs against `origin/master` and runs:
+  `bun run ci:pr` (pre-push hook and manual CI workflow) diffs against `origin/master` and runs:
   the full suite of each changed package, only the dependent-package test files whose
   imports reach a changed file, typecheck of those packages one at a time, and the `@sanity`
   browser flows (the critical paths in `packages/web/tests/e2e/sanity.e2e.ts`). Use
@@ -115,19 +131,21 @@ else lives in `docs/`, published to https://niradler.github.io/orc/ from the
 the short contributor section, and `docs/internal/` (design specs, verification
 records) is kept in the repo but not published.
 
-- A change to user-visible behavior, a CLI command or flag, an MCP tool, a REST
-  route, a config key or env var, or install and deploy steps updates the matching
-  `docs/docs/` page in the same PR. Verify every name against the code.
-- Before adding a paragraph ask "What will the reader do differently or understand better?"
+- `docs/docs/` teaches people how to use ORC. Before editing, name the user task
+  and the instruction that would be missing or wrong without the change. If you
+  cannot name both, leave the guide unchanged. Visibility alone is insufficient.
+  A new setting needs instructions. A fix that stops empty sessions appearing
+  in Recents needs a regression test and a PR explanation.
+- Update the matching guide or reference in the same PR when steps, choices,
+  limits, recovery instructions or a supported interface change. Verify names
+  against the code. Keep design decisions and implementation details in the PR
+  or `docs/internal/`.
   Write the product name as ORC. Preserve literal commands, paths and identifiers.
   Lead with a desktop action and its visible result. Keep the README text-only. Keep the
   feature index and `docs/public/llms.txt` aligned with the sidebar. Keep internals,
   timings and test evidence in PRs or internal docs. Put contracts in the reference.
   Apply the same readability check to references. Show one working example first,
   then separate choices, limits and recovery steps. Check rendered tables and anchors.
-- Customer docs explain how to use ORC. Update them for changes to supported
-  usage or to correct inaccurate instructions. A bug fix that restores intended
-  behavior belongs in the PR and regression tests.
 - A new page is added to the sidebar in `docs/.vitepress/config.ts`. Link pages
   relatively (`./cli.md`); `bun run docs:build` fails on dead links.
 - Screenshots live in `docs/public/screens/` and are captured from a dev server

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { type ExecHost, hostExec } from "@orcai/core/exec-host";
 import { userHome } from "@orcai/core/home";
 
 /** Directory of a plugin package OpenCode can load, not a single file. */
@@ -181,23 +182,83 @@ export function buildOpenCodeConfigContent(
   existing: string | undefined,
   pluginDir: string | undefined,
   permissions: readonly OpenCodePermissionRule[] = OPENCODE_BASELINE_PERMISSIONS,
+  major = 2,
 ): string {
   const base = parseOpenCodeConfigContent(existing);
-  const currentPermissions = base.permissions;
-  if (currentPermissions !== undefined && !Array.isArray(currentPermissions))
-    throw new Error("OPENCODE_CONFIG_CONTENT permissions must be an array");
   const currentPlugins = base.plugins;
   if (currentPlugins !== undefined && !Array.isArray(currentPlugins))
     throw new Error("OPENCODE_CONFIG_CONTENT plugins must be an array");
-  const nextPermissions = [...(currentPermissions ?? []), ...permissions];
   const nextPlugins = [...(currentPlugins ?? [])];
   if (pluginDir && !nextPlugins.some((entry) => pluginEntryDir(entry) === pluginDir))
     nextPlugins.push({ package: pluginDir });
   return JSON.stringify({
     ...base,
-    permissions: nextPermissions,
+    ...(major < 2
+      ? { permission: v1Permission(base.permission, permissions) }
+      : { permissions: v2Permissions(base.permissions, permissions) }),
     ...(nextPlugins.length ? { plugins: nextPlugins } : {}),
   });
+}
+
+function v2Permissions(
+  current: unknown,
+  permissions: readonly OpenCodePermissionRule[],
+): unknown[] {
+  if (current !== undefined && !Array.isArray(current))
+    throw new Error("OPENCODE_CONFIG_CONTENT permissions must be an array");
+  return [...(current ?? []), ...permissions];
+}
+
+function v1Permission(
+  current: unknown,
+  permissions: readonly OpenCodePermissionRule[],
+): Record<string, unknown> {
+  if (
+    current !== undefined &&
+    typeof current !== "string" &&
+    (!current || typeof current !== "object" || Array.isArray(current))
+  )
+    throw new Error("OPENCODE_CONFIG_CONTENT permission must be a string or a JSON object");
+  const next: Record<string, unknown> =
+    typeof current === "string" ? { "*": current } : { ...(current as object) };
+  for (const rule of permissions) {
+    const tool = rule.action === "shell" ? "bash" : rule.action;
+    const patterns = next[tool];
+    if (
+      patterns !== undefined &&
+      typeof patterns !== "string" &&
+      (!patterns || typeof patterns !== "object" || Array.isArray(patterns))
+    )
+      throw new Error(
+        `OPENCODE_CONFIG_CONTENT permission.${tool} must be a string or a JSON object`,
+      );
+    const rules: Record<string, unknown> =
+      typeof patterns === "string" ? { "*": patterns } : { ...(patterns as object) };
+    delete rules[rule.resource];
+    rules[rule.resource] = rule.effect;
+    delete next[tool];
+    next[tool] = rules;
+  }
+  return next;
+}
+
+export async function openCodeMajorVersion(
+  host: ExecHost,
+  command: readonly string[],
+  env?: Record<string, string>,
+): Promise<number | null> {
+  const probe = command.filter((arg, index) => index === 0 || arg !== "acp");
+  try {
+    const result = await hostExec(host, [...probe, "--version"], {
+      timeoutMs: 10_000,
+      ...(env ? { env, passEnv: Object.keys(env) } : {}),
+    });
+    if (result.code !== 0) return null;
+    const major = Number(/^[ \t]*(?:opencode[ \t]+)?v?(\d+)\.\d+\b/im.exec(result.stdout)?.[1]);
+    return Number.isSafeInteger(major) && major > 0 ? major : null;
+  } catch {
+    return null;
+  }
 }
 
 function quote(value: string): string {
@@ -234,6 +295,7 @@ export type OpenCodeSessionEnvInput = {
   command?: string | undefined;
   existingEnv?: Record<string, string> | undefined;
   permissions?: readonly OpenCodePermissionRule[] | undefined;
+  openCodeMajor: number | null;
 };
 
 /**
@@ -250,6 +312,14 @@ export function openCodeSessionEnv(input: OpenCodeSessionEnvInput): Record<strin
       throw new Error(
         "ORC rules are active in this workspace, but the OpenCode enforcement plugin bundle was not found. Reinstall ORC, or set ORC_OPENCODE_PLUGIN to a directory containing the @orcai/opencode plugin.",
       );
+    if (input.openCodeMajor === null)
+      throw new Error(
+        "ORC could not verify the OpenCode version required for workspace rules. Check that the configured OpenCode command runs with --version on the execution host and reports OpenCode 2.x.",
+      );
+    if (input.openCodeMajor < 2)
+      throw new Error(
+        "ORC rules are active in this workspace, but the installed OpenCode is 1.x and the ORC enforcement plugin needs OpenCode 2.x. Install OpenCode 2.x, or deactivate the workspace rules to run OpenCode 1.x without enforcement.",
+      );
     if (!input.dbPath || input.dbPath === ":memory:")
       throw new Error(
         "ORC rules are active in this workspace, but the OpenCode enforcement plugin cannot read an in-memory rule database. Start ORC with a file-backed database.",
@@ -260,6 +330,7 @@ export function openCodeSessionEnv(input: OpenCodeSessionEnvInput): Record<strin
     env.OPENCODE_CONFIG_CONTENT,
     input.pluginDir,
     input.permissions ?? OPENCODE_BASELINE_PERMISSIONS,
+    input.openCodeMajor ?? 1,
   );
   env.ORC_DB_PATH = input.dbPath;
   env.ORC_COMMAND = input.command ?? orcCommandLine();

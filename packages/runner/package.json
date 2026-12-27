@@ -1,15 +1,17 @@
 {
   "name": "@orcai/runner",
-  "version": "0.1.82",
+  "version": "0.1.90",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-slots": "./src/agent-slots.ts",
     "./executor": "./src/executor.ts",
     "./factory-jobs": "./src/factory-jobs.ts",
     "./factory-effects": "./src/factory-effects.ts",
     "./scheduler": "./src/scheduler.ts",
     "./watcher": "./src/watcher.ts",
+    "./checkout-watcher": "./src/checkout-watcher.ts",
     "./task-loop": "./src/flow-pickup.ts",
     "./flow-pickup": "./src/flow-pickup.ts",
     "./flow-supervisor": "./src/flow-supervisor.ts",
@@ -19,6 +21,7 @@
     "./factory-dispatch": "./src/factory-dispatch.ts",
     "./factory-catalog": "./src/factory-catalog.ts",
     "./factory-ledger": "./src/factory-ledger.ts",
+    "./standing-goals": "./src/standing-goals.ts",
     "./goal-service": "./src/goal-service.ts"
   },
   "scripts": {

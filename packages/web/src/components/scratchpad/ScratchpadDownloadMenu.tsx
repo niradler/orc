@@ -8,7 +8,7 @@ import {
   downloadScratchpadPdf,
   downloadScratchpadPng,
 } from "@/lib/scratchpad-export";
-import { useAppearance, useTheme } from "@/lib/theme";
+import { useBackground, useTheme } from "@/lib/theme";
 
 type Format = "original" | "png" | "pdf";
 
@@ -48,7 +48,7 @@ export function ScratchpadDownloadMenu({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const { theme } = useTheme();
-  const { darkBackground } = useAppearance();
+  const background = useBackground();
 
   async function exportAs(format: Format) {
     setOpen(false);
@@ -59,8 +59,8 @@ export function ScratchpadDownloadMenu({
     }
     setBusy(true);
     try {
-      if (format === "png") await downloadScratchpadPng(pad, theme, darkBackground);
-      else await downloadScratchpadPdf(pad, theme, darkBackground);
+      if (format === "png") await downloadScratchpadPng(pad, theme, background);
+      else await downloadScratchpadPdf(pad, theme, background);
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : "Download failed");
     } finally {

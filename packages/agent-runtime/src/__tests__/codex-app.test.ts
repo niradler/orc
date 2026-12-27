@@ -259,7 +259,7 @@ for await (const line of createInterface({input:process.stdin})) {
   emit({id:'cmd',method:'item/commandExecution/requestApproval',params:{threadId:'deny',turnId:'t1',command:'npm test',kind:'network',networkApprovalContext:{host:'registry.npmjs.org',protocol:'https'}}});
  } else if(m.id==='cmd') decision=m.result;
  else if(m.method==='turn/steer') {
-  emit({id:m.id,result:{}});
+  emit({id:m.id,result:{turnId:'t1'}});
   emit({method:'item/agentMessage/delta',params:{threadId:'deny',turnId:'t1',delta:JSON.stringify({decision,steer:m.params.input})}});
   emit({method:'turn/completed',params:{threadId:'deny',turn:{id:'t1',status:'completed'}}});
  }
@@ -565,6 +565,11 @@ for await (const line of createInterface({input:process.stdin})) {
  else if(m.method==='thread/start') emit({id:m.id,result:{thread:{id:'paragraphs'}}});
  else if(m.method==='turn/start') {
   emit({id:m.id,result:{}});
+  for (const [id,action] of [['r',{type:'read',path:'src/a.ts'}],['s',{type:'search',query:'needle',path:'src'}],['l',{type:'listFiles',path:'src'}],['u',{type:'unknown'}]]) {
+   const item={type:'commandExecution',id,command:'example',commandActions:[action]};
+   emit({method:'item/started',params:{threadId:'paragraphs',item}});
+   emit({method:'item/completed',params:{threadId:'paragraphs',item}});
+  }
   delta('first', 'Here is the '); delta('first', 'prompt.');
   emit({method:'item/completed',params:{threadId:'paragraphs',item:{type:'commandExecution',id:'cmd'}}});
   delta('second', '\`\`\`text\\nbody\\n\`\`\`');
@@ -581,7 +586,12 @@ for await (const line of createInterface({input:process.stdin})) {
     for (const prompt of ["One", "Two"]) {
       text = "";
       await session.send(prompt);
-      for await (const event of session.events()) if (event.type === "text") text += event.data;
+      const tools = [];
+      for await (const event of session.events()) {
+        if (event.type === "text") text += event.data;
+        if (event.type === "tool_use") tools.push(event.data.name);
+      }
+      expect(tools).toEqual(["read_file", "search", "list_directory", "commandExecution"]);
     }
     // A later turn starts fresh rather than with a leading break.
     expect(text).toBe("Here is the prompt.\n\n```text\nbody\n```");

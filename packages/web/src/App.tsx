@@ -134,7 +134,8 @@ export default function App() {
   }, [selectableProjects, savedProjectId]);
 
   useEffect(() => {
-    if (searchParams.has("project") || !selectableProjects) return;
+    if (searchParams.has("project") || searchParams.has("padProject") || !selectableProjects)
+      return;
     if (
       savedProjectId !== "all" &&
       savedProjectId !== "unassigned" &&

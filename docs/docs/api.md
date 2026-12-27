@@ -90,8 +90,10 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `POST` | `/tasks/batch` | Create tasks with dependency links atomically |
 | `GET` `PATCH` `DELETE` | `/tasks/{id}` | Read / update / delete |
 | `GET` `POST` | `/tasks/{id}/comments` | Task comments |
-| `GET` `POST` | `/tasks/{id}/links` | Task links, both directions |
+| `GET` `POST` | `/tasks/{id}/links` | Task dependencies in both directions. GET also returns `attachments` and an optional `watched_task` for a standing goal |
 | `DELETE` | `/tasks/{id}/links/{linkId}` | Remove a link |
+| `PUT` `DELETE` | `/tasks/{taskId}/links/{kind}/{id}` | Attach or detach a resource by its identity. Use `pad` for `kind` and the same-project pad ID for `id`. Repeating a request leaves the same state. Neither operation changes task dependencies. |
+| `GET` | `/scratchpads/{id}/links` | Read the pad’s attached tasks in `attachments` |
 | `GET` `POST` | `/flows` | List / create flow graphs |
 | `GET` | `/flows/{name}` | Read a flow |
 | `POST` | `/flows/validate` | Validate without saving |
@@ -183,10 +185,27 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 
 ### Jobs, webhooks and channels
 
+For a project agent job, set `action.memory_digest` to `{"stale_days":30}` to check memory activity before scheduled reviews. ORC supplies the current project name and threshold to the worker. Omit this field for an ordinary agent job. A manual run always requests a review.
+
+For example, use this action on a local Git project with a configured Pi model. Select a model explicitly if the provider has no default.
+
+```json
+{
+  "type": "agent",
+  "agent": "pi",
+  "permissions": "read_only",
+  "mcp": "meta",
+  "prompt": "Read the memory-digest skill with skill_read and follow it exactly.",
+  "memory_digest": { "stale_days": 30, "native_mode": "learn" }
+}
+```
+
+`native_mode` accepts `off` (also the default when omitted), `learn` and `maintain`. The last two require a read-only worker and Meta tools. Use a trusted operator to opt in. The [native project memory guide](./assistant.md#review-native-project-memory) explains which files can change. The sources are Claude project Markdown under the default project folder and explicitly scoped Codex notes or single-project task groups in `MEMORY.md` under `memories` or `memories_v2`. Both providers require an explicit `cwd` matching the primary checkout. Use a YAML `cwd` field or a separate `cwd:` or `cwd=` line in individual notes. The job ignores arbitrary import directories and custom Claude memory locations.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` `POST` | `/jobs` | List (`enabled`, `project_id`, `limit`, `offset`) / create |
-| `GET` `PATCH` `DELETE` | `/jobs/{id}` | Read, update or delete a job. |
+| `GET` `PATCH` `DELETE` | `/jobs/{id}` | Read, update or delete a job. A read-only `system: true` flag means deletion is blocked. Send `{ "enabled": false }` to pause it. |
 | `POST` | `/jobs/{id}/trigger` | Run now; `?sync=true` waits and returns output |
 | `GET` | `/jobs/{id}/runs` | Run history |
 | `GET` | `/jobs/{id}/runs/{runId}/logs` | Run logs |
@@ -198,6 +217,7 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 | `GET` | `/channels/{id}/retries` | List retryable GitHub comments |
 | `POST` | `/channels/{id}/retries/{retryId}` | Queue a retry for a failed GitHub agent startup |
 | `GET` | `/channels`, `/channels/providers` | Channels and providers |
+| `PUT` `DELETE` | `/channels/{id}` | Save or remove a connection; removal stops the transport and deletes its routes, recipients and stored credentials |
 | `POST` | `/channels/{id}/route-test` | Preview the first matching inbound rule, without invoking an agent |
 | `POST` | `/channels/messages` | Send a message to a fixed destination; `*` (any chat) destinations only carry replies and refuse API sends |
 | `GET` `PUT` | `/channels/notification-policy` | Read/save global forwarding opt-in and ORC link origin |
@@ -231,6 +251,7 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 | `GET` | `/sessions/live/{id}/subagents` | List subagents and their current activity. |
 | `GET` | `/sessions/live/{id}/children` | Sessions this session started, each with its status and the same `working_children` / `waiting_children` / `stopping` rollup |
 | `GET` `POST` | `/sessions/live/{id}/messages` | Read or queue a message for a live session (`mode`, `reply_to`) |
+| `POST` | `/sessions/live/{id}/ui-actions` | Report the result of a pressed chat button (`press_id` and `results`, one entry per action with `action`, `params`, `outcome` and `error`); web chat only |
 | `POST` | `/session-messages` | Queue a message from an agent session (`X-ORC-Session`) |
 | `POST` | `/session-messages/{id}/cancel` | Cancel a queued message |
 | `POST` | `/session-messages/{id}/move` | Reorder a queued message |
@@ -241,19 +262,27 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 | `GET` | `/sessions/archive` | Search archived session passages |
 | `POST` | `/session-handoffs` | Start a session handoff |
 | `GET` `POST` | `/chat/threads` | Chat threads; each carries `workingChildren` / `waitingChildren` (child work rollup) and `stopping` (a Stop was requested and the turn has not ended yet) |
-| `GET` | `/chat/threads/{id}/history?before=…` | Read an older page of messages. |
+| `GET` | `/chat/threads/{id}?window=tail` | Read the thread with its latest turns only (8 turns or 512 KiB). Tool output over 16 KiB is clipped and carries `resultChars`; `olderId` is the cursor for older messages. |
+| `GET` | `/chat/threads/{id}/history?beforeId=…` | Read the stored page before a message id (20 turns or 1 MiB). `beforeId` in the reply is the next cursor; `before` takes over once stored messages run out. |
+| `GET` | `/chat/threads/{id}/history?before=…` | Read an older page of the native transcript. |
+| `GET` | `/chat/threads/{id}/tools/{toolId}` | Read one tool call with its full output. |
 | `GET` | `/chat/threads/{id}/session` | Read native session state for the thread. |
 | `GET` | `/chat/threads/by-message/{id}` | Find the thread holding a user message id (send recovery) |
 | `POST` | `/chat/threads/{id}/fork` | Fork a chat at an assistant response |
 | `GET` `PUT` | `/settings/assistant` | ORC Assistant provider, model, effort, runtime options, native tool allowlist, permission mode and handoff thresholds |
 | `POST` | `/chat/assistant/thread` | The current ORC Assistant session, created on first use |
-| `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context and compaction analytics |
+| `GET` | `/chat/threads/{id}/analytics` | Chat, tool, turn, context breakdown, cache and compaction analytics |
 | `POST` | `/chat/stream` | Stream a chat turn |
 | `GET` `POST` | `/terminals` | List / start terminals |
 | `GET` `PATCH` `DELETE` | `/terminals/{id}` | Read / rename / kill |
 | `GET` | `/terminals/{id}/git/status` | Git status of a terminal or chat-session checkout |
 | `GET` | `/git/worktrees` | Checkouts of a repo |
 | `GET` | `/git/branches` | Local, remote and default branches of a repo |
+
+Open a local worktree in a terminal or chat session to receive live Git and file
+updates for that checkout. Watching the parent repository skips nested
+`.orc/worktrees` and `.claude/worktrees` folders, dependencies in `node_modules`,
+and output in `.cache`, `.next` and `dist`.
 
 #### Read session state
 
@@ -263,7 +292,7 @@ Use `GET /factory/runs/{id}` to check the steps and final result.
 | `waiting_for` | The session needs a permission decision, answer or dialog response. |
 | `background_work` | A turn can be idle while a background command runs. |
 | `working_children`, `waiting_children` | Check these counts before treating a parent’s work as finished. |
-| `parent_id`, `spawned_from_id` | Distinguish a child from an independently launched session. |
+| `parent_id`, `spawned_from_id` | `parent_id` identifies a native subagent’s parent. `spawned_from_id` identifies the starter of an independent session launched by ORC or a coding agent. Display links grant no control rights. |
 
 #### Send a turn
 
@@ -321,11 +350,11 @@ All paths below use the `/api` prefix and the normal API authentication.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/notifications` | Current history, `has_more` and the unread count for the same scope; optional `project_id` (or `unassigned`) scopes both |
+| `GET` | `/notifications` | Current history with optional `session_id`, `has_more` and the unread group count for the same scope; optional `project_id` (or `unassigned`) scopes both |
 | `PATCH` | `/notifications/{id}` | Shared `{read?: boolean, dismissed?: boolean}` |
-| `POST` | `/notifications/read` | Mark current notifications read; optional `project_id` (or `unassigned`) scopes it |
+| `POST` | `/notifications/read` | Mark current notifications read. Optional `session_id` selects one session and optional `project_id` (or `unassigned`) scopes it |
 
-Filter notifications with `unread=true`. Use `GET /audit` to inspect actions by project, entity and time. Verify scope before combining project and global activity.
+Filter notifications with `unread=true`, or `action=true` for those that still need an answer. Use `GET /audit` to inspect actions by project, entity and time. Verify scope before combining project and global activity.
 
 ### GitHub issues
 
@@ -388,6 +417,7 @@ Use the authenticated `/api/desktop-preview` prefix. For agent calls, see [previ
 | Route | Action |
 | --- | --- |
 | `GET /session` | Resolve a session by `session_id`. |
+| `GET /attachment` | Pass `session_id` and `target` for an inline image or UTF-8 workspace file link, up to 800 KB. |
 | `GET /file` | Read a workspace file by `session_id` and `target`. |
 | `PUT /file` | Send `session_id`, `target`, `content` and `original`. On 409, reread before saving. |
 | `GET /clients` | Find desktops viewing a session. Check `agent_access` and `browser_ready`. |

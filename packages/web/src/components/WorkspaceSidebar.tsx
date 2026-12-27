@@ -9,9 +9,10 @@ import {
   Settings,
   Terminal,
 } from "lucide-react";
-import type { ElementType } from "react";
+import type { ElementType, ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ActionHelp } from "@/components/ActionHelp";
+import { HelpPopover } from "@/components/HelpPopover";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { Button } from "@/components/ui/button";
 import { useHealth } from "@/hooks/useHealth";
@@ -66,6 +67,54 @@ export function WorkspaceSidebar({
   const running = terminals.filter((terminal) => terminal.status === "running").length;
   const rail = collapsed && !embedded;
   const active = workspaceSection(pathname)?.id;
+  const primary: ReactNode[] = [],
+    utilities: ReactNode[] = [];
+  for (const section of WORKSPACE_SECTIONS) {
+    const utility = section.id === "settings" || section.id === "terminals";
+    const label =
+      section.id === "terminals" && running ? `Terminals (${running} running)` : section.label;
+    const Icon = icons[section.id];
+    const button = (
+      <button
+        key={section.id}
+        type="button"
+        data-testid={`nav-${section.id}`}
+        aria-current={active === section.id ? "page" : undefined}
+        aria-label={label}
+        onClick={() => {
+          navigate(workspaceDestination(section.path, projectId, search, pathname));
+          onSectionNavigate?.();
+          onNavigate?.();
+        }}
+        className={cn(
+          "flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors",
+          utility &&
+            "relative size-9 min-h-9 justify-center px-0 max-lg:size-11 pointer-coarse:size-11",
+          rail && "justify-center px-0",
+          active === section.id
+            ? "bg-surface-highest text-on-surface"
+            : "text-outline hover:bg-surface hover:text-on-surface",
+        )}
+      >
+        <Icon className="size-4 shrink-0" />
+        {!rail && !utility && <span className="flex-1">{section.label}</span>}
+        {section.id === "terminals" && running > 0 && (
+          <span className="absolute -top-0.5 right-0 rounded bg-surface px-1 text-[10px] text-primary">
+            {running}
+          </span>
+        )}
+      </button>
+    );
+    (utility ? utilities : primary).push(
+      rail || utility ? (
+        <ActionHelp key={section.id} label={label}>
+          {button}
+        </ActionHelp>
+      ) : (
+        button
+      ),
+    );
+  }
   return (
     <aside
       data-testid="workspace-sidebar"
@@ -83,61 +132,32 @@ export function WorkspaceSidebar({
         onNavigate={onNavigate}
       />
       <nav aria-label="Workspace" className="mt-7 flex min-h-0 flex-1 flex-col gap-1 overflow-auto">
-        {WORKSPACE_SECTIONS.map((section) => {
-          const Icon = icons[section.id];
-          const button = (
-            <button
-              key={section.id}
-              type="button"
-              data-testid={`nav-${section.id}`}
-              aria-current={active === section.id ? "page" : undefined}
-              aria-label={section.label}
-              onClick={() => {
-                navigate(workspaceDestination(section.path, projectId, search, pathname));
-                onSectionNavigate?.();
-                onNavigate?.();
-              }}
-              className={cn(
-                "flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors",
-                section.id === "settings" && "mt-auto",
-                rail && "justify-center px-0",
-                active === section.id
-                  ? "bg-surface-highest text-on-surface"
-                  : "text-outline hover:bg-surface hover:text-on-surface",
-              )}
-            >
-              <Icon className="size-4 shrink-0" />
-              {!rail && <span className="flex-1">{section.label}</span>}
-              {section.id === "terminals" && running > 0 && !rail && (
-                <span className="rounded bg-surface px-1.5 text-xs text-primary">{running}</span>
-              )}
-            </button>
-          );
-          return rail ? (
-            <ActionHelp key={section.id} label={section.label}>
-              {button}
-            </ActionHelp>
-          ) : (
-            button
-          );
-        })}
+        {primary}
       </nav>
-      <div className="mt-4 flex items-center justify-between gap-2 border-t border-border px-2 pt-3">
-        {!rail && (
-          <span
-            className="flex min-w-0 items-center gap-2 text-xs text-outline"
-            title={host ? `Execution host: ${host}` : connectionStatus}
-            data-testid="workspace-connection-status"
-          >
+      <div
+        className={cn(
+          "mt-3 flex items-center justify-between border-t border-border pt-2",
+          rail && "flex-col gap-1",
+        )}
+      >
+        <HelpPopover
+          testId="workspace-connection-status"
+          label={`connection status: ${connectionStatus}`}
+          side="top"
+          icon={
             <span
               className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                isError ? "bg-error" : "bg-secondary",
+                "size-2 rounded-full",
+                isError ? "bg-error" : health ? "bg-secondary" : "bg-outline",
               )}
-            />
-            <span className="truncate">{connectionStatus}</span>
-          </span>
-        )}
+            >
+              <span className="sr-only">{connectionStatus}</span>
+            </span>
+          }
+        >
+          {connectionStatus}
+        </HelpPopover>
+        {utilities}
         {!embedded && onToggle && (
           <Button
             variant="ghost"

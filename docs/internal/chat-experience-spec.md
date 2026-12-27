@@ -270,9 +270,8 @@ summary and persist across reload; (6) the plan checklist card rendering the
 `plan` activity's entries and statuses without inventing steps.
 
 Acceptance: run `bun run ci:changed` while iterating and `bun run ci:pr` before
-requesting review. Every user-visible change updates the matching page under
-`docs/docs/` in the same PR (chat rendering is documented in
-`docs/docs/desktop-and-web.md`). New E2E selectors use `data-testid`. Attach
+requesting review. Follow the documentation rule in `AGENTS.md` when checking
+`docs/docs/desktop-and-web.md`. New E2E selectors use `data-testid`. Attach
 desktop and phone screenshots of the changed states to the PR — do not commit
 screenshots. Report changed files, the exact commands you ran, and anything you
 had to decide. Do not merge the PR; the owner merges.
@@ -320,9 +319,8 @@ existing usage API — the full compaction feature is issue #354, do not build i
 (5) removal of the duplicated analytics card with its tests updated.
 
 Acceptance: run `bun run ci:changed` while iterating and `bun run ci:pr` before
-requesting review. Every user-visible change updates the matching page under
-`docs/docs/` in the same PR (`docs/docs/desktop-and-web.md`, and
-`docs/docs/api.md` only if a contract changes). New E2E selectors use
+requesting review. Follow the documentation rule in `AGENTS.md` when checking
+`docs/docs/desktop-and-web.md` and API contract changes in `docs/docs/api.md`. New E2E selectors use
 `data-testid`. Attach desktop and phone screenshots of the changed states,
 including a populated session and a session with unknown usage, to the PR — do
 not commit screenshots. Report changed files, the exact commands you ran, and

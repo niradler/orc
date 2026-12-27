@@ -1,5 +1,14 @@
 import { useSyncExternalStore } from "react";
 import { api } from "../api/client";
+import {
+  type Background,
+  backgroundColor,
+  type CustomBackground,
+  customBackgroundTokens,
+  type DarkBackground,
+  isCustomBackground,
+  type LightBackground,
+} from "./background";
 
 export type Theme = "dark" | "light";
 export const THEME_KEY = "orc_theme";
@@ -28,6 +37,7 @@ function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle("dark", theme === "dark");
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
+  paintBackground(theme);
   window.dispatchEvent(new Event(THEME_EVENT));
 }
 
@@ -72,7 +82,6 @@ export type FontSize = "small" | "default" | "large" | "x-large";
 export type UiFont = "system" | "inter" | "geist";
 export type ChatFont = "interface" | "system" | "inter" | "geist" | "serif";
 export type ChatWidth = "comfortable" | "wide" | "full";
-export type DarkBackground = "charcoal" | "black";
 export type Appearance = {
   desktop: FontSize;
   phone: FontSize;
@@ -82,6 +91,7 @@ export type Appearance = {
   chatPhone: FontSize;
   chatWidth: ChatWidth;
   darkBackground: DarkBackground;
+  lightBackground: LightBackground;
 };
 
 export const FONT_SIZE_KEY = "orc_font_size";
@@ -94,6 +104,7 @@ const APPEARANCE_KEYS: Record<keyof Appearance, string> = {
   chatPhone: "orc_chat_text_phone",
   chatWidth: "orc_chat_width",
   darkBackground: "orc_dark_background",
+  lightBackground: "orc_light_background",
 };
 const APPEARANCE_EVENT = "orc-appearance-change";
 const PHONE_QUERY = "(max-width: 767px)";
@@ -116,13 +127,17 @@ export const CHAT_FONTS: { value: ChatFont; label: string; hint: string }[] = [
   { value: "geist", label: "Geist", hint: "An open, geometric sans-serif drawn for screens." },
   { value: "serif", label: "Serif", hint: "A book serif, like Claude's chat default." },
 ];
-export const DARK_BACKGROUNDS: { value: DarkBackground; label: string; hint: string }[] = [
+type BackgroundPreset<T> = { value: T; label: string; hint: string };
+export const DARK_BACKGROUNDS: BackgroundPreset<"black" | "charcoal">[] = [
+  { value: "black", label: "Black", hint: "Pure black. The default." },
   {
     value: "charcoal",
     label: "Charcoal",
     hint: "Soft dark gray; easier on the eyes for long reading.",
   },
-  { value: "black", label: "Black", hint: "Pure black, for OLED screens." },
+];
+export const LIGHT_BACKGROUNDS: BackgroundPreset<"default">[] = [
+  { value: "default", label: "Off-white", hint: "Clean off-white. The default." },
 ];
 export const CHAT_WIDTHS: { value: ChatWidth; label: string; hint: string }[] = [
   { value: "comfortable", label: "Comfortable", hint: "About 75 characters per line." },
@@ -142,6 +157,14 @@ function pick<T extends string>(value: string | null, options: { value: T }[], f
   return options.find((option) => option.value === value)?.value ?? fallback;
 }
 
+function pickBackground<T extends Background>(
+  value: string | null,
+  presets: BackgroundPreset<T>[],
+  fallback: T,
+): T | CustomBackground {
+  return isCustomBackground(value) ? value : pick(value, presets, fallback);
+}
+
 function readAppearance(): Appearance {
   return {
     desktop: pick(stored(APPEARANCE_KEYS.desktop), FONT_SIZES, "default"),
@@ -155,11 +178,45 @@ function readAppearance(): Appearance {
     chatDesktop: pick(stored(APPEARANCE_KEYS.chatDesktop), FONT_SIZES, "large"),
     chatPhone: pick(stored(APPEARANCE_KEYS.chatPhone), FONT_SIZES, "default"),
     chatWidth: pick(stored(APPEARANCE_KEYS.chatWidth), CHAT_WIDTHS, "wide"),
-    darkBackground: pick(stored(APPEARANCE_KEYS.darkBackground), DARK_BACKGROUNDS, "charcoal"),
+    darkBackground: pickBackground(
+      stored(APPEARANCE_KEYS.darkBackground),
+      DARK_BACKGROUNDS,
+      "black",
+    ),
+    lightBackground: pickBackground(
+      stored(APPEARANCE_KEYS.lightBackground),
+      LIGHT_BACKGROUNDS,
+      "default",
+    ),
   };
 }
 
 let snapshot = readAppearance();
+let paintedTokens: string[] = [];
+
+/** Presets live in the stylesheet; a custom color overrides its tokens on the root element. */
+function paintBackground(theme: Theme) {
+  const root = document.documentElement;
+  const background = backgroundFor(snapshot, theme);
+  const custom = isCustomBackground(background);
+  const tokens = custom ? customBackgroundTokens(background, theme) : {};
+  for (const name of [...paintedTokens, "--background"]) root.style.removeProperty(name);
+  for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
+  paintedTokens = Object.keys(tokens);
+  root.dataset.darkBackground = isCustomBackground(snapshot.darkBackground)
+    ? "custom"
+    : snapshot.darkBackground;
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", backgroundColor(background, theme));
+}
+
+function backgroundFor(appearance: Appearance, theme: Theme): Background {
+  return theme === "dark" ? appearance.darkBackground : appearance.lightBackground;
+}
+
+// index.html paints only the canvas before first paint; finish the derived colors here.
+paintBackground(getTheme());
 const appearanceKeys = new Set<string>(Object.values(APPEARANCE_KEYS));
 window.matchMedia(PHONE_QUERY).addEventListener("change", applyAppearance);
 window.addEventListener("storage", (event) => {
@@ -177,7 +234,7 @@ function applyAppearance() {
   data.chatFont = snapshot.chatFont;
   data.chatText = phone ? snapshot.chatPhone : snapshot.chatDesktop;
   data.chatWidth = snapshot.chatWidth;
-  data.darkBackground = snapshot.darkBackground;
+  paintBackground(getTheme());
   window.dispatchEvent(new Event(APPEARANCE_EVENT));
 }
 
@@ -198,4 +255,10 @@ function subscribeAppearance(listener: () => void) {
 
 export function useAppearance(): Appearance {
   return useSyncExternalStore(subscribeAppearance, () => snapshot, readAppearance);
+}
+
+/** The background in use: each theme keeps its own. */
+export function useBackground(): Background {
+  const { theme } = useTheme();
+  return backgroundFor(useAppearance(), theme);
 }

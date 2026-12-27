@@ -40,9 +40,9 @@ When a folder contains both manifests, select the format explicitly in the dashb
 
 | Item | Location |
 | --- | --- |
-| Shared profiles | `~/.orc/agents/` |
+| Shared profiles | `ORC_HOME/agents/` |
 | Project profiles | `.apm/agents/` |
-| Packages | `~/.orc/packages/<name>/` |
+| Packages | `ORC_HOME/packages/<name>/` |
 | Package agent IDs | `<package>/<file-stem>` |
 
 See [Skills](./skills.md) for installing reusable instructions and [Connect agents](./connect-agents.md) for MCP setup.

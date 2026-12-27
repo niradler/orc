@@ -32,7 +32,11 @@ export function AgentTextStreamProvider({
  *  is the single block whose string differs between tokens. */
 const StreamingBlock = memo(function StreamingBlock({ text }: { text: string }) {
   return (
-    <Markdown previewLinks fallback={<p className="whitespace-pre-wrap wrap-break-word">{text}</p>}>
+    <Markdown
+      chat
+      previewLinks
+      fallback={<p className="whitespace-pre-wrap wrap-break-word">{text}</p>}
+    >
       {text}
     </Markdown>
   );

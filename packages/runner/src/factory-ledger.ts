@@ -261,14 +261,14 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
       const request = new HumanRequestStore(db).create({
         kind: "question",
         project_id: row.project_id,
-        prompt:
-          (reviewPrompt(row.id, a.nodeId) || node.prompt || node.description || a.nodeId) +
-          " · /flows/runs/" +
-          row.id +
-          "?step=" +
-          id,
+        prompt: reviewPrompt(row.id, a.nodeId) || node.prompt || node.description || a.nodeId,
         choices: declaredOutcomes(def, a.nodeId),
-        origin: { backend: "flow", session_id: row.id, request_id: id },
+        origin: {
+          backend: "flow",
+          session_id: row.id,
+          request_id: id,
+          session_title: `Flow ${def.name}`.slice(0, 200),
+        },
       });
       child = request.id;
     }

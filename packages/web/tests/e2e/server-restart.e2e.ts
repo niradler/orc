@@ -11,7 +11,7 @@ test("restarts the actual ORC process, reconnects and preserves workspace settin
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await gotoView(page, "settings");
-  await page.goto("/settings?settingsSection=server");
+  await page.goto("/settings?settingsSection=about");
   await expect(page.getByTestId("workspace-connection-status")).toHaveText("Connected (local)");
   const restart = page.getByTestId("settings-restart");
   await expect(restart).toBeEnabled();
@@ -65,8 +65,9 @@ test("shows saved SSH host changes immediately and never restarts automatically"
     }),
   );
   await gotoView(page, "settings");
-  await page.goto("/settings?settingsSection=execution");
+  await page.goto("/settings?settingsSection=hosts");
   await expect(page.getByTestId("workspace-connection-status")).toHaveText("Connected (local)");
+  await page.getByTestId("ssh-host-change").click();
   await page.getByTestId("ssh-host-picker").click();
   await page.getByTestId("ssh-host-option-lab").click();
   await expect(page.getByTestId("workspace-connection-status")).toHaveText("Connected (local)");

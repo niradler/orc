@@ -29,6 +29,8 @@ import { preparePackageLaunch } from "../lib/package-launch.js";
 import { createRouter } from "../lib/router.js";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
 import {
+  BrowseListingSchema,
+  BrowseQuerySchema,
   selectedTerminalHost,
   TerminalHostQuerySchema,
   TerminalHostSchema,
@@ -208,19 +210,14 @@ const browseRoute = createRoute({
   tags: ["Terminals"],
   summary: "List the folders inside a folder on the machine where terminals run",
   request: {
-    query: z.object({ path: z.string().max(4096).default(""), host: TerminalHostQuerySchema }),
+    query: BrowseQuerySchema,
   },
   responses: {
     200: {
       description: "Folders",
       content: {
         "application/json": {
-          schema: z.object({
-            host: z.string().nullable(),
-            path: z.string(),
-            parent: z.string().nullable(),
-            directories: z.array(z.string()),
-          }),
+          schema: BrowseListingSchema,
         },
       },
     },
@@ -616,7 +613,8 @@ app.openapi(browseRoute, async (c) => {
   requireTerminals(config);
   const requested = c.req.valid("query").host;
   const host = selectedTerminalHost(config, requested === "" ? null : requested);
-  const listing = await listHostDirectories(host, c.req.valid("query").path);
+  const { path, offset = 0, filter = "" } = c.req.valid("query");
+  const listing = await listHostDirectories(host, path, { offset, filter });
   return c.json({ host: host.kind === "ssh" ? host.alias : null, ...listing }, 200);
 });
 

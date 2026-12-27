@@ -41,15 +41,16 @@ import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import { providerProcessEnvironment } from "@orcai/core/provider-service";
 import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { claudeConfigDirectory } from "@orcai/db/agent-memory";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
-import { CLAUDE_CAPABILITIES } from "./capabilities.js";
+import { CLAUDE_CAPABILITIES, claudeToolInventory } from "./capabilities.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
 import { observeClaudePromptCache } from "./claude-prompt-cache.js";
 import { elicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
-import { buildOrcMcpServers, ORC_TOOL_PREFIX, ORC_TOOLS_RULE } from "./orc-mcp.js";
+import { buildOrcMcpServers, keepsUserMcp, ORC_TOOL_PREFIX, ORC_TOOLS_RULE } from "./orc-mcp.js";
 import { PlanTracker, planFromToolInput } from "./plan.js";
 import { claudeLimitEvent } from "./provider-limits.js";
 import { registerBackend } from "./registry.js";
@@ -58,6 +59,7 @@ import {
   createSessionMessagesHook,
   sessionStartRuleContext,
 } from "./rules-hook.js";
+import { suggestSessionTitle } from "./session-title.js";
 import {
   type AgentBackend,
   type AgentEvent,
@@ -373,6 +375,7 @@ type ClaudeTurn = {
   wroteText: boolean;
   streamedText: Map<string, string[]>;
   lastResult: SDKResultMessage | undefined;
+  promptUuid: string | undefined;
   /** Claude's TaskCreate / TaskUpdate / TaskList checklist for this turn. */
   readonly plan: PlanTracker;
   /**
@@ -390,6 +393,7 @@ type ClaudeStream = {
   turn: ClaudeTurn | null;
   closed: boolean;
   intentionalClose: boolean;
+  echoesPrompts: boolean;
   stderrTail: string;
   initModel: string | undefined;
   observedModel: string | undefined;
@@ -403,7 +407,7 @@ type ClaudeStream = {
 };
 
 class ClaudeSDKSession implements AgentSession {
-  readonly capabilities = CLAUDE_CAPABILITIES;
+  capabilities: AgentCapabilities = CLAUDE_CAPABILITIES;
   readonly id = ulid();
   readonly systemPromptSlot = true;
   readonly reusable: boolean;
@@ -491,7 +495,7 @@ class ClaudeSDKSession implements AgentSession {
     };
   }
 
-  private activateTurn(stream: ClaudeStream): void {
+  private activateTurn(stream: ClaudeStream, promptUuid?: string): void {
     const turn: ClaudeTurn = {
       submittedAt: Date.now(),
       stopping: false,
@@ -499,6 +503,7 @@ class ClaudeSDKSession implements AgentSession {
       wroteText: false,
       streamedText: new Map(),
       lastResult: undefined,
+      promptUuid,
       plan: stream.plan,
       pendingSteers: new Set(),
     };
@@ -524,8 +529,9 @@ class ClaudeSDKSession implements AgentSession {
         this.eventQueue = this.eventQueue.filter((event) => event.type !== "result");
         if (this.turn) return this.steer(prompt);
       } else this.eventQueue.length = 0;
-      this.activateTurn(this.stream);
-      this.stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
+      const uuid = messageUuid();
+      this.activateTurn(this.stream, uuid);
+      this.stream.input.push(userMessage(prompt, uuid)).catch(() => {});
       return;
     }
 
@@ -551,6 +557,7 @@ class ClaudeSDKSession implements AgentSession {
       turn: null,
       closed: false,
       intentionalClose: false,
+      echoesPrompts: false,
       stderrTail: "",
       initModel: undefined,
       observedModel: undefined,
@@ -562,10 +569,11 @@ class ClaudeSDKSession implements AgentSession {
       finished: Promise.resolve(),
     };
     this.stream = stream;
-    this.activateTurn(stream);
+    const uuid = messageUuid();
+    this.activateTurn(stream, uuid);
     // The initial prompt rides the same streaming input as steers; nobody
     // awaits its delivery ack, but a teardown rejection must not be unhandled.
-    stream.input.push(userMessage(prompt, messageUuid())).catch(() => {});
+    stream.input.push(userMessage(prompt, uuid)).catch(() => {});
     stream.finished = this.driveStream(stream);
   }
 
@@ -786,6 +794,46 @@ class ClaudeSDKSession implements AgentSession {
         if (!chunk) return;
         stream.stderrTail = (stream.stderrTail + chunk).slice(-STDERR_TAIL_MAX);
       };
+      const hooks: NonNullable<Options["hooks"]> = rulesHook
+        ? Object.fromEntries(
+            HOOK_EVENTS.filter(
+              (event) =>
+                event !== "SessionStart" &&
+                !settingsRuleHooks.has(event) &&
+                RULE_EVENT_ADAPTERS.claude.some((entry) => entry.native === event),
+            ).map((event) => [
+              event,
+              [
+                {
+                  hooks: [rulesHook],
+                  timeout: Math.max(10, (this.opts.ruleGuard?.humanWaitSeconds ?? 0) + 15),
+                },
+              ],
+            ]),
+          )
+        : {};
+      const allowlist = this.opts.toolAllowlist;
+      if (allowlist && keepsUserMcp(allowlist))
+        hooks.PreToolUse = [
+          ...(hooks.PreToolUse ?? []),
+          {
+            hooks: [
+              async (input) =>
+                input.hook_event_name === "PreToolUse" &&
+                input.tool_name.startsWith("mcp__") &&
+                !input.tool_name.startsWith(ORC_TOOL_PREFIX) &&
+                !allowlist.includes(input.tool_name)
+                  ? {
+                      hookSpecificOutput: {
+                        hookEventName: "PreToolUse",
+                        permissionDecision: "deny",
+                        permissionDecisionReason: "Tool is outside the agent profile whitelist",
+                      },
+                    }
+                  : {},
+            ],
+          },
+        ];
       const q = query({
         prompt: stream.input,
         options: {
@@ -807,31 +855,12 @@ class ClaudeSDKSession implements AgentSession {
             ...(this.opts.isolation ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
           },
           cwd: this.opts.cwd,
-          ...(rulesHook
-            ? {
-                hooks: Object.fromEntries(
-                  HOOK_EVENTS.filter(
-                    (event) =>
-                      event !== "SessionStart" &&
-                      !settingsRuleHooks.has(event) &&
-                      RULE_EVENT_ADAPTERS.claude.some((entry) => entry.native === event),
-                  ).map((event) => [
-                    event,
-                    [
-                      {
-                        hooks: [rulesHook],
-                        timeout: Math.max(10, (this.opts.ruleGuard?.humanWaitSeconds ?? 0) + 15),
-                      },
-                    ],
-                  ]),
-                ),
-              }
-            : {}),
+          ...(Object.keys(hooks).length ? { hooks } : {}),
           permissionMode,
           settingSources: this.opts.isolation ? [] : ["user", "project", "local"],
           ...(this.opts.toolAllowlist !== undefined
             ? {
-                strictMcpConfig: true,
+                strictMcpConfig: !keepsUserMcp(this.opts.toolAllowlist),
                 tools: this.opts.toolAllowlist.filter((name) => !name.startsWith("mcp__")),
                 ...(this.opts.orcMcp === false
                   ? this.opts.isolatedTools?.length && this.opts.isolation === "team"
@@ -1181,6 +1210,11 @@ class ClaudeSDKSession implements AgentSession {
                 data: "A steering message was not answered before the response ended.",
               });
             }
+            if (!turn.stopping && turn.promptUuid && stream.echoesPrompts)
+              push({
+                type: "system_status",
+                data: "Claude did not answer this message before the response ended.",
+              });
             emitResult(turn, turn.lastResult, false);
           }
         }, delay);
@@ -1195,6 +1229,13 @@ class ClaudeSDKSession implements AgentSession {
       for await (const msg of q) {
         const firstMessage = !receivedMessage;
         receivedMessage = true;
+        if (
+          ("user_message_uuid" in msg && typeof msg.user_message_uuid === "string") ||
+          (msg.type === "system" &&
+            msg.subtype === "init" &&
+            Bun.semver.satisfies(msg.claude_code_version ?? "", ">=2.1.263"))
+        )
+          stream.echoesPrompts = true;
         // A resident query can start its own turn after a task notification.
         // Task progress alone does not promise a result.
         if (
@@ -1410,6 +1451,11 @@ class ClaudeSDKSession implements AgentSession {
         if (msg.type === "system" && msg.subtype === "init") {
           this.runtimeSessionId = msg.session_id;
           this.forkPending = false;
+          this.capabilities = {
+            ...CLAUDE_CAPABILITIES,
+            tools: claudeToolInventory(msg.tools ?? [], msg.mcp_servers ?? []),
+          };
+          push({ type: "capabilities", data: this.capabilities });
           const initModel = resolveObservedModel(msg.model);
           if (initModel) {
             stream.initModel = initModel;
@@ -1560,11 +1606,21 @@ class ClaudeSDKSession implements AgentSession {
           for (const id of answered) turn.pendingSteers.delete(id);
           const trigger = "user_message_uuid" in msg ? msg.user_message_uuid : undefined;
           if (typeof trigger === "string") turn.pendingSteers.delete(trigger);
+          if (
+            turn.promptUuid &&
+            (trigger === turn.promptUuid || answered.includes(turn.promptUuid))
+          )
+            turn.promptUuid = undefined;
           const queued = "queued_turn_count" in msg ? msg.queued_turn_count : undefined;
           const trackable = typeof trigger === "string" || answered.length > 0;
           // One-shot consumers cannot receive a later autonomous turn.
           if (!this.reusable && !turn.stopping && !msg.is_error && hasPendingBackgroundWork())
             continue;
+          const selfInitiated = "origin" in msg && msg.origin?.kind === "task-notification";
+          if (!turn.stopping && turn.promptUuid && (stream.echoesPrompts || selfInitiated)) {
+            armContinuationGrace(turn, steerContinuationGraceMs);
+            continue;
+          }
           if (!turn.stopping && !msg.is_error) {
             if (typeof queued === "number" && queued > 0) {
               armContinuationGrace(turn, steerContinuationGraceMs);
@@ -1837,6 +1893,8 @@ async function sshPreflight(
 function createClaudeSDKBackend(): AgentBackend {
   return {
     name: "claude",
+    suggestTitle: (opening, providerId, cwd) =>
+      suggestSessionTitle("claude", opening, providerId, cwd),
     isolation: ["team"],
     capabilities: CLAUDE_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: true },

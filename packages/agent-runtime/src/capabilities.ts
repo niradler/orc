@@ -92,3 +92,33 @@ export const CURSOR_CAPABILITIES: AgentCapabilities = Object.freeze<AgentCapabil
 export function chatBackendFor(agent: string): string {
   return loadConfig().agent_loop.acp_commands?.[agent] ? "acp" : chatRuntimeFor(agent);
 }
+
+export function claudeToolInventory(
+  tools: readonly string[],
+  servers: readonly { name: string; status: string }[],
+): NonNullable<AgentCapabilities["tools"]> {
+  const mcp: { name: string; status?: string; tools: string[] }[] = servers
+    .slice(0, 100)
+    .map((server) => ({
+      name: server.name.slice(0, 200),
+      status: server.status.slice(0, 60),
+      tools: [],
+    }));
+  const builtin: string[] = [];
+  for (const tool of tools) {
+    const parts = tool.split("__");
+    if (parts[0] !== "mcp" || parts.length < 3) {
+      if (builtin.length < 500) builtin.push(tool.slice(0, 200));
+      continue;
+    }
+    const prefix = (name: string) => `mcp__${name.replace(/[^A-Za-z0-9_-]/g, "_")}__`;
+    const server = mcp
+      .filter((entry) => tool.startsWith(prefix(entry.name)))
+      .sort((a, b) => b.name.length - a.name.length)[0];
+    const owner = server ?? { name: (parts[1] ?? "").slice(0, 200), tools: [] };
+    if (!server && mcp.length < 100) mcp.push(owner);
+    if (owner.tools.length < 500)
+      owner.tools.push(tool.slice(prefix(owner.name).length).slice(0, 200));
+  }
+  return { builtin, mcp };
+}

@@ -1547,6 +1547,16 @@ test("Slack thread policy opens one session per thread root and replies inside i
   expect(calls[offset + 2]?.resume).toBe(false);
   await service.receive({ ...base, message_id: "C1:4", root: "4.0", text: "no mention" });
   expect(calls).toHaveLength(offset + 3);
+  const beforeQuiet = sent.length;
+  const previous = fixtureOutput;
+  try {
+    fixtureOutput = "ORC_QUIET";
+    await service.receive({ ...base, message_id: "C1:5", thread: "1.0", root: "5.0" });
+    expect(calls.at(-1)?.sent).toContain("ORC_QUIET");
+    expect(sent).toHaveLength(beforeQuiet);
+  } finally {
+    fixtureOutput = previous;
+  }
 });
 
 test("queued thread replies keep the prefix route only for matching senders", async () => {
@@ -1829,6 +1839,39 @@ test("joining a Slack thread includes its parent, shares the session, and only a
     await pending;
   }
   expect(calls).toHaveLength(lastCall);
+});
+
+test("allowing Slack notices as a sender does not grant named user privileges", async () => {
+  const sender = "slack:system:channel_join";
+  await service.save({
+    id: "su-notices",
+    name: "Slack notices",
+    provider: "slack-user",
+    enabled: true,
+    credentials: { token: "xoxc-fixture", cookie: "xoxd-fixture" },
+    targets: [{ id: "me", name: "Me", chat_id: "C1", user_ids: ["nir", sender], inbound: true }],
+    routes: [
+      {
+        id: "welcome",
+        name: "Welcome",
+        condition: { field: "sender", op: "is", value: sender },
+        action: { type: "agent", agent: "default", instance_id: "assistant", project_id: "p1" },
+      },
+    ],
+  });
+  const before = calls.length;
+  await service.receive({
+    ...message,
+    connection: "su-notices",
+    chat: "C1",
+    sender,
+    event: "system",
+    is_direct: false,
+    message_id: "C1:join",
+    text: "<@nir> has joined the channel",
+  });
+  expect(calls).toHaveLength(before);
+  expect(String(sent.at(-1)?.text)).toContain("Only named senders can talk to assistant.");
 });
 
 test("Slack user session routes @orc mentions per thread and persists its own platform", async () => {

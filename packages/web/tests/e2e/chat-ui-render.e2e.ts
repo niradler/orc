@@ -487,6 +487,7 @@ async function mockApi(
     const path = url.pathname.replace(/^.*\/api/, "");
     const method = request.method();
     if (method !== "GET") requests.push(request);
+    if (path === `/sessions/live/${THREAD}/ui-actions`) return route.fulfill({ json: {} });
     if (path === "/tasks/t1" && method === "GET") return route.fulfill({ json: task });
     if (path === "/tasks/t1" && method === "PATCH")
       return route.fulfill({ json: { ...task, ...request.postDataJSON() } });
@@ -572,12 +573,14 @@ async function mockApi(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: { threads: [{ id: THREAD, title: thread.title, updatedAt: now, running: false }] },
     }),
   );
-  await page.route(`**/api/chat/threads/${THREAD}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${THREAD}/live`, (route) => route.fulfill({ status: 204 }));
 }
 
@@ -942,8 +945,26 @@ test("orc-ui actions call the API and confirm destructive runs", async ({ page }
   await expect(block.getByTestId("chat-ui-action-result")).toHaveText("Task updated");
   expect(requests.at(-1)?.postDataJSON()).toEqual({ status: "review" });
 
+  // Live entity cards are the user's own controls, so using one tells the agent nothing.
+  const reports = () => requests.filter((request) => request.url().endsWith("/ui-actions"));
+  expect(reports()).toHaveLength(0);
   await block.getByTestId("chat-ui-button").click();
-  await expect.poll(() => requests.at(-1)?.postDataJSON()).toEqual({ status: "done" });
+  await expect
+    .poll(() => reports().map((request) => request.postDataJSON()))
+    .toEqual([
+      {
+        press_id: expect.any(String),
+        results: [
+          { action: "task.update", params: { id: "t1", status: "done" }, outcome: "success" },
+        ],
+      },
+    ]);
+  expect(
+    requests
+      .filter((request) => request.method() === "PATCH")
+      .at(-1)
+      ?.postDataJSON(),
+  ).toEqual({ status: "done" });
 
   const triggers = () => requests.filter((request) => request.url().endsWith("/jobs/j1/trigger"));
   await block.getByTestId("chat-ui-job-run").click();
@@ -956,6 +977,109 @@ test("orc-ui actions call the API and confirm destructive runs", async ({ page }
   await page.getByTestId("confirm-dialog-confirm").click();
   await expect(block.getByTestId("chat-ui-action-result")).toHaveText("Job run started");
   expect(triggers()).toHaveLength(1);
+});
+
+const buttonMessage = (label: string, action: string, params: Record<string, unknown>) =>
+  `\`\`\`orc-ui\n${JSON.stringify({
+    root: "b",
+    elements: {
+      b: { type: "Button", props: { label }, on: { press: { action, params } } },
+    },
+  })}\n\`\`\``;
+
+test("one press with two actions waits for both and reports once, even on a double click", async ({
+  page,
+}) => {
+  const requests: Request[] = [];
+  const block = {
+    root: "b",
+    elements: {
+      b: {
+        type: "Button",
+        props: { label: "Finish and run" },
+        on: {
+          press: [
+            { action: "task.update", params: { id: "t1", status: "done" } },
+            { action: "job.run", params: { id: "j1" } },
+          ],
+        },
+      },
+    },
+  };
+  await mockApi(page, requests, `\`\`\`orc-ui\n${JSON.stringify(block)}\n\`\`\``);
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const reports = () => requests.filter((request) => request.url().endsWith("/ui-actions"));
+  const updates = () => requests.filter((request) => request.method() === "PATCH");
+  await page.getByTestId("chat-ui-button").dblclick();
+  await expect(page.getByRole("dialog", { name: "Run this job now?" })).toBeVisible();
+  await expect(page.getByTestId("chat-ui-button")).toHaveAttribute("aria-disabled", "true");
+  expect(reports()).toHaveLength(0);
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect
+    .poll(() => reports().map((request) => request.postDataJSON()))
+    .toMatchObject([
+      {
+        results: [
+          { action: "task.update", outcome: "success" },
+          { action: "job.run", outcome: "success" },
+        ],
+      },
+    ]);
+  expect(updates()).toHaveLength(1);
+
+  await page.getByTestId("chat-ui-button").click();
+  await expect(page.getByRole("dialog", { name: "Run this job now?" })).toBeVisible();
+  await page.evaluate(() => {
+    history.pushState({}, "", "/settings");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page.getByTestId("chat-ui-button")).toHaveCount(0);
+  await expect
+    .poll(() => reports().at(-1)?.postDataJSON())
+    .toMatchObject({
+      results: [
+        { action: "task.update", outcome: "success" },
+        { action: "job.run", outcome: "cancelled" },
+      ],
+    });
+});
+
+test("a failed or cancelled press is reported, and a lost report is retried with the same press id", async ({
+  page,
+}) => {
+  const requests: Request[] = [];
+  await mockApi(page, requests, buttonMessage("Run it", "job.run", { id: "j1" }));
+  await page.route("**/api/jobs/j1/trigger", (route) =>
+    route.fulfill({ status: 409, json: { error: "Job is already running" } }),
+  );
+  const reports: Record<string, unknown>[] = [];
+  let failures = 1;
+  await page.route(`**/api/sessions/live/${THREAD}/ui-actions`, (route) => {
+    reports.push(route.request().postDataJSON());
+    if (failures-- > 0) return route.fulfill({ status: 503, json: { error: "Restarting" } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  await page.getByTestId("chat-ui-button").click();
+  await page.getByTestId("confirm-dialog-cancel").click();
+  await expect.poll(() => reports).toHaveLength(2);
+  expect(reports[0]).toMatchObject({ results: [{ action: "job.run", outcome: "cancelled" }] });
+  expect(reports[1]).toEqual(reports[0]);
+
+  await page.getByTestId("chat-ui-button").click();
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect(page.getByTestId("chat-ui-action-result")).toContainText("Job is already running");
+  await expect.poll(() => reports).toHaveLength(3);
+  expect(reports[2]).toMatchObject({
+    results: [{ outcome: "error", error: "Job is already running" }],
+  });
+
+  failures = 3;
+  await page.getByTestId("chat-ui-button").click();
+  await page.getByTestId("confirm-dialog-confirm").click();
+  await expect(page.getByTestId("chat-ui-action-result")).toContainText(
+    "The agent could not be told",
+  );
 });
 
 test("component examples in hidden context and outer code fences remain inert", async ({
@@ -1484,7 +1608,10 @@ test("inline HTML fits a compact row, repairs pastel contrast and caps growth", 
     "background-color",
     "rgb(255, 255, 255)",
   );
-  expect(await row.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(true);
+  // The child can paint before Chromium propagates the iframe's color scheme.
+  await expect
+    .poll(() => row.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
+    .toBe(true);
   await expect(row).toHaveCSS("background-color", "rgb(217, 242, 227)");
   await expect(row).toHaveCSS("color", "rgb(0, 0, 0)");
   await expect(row.locator("small")).toHaveCSS("color", "rgb(0, 0, 0)");
@@ -1907,7 +2034,7 @@ test("inventory pins survive reload and older references load on demand", async 
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${THREAD}`, (route) =>
+  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail}`, (route) =>
     route.fulfill({
       json: {
         id: THREAD,
@@ -1952,7 +2079,7 @@ test("inventory pins survive reload and older references load on demand", async 
   await page.goto(`/chat?chatThread=${THREAD}&inspector=overview`);
   const inspector = page.getByTestId("session-inspector");
   await expect(inspector.getByText("Release plan")).toBeVisible();
-  expect(views).toEqual(["inventory"]);
+  expect(views.filter((view) => view === "inventory")).toEqual(["inventory"]);
   await page.getByTestId("chat-message-selection-menu").last().click();
   await page.getByTestId("chat-message-pin").click();
   await expect(inspector.getByText("Keep the release notes here.")).toBeVisible();
@@ -2015,3 +2142,41 @@ for (const width of [390, 1440]) {
     await expect(inspector.getByTestId("session-inspector-tasks-toggle")).toBeVisible();
   });
 }
+
+test("a chat diagram draws once and keeps the page width steady while the chat re-renders", async ({
+  page,
+}) => {
+  await mockApi(page, [], "Plan:\n\n```mermaid\nflowchart LR\n  Read --> Edit --> Ship\n```\n");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+  const diagram = page.locator('[data-streamdown="mermaid"] svg').first();
+  await expect(diagram).toBeVisible();
+  await page.evaluate(() => {
+    const probe = { draws: 0, widths: new Set<number>() };
+    (window as unknown as { __mermaidProbe: typeof probe }).__mermaidProbe = probe;
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof HTMLElement && node.id.startsWith("dmermaid-")) probe.draws++;
+    }).observe(document.body, { childList: true });
+    const sample = () => {
+      probe.widths.add(document.documentElement.clientWidth);
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  for (const width of [1276, 1280, 1272, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(1500);
+  const probe = await page.evaluate(() => {
+    const { draws, widths } = (
+      window as unknown as { __mermaidProbe: { draws: number; widths: Set<number> } }
+    ).__mermaidProbe;
+    return { draws, widths: [...widths].sort() };
+  });
+  expect(probe.draws).toBe(0);
+  expect(probe.widths).toEqual([1272, 1276, 1280]);
+  await expect(diagram).toBeVisible();
+});

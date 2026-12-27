@@ -1,17 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type FlowSource, type ResumeFlowInput } from "@/api/client";
 
-export function useFlows(params?: { q?: string; source?: FlowSource }) {
+export function useFlows(params?: { q?: string; source?: FlowSource; project_id?: string }) {
   return useQuery({
     queryKey: ["flows", params],
     queryFn: () => api.flows.list(params),
   });
 }
 
-export function useFlow(name: string | null) {
+export function useFlow(name: string | null, projectId?: string) {
   return useQuery({
-    queryKey: ["flow", name],
-    queryFn: () => api.flows.get(name as string),
+    queryKey: ["flow", name, projectId],
+    queryFn: () => api.flows.get(name as string, projectId),
     enabled: Boolean(name),
   });
 }

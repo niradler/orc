@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { LiveSession } from "@/api/client";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ export function RenameSession({
   onSaved?: (title: string | null) => void;
 }) {
   const update = useUpdateLiveSession();
+  const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(session.name ?? "");
   const [error, setError] = useState<string | null>(null);
   const saved = session.name ?? "";
@@ -42,7 +43,13 @@ export function RenameSession({
         if (!next) onClose();
       }}
     >
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          input.current?.focus();
+        }}
+      >
         <DialogTitle>Rename session</DialogTitle>
         <form
           className="space-y-4"
@@ -62,6 +69,7 @@ export function RenameSession({
               </HelpPopover>
             </div>
             <Input
+              ref={input}
               id={`session-name-${session.id}`}
               data-testid="session-rename-input"
               value={name}

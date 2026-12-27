@@ -1,15 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { API_SECRET, apiGet, apiPost } from "./_helpers";
-import { test } from "./_terminal-fixture";
+import { removeTerminalDir, terminalDir, test } from "./_terminal-fixture";
 
 const tempDirs: string[] = [];
 
 test.afterAll(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) removeTerminalDir(dir);
 });
 
 const head = "a".repeat(40);
@@ -38,7 +37,7 @@ for (const [theme, width] of [
     request,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
-    const repo = mkdtempSync(join(tmpdir(), "orc-review-ui-"));
+    const repo = terminalDir("orc-review-ui-");
     tempDirs.push(repo);
     const git = (...args: string[]) =>
       execFileSync("git", ["-C", repo, ...args], { timeout: 15000, windowsHide: true });

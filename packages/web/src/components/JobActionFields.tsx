@@ -1,4 +1,4 @@
-import type { JobAction } from "@orcai/core/job-actions";
+import { type JobAction, NativeMemoryMode } from "@orcai/core/job-actions";
 import { type ReactElement, useId } from "react";
 import { AgentRunAccessFields } from "@/components/AgentRunEditor";
 import { HelpPopover } from "@/components/HelpPopover";
@@ -170,6 +170,37 @@ export function JobActionFields({
       )}
       {value.type === "agent" && (
         <>
+          {value.memory_digest && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1">
+                <Label htmlFor={`${id}-native`}>Native project memory</Label>
+                <HelpPopover label="Native project memory" testId="job-native-help" side="top">
+                  Learn checks project facts from local Claude and Codex notes against committed
+                  files. Off skips native review. Separate sharing rules still apply.
+                </HelpPopover>
+              </div>
+              <select
+                id={`${id}-native`}
+                data-testid="job-native-mode"
+                className="w-full min-h-11 sm:min-h-8 rounded-md border border-control-border bg-background px-3 text-base sm:text-sm"
+                value={value.memory_digest.native_mode ?? "off"}
+                onChange={(event) => {
+                  const native_mode = NativeMemoryMode.parse(event.target.value);
+                  if (!value.memory_digest) return;
+                  onChange({ ...value, memory_digest: { ...value.memory_digest, native_mode } });
+                }}
+              >
+                <option value="off">Off</option>
+                <option value="learn">Learn</option>
+                <option value="maintain">Learn &amp; Maintain</option>
+              </select>
+              {value.memory_digest.native_mode === "maintain" && (
+                <p className="text-sm text-foreground" data-testid="job-native-warning">
+                  ORC can correct verified port numbers in this project’s Claude notes.
+                </p>
+              )}
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label>Agent and model</Label>
             <div className="min-w-0">

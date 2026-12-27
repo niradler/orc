@@ -5,10 +5,12 @@ import {
   type SessionOpts,
   toolAllowlistBackends,
 } from "@orcai/agent-runtime";
+import { hostWorkingDir, resolveExecHost } from "@orcai/core/exec-host";
 import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import { getSqlite } from "@orcai/db/client";
 import { KB_DIGEST_AGENT, type KbDigestClaim, KbDigestStore } from "@orcai/db/kb-digest";
+import { acquireAgentSlot } from "./agent-slots.js";
 
 const logger = createLogger("runner:kb-digest");
 
@@ -63,6 +65,7 @@ export type KbDigestRunOptions = {
   triggerBy: string;
   timeoutMs: number;
   runAgent?: KbDigestAgent;
+  onStart?: () => void;
 };
 
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
@@ -123,28 +126,49 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
   const sqlite = getSqlite();
   const store = new KbDigestStore(sqlite);
   const scheduled = opts.triggerBy === "cron";
-  const claim = store.claim(kbId, Math.ceil(opts.timeoutMs / 1000) + 60, scheduled);
-  if (!claim && scheduled && !store.hasNewInput(kbId)) {
-    store.skipped(kbId, "No new input since the last run");
-    return "Skipped: no new input since the last run";
-  }
-  if (!claim) throw new Error("Another digest run of this knowledge base is in progress");
-
+  const skipReason = () => {
+    if (!scheduled) return null;
+    const state = store.scheduledInput(kbId);
+    if (state === "ready") return null;
+    const reason =
+      state === "empty"
+        ? "No new input since the last run"
+        : "Waiting for more input or the maximum age";
+    store.skipped(kbId, reason);
+    return `Skipped: ${reason.toLowerCase()}`;
+  };
+  const skipped = skipReason();
+  if (skipped) return skipped;
   const sessionId = ulid();
-  const cwd = projectCwd(claim.kb.project_id);
-  sqlite
-    .query(
-      "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,project_id,pid) VALUES(?,?,'kb-digest',?,?,'__task-loop__','running','worker',?,?)",
-    )
-    .run(
-      sessionId,
-      claim.backend,
-      cwd,
-      `Digest: ${claim.kb.name}`,
-      claim.kb.project_id,
-      process.pid,
-    );
-  store.attachSession(claim.token, sessionId);
+  const claim = await acquireAgentSlot(() => {
+    const claimed = store.claim(kbId, Math.ceil(opts.timeoutMs / 1000) + 60, scheduled);
+    if (!claimed) return null;
+    sqlite
+      .query(
+        "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,project_id,pid) VALUES(?,?,'kb-digest',?,?,'__task-loop__','running','worker',?,?)",
+      )
+      .run(
+        sessionId,
+        claimed.backend,
+        projectCwd(claimed.kb.project_id),
+        `Digest: ${claimed.kb.name}`,
+        claimed.kb.project_id,
+        process.pid,
+      );
+    store.attachSession(claimed.token, sessionId);
+    opts.onStart?.();
+    return claimed;
+  });
+  if (!claim) {
+    const reason = skipReason();
+    if (reason) return reason;
+    throw new Error("Another digest run of this knowledge base is in progress");
+  }
+  // The digest agent runs on the configured execution host (sessionExecHost default).
+  // A container-local project scope (the Assistant project) does not exist on an SSH
+  // host, so run in the host home instead; keep the recorded session cwd in sync.
+  const cwd = await hostWorkingDir(resolveExecHost(), projectCwd(claim.kb.project_id));
+  sqlite.query("UPDATE gateway_sessions SET cwd=? WHERE id=?").run(cwd, sessionId);
 
   let result: KbDigestAgentResult = { trace: "", runtimeId: null, error: null };
   try {

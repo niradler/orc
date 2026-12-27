@@ -71,7 +71,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByTestId("rule-policy-project")).toHaveValue(late.id);
 
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByTestId("channel-add").click();
       const editor = page.getByTestId("channel-editor").filter({ visible: true });
       await editor.getByTestId("channel-routing").click();

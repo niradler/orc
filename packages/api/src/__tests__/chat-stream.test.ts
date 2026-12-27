@@ -238,6 +238,25 @@ describe("/chat/stream client message id", () => {
       unsubscribe();
     }
   });
+
+  test("announces a finished turn so a parent's child list settles", async () => {
+    const res = await app.request("/api/chat/stream", {
+      method: "POST",
+      headers: AUTH,
+      body: JSON.stringify({ messages: [{ role: "user", content: "reply after 100ms" }] }),
+    });
+    expect(res.status).toBe(200);
+    const reader = res.body?.getReader();
+    await reader?.read();
+    const seen: ChangeResource[] = [];
+    const unsubscribe = changes.subscribe(({ resources }) => seen.push(...resources));
+    try {
+      while (reader && !(await reader.read()).done) {}
+      expect(seen).toContain("sessions");
+    } finally {
+      unsubscribe();
+    }
+  });
 });
 
 describe("/chat/stream account switching", () => {

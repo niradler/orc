@@ -47,7 +47,9 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads: [] } }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: { threads: [] } }),
+    );
     await page.route("**/api/sessions/live?**", (route) =>
       route.fulfill({ json: { sessions, has_more: false } }),
     );

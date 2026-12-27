@@ -80,8 +80,8 @@ import { registerRedactedSecrets } from "@orcai/core/secret-redactor";
 import { ArchiveSearchSchema, SessionSyncInputSchema } from "@orcai/core/session-archive";
 import { SessionHandoffInputSchema, SessionHandoffUploadSchema } from "@orcai/core/session-handoff";
 import {
+  AttachmentTargetSchema,
   SESSION_MESSAGE_MAX_BODY,
-  SessionAssociationSchema,
   SessionListResponseSchema,
   SessionListScopeSchema,
   SessionMessageCreateSchema,
@@ -91,7 +91,6 @@ import {
   SessionSpawnSchema,
   type SessionStatus,
   SessionStatusSchema,
-  SessionUpdateSchema,
   SessionWaitManySchema,
   SessionWaitSchema,
 } from "@orcai/core/session-messages";
@@ -103,12 +102,13 @@ import {
   type SkillRefContent,
 } from "@orcai/core/skill-service";
 import { SkillUpdateSchema } from "@orcai/core/skill-update";
+import { StandingDecisionSchema, StandingGoalSchema } from "@orcai/core/standing-goal";
 import { type TeamRequest, TeamRequestSchema } from "@orcai/core/team";
 import { DEFAULT_TTL_DAYS, TtlDaysSchema, ttlDaysLeft } from "@orcai/core/ttl";
 import type { TaskStatus } from "@orcai/core/types";
 import { AgentBackendSchema, TaskLinkTypeSchema, TaskStatusSchema } from "@orcai/core/types";
 import { AuditLog } from "@orcai/db/audit";
-import { getDb, getSqlite } from "@orcai/db/client";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { projectKbCount } from "@orcai/db/kb";
 import { KbDigestStore } from "@orcai/db/kb-digest";
 import {
@@ -120,6 +120,7 @@ import {
   type MemoryPrincipal,
   MemoryStore,
 } from "@orcai/db/memories";
+import { changeAttachment, taskReferences } from "@orcai/db/references";
 import {
   comments,
   job_run_logs,
@@ -134,6 +135,7 @@ import { ScratchpadStore } from "@orcai/db/scratchpads";
 import { AgentProjectAccess, SessionMessageStore } from "@orcai/db/session-messages";
 import { SkillHistory, type SkillListSort } from "@orcai/db/skill-history";
 import { withTaskAudit } from "@orcai/db/task-audit";
+import { systemJobReason } from "@orcai/db/tx";
 import { executeJob } from "@orcai/runner/executor";
 import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
@@ -149,6 +151,7 @@ import {
   type PendingQuestion,
   pendingQuestionSummary,
 } from "./session-questions.js";
+import { sessionTools } from "./session-tools.js";
 
 const logger = createLogger("mcp:tools");
 const SKILL_LIST_LIMIT = 30;
@@ -181,6 +184,7 @@ const monitorCreate = MonitorCreateFields.extend({
   session_id: monitorSession,
   type: z.enum(["command", "github_pr", "job_run"]),
   ...monitorInputs.command.partial().shape,
+  label: commandOptions.label.describe("Command monitors only. Omit for github_pr and job_run."),
   ...monitorInputs.github_pr.omit({ events: true }).partial().shape,
   ...monitorInputs.job_run.partial().shape,
   events: z
@@ -295,17 +299,6 @@ const sessionListToolSchema = z
     offset: z.number().int().min(0).optional().default(0),
   })
   .strict();
-const sessionUpdateToolSchema = SessionUpdateSchema.omit({ association: true }).extend({
-  session_id: z
-    .string()
-    .min(1)
-    .max(200)
-    .describe("Session id from session_start, session_list or session_status."),
-});
-const sessionAssociateToolSchema = SessionAssociationSchema.extend({
-  session_id: z.string().min(1).max(200).optional().describe("Defaults to the calling session."),
-});
-const sessionAttachmentToolSchema = z.object({ path: z.string().min(1).max(4096) }).strict();
 const sessionOptionsToolSchema = z
   .object({
     agent: harnessParam,
@@ -517,7 +510,6 @@ export const toolDefinitions = [
       .object({ id: PortForwardIdSchema, session_id: z.string().min(1).max(200).optional() })
       .strict(),
   },
-  ...previewToolDefinitions,
   {
     name: "command_request",
     description:
@@ -638,6 +630,7 @@ export const toolDefinitions = [
   },
   {
     name: "speak",
+    requiresSession: true,
     description:
       "Say a short line to the user in this conversation. It is posted to the chat and, when voice mode is on, spoken aloud. Write plain spoken sentences: no code, paths, diffs or markdown.",
     inputSchema: z.object({ text: z.string().trim().min(1).max(4000) }),
@@ -708,25 +701,7 @@ export const toolDefinitions = [
       "Find a current or past ORC chat or native coding session by title, project or status. Returns canonical session_id, source, pagination and live status. Use session_read for the transcript. Pass project all for every project or scope children for sessions this session started.",
     inputSchema: sessionListToolSchema,
   },
-  {
-    name: "session_update",
-    projectDefault: false,
-    description:
-      "Update a session's title, hidden state, or ORC chat settings (model, effort, permission_mode, send_while_running). Use session_associate to attach tasks, GitHub issues or pull requests.",
-    inputSchema: sessionUpdateToolSchema,
-  },
-  {
-    name: "session_associate",
-    description:
-      "Attach or detach a task, GitHub issue or GitHub pull request. GitHub items can be attached directly by URL.",
-    inputSchema: sessionAssociateToolSchema,
-  },
-  {
-    name: "session_attach_image",
-    description:
-      "Attach an image up to 800 KB from this conversation's workspace to the current chat reply. The thumbnail opens the image viewer and also appears in the Inspector gallery.",
-    inputSchema: sessionAttachmentToolSchema,
-  },
+  ...sessionTools,
   {
     name: "session_options",
     description:
@@ -1194,7 +1169,8 @@ export const toolDefinitions = [
   ...kbToolDefinitions,
   {
     name: "job_list",
-    description: "List all jobs with their enabled state, trigger, run count and id.",
+    description:
+      "List jobs with system flag, enabled state, trigger, run count and id. System jobs can be disabled but cannot be deleted.",
     inputSchema: z.object({
       limit: z.number().int().optional().default(20),
       project: projectParam,
@@ -1225,7 +1201,8 @@ export const toolDefinitions = [
   },
   {
     name: "job_delete",
-    description: "Delete a job addressed by id or name within the project, with its run history.",
+    description:
+      "Delete a user job by id or name within the project, including run history. For system jobs use job_update with enabled: false.",
     inputSchema: z.object({
       project: projectParam,
       job: z.string().min(1).describe("Job id or name"),
@@ -1246,15 +1223,26 @@ export const toolDefinitions = [
   {
     name: "task_link",
     description:
-      "List, add or remove links between existing tasks (blocks, blocked_by, relates_to, duplicates, clones, subtask_of, parent_of). Blocker links gate when a task may start.",
-    inputSchema: z.object({
-      project: projectParam,
-      id: z.string().describe("Task ID"),
-      action: z.enum(["list", "add", "remove"]).default("list"),
-      to_task_id: z.string().optional().describe("Target task for add"),
-      link_type: TaskLinkTypeSchema.optional().describe("Link type for add"),
-      link_id: z.string().optional().describe("Link ID for remove"),
-    }),
+      "List, add or remove links between existing tasks (blocks, blocked_by, relates_to, duplicates, clones, subtask_of, parent_of). Blocker links gate when a task may start. To attach or detach a same-project pad pass target:{kind:'pad',id} with add or remove.",
+    inputSchema: z
+      .object({
+        project: projectParam,
+        id: z.string().describe("Task ID"),
+        action: z.enum(["list", "add", "remove"]).default("list"),
+        to_task_id: z.string().optional().describe("Target task for add"),
+        link_type: TaskLinkTypeSchema.optional().describe("Link type for add"),
+        link_id: z.string().optional().describe("Link ID for remove"),
+        target: AttachmentTargetSchema.optional(),
+      })
+      .refine(
+        (v) =>
+          !v.target ||
+          (v.action !== "list" &&
+            v.to_task_id === undefined &&
+            v.link_type === undefined &&
+            v.link_id === undefined),
+        "Use target alone with add or remove",
+      ),
   },
   {
     name: "context",
@@ -1582,8 +1570,8 @@ export const toolDefinitions = [
   {
     name: "flow_status",
     description:
-      "Inspect a task's flow run: which nodes are active, the ledger of node outcomes so far, " +
-      "visit counts, and why it halted if it did.",
+      "Inspect task flow status and reviewer recordings — use tool_execute with nodes[].gateway_session_id for read-only links like [Review 1](/chat?sessionView=<id>). " +
+      "Match each visit and retry. Omit links for missing IDs. Includes active nodes, outcomes, visit counts and halt reason.",
     inputSchema: z.object({
       task: z.string().describe("Task ID"),
     }),
@@ -1591,7 +1579,7 @@ export const toolDefinitions = [
   {
     name: "monitor_create",
     description:
-      "Start a managed command (cmd.exe on Windows, /bin/sh elsewhere), observe a linked github_pr or a job_run. Always supply timeout_secs. Commands require unattended execution permission and default to session queue, or inbox for Assistant. Optional match strings report progress. Stop or restart ends owned commands. If launch is uncertain inspect monitor_status before retrying.",
+      'Start a managed command (cmd.exe on Windows, /bin/sh elsewhere), observe a linked github_pr or a job_run. Always supply timeout_secs. Attaching a PR does not start a watch. When asked to watch CI, call this tool once with type: "github_pr", url, wait_for: "checks", delivery: "queue" and timeout_secs. Omit events, label and match. Return to chat without polling. Check the returned delivery on reuse. Persistent agents require notify. Commands require unattended execution permission and default to session queue, or inbox for Assistant. Optional match strings report progress. Stop or restart ends owned commands. If launch is uncertain inspect monitor_status before retrying.',
     inputSchema: monitorCreate,
   },
   {
@@ -1608,52 +1596,67 @@ export const toolDefinitions = [
   {
     name: "goal_create",
     description:
-      "Start a goal: ORC loops a worker agent and an external success check until the check passes, " +
+      "For persistent follow-ups in private Assistant chat, pass objective, explicit project and standing (criteria, next_step, kind, optional watch_task). No shell or worker. Enable the owner's heartbeat job separately. Otherwise supply check: ORC loops a worker agent and an external success check until the check passes, " +
       "within a budget. A stalled metric switches to the next allowed agent, then a reviewer, then one " +
       "human request. Returns the goal id; watch it with goal_status.",
-    inputSchema: z.object({
-      objective: z.string().min(1).max(2000).describe("What must become true"),
-      check: z
-        .string()
-        .min(1)
-        .max(4000)
-        .describe("Shell command whose exit 0 means the goal is met; runs in the task's worktree"),
-      metric_pattern: z
-        .string()
-        .max(500)
-        .optional()
-        .describe("Regex with one capture group extracting a progress metric from check stdout"),
-      agents: z
-        .array(z.string())
-        .min(1)
-        .max(4)
-        .optional()
-        .describe("Allowed worker backends in ladder order (default: claude)"),
-      iterations: z
-        .number()
-        .int()
-        .min(1)
-        .max(200)
-        .optional()
-        .describe("Max check iterations (default 30)"),
-      tokens: z.number().int().min(1).optional().describe("Max recorded worker tokens"),
-      hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 1)"),
-      stall_limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(20)
-        .optional()
-        .describe("Unchanged-metric iterations before switching agent (default 3)"),
-      skill: z.string().optional().describe("Worker skill (default orc-coder)"),
-      project: projectParam,
-      task: z.string().optional().describe("Attach to an existing task instead of creating one"),
-    }),
+    inputSchema: z
+      .object({
+        objective: z.string().trim().min(1).max(2000).describe("What must become true"),
+        standing: StandingGoalSchema.optional(),
+        check: z
+          .string()
+          .min(1)
+          .max(4000)
+          .optional()
+          .describe(
+            "For bounded goals only. Shell command whose exit 0 means the goal is met; runs in the task's worktree",
+          ),
+        metric_pattern: z
+          .string()
+          .max(500)
+          .optional()
+          .describe("Regex with one capture group extracting a progress metric from check stdout"),
+        agents: z
+          .array(z.string())
+          .min(1)
+          .max(4)
+          .optional()
+          .describe("Allowed worker backends in ladder order (default: claude)"),
+        iterations: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Max check iterations (default 30)"),
+        tokens: z.number().int().min(1).optional().describe("Max recorded worker tokens"),
+        hours: z.number().min(0.1).max(168).optional().describe("Max wall-clock hours (default 1)"),
+        stall_limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe("Unchanged-metric iterations before switching agent (default 3)"),
+        skill: z.string().optional().describe("Worker skill (default orc-coder)"),
+        project: projectParam,
+        task: z.string().optional().describe("Attach to an existing task instead of creating one"),
+      })
+      .refine(
+        (a) =>
+          a.standing
+            ? !!a.project &&
+              a.objective.length <= 500 &&
+              Object.keys(a).every((key) => ["standing", "objective", "project"].includes(key))
+            : !!a.check,
+        "Use objective, project and standing alone, or supply a command check",
+      ),
+    projectDefault: (input) => !input.standing,
   },
   {
     name: "goal_status",
     description:
-      "A goal's live status: iteration, agent stage, stall count, tokens used, last check output, " +
+      "For a standing goal, pass the tracking task id to see its reviews, evidence and offers. For bounded goals, live status: iteration, agent stage, stall count, tokens used, last check output, " +
       "and the check history. Pass the goal id or the task id.",
     inputSchema: z.object({
       id: z.string().optional().describe("Goal ID"),
@@ -1662,8 +1665,12 @@ export const toolDefinitions = [
   },
   {
     name: "goal_stop",
-    description: "Stop a goal's flow and mark it stopped.",
-    inputSchema: z.object({ id: z.string().describe("Goal ID") }),
+    description:
+      "Stop a bounded goal. For a standing goal use its tracking id and explicit decision. Only reopen a declined topic on user request.",
+    inputSchema: z.object({
+      id: z.string().describe("Goal ID"),
+      decision: StandingDecisionSchema.optional(),
+    }),
   },
   {
     name: "flow_list",
@@ -1673,6 +1680,7 @@ export const toolDefinitions = [
     inputSchema: z.object({
       q: z.string().optional().describe("Keyword search on name and description"),
       source: z.enum(["builtin", "user", "project", "template"]).optional(),
+      project: z.string().optional().describe("Project whose folder's .orc/flows to include"),
     }),
   },
   {
@@ -1680,6 +1688,7 @@ export const toolDefinitions = [
     description: "Read a flow definition by name — its nodes, edges, limits and entry point.",
     inputSchema: z.object({
       name: z.string().describe("Flow name (e.g. 'orc-default')"),
+      project: z.string().optional().describe("Project whose folder's .orc/flows to include"),
     }),
   },
   {
@@ -1723,9 +1732,17 @@ export const toolDefinitions = [
   description: string;
   inputSchema: z.ZodObject;
   projectDefault?: ProjectDefaultPolicy;
+  requiresSession?: boolean;
 }[];
 
-export type ToolName = (typeof toolDefinitions)[number]["name"];
+export const desktopToolDefinitions = [...toolDefinitions, ...previewToolDefinitions] as const;
+const registeredTools = new Map<string, (typeof desktopToolDefinitions)[number]>();
+for (const tool of desktopToolDefinitions) {
+  if (registeredTools.has(tool.name)) throw new Error(`Duplicate MCP tool: ${tool.name}`);
+  registeredTools.set(tool.name, tool);
+}
+
+export type ToolName = (typeof desktopToolDefinitions)[number]["name"];
 
 export type ToolOptions = {
   memoryPrincipal?: () => MemoryPrincipal | undefined;
@@ -2156,7 +2173,12 @@ function privilegedJob(
   level: number,
 ): string | null {
   const action = job.action as
-    | { type?: unknown; permissions?: AgentPermission; options?: ChatAgentOptions }
+    | {
+        type?: unknown;
+        permissions?: AgentPermission;
+        options?: ChatAgentOptions;
+        memory_digest?: { native_mode?: string };
+      }
     | null
     | undefined;
   if (level >= 4) return null;
@@ -2168,6 +2190,8 @@ function privilegedJob(
   )
     return "sets environment variables";
   if (action?.type !== "agent") return null;
+  if (action.memory_digest?.native_mode && action.memory_digest.native_mode !== "off")
+    return "accesses native project memories";
   const permissions = action.permissions ?? "ask";
   const rank = { read_only: 0, ask: 1, accept_edits: 2, auto: 4 } as const;
   if (rank[permissions] > level) return `runs with permissions ${permissions}`;
@@ -2220,6 +2244,8 @@ async function runTool(
   if (home && !isKbTool(name)) args = { ...inputArgs, project: home.name };
   if (options.denied?.(name, args as Record<string, unknown>))
     throw new ValidationError(`${name} is not available in this session`);
+  const registered = registeredTools.get(name);
+  if (registered && "execute" in registered) return registered.execute(args, options);
   if (name.startsWith("flow_")) {
     const result = await callFactoryTool(
       name,
@@ -2297,8 +2323,7 @@ async function runTool(
   if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
     if (options.projectScopes && options.projectScopes.length === 0)
       throw new ForbiddenError("No projects are selected in this MCP connection");
-    const definition = toolDefinitions.find((tool) => tool.name === name);
-    const input = definition?.inputSchema.parse(args) as {
+    const input = registered?.inputSchema.parse(args) as {
       session_id?: string;
       id?: string;
       port?: number;
@@ -2324,8 +2349,11 @@ async function runTool(
     if (typeof output === "object" && output !== null) setData?.(output as Record<string, unknown>);
     return JSON.stringify(output);
   }
-  if (previewToolDefinitions.some((tool) => tool.name === name))
+  if (registered && "preview" in registered) {
+    if (!options.previewScope)
+      throw new ForbiddenError("Desktop tools require a desktop connection");
     return executePreviewTool(name, args, options.previewScope);
+  }
   if (name.startsWith("channel_")) {
     const schema =
       name === "channel_list"
@@ -2773,38 +2801,6 @@ async function runTool(
     return JSON.stringify(
       coordinator ? { ...result, coordinator_session_id: coordinator } : result,
     );
-  }
-  if (name === "session_update") {
-    const { session_id, ...patch } = sessionUpdateToolSchema.parse(args);
-    return JSON.stringify(
-      await orcApi("PATCH", `/sessions/live/${encodeURIComponent(session_id)}`, {
-        body: patch,
-        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
-      }),
-    );
-  }
-  if (name === "session_associate") {
-    const { session_id, ...association } = sessionAssociateToolSchema.parse(args);
-    const session = session_id ?? (options.coordinatorSessionId ? null : options.agentSessionId);
-    if (!session) throw new ValidationError("Specify the session for this association");
-    const linked = await orcApi<{ id: string }>(
-      "PATCH",
-      `/sessions/live/${encodeURIComponent(session)}`,
-      {
-        body: { association },
-        ...(options.agentSessionId ? { headers: { "X-ORC-Session": options.agentSessionId } } : {}),
-      },
-    );
-    return JSON.stringify({ session_id: linked.id, ...association });
-  }
-  if (name === "session_attach_image") {
-    const session = options.agentSessionId;
-    if (!session || options.coordinatorSessionId)
-      throw new ForbiddenError("Attach images from a session-bound MCP connection");
-    const { path } = sessionAttachmentToolSchema.parse(args);
-    const query = new URLSearchParams({ session_id: session, target: path });
-    const result = await orcApi("GET", `/desktop-preview/image?${query}`);
-    return JSON.stringify({ session_id: session, status: "completed", result });
   }
   if (name === "session_answer") {
     const input = z
@@ -3740,21 +3736,22 @@ async function runTool(
         ),
         limit: limit ?? 20,
       });
-      setData?.({
-        jobs: rows.map((j) => ({
-          id: j.id,
-          name: j.name,
-          enabled: j.enabled,
-          trigger_type: j.trigger_type,
-          run_count: j.run_count,
-          project_id: j.project_id,
-        })),
-      });
-      if (rows.length === 0) return "No jobs defined.";
-      return rows
+      const listed = rows.map((j) => ({
+        id: j.id,
+        name: j.name,
+        system: systemJobReason(j) !== null,
+        enabled: j.enabled,
+        trigger_type: j.trigger_type,
+        run_count: j.run_count,
+        project_id: j.project_id,
+      }));
+      setData?.({ jobs: listed });
+      if (listed.length === 0) return "No jobs defined.";
+      return listed
         .map(
           (j) =>
             `${j.enabled ? "●" : "○"} ${j.name.padEnd(24)} ${j.trigger_type.padEnd(12)} runs:${j.run_count} [id: ${j.id}]` +
+            (j.system ? " [system job, can disable, cannot delete]" : "") +
             (options.projectScopes && options.projectScopes.length > 1
               ? ` [project: ${options.projectScopes.find((p) => p.id === j.project_id)?.name}]`
               : ""),
@@ -3841,6 +3838,8 @@ async function runTool(
     case "job_delete": {
       const { project, job } = args as { project?: string; job: string };
       const stored = await findJob(job, project, projectAccess());
+      const protection = systemJobReason(stored);
+      if (protection) throw new ValidationError(protection);
       const { id } = stored;
       const caller = await callerPermission(options);
       const reason = privilegedJob(stored, caller.level);
@@ -3890,16 +3889,23 @@ async function runTool(
     }
 
     case "task_link": {
-      const { id, action, to_task_id, link_type, link_id } = args as {
+      const { id, action, to_task_id, link_type, link_id, target } = args as {
+        target?: z.infer<typeof AttachmentTargetSchema>;
         id: string;
         action?: "list" | "add" | "remove";
         to_task_id?: string;
         link_type?: z.infer<typeof TaskLinkTypeSchema>;
         link_id?: string;
       };
-      const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
-      if (!task) throw new NotFoundError("Task", id);
-      projectAccess().require(task.project_id);
+      if (target && (action === "add" || action === "remove")) {
+        changeAttachment(getSqlite(db), id, target, action, projectAccess());
+        return `${action === "add" ? "Attached" : "Detached"} pad ${target.id} ${action === "add" ? "to" : "from"} task ${id}`;
+      }
+      if (action === "add" || action === "remove") {
+        const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
+        if (!task) throw new NotFoundError("Task", id);
+        projectAccess().require(task.project_id);
+      }
       if (action === "add") {
         if (!to_task_id || !link_type)
           throw new ValidationError("Adding a link requires to_task_id and link_type");
@@ -3936,17 +3942,17 @@ async function runTool(
           .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
         return `Removed link ${link_id}`;
       }
-      const rows = (
-        await db.query.task_links.findMany({
-          where: sql`${task_links.from_task_id} = ${id} OR ${task_links.to_task_id} = ${id}`,
-        })
-      ).filter((link) =>
-        canAccessTask(link.from_task_id === id ? link.to_task_id : link.from_task_id),
+      const {
+        links: rows,
+        watched_task: watched,
+        attachments: pads,
+      } = taskReferences(db, id, projectAccess());
+      const lines = rows.map(
+        (l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`,
       );
-      if (rows.length === 0) return `No links for task ${id}.`;
-      return rows
-        .map((l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`)
-        .join("\n");
+      if (watched?.kind === "task") lines.push(`Watched task: ${watched.id}`);
+      for (const pad of pads) lines.push(`[pad: ${pad.id}] ${JSON.stringify(pad.label)}`);
+      return lines.join("\n") || `No links for task ${id}.`;
     }
 
     case "context": {
@@ -4673,6 +4679,21 @@ async function runTool(
     }
 
     case "goal_create": {
+      if (inputArgs?.standing) {
+        if (!inputArgs.project)
+          throw new ValidationError("Standing goals require an explicit project");
+        const project = resolveProjectId(inputArgs.project as string);
+        if (!project) throw new ValidationError("Standing goals require an explicit project");
+        projectAccess().require(project.id);
+        const { createStandingGoal, standingStatus } = await import("@orcai/runner/standing-goals");
+        const id = createStandingGoal(
+          bound,
+          project.id,
+          String(inputArgs.objective),
+          inputArgs.standing,
+        );
+        return JSON.stringify(standingStatus(id, bound));
+      }
       const a = args as {
         objective: string;
         check: string;
@@ -4715,6 +4736,11 @@ async function runTool(
 
     case "goal_status": {
       const { id, task } = args as { id?: string; task?: string };
+      if (id || task) {
+        const { standingStatus } = await import("@orcai/runner/standing-goals");
+        const result = standingStatus(id || task || "", bound);
+        if (result) return JSON.stringify(result);
+      }
       const { getGoal, getTaskGoal } = await import("@orcai/runner/goal-service");
       if (id) {
         const found = await getGoal(id);
@@ -4733,6 +4759,10 @@ async function runTool(
     }
 
     case "goal_stop": {
+      if (inputArgs?.decision) {
+        const { decideStandingGoal } = await import("@orcai/runner/standing-goals");
+        return JSON.stringify(decideStandingGoal(String(inputArgs.id), inputArgs.decision, bound));
+      }
       const { id } = args as { id: string };
       const { getGoal, stopGoal } = await import("@orcai/runner/goal-service");
       const found = await getGoal(id);
@@ -4803,9 +4833,10 @@ async function runTool(
     }
 
     case "flow_list": {
-      const { q, source } = args as {
+      const { q, source, project } = args as {
         q?: string;
         source?: "builtin" | "user" | "project" | "template";
+        project?: string;
       };
       if (source === "template") {
         const flows = templateCatalog()
@@ -4823,11 +4854,15 @@ async function runTool(
           : "No templates found.";
       }
       const { listFlows, listBrokenFlows } = await import("@orcai/core/flow-service");
+      const projectId = project ? (resolveProjectId(project)?.id ?? null) : null;
+      if (projectId) projectAccess().require(projectId);
+      const projectDir = projectFolder(projectId);
       const flows = listFlows({
         ...(q ? { q } : {}),
         ...(source ? { source } : {}),
+        projectDir,
       });
-      const broken = listBrokenFlows();
+      const broken = listBrokenFlows(projectDir);
       setData?.({ flows, broken });
       if (flows.length === 0) return "No flows found.";
       const lines = flows.map(
@@ -4844,9 +4879,11 @@ async function runTool(
     }
 
     case "flow_read": {
-      const { name: flowName } = args as { name: string };
+      const { name: flowName, project } = args as { name: string; project?: string };
       const { readFlow } = await import("@orcai/core/flow-service");
-      const flow = readFlow(flowName);
+      const projectId = project ? (resolveProjectId(project)?.id ?? null) : null;
+      if (projectId) projectAccess().require(projectId);
+      const flow = readFlow(flowName, projectFolder(projectId));
       if (!flow) {
         setData?.({ name: flowName, found: false });
         return `Flow not found: ${flowName}`;
@@ -4922,7 +4959,8 @@ async function runTool(
           .where(eq(tasks.id, taskId));
       } else {
         const { readFlow } = await import("@orcai/core/flow-service");
-        if (!readFlow(flowName as string)) return `Flow not found: ${flowName}`;
+        if (!readFlow(flowName as string, projectFolder(target.project_id)))
+          return `Flow not found: ${flowName}`;
         await db
           .update(tasks)
           .set({

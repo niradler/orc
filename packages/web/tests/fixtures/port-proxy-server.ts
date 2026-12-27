@@ -144,6 +144,8 @@ async function startApp(mode: string, base: string, port = 0): Promise<ViteDevSe
   const vite = await createServer({
     configFile: false,
     root,
+    // Both preview apps can inherit the same ancestor package and overwrite its optimized deps.
+    cacheDir: join(root, ".vite"),
     base,
     plugins: [
       react(),

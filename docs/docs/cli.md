@@ -27,14 +27,14 @@ Commands that take a project (`task`, `job`, `mem`, `kb`) default to the active 
 | --- | --- |
 | `orc daemon start` | Run API, scheduler, file watchers, channels and task loop as one process |
 | `orc daemon stop [--force] [--timeout <s>]` | Wait up to 30 seconds by default for active turns. `--force` stops immediately. |
-| `orc daemon restart [--force] [--timeout <s>]` | Stop gracefully, then start again in the background (appending stdout/stderr to `~/.orc/daemon.log`) |
+| `orc daemon restart [--force] [--timeout <s>]` | Stop gracefully, then start again in the background (appending stdout/stderr to `ORC_HOME/daemon.log`) |
 | `orc daemon status` | Scheduler state and next run times of active jobs |
 | `orc daemon install [--force]` | Register the daemon to start on login/boot and start it now |
 | `orc daemon uninstall` | Remove the auto-start registration |
 | `orc logs` | Read recent daemon and worker logs (`-n/--lines`, `-l/--level`, `--ns`, `-q/--query`, `--source orc\|daemon\|all`, `--local`) |
 | `orc api` | Start the API server only |
 | `orc mcp [--mode meta\|full]` | Start the MCP server on stdio. See [MCP](./mcp.md) |
-| `orc home` | Show `~/.orc` files (including `logs/orc.log` and `daemon.log`), daemon state and API config |
+| `orc home` | Show `ORC_HOME` files (including `logs/orc.log` and `daemon.log`), daemon state and API config |
 | `orc status` | API health and counts |
 | `orc doctor` | Check which agent backends are usable on this machine |
 | `orc schema [resource] [--list]` | Show resource schemas from the running API's OpenAPI spec |
@@ -155,7 +155,7 @@ Use `-p <name>` or `--project <name>` on each KB command that targets a base, do
 
 Use `--no-project` to target global knowledge and `--global` to create a global KB.
 
-By default you see the active project and global knowledge bases. If the current folder belongs to another project, select the intended project before writing. Check ownership with `orc kb list --scope all`.
+By default you see the active project and global knowledge bases; with no active project, pass `-p <name>` or `--no-project` (global only). If the current folder belongs to another project, select the intended project before writing. Check ownership with `orc kb list --scope all`.
 
 To recover misfiled documents, ask [Assistant to move them](./mcp.md#knowledge-bases).
 
@@ -178,7 +178,7 @@ To recover misfiled documents, ask [Assistant to move them](./mcp.md#knowledge-b
 | `orc kb status` | Counts, jobs, embeddings, parsers |
 | `orc kb settings` | `--parser auto\|basic\|docling`, `--embedding-provider`, `--embedding-model`, `--embedding-url`, `--embedding-key` |
 | `orc kb comment list\|add\|resolve\|dismiss\|reopen` | Comments on a KB or document (`--doc`) |
-| `orc kb digest show\|template\|set\|run\|runs\|rm` | Inspect, configure or run a digest. See `orc kb digest set --help` for scheduling and backend flags. |
+| `orc kb digest show\|template\|set\|run\|runs\|rm` | Inspect, configure or run a digest. For [scheduled batching](./concepts.md#scheduled-digests), use `orc kb digest set <kb> --min-items 3 --max-age-minutes 1440`. |
 | `orc kb sources list\|add\|scan\|rm` | Local folders synced into a KB; `add` takes `--pattern <glob>` |
 | `orc kb docling status\|install\|remove` | Optional Docling parser |
 
@@ -294,6 +294,7 @@ Channels**; see [Notifications → Inbound rules](./notifications.md#inbound-rul
 | Command | Main flags |
 | --- | --- |
 | `orc channels list` | Connections with status, destination and rule counts |
+| `orc channels rm <id>` | Stop and remove a connection with its routes, recipients and stored credentials |
 | `orc channels send` | `--connection <id>`, `--target <id>`, `--text <text>`, `--thread <id>` |
 | `orc channels test` | `--connection <id>`, `--sender <id>`, `--chat <id>`, `--text <text>`, `--thread <id>`, `--direct`, `--mention`, `--followup` — shows which rule would match, without running it |
 

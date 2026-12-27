@@ -13,6 +13,8 @@ Use **Settings** for everyday changes. For a service or container, use environme
 
 Changing the default leaves existing chats alone. Switching accounts for the same agent carries over limited history. Switching agents starts a new conversation.
 
+Under **Settings → Agents → Chat**, clear **Generate session titles with AI** and select **Save chat defaults** to keep titles local. The setting is on by default. For eligible new local Claude Code and Codex chats, ORC sends up to 1,200 characters of the opening request to a low-cost model on the same provider. This can count toward usage. ORC keeps the local title for remote chats, providers without a supported model and workspaces with environment overrides or project settings that could change the provider.
+
 ### Separate Claude, Codex, Cursor and Pi accounts
 
 Enable **Use a separate account** when creating a provider. For an existing provider, choose **Config directory**. Use a different directory for each account.
@@ -71,6 +73,7 @@ Set these server-wide preferences in **Settings → Notifications → Automatic 
 
 | Config key | Default | Allowed |
 | --- | --- | --- |
+| `preferences.notify_external_sessions` | false | Include notifications from sessions discovered outside ORC |
 | `preferences.notification_retention_days` | 30 | 1–3650 |
 | `preferences.audit_retention_days` | 90 | 1–3650 |
 | `preferences.job_history_retention_days` | 90 | 1–3650 |
@@ -169,6 +172,8 @@ Automatic pickup is off by default. Choose the [task flow](./task-flows.md) and 
 | `agent_loop.max_node_retries` | `2` | `ORC_AGENT_LOOP_MAX_NODE_RETRIES` |
 | `agent_loop.max_flow_runs_per_task` | `6` | `ORC_AGENT_LOOP_MAX_FLOW_RUNS` |
 
+`agent_loop.max_workers` is shared by flow agent steps, agent jobs and knowledge base digests. An agent job or digest that finds every slot busy shows as **Queued** and starts when a slot frees, in trigger order. It fails if no slot frees within 15 minutes, and the error names the sessions holding the slots. The job timeout starts only when the run starts. A run still queued when ORC restarts fails and needs to be triggered again.
+
 ### `runner` (jobs)
 
 | Key | Default | Env |
@@ -185,6 +190,15 @@ Automatic pickup is off by default. Choose the [task flow](./task-flows.md) and 
 | `context.layer1_task_limit` | `10` | `ORC_LAYER1_TASKS` | Tasks in the `context` result |
 | `context.layer1_memory_limit` | `30` | `ORC_LAYER1_MEMORIES` | Memories in the `context` result |
 | `memory.max_content_chars` | `800` | none | Longest memory content |
+
+### `agent_output`
+
+Size limits for agent output (Claude, Codex, OpenCode and other ACP agents, Pi). A single protocol message over `max_message_bytes` fails the turn. Once a turn's tool output passes `max_turn_bytes`, each further tool input and result is stored and streamed as its first 4 KB with a `[trimmed N characters]` note, and the turn keeps running. The agent itself still sees the full output.
+
+| Key | Default | Env | Purpose |
+| --- | --- | --- | --- |
+| `agent_output.max_message_bytes` | `67108864` (64 MiB) | `ORC_AGENT_MAX_MESSAGE_BYTES` | Largest single protocol message from an agent |
+| `agent_output.max_turn_bytes` | `8388608` (8 MiB) | `ORC_AGENT_MAX_TURN_BYTES` | Tool output one turn keeps in full. Every turn is stored in the conversation, so this bounds how much opening a conversation loads |
 
 ### `knowledge`
 
@@ -228,6 +242,8 @@ Open **Settings → Connections → Channels** and add a connection. Pair an aut
 | Telegram | `env:ORC_TELEGRAM_TOKEN` |
 | Slack bot | `env:ORC_SLACK_BOT_TOKEN`, `env:ORC_SLACK_APP_TOKEN` |
 | Slack user | `env:ORC_SLACK_USER_TOKEN`, `env:ORC_SLACK_USER_COOKIE` |
+
+On a Slack user connection, a channel join comes from `slack:system:channel_join`. The member named in the notice does not count as the sender or a mention. To handle joins, allow that sender on the recipient and match it in an inbound sender rule. Rules that accept every sender can also match notices. System senders cannot use named-user privileges.
 
 ### `speech`, `tts`
 

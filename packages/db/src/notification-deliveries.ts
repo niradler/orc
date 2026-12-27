@@ -96,6 +96,11 @@ export class NotificationDeliveryStore {
           .query("DELETE FROM notification_destinations WHERE connection=? AND target=?")
           .run(row.connection, row.target);
   }
+  removeConnection(connection: string): void {
+    this.db.query("DELETE FROM notification_destinations WHERE connection=?").run(connection);
+    this.db.query("DELETE FROM notification_deliveries WHERE connection_id=?").run(connection);
+    this.db.query("DELETE FROM notification_receipt_pins WHERE connection=?").run(connection);
+  }
   enqueue(connections: readonly ChannelConnection[]): void {
     this.syncDestinations(connections);
     this.db

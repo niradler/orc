@@ -149,7 +149,7 @@ test("a remote desktop window cannot edit the servers from the remote page", asy
     });
   });
   await gotoView(page, "settings");
-  await page.goto("/settings?settingsSection=connection");
+  await page.goto("/settings?settingsSection=servers");
   await expect(page.getByTestId("host-row-api")).toContainText("https://orc.example.com");
   await expect(page.getByTestId("desktop-host-add")).toHaveCount(0);
   await expect(page.getByTestId("desktop-connection-local")).toBeVisible();

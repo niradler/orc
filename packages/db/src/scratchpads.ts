@@ -60,6 +60,13 @@ export function installScratchpads(sqlite: Database): void {
       keep_alive INTEGER NOT NULL DEFAULT 0,
       expiry_skipped_reason TEXT
     );
+    CREATE TABLE IF NOT EXISTS task_attachments (
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      target_kind TEXT NOT NULL CHECK(target_kind='pad'),
+      target_id TEXT NOT NULL REFERENCES scratchpads(id) ON DELETE CASCADE,
+      PRIMARY KEY(task_id,target_kind,target_id)
+    );
+    CREATE INDEX IF NOT EXISTS task_attachments_reverse ON task_attachments(target_kind,target_id,task_id);
     CREATE INDEX IF NOT EXISTS scratchpads_project_idx ON scratchpads(project_id, updated_at);
     CREATE INDEX IF NOT EXISTS scratchpads_session_idx ON scratchpads(session_id);
     CREATE INDEX IF NOT EXISTS scratchpads_delete_after_idx
@@ -406,6 +413,14 @@ export class ScratchpadStore {
    * Skill files live on disk and are not scanned here.
    */
   private referenceReason(id: string): string | null {
+    if (
+      this.sqlite
+        .query(
+          "SELECT 1 FROM task_attachments a JOIN tasks t ON t.id=a.task_id JOIN scratchpads p ON p.id=a.target_id AND p.project_id=t.project_id WHERE a.target_kind='pad' AND a.target_id=? LIMIT 1",
+        )
+        .get(id)
+    )
+      return "referenced by a task";
     const checks: {
       table: string;
       column: string;

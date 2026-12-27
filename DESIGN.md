@@ -317,6 +317,9 @@ Dark chrome uses equal RGB channels. Sidebar, header and main canvas share the
 same #000000 background: one continuous workspace, not contrasting panels. Avoid
 even a subtle blue cast. This reflects Nir’s preference after
 the Activity comparison. Fonts remain; control sizing follows the compact platform rules above.
+Black is the default dark background and off-white the default light one. Charcoal and
+a custom color are per-browser choices. A custom color derives its surfaces, borders and
+text in `packages/web/src/lib/background.ts`, which keeps text at 4.5:1 or better.
 Appearance offers System, Dark and Light, plus a high-contrast variant of each
 theme. Dark remains the initial default; System follows `prefers-color-scheme`
 live; an explicit choice persists. Terminal ANSI, diff and syntax colors derive
@@ -441,7 +444,22 @@ Larger screens offer a resizable panel and a full-screen icon. Keep the same
 conversation and stream while switching presentation. Use one compact header and
 composer; activity indicators must not move or obscure Send/Stop.
 
-Put the model choice in the composer and conversation history in the header.
+Keep the title clear of duplicate status icons. Show progress and requests in the
+conversation and status in the session list. Show the local date and time below
+each message beside a visible message actions menu on desktop and phone. Preserve
+native text selection and keyboard access.
+
+Use one bottom composer for an interactive session. Keep the provider mark and model
+together with permissions in one menu. Use **+** for attachments. Show Voice when
+available and dictation only when
+configured and enabled. Show queue and steering controls only when they apply.
+An empty delivery history takes no space. An explicit read-only transcript identifies
+itself, offers search and puts analytics in the actions menu. It has no send form or
+prompt to enter chat. Opening it must leave the stored conversation unchanged.
+
+Recents and Projects share session rows. The title opens the conversation, the
+provider icon reveals details and the overflow menu groups actions. Keep the
+menu reachable by keyboard and touch. Show the project only when it adds context.
 Keep provider thinking and tool input/results collapsed by default, with native
 details/summary keyboard and touch interaction. Show real provider events only;
 use the responding indicator while a provider is quiet. Preserve activity with
@@ -489,8 +507,8 @@ the logic and available actions stay the same on desktop and phone.
   locally. Tables never squeeze their columns onto a phone. Detail sheets fill
   the phone width with a page-like header and close action.
 - **Chat on phone is a full-screen sheet with one compact header row:** a
-  Sessions trigger, truncated title with a project · host subtitle, then
-  actions. Session history opens as a full-screen drawer. Pending permissions
+  Sessions trigger, truncated title with project subtitle and compact actions.
+  Open the title menu for workspace details such as host, branch and folder. Session history opens as a full-screen drawer. Pending permissions
   and questions stay pinned above the composer with 44px answer controls, so a
   notification can be answered without hunting through the conversation. The
   composer respects the visual viewport and safe areas; opening chat does not

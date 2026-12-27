@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { safeProviderCode } from "./providers/base.js";
+import { providerFailureMessage, safeProviderCode } from "./providers/base.js";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -12,6 +12,7 @@ afterEach(() => {
 test("provider diagnostics accept only known codes and never raw errors or credentials", () => {
   expect(safeProviderCode("Channel provider: network_or_timeout")).toBe("network_or_timeout");
   expect(safeProviderCode("http_409_code_409")).toBe("http_409_code_409");
+  expect(safeProviderCode("session_expired: Slack rejected this session")).toBe("session_expired");
   for (const value of [
     "https://api.telegram.org/botPRIVATE/getUpdates",
     "PRIVATE",
@@ -19,6 +20,26 @@ test("provider diagnostics accept only known codes and never raw errors or crede
     "x".repeat(10000),
   ])
     expect(safeProviderCode(value)).toBe("provider_failure");
+});
+
+test("provider failures show what the provider rejected instead of internal codes", () => {
+  expect(providerFailureMessage("telegram", "http_401_code_401")).toContain(
+    "Telegram rejected the bot token",
+  );
+  expect(providerFailureMessage("telegram", "http_404_code_404")).toContain(
+    "Telegram rejected the bot token",
+  );
+  expect(providerFailureMessage("github", "http_401_code_0")).toContain(
+    "GitHub rejected the token",
+  );
+  expect(providerFailureMessage("slack", "invalid_auth")).toContain("Slack rejected the bot token");
+  expect(providerFailureMessage("slack-user", "session_expired: raw detail")).toContain(
+    "Slack rejected this user session",
+  );
+  expect(providerFailureMessage("slack", "workspace_mismatch: raw detail")).toContain(
+    "different workspaces",
+  );
+  expect(providerFailureMessage("telegram", "http_500_code_500")).not.toMatch(/http_|code_/);
 });
 
 test("polling failure and recovery persist safe JSON log entries without repeating every poll", () => {

@@ -1,16 +1,21 @@
+import {
+  DEFAULT_DIGEST_DAYS,
+  MEMORY_DIGEST_INSTRUCTIONS,
+  type Routine,
+  RoutineSchema,
+} from "@orcai/core/job-actions";
 import type { JobCreateFieldsSchema } from "@orcai/core/job-input";
 import type { z } from "zod";
 
-type JobTemplate = z.input<typeof JobCreateFieldsSchema>;
+type JobTemplate = z.input<typeof JobCreateFieldsSchema> & { name: Routine };
 
 export function memoryDigestJob(
   projectId: string,
-  projectName: string,
   agent: string,
-  staleDays = 30,
+  staleDays = DEFAULT_DIGEST_DAYS,
 ): JobTemplate {
   return {
-    name: "memory-digest",
+    name: RoutineSchema.enum["memory-digest"],
     description: "Merge, correct and promote this project's memories to its KB topic doc.",
     project_id: projectId,
     trigger_type: "cron",
@@ -23,11 +28,8 @@ export function memoryDigestJob(
       agent,
       permissions: "read_only",
       mcp: "meta",
-      prompt: [
-        "Read the memory-digest skill with skill_read and follow it exactly.",
-        `project: ${projectName}`,
-        `stale_days: ${staleDays}`,
-      ].join("\n"),
+      prompt: MEMORY_DIGEST_INSTRUCTIONS,
+      memory_digest: { stale_days: staleDays },
     },
   };
 }
@@ -40,7 +42,7 @@ export function morningBriefJob(
 ): JobTemplate {
   const builtin = instanceId === "assistant";
   return {
-    name: "morning-brief",
+    name: RoutineSchema.enum["morning-brief"],
     description: builtin
       ? "Weekday 9am brief of open tasks and sessions across projects."
       : "Weekday 9am brief of this agent's open tasks and sessions.",
@@ -65,6 +67,27 @@ export function morningBriefJob(
         "Store output by kind: a short brief goes entirely in the card; a long report for today goes in a pad with ttl 1d and the card holds the summary and pad link; lasting knowledge goes to the project's KB topic doc and the card holds the summary and citation; work you find becomes a task and the card holds the summary and task link.",
         "With no open work, send nothing. Do not use channel_send.",
       ].join("\n"),
+    },
+  };
+}
+
+export function heartbeatJob(projectId: string, agent: string, owner: string): JobTemplate {
+  return {
+    name: RoutineSchema.enum.heartbeat,
+    description: "Review standing goals and send due follow-ups to the owning conversation.",
+    project_id: projectId,
+    trigger_type: "cron",
+    cron_expr: "0 * * * *",
+    enabled: false,
+    timeout_secs: 60,
+    notify_on: "never",
+    action: {
+      type: "agent",
+      agent,
+      permissions: "read_only",
+      mcp: "none",
+      heartbeat: { owner },
+      prompt: "Review standing goals using ORC task evidence and outreach limits.",
     },
   };
 }

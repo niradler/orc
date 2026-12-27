@@ -19,7 +19,14 @@ ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependen
 
 ## Structural rules
 
+- Put an agent's role and capability examples in its APM agent profile. Reserve skills for reusable procedures. Check the effective prompt on both existing and fresh installations, including a user-edited profile.
+- Use structured job settings and a deterministic check before allocating a worker. Route the result through the flow engine. A prompt rewrite must not change the schedule. Test idle, due, failed and manual runs.
+- Start with the shared tool catalog. Add platform-specific tools only for the originating client. A desktop watching a web conversation grants no control to the web turn. Keep file links and attachments usable on both platforms.
+- Enforce permission changes in the API using the authenticated caller, direct spawn relationship and current permission ceiling. Treat discovery and authorization as separate checks.
+- When retiring a tool, remove its callable name from every dispatch path. Keep legacy transcript rendering isolated from execution. Confirm any requested compatibility exception with the user.
 - **Reuse first**: trace existing modules, hooks, routes, and shared Zod schemas before adding new abstractions. Prefer generic, extensible flows over one-off branches.
+- **Register handlers** in the existing catalog with a typed factory. Keep each name, input schema, defaults and handler together. Dispatch by registered key after shared authorization and validation. Reject duplicate keys and unknown operations. For MCP, use `packages/mcp/src/define-tool.ts` as in `session-tools.ts` and spread the new definitions into `toolDefinitions`. Do not extend a chain of tool-name comparisons.
+- **Use enums for closed sets** such as operation names, states and modes. Reuse the shared Zod enum and its `.enum` members for wire values, infer the type, and keep serialized values stable. Use a named enum for internal discriminators. Keep free-form user values as strings.
 - **Contracts live in `@orcai/core`**: define request/response/domain shapes once with Zod, infer TypeScript types from them, and import those types across `db`, `api`, `mcp`, and `web`.
 - **Database changes**: add idempotent migrations (`PRAGMA table_info` + `ALTER TABLE` or schema migration) so existing local `~/.orc/orc.db` files upgrade cleanly without data loss.
 - **API contract sync**: after adding or modifying any OpenAPI route or schema, run `bun run sdk:generate` and commit `packages/sdk/src/openapi.gen.ts`.
@@ -31,7 +38,7 @@ ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependen
 
 - **Do not add comments that narrate code** or explain _what_ a function, variable, or block does. Use clear names and small focused helpers instead.
 - Reserve inline comments strictly for non-obvious invariants, subtle concurrency/platform traps, or external protocol quirks that would otherwise cause the next editor to break working behavior.
-- Put user-visible behavior (CLI commands/flags, MCP tools, REST routes, config keys, env vars, install/deploy steps) in the matching `docs/docs/` page in the same PR. Add new pages to `docs/.vitepress/config.ts`, use relative links (`./cli.md`), and verify with `bun run docs:build`.
+- Apply [the documentation rule](../../../AGENTS.md#documentation) before editing a guide. Keep bug explanations in the PR and regression tests. Add new pages to `docs/.vitepress/config.ts`, use relative links (`./cli.md`), and verify with `bun run docs:build`.
 - Put internal design specs and troubleshooting notes in `docs/internal/` (kept in repo, not published).
 
 ## Private local references (`./.examples/`)

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { LoaderCircle, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type Terminal } from "@/api/client";
-import { ActionHelp } from "@/components/ActionHelp";
+import { chipOption } from "@/components/ComposerChip";
 import { useChat } from "@/hooks/useChat";
 import { runningTerminalForSession } from "@/lib/terminal-links";
 import { useTerminals } from "@/lib/terminals";
@@ -117,11 +117,9 @@ export function useChatContinueInTerminal({
 export function ChatContinueInTerminal({
   control,
   onOpen,
-  labelled = false,
 }: {
   control: ReturnType<typeof useChatContinueInTerminal>;
   onOpen?: () => void;
-  labelled?: boolean;
 }) {
   if (!control.available) return null;
   const button = (
@@ -134,49 +132,28 @@ export function ChatContinueInTerminal({
       onClick={async () => {
         if (await control.open()) onOpen?.();
       }}
-      className={
-        labelled
-          ? "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-on-surface-variant hover:bg-surface disabled:opacity-40"
-          : "inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface disabled:opacity-40"
-      }
+      className={chipOption}
     >
       {control.pending ? (
         <LoaderCircle size={17} aria-hidden className="motion-safe:animate-spin" />
       ) : (
         <SquareTerminal size={17} />
       )}
-      {labelled && (control.pending ? "Opening terminal…" : "Continue in terminal")}
+      {control.pending ? "Opening terminal…" : "Continue in terminal"}
     </button>
   );
   return (
-    <div className={labelled ? undefined : "relative"}>
-      {labelled ? (
-        button
-      ) : (
-        <ActionHelp label="Continue in terminal" description={control.reason}>
-          {button}
-        </ActionHelp>
+    <>
+      {button}
+      {control.error && (
+        <p
+          role="alert"
+          data-testid="chat-continue-terminal-error"
+          className="px-2 pb-1 text-xs text-error wrap-break-word"
+        >
+          {control.error}
+        </p>
       )}
-      {control.error &&
-        (labelled ? (
-          // Inside the actions menu: an absolute popup wider than the menu is
-          // clipped by its scroll area, so keep the message in flow.
-          <p
-            role="alert"
-            data-testid="chat-continue-terminal-error"
-            className="px-2 pb-1 text-xs text-error wrap-break-word"
-          >
-            {control.error}
-          </p>
-        ) : (
-          <p
-            role="alert"
-            data-testid="chat-continue-terminal-error"
-            className="absolute right-0 top-full z-50 w-64 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-background p-3 text-sm text-error wrap-break-word"
-          >
-            {control.error}
-          </p>
-        ))}
-    </div>
+    </>
   );
 }

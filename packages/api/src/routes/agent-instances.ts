@@ -22,7 +22,12 @@ import {
   saveDefinition,
 } from "../sessions/agent-definitions.js";
 import { assistantProject, assistantProvider } from "../sessions/assistant.js";
-import { currentAssistant, openAssistant, rearmAssistantHandoff, seedAssistant } from "./chat.js";
+import {
+  latestAssistantThread,
+  openAssistant,
+  rearmAssistantHandoff,
+  seedAssistant,
+} from "./chat.js";
 
 const app = createRouter();
 const params = z.object({ id: AgentInstanceIdSchema });
@@ -162,7 +167,7 @@ app.openapi(
   (c) => {
     const { id } = c.req.valid("param");
     requireInstance(id);
-    return c.json(currentAssistant(id), 200);
+    return c.json(latestAssistantThread(id), 200);
   },
 );
 

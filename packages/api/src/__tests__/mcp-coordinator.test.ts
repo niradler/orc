@@ -219,19 +219,44 @@ describe("MCP coordinator identity", () => {
     expect(issue.isError).toBe(false);
     expect(issue.data).toMatchObject({ session_id: id, action: "attach" });
 
-    const attached = await bound.callTool({
-      name: "session_attach_image",
-      arguments: { path: "cart.png" },
+    const names = (await bound.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("session_attach");
+    expect(names).not.toContain("session_attach_image");
+    writeFileSync(join(repo, "report (1).md"), "private report body");
+    const file = await call(bound, "session_attach", { path: "report (1).md" });
+    expect(file.data).toMatchObject({
+      session_id: id,
+      result: { type: "file", markdown: "[Open file](./report%20%281%29.md)" },
     });
-    expect(attached.isError).toBeFalsy();
-    expect(attached.content).toContainEqual({
-      type: "image",
-      mimeType: "image/png",
-      data: expect.any(String),
-    });
+    expect(file.text).not.toContain("private report body");
+    writeFileSync(join(repo, "too-big.txt"), Buffer.alloc(800001, 65));
+    writeFileSync(join(repo, "binary.bin"), Buffer.from([0, 1, 2]));
+    const oversized = await call(bound, "session_attach", { path: "too-big.txt" });
+    expect(oversized.isError).toBe(true);
+    expect(oversized.text).toContain("800 KB");
+    for (const path of ["../outside.txt", ".git/config", "binary.bin"]) {
+      expect((await call(bound, "session_attach", { path })).isError).toBe(true);
+    }
+    expect(
+      (await call(bound, "session_attach", { path: "cart.png", session_id: "another" })).isError,
+    ).toBe(true);
+    expect((await call(bound, "session_attach_image", { path: "cart.png" })).isError).toBe(true);
+    {
+      const attached = await bound.callTool({
+        name: "session_attach",
+        arguments: { path: "cart.png" },
+      });
+      expect(attached.isError).toBeFalsy();
+      expect(attached.content).toContainEqual({
+        type: "image",
+        mimeType: "image/png",
+        data: expect.any(String),
+      });
+    }
     const coordinator = await connect({ client: "attachment-check" });
+    expect((await call(coordinator, "session_attach", { path: "cart.png" })).isError).toBe(true);
     expect((await coordinator.listTools()).tools.map((tool) => tool.name)).not.toContain(
-      "session_attach_image",
+      "session_attach",
     );
   });
 
@@ -792,6 +817,35 @@ describe("MCP coordinator identity", () => {
       rmSync(secondRepo, { recursive: true, force: true });
       invalidateProjectFolderCache();
     }
+  });
+
+  test("only a direct parent can change a child's permissions within its own ceiling", async () => {
+    const owner = await connect({ client: "mode-owner" });
+    const peer = await connect({ client: "mode-peer" });
+    const spawn = async (client: Client) => {
+      const result = await call(client, "session_start", {
+        prompt: "Reply with ok",
+        permission_mode: "default",
+      });
+      expect(result.isError).toBe(false);
+      const id = result.data.session_id as string;
+      await statusUntil(client, id, "idle");
+      return id;
+    };
+    const childId = await spawn(owner);
+    const child = await connect({ session: childId });
+    const grandchildId = await spawn(child);
+    const change = async (client: Client, session_id: string, permission_mode: string) =>
+      (await call(client, "session_update", { session_id, permission_mode })).isError;
+    expect(await change(peer, childId, "plan")).toBe(true);
+    expect(await change(child, childId, "plan")).toBe(true);
+    expect(await change(owner, grandchildId, "plan")).toBe(true);
+    expect(await change(owner, childId, "bypassPermissions")).toBe(true);
+    expect(thread(childId)?.config.permissionMode).toBe("default");
+    expect(await change(owner, childId, "plan")).toBe(false);
+    expect(thread(childId)?.config.permissionMode).toBe("plan");
+    expect(await change(child, grandchildId, "default")).toBe(true);
+    expect(await change(owner, childId, "default")).toBe(false);
   });
 
   test("session_update enforces ownership when hiding and removes hidden sessions from default session_list (#580)", async () => {

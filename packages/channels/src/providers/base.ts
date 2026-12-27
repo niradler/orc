@@ -56,10 +56,11 @@ export type ChannelProvider = {
 
 export class ProviderFailure extends OrcError {
   constructor(
-    code: string,
+    readonly providerCode: string,
     readonly ambiguous = false,
+    message = `Channel provider: ${providerCode}`,
   ) {
-    super(`Channel provider: ${code}`, "CHANNEL_PROVIDER_ERROR", 502);
+    super(message, "CHANNEL_PROVIDER_ERROR", 502);
   }
 }
 
@@ -72,6 +73,9 @@ const knownCodes = new Set([
   "socket_connect_timeout",
   "socket_connect_failed",
   "socket_disconnected",
+  "socket_error",
+  "socket_reconnect_failed",
+  "invalid_socket_event",
   "polling_failed",
   "invalid_auth",
   "not_authed",
@@ -81,11 +85,96 @@ const knownCodes = new Set([
   "channel_not_found",
   "not_in_channel",
   "restricted_action",
+  "session_expired",
+  "workspace_mismatch",
+  "slack_read_failed",
+  "invalid_file_path",
+  "file_download_failed",
 ]);
 export function safeProviderCode(value: string): string {
-  const code = value.replace(/^Channel provider: /, "");
+  const raw = value.replace(/^Channel provider: /, "");
+  const code = raw.split(":")[0] ?? raw;
   if (/^http_[1-5][0-9]{2}_code_[0-9]{1,3}$/.test(code)) return code;
   return knownCodes.has(code) ? code : "provider_failure";
+}
+
+const providerLabels: Record<string, string> = {
+  telegram: "Telegram",
+  slack: "Slack",
+  "slack-user": "Slack",
+  github: "GitHub",
+};
+
+export function providerFailureMessage(provider: string, value: string): string {
+  const code = safeProviderCode(value);
+  const label = providerLabels[provider] ?? "The provider";
+  if (code === "rate_limited") return `${label} is rate limiting requests. Try again shortly.`;
+  if (code === "network_or_timeout")
+    return `Could not reach ${label}. Check the network and try again.`;
+  if (code === "invalid_response")
+    return `${label} returned an unexpected response. Try again or check the credentials.`;
+  if (provider === "telegram") {
+    if (code === "http_401_code_401" || code === "http_404_code_404")
+      return "Telegram rejected the bot token. Check the token from @BotFather and save the connection again.";
+    if (code === "http_409_code_409")
+      return "Another Telegram poller owns this bot. Stop that listener, then save the connection to retry.";
+    if (code === "webhook_already_owned")
+      return "Telegram already has a webhook for this bot. Remove the webhook, then save the connection to retry.";
+    if (code === "polling_failed") return "Telegram polling failed. ORC will retry automatically.";
+    return "Telegram rejected the request. Check the bot token and try again.";
+  }
+  if (provider === "github") {
+    if (code === "http_401_code_0")
+      return "GitHub rejected the token. Check that it is valid and has not expired.";
+    if (code === "http_403_code_0")
+      return "GitHub denied the request. Check that the token can manage webhooks and comments for this repository.";
+    if (code === "http_404_code_0")
+      return "GitHub could not find the repository with this token. Check the repository name and token access.";
+    if (code === "http_422_code_0")
+      return "GitHub rejected the webhook setup. Check the repository and token permissions.";
+    if (code === "invalid_socket_url" || code.startsWith("socket_"))
+      return "The GitHub relay connection failed. Check the connection settings, then save to retry.";
+    return "GitHub rejected the request. Check the token and repository permissions.";
+  }
+  if (provider === "slack-user") {
+    if (
+      [
+        "invalid_auth",
+        "not_authed",
+        "token_revoked",
+        "account_inactive",
+        "session_expired",
+      ].includes(code)
+    )
+      return "Slack rejected this user session. Paste a fresh token and cookie, then save the connection.";
+    if (code === "missing_scope") return "This Slack user session lacks the required permissions.";
+    if (code === "channel_not_found")
+      return "Slack could not find that channel. Check the destination and try again.";
+    if (code === "not_in_channel")
+      return "The Slack user session is not in that channel. Check the destination and try again.";
+    if (code === "restricted_action") return "Slack blocked this action for this user session.";
+    if (code === "slack_read_failed")
+      return "Slack could not read the conversation history. Check the session token and cookie.";
+    if (code === "invalid_socket_url" || code.startsWith("socket_"))
+      return "Slack Socket Mode disconnected. Check the session and settings; ORC will retry.";
+    return "Slack rejected this user session. Paste a fresh token and cookie, then save the connection.";
+  }
+  if (["invalid_auth", "not_authed", "token_revoked", "account_inactive"].includes(code))
+    return "Slack rejected the bot token. Check the bot token and save the connection again.";
+  if (code === "missing_scope")
+    return "Slack rejected the app permissions. Update the app scopes and reinstall the app.";
+  if (code === "channel_not_found")
+    return "Slack could not find that channel. Check the destination and try again.";
+  if (code === "not_in_channel")
+    return "The ORC app is not in that Slack channel. Add it, then try again.";
+  if (code === "restricted_action") return "Slack blocked this action for the ORC app.";
+  if (code === "workspace_mismatch")
+    return "The Slack bot and app tokens belong to different workspaces. Use tokens from the same workspace.";
+  if (code === "slack_read_failed")
+    return "Slack could not read the conversation history. Check the app permissions.";
+  if (code === "invalid_socket_url" || code.startsWith("socket_"))
+    return "Slack Socket Mode could not connect. Check the app token and Socket Mode settings, then save the connection to retry.";
+  return "Slack rejected the request. Check the bot and app tokens and the app permissions.";
 }
 
 export async function postJson(

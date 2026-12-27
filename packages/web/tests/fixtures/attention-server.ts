@@ -8,6 +8,7 @@ const home = externalHome ?? mkdtempSync(join(tmpdir(), "orc-attention-e2e-"));
 Object.assign(process.env, {
   HOME: home,
   USERPROFILE: home,
+  ORC_HOME: join(home, ".orc"),
   ORC_DB_PATH: ":memory:",
   ORC_API_SECRET: "attention-fixture-secret",
   ORC_ACTIVE_PROJECT: "",

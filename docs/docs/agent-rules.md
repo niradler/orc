@@ -24,6 +24,12 @@ ORC-managed OpenCode sessions use a session-scoped permission baseline. The nati
 
 Rules work best alongside clear skills and bounded task flows. Keep instructions short, test them against representative requests, and review whether the resulting agent behavior follows the intended outcome. Use an optional evidence-review flow when proposed knowledge changes need human approval. See [Skills](./skills.md) and [Task flows](./task-flows.md).
 
+## Claude tool output
+
+Use pre-tool rules for checks that must prevent a call. If evaluation is unavailable, ORC denies the call. After a tool or batch has run, evaluation errors appear in session status and the turn continues. Explicit rule decisions still apply.
+
+Large responses may be shortened or replaced with a size summary before evaluation. ORC reports this in session status and marks the hook payload with `output_truncated`. Output checks can miss omitted content.
+
 ## Review decisions
 
 Use the rule's history to inspect matching decisions and outcomes. A rule's presence in the library does not prove every agent or event is covered. Confirm the integration is installed, enabled and reporting decisions for the target workflow. Keep security-sensitive actions blocked when enforcement is unavailable.

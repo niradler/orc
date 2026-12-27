@@ -7,6 +7,7 @@ import { slack, slackSection } from "./slack.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
+const USER_SUBTYPES = new Set(["file_share", "thread_broadcast", "reply_broadcast", "me_message"]);
 export const SLACK_USER_PREFIX = "ORC: ";
 
 /** Reads the user's Slack session from the local desktop app (macOS/Windows). */
@@ -74,9 +75,12 @@ export function slackUserInbound(
   triggers: string[],
 ): ChannelInbound | null {
   if (!message.user || !message.channel || !message.ts) return null;
+  if (message.subtype && !/^[a-z][a-z0-9_]{0,86}$/.test(message.subtype)) return null;
+  // Slack names the subject of a notice in `user`, even when Slack authored the text.
+  const system = !!message.subtype && !USER_SUBTYPES.has(message.subtype);
   const raw = message.text;
-  if (message.user === selfId && raw.startsWith(SLACK_USER_PREFIX)) return null;
-  const mention = selfId ? `<@${selfId}>` : "";
+  if (!system && message.user === selfId && raw.startsWith(SLACK_USER_PREFIX)) return null;
+  const mention = !system && selfId ? `<@${selfId}>` : "";
   const text = (mention ? raw.replaceAll(mention, "") : raw).replace(/\s+/g, " ").trim();
   if (!text) return null;
   const direct =
@@ -85,9 +89,10 @@ export function slackUserInbound(
     message.channel.startsWith("D");
   return {
     connection,
-    sender: message.user,
+    sender: system ? `slack:system:${message.subtype}` : message.user,
+    ...(system ? { event: "system" } : {}),
     slack: { channelType: message.channel_type },
-    ...(message.user === selfId && selfName ? { sender_name: selfName } : {}),
+    ...(!system && message.user === selfId && selfName ? { sender_name: selfName } : {}),
     chat: message.channel,
     ...(message.thread_ts ? { thread: message.thread_ts } : {}),
     root: message.ts,
@@ -95,7 +100,7 @@ export function slackUserInbound(
     message_id: `${message.channel}:${message.ts}`,
     kind: "message",
     is_direct: direct,
-    is_mention: matchesTrigger(raw, triggers) || (!!mention && raw.includes(mention)),
+    is_mention: !system && (matchesTrigger(raw, triggers) || (!!mention && raw.includes(mention))),
   };
 }
 

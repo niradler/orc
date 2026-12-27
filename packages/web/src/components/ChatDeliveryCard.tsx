@@ -15,11 +15,13 @@ import {
   CircleDashed,
   CircleX,
   CornerDownRight,
+  MousePointerClick,
 } from "lucide-react";
 import { type MouseEvent, memo, useId, useState } from "react";
 import { Markdown } from "@/components/Markdown";
+import { ResourceLink } from "@/components/ResourceLink";
 import { groupChatMessages } from "@/lib/chat-message-groups";
-import { deliveryLinkHref, deliveryLinkLabel, deliverySessionHref } from "@/lib/session-links";
+import { deliveryLinkHref, deliverySessionHref } from "@/lib/session-links";
 import { cn } from "@/lib/utils";
 
 function formatDeliveryTime(timestamp: number): string {
@@ -30,7 +32,7 @@ function outcomeDisplay(delivery: SessionDelivery): {
   label: string;
   tone: string;
   borderAccent: string;
-  key: SessionDeliveryOutcome | "relay" | "notify";
+  key: SessionDeliveryOutcome | "relay" | "notify" | "ui_action";
 } {
   if (delivery.kind === "notify") {
     return {
@@ -38,6 +40,14 @@ function outcomeDisplay(delivery: SessionDelivery): {
       tone: "text-on-surface-variant",
       borderAccent: "",
       key: "notify",
+    };
+  }
+  if (delivery.kind === "ui_action" && !delivery.outcome) {
+    return {
+      label: "Done",
+      tone: "text-on-surface-variant",
+      borderAccent: "",
+      key: "ui_action",
     };
   }
   if (delivery.kind === "relay" || !delivery.outcome) {
@@ -96,10 +106,18 @@ function outcomeDisplay(delivery: SessionDelivery): {
 function DeliveryOutcomeIcon({
   outcome,
 }: {
-  outcome: SessionDeliveryOutcome | "relay" | "notify";
+  outcome: SessionDeliveryOutcome | "relay" | "notify" | "ui_action";
 }) {
   if (outcome === "notify")
     return <Bell aria-hidden="true" size={14} className="shrink-0 text-on-surface-variant" />;
+  if (outcome === "ui_action")
+    return (
+      <MousePointerClick
+        aria-hidden="true"
+        size={14}
+        className="shrink-0 text-on-surface-variant"
+      />
+    );
   if (outcome === "failed")
     return <CircleX aria-hidden="true" size={14} className="shrink-0 text-error" />;
   if (outcome === "waiting" || outcome === "interrupted")
@@ -257,24 +275,11 @@ export const ChatDeliveryCard = memo(function ChatDeliveryCard({
               data-testid="chat-delivery-links"
               className="mt-2 flex flex-wrap gap-1.5 border-t border-outline-variant pt-2"
             >
-              {delivery.links.map((link) => {
-                const linkHref = deliveryLinkHref(link);
-                const external = link.kind === "url";
-                return (
-                  <li key={linkHref}>
-                    <a
-                      href={linkHref}
-                      data-testid="chat-delivery-link"
-                      data-kind={link.kind}
-                      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-md border border-outline-variant px-2 text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface focus-visible:outline-2 focus-visible:outline-focus max-sm:min-h-11"
-                    >
-                      {deliveryLinkLabel(link)}
-                      <ArrowUpRight aria-hidden="true" size={12} />
-                    </a>
-                  </li>
-                );
-              })}
+              {delivery.links.map((link) => (
+                <li className="min-w-0" key={deliveryLinkHref(link)}>
+                  <ResourceLink link={link} testId="chat-delivery-link" />
+                </li>
+              ))}
             </ul>
           )}
         </div>

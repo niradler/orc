@@ -11,7 +11,7 @@ import {
   listFlows,
   readFlow,
 } from "@orcai/core/flow-service";
-import { getDb, getSqlite } from "@orcai/db/client";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { tasks } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
@@ -139,6 +139,7 @@ const listRoute = createRoute({
     query: z.object({
       q: z.string().optional(),
       source: z.enum(["builtin", "user", "project"]).optional(),
+      project_id: z.string().optional(),
       // Not z.coerce.boolean(): that turns "false" and "0" into true.
       reload: z
         .enum(["true", "false", "1", "0"])
@@ -170,7 +171,10 @@ const readRoute = createRoute({
   path: "/flows/{name}",
   tags: ["Flows"],
   summary: "Read a flow definition",
-  request: { params: z.object({ name: z.string() }) },
+  request: {
+    params: z.object({ name: z.string() }),
+    query: z.object({ project_id: z.string().optional() }),
+  },
   responses: {
     200: {
       description: "Flow",
@@ -246,9 +250,9 @@ const getTaskFlowRoute = createRoute({
   responses: {
     200: {
       description: "Flow run",
-      content: { "application/json": { schema: FlowRunSchema } },
+      content: { "application/json": { schema: FlowRunSchema.nullable() } },
     },
-    404: { description: "No flow run for this task" },
+    404: { description: "That flow run belongs to another task" },
   },
 });
 
@@ -353,22 +357,24 @@ app.openapi(listTaskFlowRunsRoute, (c) => {
 });
 
 app.openapi(listRoute, (c) => {
-  const { q, source, reload } = c.req.valid("query");
+  const { q, source, reload, project_id } = c.req.valid("query");
+  const projectDir = projectFolder(project_id);
   const flows = listFlows({
     q,
     source: source as FlowSource | undefined,
     reload,
+    projectDir,
   });
   return c.json({
     flows,
-    broken: listBrokenFlows(),
+    broken: listBrokenFlows(projectDir),
     default_flow: loadConfig().agent_loop.default_flow,
   });
 });
 
 app.openapi(readRoute, (c) => {
   const { name } = c.req.valid("param");
-  const flow = readFlow(name);
+  const flow = readFlow(name, projectFolder(c.req.valid("query").project_id));
   if (!flow) throw new NotFoundError("Flow", name);
   return c.json({
     ...flow,
@@ -404,6 +410,7 @@ app.openapi(getTaskFlowRoute, async (c) => {
   const { run_id } = c.req.valid("query");
   const { getLatestFlowRunForTask, getFlowRunView } = await import("@orcai/runner/flow-runner");
   const run = run_id ? getFlowRunView(run_id) : getLatestFlowRunForTask(id);
+  if (!run && !run_id) return c.json(null);
   if (!run || run.task_id !== id) throw new NotFoundError("Flow run for task", id);
   return c.json({
     ...run,
@@ -437,7 +444,8 @@ app.openapi(attachRoute, async (c) => {
     attached = parsed.definition.name;
   } else {
     const flowName = name as string;
-    if (!readFlow(flowName)) throw new NotFoundError("Flow", flowName);
+    if (!readFlow(flowName, projectFolder(task.project_id)))
+      throw new NotFoundError("Flow", flowName);
     await db
       .update(tasks)
       .set({ flow_name: flowName, flow_override: null, updated_at: new Date() })

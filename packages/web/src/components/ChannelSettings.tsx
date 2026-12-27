@@ -17,7 +17,7 @@ import {
   validChannelCondition,
 } from "@orcai/core/channels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, LoaderCircle, Pencil } from "lucide-react";
+import { ArrowDown, ArrowUp, LoaderCircle, Pencil, Trash2 } from "lucide-react";
 import { cloneElement, type ReactElement, useId, useState } from "react";
 import { api } from "@/api/client";
 import { AgentRunEditor, permissionLabels } from "@/components/AgentRunEditor";
@@ -30,6 +30,7 @@ import {
   ChannelNotificationSettings,
 } from "@/components/ChannelNotificationSettings";
 import { ChannelRetryList } from "@/components/ChannelRetryList";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -605,18 +606,22 @@ function ConnectionEditor({
   connected,
   provider,
   projects,
+  saved,
   update,
   run,
   onClose,
+  onRemoved,
 }: {
   draft: ChannelConnection;
   instances: AgentDefinition[];
   connected: boolean;
   provider: ChannelProviderInfo;
   projects: Project[];
+  saved?: ChannelView;
   update: (v: ChannelConnection) => void;
   run: (work: () => Promise<string>) => Promise<void>;
   onClose: () => void;
+  onRemoved: () => void;
 }) {
   const client = useQueryClient();
   const [target, setTarget] = useState<{ original: string | null; value: ChannelTarget } | null>(
@@ -654,6 +659,7 @@ function ConnectionEditor({
     setConfigText(JSON.stringify(next, null, 2));
   };
   const [pair, setPair] = useState<{ id: string; url: string; message: string } | null>(null);
+  const [removeOpen, setRemoveOpen] = useState(false);
   const [configText, setConfigText] = useState(JSON.stringify(draft.config, null, 2));
   const [configError, setConfigError] = useState("");
   const pairState = useQuery({
@@ -909,39 +915,85 @@ function ConnectionEditor({
           )}
           {provider.credentials
             .filter((field) => field.key !== "webhook_secret" || signedWebhook)
-            .map((field) => (
-              <div key={field.key} className="flex flex-wrap items-end gap-2">
-                <div className="w-full min-w-0 sm:w-auto sm:flex-1">
-                  <Field label={field.label}>
-                    <Input
-                      autoComplete="off"
-                      type="password"
-                      data-testid={`channel-credential-${field.key}`}
-                      value={draft.credentials[field.key] ?? ""}
-                      placeholder="Leave blank to keep the configured credential"
-                      onChange={(e) =>
+            .map((field) => {
+              const value = draft.credentials[field.key];
+              const envRef = value?.startsWith("env:") ? value : undefined;
+              const status = saved?.credentials?.[field.key];
+              const configured = !!status?.configured;
+              const envMissing =
+                (envRef && !field.env_set) ||
+                (!value && status?.source === "environment" && !configured);
+              return (
+                <div key={field.key} className="flex flex-wrap items-end gap-2">
+                  <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+                    <Field label={field.label}>
+                      {envRef ? (
+                        <Input
+                          readOnly
+                          data-testid={`channel-credential-${field.key}`}
+                          value={envRef}
+                          onFocus={(event) => event.currentTarget.select()}
+                        />
+                      ) : (
+                        <Input
+                          autoComplete="off"
+                          type="password"
+                          data-testid={`channel-credential-${field.key}`}
+                          value={value ?? ""}
+                          placeholder={
+                            configured
+                              ? "Leave blank to keep the configured credential"
+                              : status?.source === "environment"
+                                ? `Enter ${field.label.toLowerCase()} or set ${field.env}`
+                                : `Enter ${field.label.toLowerCase()}`
+                          }
+                          onChange={(e) =>
+                            update({
+                              ...draft,
+                              credentials: { ...draft.credentials, [field.key]: e.target.value },
+                            })
+                          }
+                        />
+                      )}
+                    </Field>
+                    {envMissing && (
+                      <p role="alert" className="mt-1 text-xs text-error">
+                        {field.env} is not set on the server. Set it or enter a value instead.
+                      </p>
+                    )}
+                  </div>
+                  {envRef ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
                         update({
                           ...draft,
-                          credentials: { ...draft.credentials, [field.key]: e.target.value },
+                          credentials: { ...draft.credentials, [field.key]: "" },
                         })
                       }
-                    />
-                  </Field>
+                    >
+                      Enter a value
+                    </Button>
+                  ) : (
+                    field.env_set && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          update({
+                            ...draft,
+                            credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
+                          })
+                        }
+                      >
+                        Use {field.env}
+                      </Button>
+                    )
+                  )}
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    update({
-                      ...draft,
-                      credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
-                    })
-                  }
-                >
-                  Use {field.env}
-                </Button>
-              </div>
-            ))}
+              );
+            })}
           {draft.provider === "slack-user" && (
             <Button
               type="button"
@@ -1061,6 +1113,25 @@ function ConnectionEditor({
               </Button>
             )}
           </div>
+          {draft.revision > 0 && (
+            <div className="flex items-center gap-1 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="channel-remove"
+                onClick={() => setRemoveOpen(true)}
+                className="text-error"
+              >
+                <Trash2 size={14} />
+                Remove connection
+              </Button>
+              <HelpPopover label="Remove connection" testId="channel-remove-help">
+                Stops the connection and deletes its recipients, routing rules and stored
+                credentials. This cannot be undone.
+              </HelpPopover>
+            </div>
+          )}
           {pair && (
             <div className="space-y-2 border-l-2 border-border pl-3">
               <a
@@ -1702,6 +1773,22 @@ function ConnectionEditor({
           )}
         </TabsContent>
       </Tabs>
+      <ConfirmDialog
+        open={removeOpen}
+        title="Remove connection"
+        description={`Remove "${draft.name}" and its stored credentials? Its recipients and routing rules are also deleted. This cannot be undone.`}
+        confirmLabel="Remove"
+        onConfirm={() => {
+          setRemoveOpen(false);
+          void run(async () => {
+            await api.channels.remove(draft.id);
+            await client.invalidateQueries({ queryKey: ["channels"] });
+            onRemoved();
+            return "Connection removed.";
+          });
+        }}
+        onCancel={() => setRemoveOpen(false)}
+      />
     </div>
   );
 }
@@ -1892,6 +1979,7 @@ export function ChannelSettings({ active }: { active: boolean }) {
                     providers.data.find((p) => p.id === draft.provider) as ChannelProviderInfo
                   }
                   projects={channelProjects}
+                  saved={channels.data?.find((channel) => channel.id === draft.id)}
                   instances={inventory.data?.instances ?? []}
                   update={(value) => {
                     if (value.revision > 0 && value.id !== editorId) {
@@ -1904,6 +1992,13 @@ export function ChannelSettings({ active }: { active: boolean }) {
                   }}
                   run={run}
                   onClose={() => setSelected(null)}
+                  onRemoved={() => {
+                    setDrafts((prev) => {
+                      const { [editorId]: _removed, ...rest } = prev;
+                      return rest;
+                    });
+                    setSelected(null);
+                  }}
                 />
               </div>
             ),

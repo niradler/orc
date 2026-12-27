@@ -21,7 +21,6 @@ import { ulid } from "@orcai/core/ids";
 import { providerEffectiveHome } from "@orcai/core/provider-service";
 import { copyRuleTemplate } from "@orcai/core/rule-catalog";
 import { DEFAULT_SESSION_NOTIFY } from "@orcai/core/session-messages";
-import { readSkill, renderSkillInstructions } from "@orcai/core/skill-service";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
 import { RuleStore } from "@orcai/db/rules";
@@ -32,12 +31,14 @@ import {
   agentProfileInstructions,
   agentProfileTools,
   BUILTIN_PROFILE,
+  requireProfile,
   saveAgentSettings,
 } from "./agent-definitions.js";
 import {
   ASSISTANT_PROFILE_TEMPLATE,
   ASSISTANT_TOOL_GUIDANCE,
   LEGACY_TOOL_GUIDANCE,
+  PREVIOUS_ASSISTANT_PROFILE,
 } from "./builtin-assistant.js";
 
 export const ASSISTANT_PROJECT = "assistant";
@@ -262,7 +263,11 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
   }
   const profile = readAgent(ASSISTANT_PROFILE, scope);
   if (!profile) throw new ValidationError("The assistant agent profile is missing.");
-  const skill = readSkill("orc-assistant");
+  const raw = profile.raw.replaceAll("\r\n", "\n").trim();
+  const previous =
+    raw === PREVIOUS_ASSISTANT_PROFILE.trim() ||
+    raw ===
+      PREVIOUS_ASSISTANT_PROFILE.replace(ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE).trim();
   const saved = loadConfig().assistant_state?.project_id ?? "";
   const own =
     owner ??
@@ -272,21 +277,14 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
       )
       .get(saved, scope, saved)?.name;
   return [
-    // Older installations keep their original profile on disk. Preserve user edits.
+    // Resolve untouched installations to the current APM profile without overwriting user files.
     renderAgentInstructions(
-      profile.raw.replaceAll("\r\n", "\n").trim() ===
-        ASSISTANT_PROFILE_TEMPLATE.replace(ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE).trim()
-        ? {
-            ...profile,
-            content: profile.content.replace(LEGACY_TOOL_GUIDANCE, ASSISTANT_TOOL_GUIDANCE),
-          }
-        : profile,
+      previous ? { ...profile, content: requireProfile(BUILTIN_PROFILE, scope).content } : profile,
     ),
     memoryGuidance,
     own && own !== ASSISTANT_PROJECT
-      ? `Your own project is \`${own}\`. Where the orc-assistant skill says the \`${ASSISTANT_PROJECT}\` project, use \`${own}\`.`
+      ? `Your own project is \`${own}\`. Use it for private memories and routines.`
       : "",
-    skill && "files" in skill ? renderSkillInstructions(skill) : "",
     owner
       ? `Your own project is ${JSON.stringify(owner)}. Use that project for all private data and routines. Your session_send address is agent:${instanceId}. Use that address instead of session_id "assistant" for every routine report.`
       : "",
@@ -295,14 +293,10 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
     .join("\n\n");
 }
 
-export function assistantLaunch(
-  mock: boolean,
-  scope: string,
-  instanceId = ASSISTANT_ID,
-  surface: "chat" | "channel" = "chat",
+export function assistantConfig(
+  settings: AssistantSettings,
+  provider = assistantProvider(settings, true),
 ) {
-  const { settings } = assistantSettings(instanceId);
-  const provider = assistantProvider(settings, mock);
   const agent = provider?.agent ?? "claude";
   const base =
     settings.agentOptions[agent] ?? (provider?.agent === agent ? provider.options : undefined);
@@ -325,6 +319,19 @@ export function assistantLaunch(
     spawnNotify: DEFAULT_SESSION_NOTIFY,
     agentOptions: options ? { [agent]: options } : {},
   } as const;
+  return { ...config, models: [] };
+}
+
+export function assistantLaunch(
+  mock: boolean,
+  scope: string,
+  instanceId = ASSISTANT_ID,
+  surface: "chat" | "channel" = "chat",
+) {
+  const { settings } = assistantSettings(instanceId);
+  const provider = assistantProvider(settings, mock);
+  const config = assistantConfig(settings, provider);
+  const agent = config.agent;
   const instructions = assistantInstructions(scope, instanceId);
   const tools =
     instanceId !== ASSISTANT_ID
@@ -335,14 +342,14 @@ export function assistantLaunch(
   const launch = createHash("sha256")
     .update(
       JSON.stringify([
-        config,
+        { ...config, model: undefined },
         provider && providerEffectiveHome(provider),
         instructions,
         ...(tools ? [tools] : []),
       ]),
     )
     .digest("hex");
-  return { config: { ...config, models: [] }, launch, instructions, tools };
+  return { config, launch, instructions, tools };
 }
 
 export function assistantSessionIds(threads: ChatThread[]): string[] {
@@ -388,7 +395,7 @@ export function handoffBody(text: string): string {
 }
 
 export const HANDOFF_PROMPT = [
-  "ORC is switching you to a fresh session. Before writing the handoff, save anything durable to memory or KB as the orc-assistant skill routes it.",
+  "ORC is switching you to a fresh session. Before writing the handoff, save anything durable to memory or KB according to your agent instructions.",
   `Then reply with the handoff only, under exactly these level-2 headings in this order: ${ASSISTANT_HANDOFF_HEADINGS.map((heading) => `## ${heading}`).join(", ")}.`,
   "Under Tasks in progress list each task id with its worker session ids and PRs. Under Exact IDs list every SHA and path. Every task id, PR and SHA from this session must appear.",
 ].join("\n");
