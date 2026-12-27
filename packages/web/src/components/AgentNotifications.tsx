@@ -1,5 +1,10 @@
 import type { HumanRequest, HumanRequestSnoozeInput } from "@orcai/core/human-requests";
-import { isJobRun, notificationGroup, type OrcNotification } from "@orcai/core/notifications";
+import {
+  isAssistantResult,
+  isJobRun,
+  notificationGroup,
+  type OrcNotification,
+} from "@orcai/core/notifications";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
@@ -301,7 +306,9 @@ export function AgentNotifications({ children }: { children: ReactNode }) {
         {
           ids: [item.id],
           read: true,
-          ...(item.level === "done" && !item.requires_action ? { dismissed: true } : {}),
+          ...(item.level === "done" && !item.requires_action && !isAssistantResult(item)
+            ? { dismissed: true }
+            : {}),
         },
         { onError: () => acknowledged.current.delete(item.id) },
       );

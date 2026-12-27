@@ -4,6 +4,8 @@ Open **Notifications → Needs you** for pending decisions. Select an item to se
 
 The bell counts unread groups. Replies, questions and watched pull requests for one session share a group, and so do repeated runs of one job. If any of those runs failed, the group says how many. Opening the session in a focused chat marks its updates read, including those beyond the first page. A background tab leaves them unread. **Needs you** keeps pending requests available even after you read them.
 
+In **Latest** and **By project**, expand an Assistant group to see finished and failed replies for that agent in that project. Opening the Assistant marks replies in the open conversation read, including those from earlier handoffs. Other conversations stay unread. Select **Show read** to see earlier replies.
+
 Delegated and automated turns report through their parent or trigger. They do not send a second completion alert. Explicit requests for a person still reach the inbox. To include sessions discovered outside ORC, enable **Settings → Notifications → Also notify for sessions started outside ORC**.
 
 ## Human requests

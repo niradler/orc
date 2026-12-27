@@ -16,6 +16,42 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const width of [1440, 390]) {
+  test(`repeated image pastes keep distinct content only at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await gotoView(page, "tasks");
+    await page.goto("/tasks?project=all&chat=full");
+    const input = page.getByTestId("chat-input");
+    await input.fill("Compare the two screenshots");
+    const paste = (images: string[], send = false) =>
+      input.evaluate(
+        (element, { images, send }) => {
+          for (const image of images) {
+            const data = new DataTransfer();
+            data.items.add(new File([image], "image.png", { type: "image/png" }));
+            element.dispatchEvent(
+              new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+            );
+          }
+          if (send)
+            document.querySelector<HTMLButtonElement>('[data-testid="chat-send-button"]')?.click();
+        },
+        { images, send },
+      );
+    const attachments = page.getByTestId("chat-remove-attachment");
+    await paste(["first", "first", "first", "other"]);
+    await expect(attachments).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath(`paste-${width}.png`) });
+    await attachments.first().click();
+    await paste(["first"]);
+    await expect(attachments).toHaveCount(2);
+    await expect(input).toHaveValue("Compare the two screenshots");
+    await paste(["first", "third"], true);
+    await expect(page.getByTestId("chat-message-attachments").locator("li")).toHaveCount(3);
+    await expect(attachments).toHaveCount(0);
+  });
+
   test(`file-only drafts stay reachable through session history at ${width}px`, async ({
     page,
   }) => {
