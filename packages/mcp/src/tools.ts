@@ -1570,8 +1570,8 @@ export const toolDefinitions = [
   {
     name: "flow_status",
     description:
-      "Inspect a task's flow run: which nodes are active, the ledger of node outcomes so far, " +
-      "visit counts, and why it halted if it did.",
+      "Inspect task flow status and reviewer recordings — use tool_execute with nodes[].gateway_session_id for read-only links like [Review 1](/chat?sessionView=<id>). " +
+      "Match each visit and retry. Omit links for missing IDs. Includes active nodes, outcomes, visit counts and halt reason.",
     inputSchema: z.object({
       task: z.string().describe("Task ID"),
     }),

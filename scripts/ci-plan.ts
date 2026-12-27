@@ -60,7 +60,9 @@ export function packageTestSteps(
           "test",
           "--cwd",
           `packages/${domain.folder}`,
+          // Bun's --parallel implies file isolation. Keep it without adding workers.
           ...(domain.serialTests ? ["--parallel=1", "--max-concurrency=1"] : []),
+          ...(domain.isolateTests && !domain.serialTests ? ["--isolate"] : []),
           ...(domain.testTimeout ? ["--timeout", domain.testTimeout] : []),
           ...files,
         ],
