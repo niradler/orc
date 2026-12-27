@@ -3,6 +3,11 @@
 ## Establish the change
 
 Confirm repository root, branch, status and the actual task/PR commit when supplied.
+On start and rework, match the assigned task to its checks and shared constraints
+in the approved plan. If no plan was required, use the original request. Check
+later changes against the human decision before treating them as requirements.
+Preserve the agreed text. Record evidence and deviations in the existing task
+or flow report, keeping proposed scope changes separate from delivery claims.
 Preserve unrelated changes and original artifacts. Trace behavior through callers,
 interfaces, persisted data, configuration and tests before introducing a new layer.
 Choose a solution only after that trace. Check existing behavior/configuration,
@@ -115,6 +120,10 @@ hardcoded secrets and data leaks. Preserve error handling and accessibility. Use
 isolated fixtures for validation instead of mutating production state. Record exact
 commands/results and disclose pre-existing failures or unavailable checks separately.
 Do not claim unmet or unverified acceptance criteria are complete.
+
+Show the change with compact before/after diagrams. For UI changes, pair
+before and after screenshots of the same state and demo data at desktop and
+phone widths. Link them from the review and identify any missing comparison.
 
 ## Validate completeness separately
 

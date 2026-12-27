@@ -74,8 +74,30 @@ state owner and module responsibilities before implementation. Compare alternati
 only when a consequential choice is unresolved. A focused prototype can settle an
 empirical fork; several competing implementations are not mandatory. Keep sketches
 in the existing plan/handoff; do not add empty production scaffolding by default.
-When the human should review, comment on or reshape a plan, design or diagram, put it
-in an ORC scratchpad and share its link (`orc-platform`, scratchpads reference).
+When a plan needs human review, reuse one Markdown scratchpad per plan. Check
+existing task attachments first. Use `task_link` with `action: "add"` and
+`target: {kind: "pad", id}` for each covered task in the same project. Keep
+unrelated requests separate even when they arrive in one conversation. Share
+the pad link. A small fix can keep its checks in the task.
+
+Before approval, show scope, exclusions, a compact before/after diagram and
+one row per requirement with the responsible task, check and expected proof.
+For example, “Dialog task · Escape closes the dialog · press Escape · focus
+returns to the opener.” Identify shared checks and who verifies them. Check the
+current behavior before drawing it or mark it unknown. Leave assumptions out
+of the criteria. State each requirement once.
+
+Tie the human decision to the exact proposal and its revision. Preserve that
+text in a durable reference before editing, or leave it intact in the pad
+and append agreed amendments with their sources. Use `if_revision` on updates.
+Keep proposed edits separate. A pad revision detects edits but cannot recover
+overwritten text. If the approved scope cannot be established, flag the gap
+and clarify only the affected work. See `orc-platform` for scratchpad operations.
+
+For a proposal, revision or approval, reply in at most two lines with the
+pad link, revision and decision needed or recorded. Keep the checklist and
+history in the pad unless asked. For example, “Dialog plan · v2 includes
+keyboard dismissal. Approve this revision?”
 
 Map each criterion to the relevant implementation step and verification evidence.
 Trace affected public contracts, callers, stored state and version compatibility;
