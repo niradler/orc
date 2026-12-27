@@ -115,19 +115,21 @@ else lives in `docs/`, published to https://niradler.github.io/orc/ from the
 the short contributor section, and `docs/internal/` (design specs, verification
 records) is kept in the repo but not published.
 
-- A change to user-visible behavior, a CLI command or flag, an MCP tool, a REST
-  route, a config key or env var, or install and deploy steps updates the matching
-  `docs/docs/` page in the same PR. Verify every name against the code.
-- Before adding a paragraph ask "What will the reader do differently or understand better?"
+- `docs/docs/` teaches people how to use ORC. Before editing, name the user task
+  and the instruction that would be missing or wrong without the change. If you
+  cannot name both, leave the guide unchanged. Visibility alone is insufficient.
+  A new setting needs instructions. A fix that stops empty sessions appearing
+  in Recents needs a regression test and a PR explanation.
+- Update the matching guide or reference in the same PR when steps, choices,
+  limits, recovery instructions or a supported interface change. Verify names
+  against the code. Keep design decisions and implementation details in the PR
+  or `docs/internal/`.
   Write the product name as ORC. Preserve literal commands, paths and identifiers.
   Lead with a desktop action and its visible result. Keep the README text-only. Keep the
   feature index and `docs/public/llms.txt` aligned with the sidebar. Keep internals,
   timings and test evidence in PRs or internal docs. Put contracts in the reference.
   Apply the same readability check to references. Show one working example first,
   then separate choices, limits and recovery steps. Check rendered tables and anchors.
-- Customer docs explain how to use ORC. Update them for changes to supported
-  usage or to correct inaccurate instructions. A bug fix that restores intended
-  behavior belongs in the PR and regression tests.
 - A new page is added to the sidebar in `docs/.vitepress/config.ts`. Link pages
   relatively (`./cli.md`); `bun run docs:build` fails on dead links.
 - Screenshots live in `docs/public/screens/` and are captured from a dev server

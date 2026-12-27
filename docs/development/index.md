@@ -55,9 +55,9 @@ bun run docs:dev      # http://127.0.0.1:5173/orc/ with live reload
 bun run docs:build    # fails on dead links
 ```
 
-- A change to user-visible behavior, a CLI command, an MCP tool, a REST route, a config key or install steps updates the matching page in `docs/docs/`.
+- Before editing `docs/docs/`, identify the user task and the instruction that would be missing or wrong. Update the guide or reference when the steps, choices, limits, recovery instructions or supported interface change. Leave accurate instructions unchanged.
 - A new page goes into the sidebar in `docs/.vitepress/config.ts`.
-- Ask “What will the reader do differently or understand better?” Document changes to steps, choices or expectations. Keep fixes that restore expected behavior in the PR and regression tests. Put API contracts in the reference and implementation details in internal notes.
+- Explain bug fixes in the PR and cover them with regression tests. Keep design decisions and implementation details in internal notes.
 - Keep the README text-only. Add a new guide to the [feature guide](../docs/what-is-orc.md) and agent index in `docs/public/llms.txt` where relevant.
 
 ### Refresh the product tour

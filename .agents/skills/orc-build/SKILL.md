@@ -53,7 +53,7 @@ Drive the product as a user following [the user testing procedure](verify.md#use
 Follow [verify.md](verify.md):
 - Iterate fast with single-file tests and `bun run ci:changed` (no browser).
 - Run `bun run ci:pr` as the merge gate (`ci:full` is pre-release only, never a merge gate).
-- Update guides when user steps, choices or expectations change. Keep restorative fixes in tests and the PR. Follow AGENTS.md for automatic tour refresh on featured surfaces and run `bun run docs:build`.
+- Apply the documentation rule in [AGENTS.md](../../../AGENTS.md#documentation). Leave accurate instructions unchanged. Follow the tour refresh rules for featured surfaces and run `bun run docs:build` for documentation changes.
 
 ### 5. Ship the pull request
 

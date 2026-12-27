@@ -38,7 +38,7 @@ ORC is a Bun TypeScript strict/ESM workspace under `packages/`. Respect dependen
 
 - **Do not add comments that narrate code** or explain _what_ a function, variable, or block does. Use clear names and small focused helpers instead.
 - Reserve inline comments strictly for non-obvious invariants, subtle concurrency/platform traps, or external protocol quirks that would otherwise cause the next editor to break working behavior.
-- Put user-visible behavior (CLI commands/flags, MCP tools, REST routes, config keys, env vars, install/deploy steps) in the matching `docs/docs/` page in the same PR. Add new pages to `docs/.vitepress/config.ts`, use relative links (`./cli.md`), and verify with `bun run docs:build`.
+- Apply [the documentation rule](../../../AGENTS.md#documentation) before editing a guide. Keep bug explanations in the PR and regression tests. Add new pages to `docs/.vitepress/config.ts`, use relative links (`./cli.md`), and verify with `bun run docs:build`.
 - Put internal design specs and troubleshooting notes in `docs/internal/` (kept in repo, not published).
 
 ## Private local references (`./.examples/`)

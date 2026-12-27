@@ -10,7 +10,7 @@
 
 1. Run `bash .agents/skills/orc-build/scripts/pr-preflight.sh` and resolve every warning.
 2. Confirm `bun run sdk:generate` is up to date if any API route or schema changed.
-3. Confirm matching `docs/docs/` pages are updated for user-visible changes and `bun run docs:build` passes with zero dead links.
+3. Apply [the documentation rule](../../../AGENTS.md#documentation). For each guide edit, identify the task and the missing or incorrect instruction it fixes. Leave accurate guides unchanged. Verify documentation changes with `bun run docs:build`.
 4. Confirm `bun run ci:pr` passed at the pushed head commit.
 5. If `packages/web/` UI changed, complete the `orc-ui` screenshot gate (desktop dark/light + phone 390px demo-data screenshots attached via `gh pr comment --attach`, never committed).
 6. Confirm zero `./.examples/` reference project names, paths, or links appear in commits, code, docs, or PR text.
