@@ -34,11 +34,11 @@ in scope. Missing proof stays visible. A review does not approve a merge.
 
 ## Share a review
 
-In chat, ask “Draft a PR comment in the working pad. What changed, what did
-you verify and where should I look? Include the before and after. Don’t post.”
+In chat, ask “Draft a PR comment. What changed, what did you verify and
+where should I look? Include the before and after. Don’t post.”
 
-Review the draft in the linked pad. For a small review without a pad, the
-report can hold the draft. Task updates link to the evidence. To publish,
+Read the draft in the report or ask for a separate pad per review round.
+Open earlier reviews from the task’s attachments. To publish,
 name the PR and authorize the exact draft and commit. The agent checks the
 current revision and shares only the reviewed text. A new commit needs a
 fresh check. Posting a comment leaves human sign-off pending.

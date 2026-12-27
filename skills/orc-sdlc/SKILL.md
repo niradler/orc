@@ -50,9 +50,9 @@ Write each plan, investigation, review or handoff once. Elsewhere give the
 result, blocker or next decision and link the source. Transfer text through
 tools instead of generating it again.
 
-For a review intended for GitHub readers, put one short draft (aim for 100
-words) between `<!-- orc-review:start -->` and `<!-- orc-review:end -->` in
-the authorized working pad or, without one, directly in the report summary.
+For a GitHub review, put one short draft between `<!-- orc-review:start -->`
+and `<!-- orc-review:end -->` in the report summary or, if requested,
+in a separate pad linked to the task for each review round.
 Keep internal IDs and knowledge notes outside the block. Follow
 [Sharing a review](references/review-and-delivery.md).
 Drafting never authorizes posting.

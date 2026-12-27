@@ -114,13 +114,9 @@ commands or passing cases. Include every blocking finding even if longer.
 In the marked Markdown draft, put the commit and blocker or decision first.
 Link public proof instead of listing passing cases. Exclude private links.
 
-- With an authorized working pad, append or replace only that block outside
-  the approved text. Use `tool_execute` to preserve the rest without echoing
-  it and `if_revision` to prevent stale writes. Stop on conflicting edits or
-  ambiguous markers. Report the new pad revision and a one-line finding per
-  blocker with proof. Do not repeat the draft or the passing cases.
-- Without a writable pad, put the block in the report itself. Keep any
-  required internal fields outside it. Do not create a pad just to share.
+If a review pad is requested, link it to the task and cite its revision
+in the report. Reuse it for edits within that round with `if_revision`.
+Leave the plan and earlier reviews intact. Otherwise the report is enough.
 
 A draft grants no permission to post. The reviewer's role ends at reporting.
 
