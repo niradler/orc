@@ -107,6 +107,79 @@ afterAll(async () => {
 }, 25_000);
 
 describe("claude adapter: live registry", () => {
+  test("should wait for a transcript before discovering an sdk-cli session", async () => {
+    const dir = join(root, "sdk-registry");
+    const projects = join(root, "sdk-projects");
+    mkdirSync(dir);
+    mkdirSync(projects);
+    for (const sessionId of ["one-shot", "persistent"]) {
+      writeFileSync(
+        join(dir, `${sessionId}.json`),
+        JSON.stringify({
+          sessionId,
+          cwd: root,
+          pid: process.pid,
+          entrypoint: "sdk-cli",
+          status: "busy",
+        }),
+      );
+    }
+    const adapter = claudeAdapter({ registry: dir, desktop: null, projects });
+    await runSync([adapter], { force: true });
+    expect(storedStatus("one-shot")).toBeUndefined();
+    expect(storedStatus("persistent")).toBeUndefined();
+    const known = new Map([["persistent", { lastActivityMs: 0, tokensUsed: null }]]);
+    expect((await adapter.list(known)).map((row) => row.externalId)).toEqual(["persistent"]);
+    writeFileSync(
+      join(projects, "persistent.jsonl"),
+      `${JSON.stringify({ type: "user", message: { content: "Hello" } })}\n`,
+    );
+    const rows = await adapter.list(new Map());
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      externalId: "persistent",
+      status: "running",
+      transcriptPath: join(projects, "persistent.jsonl"),
+    });
+  });
+
+  test("should recover a saved SDK conversation after its registry entry disappears", async () => {
+    const dir = join(root, "short-sdk-registry");
+    const projects = join(root, "short-sdk-projects");
+    mkdirSync(dir);
+    mkdirSync(projects);
+    const adapter = claudeAdapter({ registry: dir, desktop: null, projects });
+    const registryPath = join(dir, "short.json");
+    writeFileSync(
+      registryPath,
+      JSON.stringify({
+        sessionId: "short",
+        cwd: root,
+        pid: process.pid,
+        entrypoint: "sdk-cli",
+        status: "busy",
+      }),
+    );
+    expect(await adapter.list(new Map())).toEqual([]);
+    unlinkSync(registryPath);
+    expect(await adapter.list(new Map(), new Set([registryPath]))).toEqual([]);
+    const saved = join(projects, "short.jsonl");
+    const unrelated = join(projects, "unrelated.jsonl");
+    const line = `${JSON.stringify({ type: "user", message: { content: "Saved conversation" } })}\n`;
+    writeFileSync(saved, line);
+    writeFileSync(unrelated, line);
+    const rows = await adapter.list(new Map(), new Set([saved, unrelated]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      externalId: "short",
+      status: "stopped",
+      title: "Saved conversation",
+      cwd: root,
+      transcriptPath: saved,
+    });
+    expect(rows[0]?.pid).toBeUndefined();
+  });
+
   test("a busy registry file becomes a running session", async () => {
     writeEntry(process.pid, SESSION_ID, "busy");
     await runSync([claude()], { force: true });

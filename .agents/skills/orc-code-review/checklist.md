@@ -24,8 +24,9 @@
 
 ## 3. Code craft, docs, and confidentiality
 
-- [ ] No narrating inline comments (code is self-explanatory; user-visible behavior lives in `docs/docs/`, internals in `docs/internal/`).
-- [ ] User-visible changes (CLI flags, MCP tools, REST routes, config keys, env vars, UI behavior) update the matching `docs/docs/` page, register any new page in `docs/.vitepress/config.ts`, and pass `bun run docs:build`.
+- [ ] No narrating inline comments. Keep design decisions and implementation details in the PR or `docs/internal/`.
+- [ ] Apply [the documentation rule](../../../AGENTS.md#documentation). Flag a missing or incorrect user instruction. Also flag guide edits that only explain a fix. Accept a bug fix with no guide change when existing instructions remain accurate.
+- [ ] For documentation changes, check new pages in `docs/.vitepress/config.ts` and verify `bun run docs:build` passes.
 - [ ] No barrel re-exports, top-level imports respected, `bun run check` and `bun run knip:deps` clean.
 - [ ] **Zero `./.examples/` leak**: no local reference project name, repo, folder, URL, or path appears anywhere in diff, commit messages, PR title/body, or PR comments.
 
