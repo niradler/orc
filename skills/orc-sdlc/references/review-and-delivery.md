@@ -111,10 +111,8 @@ commands or passing cases. Include every blocking finding even if longer.
 
 ### Sharing a review
 
-For a GitHub handoff, write one short Markdown draft. Aim for 100 words.
-Put the commit, blocker or decision first. Link proof instead of listing
-passing cases. Keep internal IDs, private links and knowledge notes outside
-the draft. Delimit it with `<!-- orc-review:start -->` and `<!-- orc-review:end -->`.
+In the marked Markdown draft, put the commit and blocker or decision first.
+Link public proof instead of listing passing cases. Exclude private links.
 
 - With an authorized working pad, append or replace only that block outside
   the approved text. Use `tool_execute` to preserve the rest without echoing

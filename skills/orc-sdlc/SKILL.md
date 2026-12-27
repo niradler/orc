@@ -47,8 +47,16 @@ Use the least machinery that completes the outcome safely. Reassess the route wh
 new evidence changes scope, risk or dependencies.
 
 Write each plan, investigation, review or handoff once. Elsewhere give the
-result, blocker or next decision and link the source. When sharing, transfer
-the approved text through tools instead of generating it again.
+result, blocker or next decision and link the source. Transfer text through
+tools instead of generating it again.
+
+For a review intended for GitHub readers, put one short draft (aim for 100
+words) between `<!-- orc-review:start -->` and `<!-- orc-review:end -->` in
+the authorized working pad or, without one, directly in the report summary.
+Keep internal IDs and knowledge notes outside the block. Follow
+[Sharing a review](references/review-and-delivery.md).
+Drafting never authorizes posting.
+
 For a plan needing human review, follow [Planning](references/planning.md) and
 share one scratchpad across the tasks it covers. On each task visit, list its
 attachments with `task_link` (action `list`) and read its plan with `pad_get`.
