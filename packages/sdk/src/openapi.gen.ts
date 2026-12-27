@@ -28224,6 +28224,8 @@ export interface paths {
                             /** @enum {string} */
                             type: "manual";
                         };
+                        min_items?: number;
+                        max_age_minutes?: number;
                         enabled?: boolean;
                         timeout_secs?: number;
                     };

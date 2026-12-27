@@ -218,6 +218,8 @@ export type KbDeleteOptions = {
 
 type CommentRow = Omit<KbComment, "source" | "status"> & { source: string; status: string };
 type DigestJoin = {
+  min_items: number;
+  max_age_minutes: number;
   kb_id: string;
   instructions: string;
   backend: string;
@@ -1591,6 +1593,8 @@ export class KnowledgeService {
       backend: row.backend,
       job_id: row.job_id,
       schedule: cron ? { type: "cron", cron } : { type: "manual" },
+      min_items: row.min_items,
+      max_age_minutes: row.max_age_minutes,
       enabled: Boolean(row.enabled),
       timeout_secs: row.timeout_secs,
       last_success_at: row.last_success_at,
@@ -1645,8 +1649,15 @@ export class KnowledgeService {
           [schedule.type, cron, enabled ? 1 : 0, timeout, kb.project_id, nowSecs, jobId],
         );
         this.db.run(
-          "UPDATE kb_digests SET instructions = ?, backend = ?, updated_at = ? WHERE kb_id = ?",
-          [input.instructions ?? existing.instructions, backend, now, kbId],
+          "UPDATE kb_digests SET instructions = ?, backend = ?, min_items = ?, max_age_minutes = ?, updated_at = ? WHERE kb_id = ?",
+          [
+            input.instructions ?? existing.instructions,
+            backend,
+            input.min_items ?? existing.min_items,
+            input.max_age_minutes ?? existing.max_age_minutes,
+            now,
+            kbId,
+          ],
         );
       } else {
         this.db.run(
@@ -1667,9 +1678,18 @@ export class KnowledgeService {
           ],
         );
         this.db.run(
-          `INSERT INTO kb_digests (kb_id, instructions, backend, job_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [kbId, input.instructions ?? KB_DIGEST_TEMPLATE, backend, jobId, now, now],
+          `INSERT INTO kb_digests (kb_id, instructions, backend, job_id, min_items, max_age_minutes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            kbId,
+            input.instructions ?? KB_DIGEST_TEMPLATE,
+            backend,
+            jobId,
+            input.min_items ?? 1,
+            input.max_age_minutes ?? 1440,
+            now,
+            now,
+          ],
         );
       }
       this.audit(

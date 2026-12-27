@@ -126,12 +126,19 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
   const sqlite = getSqlite();
   const store = new KbDigestStore(sqlite);
   const scheduled = opts.triggerBy === "cron";
-  const nothingNew = () => {
-    if (!scheduled || store.hasNewInput(kbId)) return false;
-    store.skipped(kbId, "No new input since the last run");
-    return true;
+  const skipReason = () => {
+    if (!scheduled) return null;
+    const state = store.scheduledInput(kbId);
+    if (state === "ready") return null;
+    const reason =
+      state === "empty"
+        ? "No new input since the last run"
+        : "Waiting for more input or the maximum age";
+    store.skipped(kbId, reason);
+    return `Skipped: ${reason.toLowerCase()}`;
   };
-  if (nothingNew()) return "Skipped: no new input since the last run";
+  const skipped = skipReason();
+  if (skipped) return skipped;
   const sessionId = ulid();
   const claim = await acquireAgentSlot(() => {
     const claimed = store.claim(kbId, Math.ceil(opts.timeoutMs / 1000) + 60, scheduled);
@@ -152,8 +159,11 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
     opts.onStart?.();
     return claimed;
   });
-  if (!claim && nothingNew()) return "Skipped: no new input since the last run";
-  if (!claim) throw new Error("Another digest run of this knowledge base is in progress");
+  if (!claim) {
+    const reason = skipReason();
+    if (reason) return reason;
+    throw new Error("Another digest run of this knowledge base is in progress");
+  }
   // The digest agent runs on the configured execution host (sessionExecHost default).
   // A container-local project scope (the Assistant project) does not exist on an SSH
   // host, so run in the host home instead; keep the recorded session cwd in sync.

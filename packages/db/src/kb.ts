@@ -180,6 +180,8 @@ export function installKnowledgeBases(sqlite: Database): void {
     -- deleting the digest deletes that job. token/expires_at is the claim of a running digest.
     CREATE TABLE IF NOT EXISTS kb_digests (
       kb_id TEXT PRIMARY KEY REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+      min_items INTEGER NOT NULL DEFAULT 1,
+      max_age_minutes INTEGER NOT NULL DEFAULT 1440,
       instructions TEXT NOT NULL,
       backend TEXT NOT NULL,
       job_id TEXT NOT NULL REFERENCES jobs(id),
@@ -233,6 +235,13 @@ export function installKnowledgeBases(sqlite: Database): void {
       sqlite.exec(
         "CREATE INDEX IF NOT EXISTS kb_documents_trash_idx ON kb_documents(kb_id, deleted_at DESC) WHERE deleted_at IS NOT NULL",
       );
+      const digests = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_digests)").all();
+      if (!digests.some((c) => c.name === "min_items"))
+        sqlite.exec("ALTER TABLE kb_digests ADD COLUMN min_items INTEGER NOT NULL DEFAULT 1");
+      if (!digests.some((c) => c.name === "max_age_minutes"))
+        sqlite.exec(
+          "ALTER TABLE kb_digests ADD COLUMN max_age_minutes INTEGER NOT NULL DEFAULT 1440",
+        );
       const starters = sqlite.query<{ name: string }, []>("PRAGMA table_info(kb_starters)").all();
       if (!starters.some((c) => c.name === "opted_in_at")) {
         sqlite.exec("ALTER TABLE kb_starters ADD COLUMN opted_in_at INTEGER");

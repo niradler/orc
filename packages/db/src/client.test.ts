@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { KB_DIGEST_TEMPLATE, LEARNINGS_DESCRIPTION } from "@orcai/core/kb";
 import { stopChangeTracking } from "./changes.js";
 import { createDb, getSqlite } from "./client.js";
-import { projectLearnings } from "./kb.js";
+import { installKnowledgeBases, projectLearnings } from "./kb.js";
 import * as schema from "./schema.js";
 
 const tempDirs: string[] = [];
@@ -28,6 +28,25 @@ afterEach(async () => {
 }, 15_000);
 
 describe("createDb", () => {
+  test("should retain existing digest behavior and saved batching settings across upgrades", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      sqlite.exec(`
+        CREATE TABLE kb_digests(kb_id TEXT PRIMARY KEY, job_id TEXT, token TEXT, last_success_at INTEGER);
+        INSERT INTO kb_digests VALUES ('kb','job',NULL,120000);
+      `);
+      installKnowledgeBases(sqlite);
+      const settings = () =>
+        sqlite.query("SELECT min_items,max_age_minutes FROM kb_digests WHERE kb_id='kb'").get();
+      expect(settings()).toEqual({ min_items: 1, max_age_minutes: 1440 });
+      sqlite.run("UPDATE kb_digests SET min_items=3,max_age_minutes=60");
+      installKnowledgeBases(sqlite);
+      expect(settings()).toEqual({ min_items: 3, max_age_minutes: 60 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("hides historical runner sessions once and preserves a manual restore on restart", () => {
     const dir = mkdtempSync(join(tmpdir(), "orc-session-visibility-"));
     tempDirs.push(dir);

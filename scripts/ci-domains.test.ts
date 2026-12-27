@@ -106,8 +106,8 @@ test("should run a changed package fully and only the dependent tests that impor
   const steps = new Map(packageTestSteps(root, selection, { sanity: false, e2e: false }));
   expect(steps.get("Test @orcai/core")).toEqual(["bun", "run", "--filter", "@orcai/core", "test"]);
   const api = steps.get("Test @orcai/api affected files");
-  expect(api?.slice(0, 4)).toEqual(["bun", "test", "--cwd", "packages/api"]);
-  const files = api?.slice(4) ?? [];
+  expect(api?.slice(0, 5)).toEqual(["bun", "test", "--cwd", "packages/api", "--isolate"]);
+  const files = api?.slice(5) ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.every((file) => file.startsWith("./") && /\.test\.tsx?$/.test(file))).toBe(true);
   const all = [...new Bun.Glob("src/**/*.test.ts").scanSync(join(root, "packages/api"))];
@@ -119,6 +119,7 @@ test("web flow unit tests never reach Playwright as a browser filter", () => {
   const steps = new Map(packageTestSteps(root, selection, { sanity: true, e2e: false }));
   const web = steps.get("Test @orcai/web affected files");
   expect(web?.slice(0, 4)).toEqual(["bun", "test", "--cwd", "packages/web"]);
+  expect(web).not.toContain("--isolate");
   expect(web).toContain("./tests/unit/flow-graph.test.ts");
   expect(steps.get("Sanity e2e")).toContain("@sanity");
 });
@@ -138,9 +139,9 @@ test("should serialize affected-file runs for packages whose test script seriali
     "--max-concurrency=1",
   ]);
   const api = steps.get("Test @orcai/api affected files");
-  expect(api?.[4]).not.toBe("--max-concurrency=1");
+  expect(api).not.toContain("--max-concurrency=1");
   const knowledge = steps.get("Test @orcai/knowledge affected files");
-  expect(knowledge?.slice(4, 6)).toEqual(["--timeout", "20000"]);
+  expect(knowledge?.slice(4, 7)).toEqual(["--isolate", "--timeout", "20000"]);
 });
 
 test("should skip a dependent package whose tests never import the change", () => {
