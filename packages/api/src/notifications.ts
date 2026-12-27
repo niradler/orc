@@ -11,7 +11,7 @@ import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { MonitorStore } from "@orcai/db/monitors";
 import { notificationProjectLabel, publishNotification } from "@orcai/db/notification-producers";
-import { NotificationStore } from "@orcai/db/notifications";
+import { assistantResultPath, NotificationStore } from "@orcai/db/notifications";
 import { pruneRuleStorage } from "@orcai/db/rules";
 import { notify, sessionWaitingMessage } from "./push/service.js";
 import { activeTurns, turnKey } from "./sessions/turns.js";
@@ -134,7 +134,10 @@ export function recordChatNotification(
     requires_action: waiting,
     project_id: thread.projectId ?? null,
     cwd: thread.cwd,
-    path: `/chat?chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
+    path:
+      thread.assistant && !waiting
+        ? assistantResultPath(thread.assistant.id, thread.projectId)
+        : `/chat?chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
   });
 }
 
@@ -318,6 +321,7 @@ export function maintainNotifications(sqlite: Database = getSqlite()): void {
 }
 
 export function startNotificationMaintenance(): () => void {
+  new NotificationStore(getSqlite()).syncAssistantResultPaths();
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   const scheduleWake = () => {
     clearTimeout(wakeTimer);

@@ -20,6 +20,22 @@ compaction or at a new work unit. Keep credentials in secure configuration or
 environment references, not command arguments. Connection does not authorize
 extra agents, production changes, publication, or imply hook enforcement.
 
+## Delivery and approvals
+
+When Nir asks to fix or implement something in ORC, carry the work through a
+ready-for-review PR unless he limits the scope. For example, “fix this” includes
+validating the change, committing it, pushing the feature branch through the
+normal pre-push gate and opening or updating a non-draft PR against `master`.
+Verify the PR head matches the tested commit and return the PR link. A local
+commit alone is unfinished. Keep working through recoverable failures and record
+any concrete blocker in the handoff. Investigation and review alone do not
+authorize publishing changes.
+
+For UI changes, inspect demo screenshots locally and open the PR while visual
+approval is pending. Upload only the images Nir approves and obtain his visual
+signoff before merge. Merging, releasing and deploying each require separate
+direction. A direct push to `master` always requires fresh consent for that push.
+
 ## Working in this repository
 
 - Use Bun workspaces (`bun install`), TypeScript strict/ESM, and Biome. Shared
