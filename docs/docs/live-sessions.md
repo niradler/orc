@@ -2,8 +2,6 @@
 
 ORC can display sessions started outside ORC by supported coding agents, alongside sessions it started itself. A discovered session can be read in ORC, continued when its provider supports resume, or left untouched in its native app. See [Session handoff](./session-handoff.md) to move a local session into ORC.
 
-Claude registers some one-shot commands while they run. ORC waits for a transcript before listing a new Claude `sdk-cli` session, so commands that never save a conversation stay out of Recents. Existing sessions and Claude Desktop entries keep their live status.
-
 ## Find a session
 
 Open **Chat** to see recent sessions across projects. Select **Recents** to switch to **Projects**, filter by agent or status, change the order, or show hidden sessions. ORC remembers your view and expanded projects. Select **Search sessions** to search titles and summaries. Turn on **Search inside conversations** for transcript matches.
