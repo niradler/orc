@@ -1,4 +1,8 @@
 import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { changes } from "@orcai/core/changes";
 import { OrcError } from "@orcai/core/errors";
 import {
@@ -23,6 +27,7 @@ import {
   decodeClaudeQuota,
   decodeCodexQuota,
   parseAlibabaOutput,
+  runQuotaCommand,
 } from "../usage-quotas";
 
 const app = new Hono();
@@ -969,6 +974,86 @@ test("should renew each Claude profile in its own directory and share one renewa
     },
   ]);
 });
+
+test("should not share a renewal between logins kept in different Claude Keychain entries", async () => {
+  const service = (home: string) =>
+    `Claude Code-credentials-${new Bun.CryptoHasher("sha256").update(home).digest("hex").slice(0, 8)}`;
+  const tokens: Record<string, string> = { [service("/a")]: "a-old", [service("/b")]: "b-old" };
+  const read = createTargetQuotaReader(
+    {
+      home: "/fixture",
+      claudeHome: "/a",
+      claudeSecureStorageHome: "/b",
+      platform: "darwin",
+      read: async () => {
+        throw new Error("no credential file");
+      },
+      run: async (command, args, options) => {
+        if (command === "claude") {
+          const entry = service(options?.env?.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? "/b");
+          tokens[entry] = tokens[entry]?.replace("old", "new") ?? "";
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }
+        const accessToken = tokens[args[args.indexOf("-s") + 1] ?? ""];
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ claudeAiOauth: { accessToken } }),
+          stderr: "",
+        };
+      },
+      fetch: async (_url, { headers }) => {
+        const token = new Headers(headers).get("Authorization");
+        if (token === "Bearer a-new") return Response.json({ five_hour: { utilization: 11 } });
+        if (token === "Bearer b-new") return Response.json({ five_hour: { utilization: 77 } });
+        return new Response(null, { status: 401 });
+      },
+    },
+    () => [{ provider: "claude" }, { provider: "claude", home: "/a" }],
+  );
+  expect((await read()).map(({ windows }) => windows[0]?.used_percent)).toEqual([77, 11]);
+});
+
+test.skipIf(process.platform === "win32")(
+  "should renew through the real Claude command in the profile directory and stop waiting at the timeout",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "orc-quota-renewal-"));
+    const path = process.env.PATH;
+    try {
+      const home = join(root, "work");
+      mkdirSync(home);
+      const credentials = (accessToken: string) =>
+        JSON.stringify({ claudeAiOauth: { accessToken } });
+      writeFileSync(join(home, ".credentials.json"), credentials("old"));
+      writeFileSync(
+        join(root, "claude"),
+        `#!/bin/sh\nprintf '%s' '${credentials("new")}' > "$CLAUDE_CONFIG_DIR/.credentials.json"\n`,
+        { mode: 0o755 },
+      );
+      process.env.PATH = `${root}:${path}`;
+      const read = createTargetQuotaReader(
+        {
+          home: root,
+          read: (file) => readFile(file, "utf8"),
+          run: runQuotaCommand,
+          fetch: async (_url, { headers }) =>
+            new Headers(headers).get("Authorization") === "Bearer new"
+              ? Response.json({ five_hour: { utilization: 30 } })
+              : new Response(null, { status: 401 }),
+        },
+        () => [{ provider: "claude", home }],
+      );
+      expect((await read())[0]?.status).toBe("available");
+      const started = performance.now();
+      await expect(
+        runQuotaCommand("sh", ["-c", "sleep 3; echo done"], { timeoutMs: 100 }),
+      ).rejects.toThrow();
+      expect(performance.now() - started).toBeLessThan(2000);
+    } finally {
+      process.env.PATH = path;
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("should read each configured provider from its own directory", async () => {
   const paths: string[] = [];

@@ -406,7 +406,7 @@ async function readQuota(
       });
     let response = await request();
     if (response.status === 401 && target.provider === "claude") {
-      const key = target.home ?? dependencies.claudeHome ?? "";
+      const key = target.home ?? "";
       let renewal = renewals.get(key);
       if (!renewal || renewal.retryAt <= Date.now()) {
         renewal = {
@@ -496,22 +496,28 @@ function configuredTargets(): QuotaTarget[] {
   return targets;
 }
 
-async function runQuotaCommand(
+export async function runQuotaCommand(
   command: string,
   args: string[],
   { env, timeoutMs = 8000 }: QuotaCommandOptions = {},
 ): Promise<QuotaProcess> {
+  const signal = AbortSignal.timeout(timeoutMs);
   const child = Bun.spawn([localAgentBinary(command) ?? command, ...args], {
     env: providerProcessEnvironment(env),
     stdout: "pipe",
     stderr: "pipe",
-    signal: AbortSignal.timeout(timeoutMs),
+    signal,
     windowsHide: true,
   });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
+  const [stdout, stderr, exitCode] = await Promise.race([
+    Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]),
+    new Promise<never>((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason)),
+    ),
   ]);
   return { exitCode, stdout, stderr };
 }
