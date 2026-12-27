@@ -46,7 +46,17 @@ edits can use the direct route below; size alone does not choose the process.
 Use the least machinery that completes the outcome safely. Reassess the route when
 new evidence changes scope, risk or dependencies.
 
-Keep updates short. Lead with the decision, result or gap and link the evidence.
+Write each plan, investigation, review or handoff once. Elsewhere give the
+result, blocker or next decision and link the source. Transfer text through
+tools instead of generating it again.
+
+For a GitHub review, put one short draft between `<!-- orc-review:start -->`
+and `<!-- orc-review:end -->` in the report summary or, if requested,
+in a separate pad linked to the task for each review round.
+Keep internal IDs and knowledge notes outside the block. Follow
+[Sharing a review](references/review-and-delivery.md).
+Drafting never authorizes posting.
+
 For a plan needing human review, follow [Planning](references/planning.md) and
 share one scratchpad across the tasks it covers. On each task visit, list its
 attachments with `task_link` (action `list`) and read its plan with `pad_get`.
