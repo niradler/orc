@@ -70,6 +70,20 @@ describe("meta mode", () => {
     expect(text).toContain("tool_describe");
   });
 
+  test("reviewer recording search shows how to link the read-only visit", async () => {
+    const client = await connect("meta");
+    const result = await client.callTool({
+      name: "tool_search",
+      arguments: { query: "reviewer recordings" },
+    });
+    const hint = textOf(result)
+      .split("\n")
+      .find((line) => line.startsWith("flow_status:"));
+    expect(hint).toContain("tool_execute");
+    expect(hint).toContain("gateway_session_id");
+    expect(hint).toContain("](/chat?sessionView=");
+  });
+
   test("tool_search ranks name matches above description matches and honours limit", async () => {
     const client = await connect("meta");
     const res = await client.callTool({
