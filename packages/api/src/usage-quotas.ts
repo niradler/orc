@@ -85,7 +85,7 @@ type QuotaProcess = { exitCode: number; stdout: string; stderr: string };
 
 type QuotaCommandOptions = { env?: Record<string, string>; timeoutMs?: number };
 
-type ClaudeRenewals = Map<string, { retryAt: number; token: Promise<string | null> }>;
+type ClaudeRenewals = Map<string, { retryAt: number; finished: Promise<void> }>;
 
 type QuotaDependencies = {
   read: (path: string) => Promise<string>;
@@ -342,7 +342,7 @@ async function readClaudeAccessToken(
 async function renewClaudeAccessToken(
   dependencies: QuotaDependencies,
   directory: string | undefined,
-): Promise<string | null> {
+): Promise<void> {
   try {
     await dependencies.run?.(
       "claude",
@@ -354,9 +354,8 @@ async function renewClaudeAccessToken(
           : {}),
       },
     );
-    return await readClaudeAccessToken(dependencies, directory);
   } catch {
-    return null;
+    // The CLI can time out after saving credentials. The caller checks the store.
   }
 }
 
@@ -411,11 +410,13 @@ async function readQuota(
       if (!renewal || renewal.retryAt <= Date.now()) {
         renewal = {
           retryAt: Date.now() + 15 * 60_000,
-          token: renewClaudeAccessToken(dependencies, target.home),
+          finished: renewClaudeAccessToken(dependencies, target.home),
         };
         renewals.set(key, renewal);
       }
-      const token = await renewal.token;
+      await renewal.finished;
+      // A different account can occupy the same directory during the cooldown.
+      const token = await readClaudeAccessToken(dependencies, target.home).catch(() => null);
       if (token && headers.Authorization !== `Bearer ${token}`) {
         headers.Authorization = `Bearer ${token}`;
         response = await request();

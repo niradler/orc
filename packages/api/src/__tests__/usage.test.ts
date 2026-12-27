@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { changes } from "@orcai/core/changes";
 import { OrcError } from "@orcai/core/errors";
 import {
@@ -857,7 +857,7 @@ function claudeRenewalFixture(
       home: "/fixture",
       read: async (path) =>
         JSON.stringify({
-          claudeAiOauth: { accessToken: tokens[path.replace("/.credentials.json", "")] },
+          claudeAiOauth: { accessToken: tokens[dirname(path).replaceAll("\\", "/")] },
         }),
       run: async (...call) => {
         commands.push(call);
@@ -903,6 +903,25 @@ test("should renew an expired Claude login once through the CLI and retry the qu
   expect(JSON.stringify(quotas)).not.toContain("private-");
   await read(true);
   expect(commands).toHaveLength(1);
+});
+
+test("should never retry a replacement login with the previous account's renewed token", async () => {
+  const tokens = { "/fixture/.claude": "first-expired" };
+  const { read, commands, requests } = claudeRenewalFixture(tokens, ["first-renewed"], () => {
+    tokens["/fixture/.claude"] = "first-renewed";
+  });
+  try {
+    const now = Date.now();
+    setSystemTime(new Date(now));
+    expect((await read())[0]?.status).toBe("available");
+    tokens["/fixture/.claude"] = "second-expired";
+    setSystemTime(new Date(now + 70_000));
+    expect((await read())[0]).toMatchObject({ status: "signed_out", windows: [] });
+    expect(requests).toEqual(["first-expired", "first-renewed", "second-expired"]);
+    expect(commands).toHaveLength(1);
+  } finally {
+    setSystemTime();
+  }
 });
 
 test("should keep Claude signed out when renewal fails without starting the CLI on every poll", async () => {
