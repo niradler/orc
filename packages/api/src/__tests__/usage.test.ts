@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { changes } from "@orcai/core/changes";
 import { OrcError } from "@orcai/core/errors";
 import {
@@ -835,6 +835,139 @@ test("should handle absent logins without network calls and isolate failed provi
     },
   });
   expect((await failed()).map((a) => a.status)).toEqual(["unavailable", "available"]);
+});
+
+type ClaudeRenewalRun = NonNullable<Parameters<typeof createTargetQuotaReader>[0]["run"]>;
+
+function claudeRenewalFixture(
+  tokens: Record<string, string>,
+  accepted: string[],
+  onRenew: (home: string) => void,
+  targets: Parameters<typeof createTargetQuotaReader>[1] = () => [{ provider: "claude" }],
+) {
+  const commands: Parameters<ClaudeRenewalRun>[] = [];
+  const requests: (string | null)[] = [];
+  const read = createTargetQuotaReader(
+    {
+      home: "/fixture",
+      read: async (path) =>
+        JSON.stringify({
+          claudeAiOauth: { accessToken: tokens[path.replace("/.credentials.json", "")] },
+        }),
+      run: async (...call) => {
+        commands.push(call);
+        onRenew(call[2]?.env?.CLAUDE_CONFIG_DIR ?? "/fixture/.claude");
+        return { exitCode: 0, stdout: "private-output", stderr: "" };
+      },
+      fetch: async (_url, { headers }) => {
+        const token = new Headers(headers).get("Authorization")?.replace("Bearer ", "") ?? null;
+        requests.push(token);
+        return token && accepted.includes(token)
+          ? Response.json({ five_hour: { utilization: 30 } })
+          : new Response("private-upstream-error", { status: 401 });
+      },
+    },
+    targets,
+  );
+  return { read, commands, requests };
+}
+
+test("should renew an expired Claude login once through the CLI and retry the quota request", async () => {
+  const tokens = { "/fixture/.claude": "private-old" };
+  const { read, commands, requests } = claudeRenewalFixture(tokens, ["private-new"], (home) => {
+    expect(home).toBe("/fixture/.claude");
+    tokens["/fixture/.claude"] = "private-new";
+  });
+  const quotas = await read();
+  expect(quotas.map(({ status, windows }) => [status, windows[0]?.used_percent])).toEqual([
+    ["available", 30],
+  ]);
+  expect(requests).toEqual(["private-old", "private-new"]);
+  expect(commands.map(([command, args]) => [command, ...args])).toEqual([
+    [
+      "claude",
+      "-p",
+      "/usage",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "",
+    ],
+  ]);
+  expect(commands[0]?.[2]?.env).toBeUndefined();
+  expect(JSON.stringify(quotas)).not.toContain("private-");
+  await read(true);
+  expect(commands).toHaveLength(1);
+});
+
+test("should keep Claude signed out when renewal fails without starting the CLI on every poll", async () => {
+  const outcomes: (() => void)[] = [
+    () => {},
+    () => {
+      throw new Error("private missing binary");
+    },
+  ];
+  try {
+    for (const onRenew of outcomes) {
+      setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      const { read, commands, requests } = claudeRenewalFixture(
+        { "/fixture/.claude": "private-old" },
+        [],
+        onRenew,
+      );
+      const [quota] = await read();
+      expect([quota?.status, quota?.windows]).toEqual(["signed_out", []]);
+      expect(JSON.stringify(quota)).not.toContain("private");
+      expect(requests).toEqual(["private-old"]);
+      for (let minute = 2; minute <= 10; minute += 2) {
+        setSystemTime(new Date(Date.UTC(2026, 0, 1, 0, minute)));
+        expect((await read())[0]?.status).toBe("signed_out");
+      }
+      expect(requests).toHaveLength(6);
+      expect(commands).toHaveLength(1);
+      await read(true);
+      expect(commands).toHaveLength(2);
+      setSystemTime(new Date(Date.UTC(2026, 0, 1, 0, 30)));
+      await read();
+      expect(commands).toHaveLength(3);
+    }
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("should renew each Claude profile in its own directory and share one renewal per login", async () => {
+  const tokens: Record<string, string> = {
+    "/fixture/.claude": "private-default-old",
+    "/accounts/work": "private-work-old",
+    "/accounts/valid": "private-valid",
+  };
+  const { read, commands } = claudeRenewalFixture(
+    tokens,
+    ["private-default-new", "private-work-new", "private-valid"],
+    (home) => {
+      tokens[home] = tokens[home]?.replace("old", "new") ?? "";
+    },
+    () => [
+      { provider: "claude", providerId: "default" },
+      { provider: "claude", providerId: "same-login" },
+      { provider: "claude", providerId: "work", home: "/accounts/work" },
+      { provider: "claude", providerId: "valid", home: "/accounts/valid" },
+    ],
+  );
+  expect((await read()).map(({ provider_id, status }) => [provider_id, status])).toEqual([
+    ["default", "available"],
+    ["same-login", "available"],
+    ["work", "available"],
+    ["valid", "available"],
+  ]);
+  expect(commands.map(([, , options]) => options?.env)).toEqual([
+    undefined,
+    {
+      CLAUDE_CONFIG_DIR: "/accounts/work",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/accounts/work",
+    },
+  ]);
 });
 
 test("should read each configured provider from its own directory", async () => {

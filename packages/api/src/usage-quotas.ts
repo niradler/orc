@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { localAgentBinary } from "@orcai/core/config";
 import { userHome } from "@orcai/core/home";
 import {
   expandAgentHome,
   providerConfiguredHome,
+  providerProcessEnvironment,
   storedProviderProfiles,
 } from "@orcai/core/provider-service";
 import type { UsageQuota } from "@orcai/core/usage";
@@ -81,6 +83,10 @@ const AlibabaResponse = z
 
 type QuotaProcess = { exitCode: number; stdout: string; stderr: string };
 
+type QuotaCommandOptions = { env?: Record<string, string>; timeoutMs?: number };
+
+type ClaudeRenewals = Map<string, { retryAt: number; token: Promise<string | null> }>;
+
 type QuotaDependencies = {
   read: (path: string) => Promise<string>;
   fetch: (url: string, options: RequestInit) => Promise<Response>;
@@ -89,7 +95,7 @@ type QuotaDependencies = {
   claudeHome?: string | undefined;
   claudeSecureStorageHome?: string | undefined;
   platform?: NodeJS.Platform;
-  run?: (command: string, args: string[]) => Promise<QuotaProcess>;
+  run?: (command: string, args: string[], options?: QuotaCommandOptions) => Promise<QuotaProcess>;
 };
 
 function resetTime(seconds: number | null | undefined): string | null {
@@ -333,9 +339,31 @@ async function readClaudeAccessToken(
   return ClaudeCredentials.parse(JSON.parse(stdout)).claudeAiOauth.accessToken;
 }
 
+async function renewClaudeAccessToken(
+  dependencies: QuotaDependencies,
+  directory: string | undefined,
+): Promise<string | null> {
+  try {
+    await dependencies.run?.(
+      "claude",
+      ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
+      {
+        timeoutMs: 30_000,
+        ...(directory
+          ? { env: { CLAUDE_CONFIG_DIR: directory, CLAUDE_SECURESTORAGE_CONFIG_DIR: directory } }
+          : {}),
+      },
+    );
+    return await readClaudeAccessToken(dependencies, directory);
+  } catch {
+    return null;
+  }
+}
+
 async function readQuota(
   dependencies: QuotaDependencies,
   target: QuotaTarget,
+  renewals: ClaudeRenewals,
 ): Promise<UsageQuota> {
   const result = quotaResult(target);
   if (target.provider === "alibaba") return readAlibabaQuota(dependencies, result);
@@ -370,11 +398,29 @@ async function readQuota(
       target.provider === "codex"
         ? "https://chatgpt.com/backend-api/wham/usage"
         : "https://api.anthropic.com/api/oauth/usage";
-    const response = await dependencies.fetch(url, {
-      headers: { Accept: "application/json", ...headers },
-      signal: AbortSignal.timeout(8000),
-      redirect: "error",
-    });
+    const request = () =>
+      dependencies.fetch(url, {
+        headers: { Accept: "application/json", ...headers },
+        signal: AbortSignal.timeout(8000),
+        redirect: "error",
+      });
+    let response = await request();
+    if (response.status === 401 && target.provider === "claude") {
+      const key = target.home ?? dependencies.claudeHome ?? "";
+      let renewal = renewals.get(key);
+      if (!renewal || renewal.retryAt <= Date.now()) {
+        renewal = {
+          retryAt: Date.now() + 15 * 60_000,
+          token: renewClaudeAccessToken(dependencies, target.home),
+        };
+        renewals.set(key, renewal);
+      }
+      const token = await renewal.token;
+      if (token && headers.Authorization !== `Bearer ${token}`) {
+        headers.Authorization = `Bearer ${token}`;
+        response = await request();
+      }
+    }
     if (!response.ok) {
       const message =
         response.status === 401 || response.status === 403
@@ -402,6 +448,7 @@ export function createTargetQuotaReader(
 ): (refresh?: boolean) => Promise<UsageQuota[]> {
   let snapshot: { key: string; expires: number; accounts: UsageQuota[] } | undefined;
   let pending: { key: string; promise: Promise<UsageQuota[]> } | undefined;
+  const renewals: ClaudeRenewals = new Map();
   return async (refresh = false) => {
     const list = targets();
     const key = JSON.stringify(
@@ -415,7 +462,8 @@ export function createTargetQuotaReader(
     if (pending?.key === key) return pending.promise;
     if (!refresh && snapshot?.key === key && snapshot.expires > Date.now())
       return snapshot.accounts;
-    const promise = Promise.all(list.map((target) => readQuota(dependencies, target)))
+    if (refresh) renewals.clear();
+    const promise = Promise.all(list.map((target) => readQuota(dependencies, target, renewals)))
       .then((accounts) => {
         snapshot = { key, accounts, expires: Date.now() + 60_000 };
         return accounts;
@@ -448,11 +496,16 @@ function configuredTargets(): QuotaTarget[] {
   return targets;
 }
 
-async function runQuotaCommand(command: string, args: string[]): Promise<QuotaProcess> {
-  const child = Bun.spawn([command, ...args], {
+async function runQuotaCommand(
+  command: string,
+  args: string[],
+  { env, timeoutMs = 8000 }: QuotaCommandOptions = {},
+): Promise<QuotaProcess> {
+  const child = Bun.spawn([localAgentBinary(command) ?? command, ...args], {
+    env: providerProcessEnvironment(env),
     stdout: "pipe",
     stderr: "pipe",
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(timeoutMs),
     windowsHide: true,
   });
   const [stdout, stderr, exitCode] = await Promise.all([
