@@ -171,6 +171,7 @@ test.describe("Knowledge base digest", () => {
       await page.getByRole("option", { name: "Manual only" }).click();
       await expect(dialog.getByTestId("kb-digest-cron")).toHaveCount(0);
       await expect(preview).toHaveText("Runs only when you start it.");
+      await expect(dialog.getByTestId("kb-digest-min-items")).toHaveCount(0);
       await dialog.getByTestId("kb-digest-save").click();
       await expect(dialog).toHaveCount(0);
 
@@ -207,6 +208,8 @@ test.describe("Knowledge base digest", () => {
       await dialog.getByTestId("kb-digest-day").click();
       await page.getByRole("option", { name: "Monday" }).click();
       await dialog.getByTestId("kb-digest-time").fill("04:00");
+      await dialog.getByTestId("kb-digest-min-items").fill("3");
+      await dialog.getByTestId("kb-digest-max-age").fill("720");
       await expect(dialog.getByTestId("kb-digest-schedule-preview")).toContainText(
         "Runs Mondays at 04:00 (0 4 * * 1)",
       );
@@ -229,6 +232,7 @@ test.describe("Knowledge base digest", () => {
       expect(edited.digest.instructions).toBe("Keep the runbooks current.");
       expect(edited.digest.backend).toBe(chosen);
       expect(edited.digest.schedule).toEqual({ type: "cron", cron: "0 4 * * 1" });
+      expect(edited.digest).toMatchObject({ min_items: 3, max_age_minutes: 720 });
 
       // Removing lives in the digest settings, away from everyday actions. Documents stay, so a
       // plain confirm is enough, and the run list must not ask for the removed digest's runs.
@@ -237,6 +241,14 @@ test.describe("Knowledge base digest", () => {
         if (res.url().includes("/digest/runs") && res.status() === 404) missing.push(res.url());
       });
       await section.getByTestId("kb-digest-edit").click();
+      await expect(dialog.getByTestId("kb-digest-min-items")).toHaveValue("3");
+      await expect(dialog.getByTestId("kb-digest-max-age")).toHaveValue("720");
+      await expect(dialog.getByTestId("kb-digest-min-items")).toBeInViewport();
+      await noHorizontalOverflow(page);
+      await page.screenshot({
+        animations: "disabled",
+        path: test.info().outputPath("digest-batch-desktop.png"),
+      });
       await dialog.getByTestId("kb-digest-remove").click();
       await expect(dialog).toContainText("Documents and comments stay");
       await dialog.getByTestId("kb-digest-remove-confirm").click();
@@ -481,6 +493,18 @@ test.describe("Knowledge base comments", () => {
         await page.getByTestId("kb-digest-edit").click();
         await expect(page.getByTestId("kb-digest-instructions")).toBeVisible();
         await noHorizontalOverflow(page);
+        await page.getByTestId("kb-digest-schedule").click();
+        await page.getByRole("option", { name: "Every day" }).click();
+        await page.getByTestId("kb-digest-min-items").fill("3");
+        await page.getByTestId("kb-digest-max-age").fill("720");
+        await expect(page.getByTestId("kb-digest-min-items")).toBeInViewport();
+        await expect(page.getByTestId("kb-digest-max-age")).toBeInViewport();
+        await expect(page.getByTestId("kb-digest-backend")).toContainText("a2a");
+        await noHorizontalOverflow(page);
+        await page.screenshot({
+          animations: "disabled",
+          path: test.info().outputPath(`digest-batch-${width}.png`),
+        });
       } finally {
         await apiDelete(request, `/kb/bases/${kb.id}`);
       }

@@ -664,6 +664,8 @@ export const KbDigestSetSchema = z
       .regex(/^[a-z][a-z0-9_-]*$/)
       .optional(),
     schedule: KbDigestScheduleSchema.optional(),
+    min_items: z.number().int().min(1).max(30).optional(),
+    max_age_minutes: z.number().int().min(1).max(10080).optional(),
     enabled: z.boolean().optional(),
     timeout_secs: z.number().int().min(60).max(7200).optional(),
   })
@@ -679,6 +681,8 @@ export type KbDigest = {
   backend: string;
   job_id: string;
   schedule: KbDigestSchedule;
+  min_items: number;
+  max_age_minutes: number;
   enabled: boolean;
   timeout_secs: number;
   /** Start of the last run that completed; the next run looks at what happened since. */

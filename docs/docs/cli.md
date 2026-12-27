@@ -178,7 +178,7 @@ To recover misfiled documents, ask [Assistant to move them](./mcp.md#knowledge-b
 | `orc kb status` | Counts, jobs, embeddings, parsers |
 | `orc kb settings` | `--parser auto\|basic\|docling`, `--embedding-provider`, `--embedding-model`, `--embedding-url`, `--embedding-key` |
 | `orc kb comment list\|add\|resolve\|dismiss\|reopen` | Comments on a KB or document (`--doc`) |
-| `orc kb digest show\|template\|set\|run\|runs\|rm` | Inspect, configure or run a digest. See `orc kb digest set --help` for scheduling and backend flags. |
+| `orc kb digest show\|template\|set\|run\|runs\|rm` | Inspect, configure or run a digest. For [scheduled batching](./concepts.md#scheduled-digests), use `orc kb digest set <kb> --min-items 3 --max-age-minutes 1440`. |
 | `orc kb sources list\|add\|scan\|rm` | Local folders synced into a KB; `add` takes `--pattern <glob>` |
 | `orc kb docling status\|install\|remove` | Optional Docling parser |
 

@@ -232,6 +232,66 @@ describe("digests", () => {
     ]);
   });
 
+  test("should batch pending summaries and memory changes without consuming deferred inputs", () => {
+    const kb = svc.createKb(human, { name: "Batch", project_id: null });
+    const store = new KbDigestStore(db);
+    expect(svc.setDigest(human, kb.id, {})).toMatchObject({ min_items: 1, max_age_minutes: 1440 });
+    db.run(
+      "INSERT INTO sessions(id, agent, summary, created_at) VALUES ('recent','codex','new',unixepoch())",
+    );
+    expect(store.hasNewInput(kb.id)).toBe(true);
+    for (const input of [
+      { min_items: 0 },
+      { min_items: 31 },
+      { max_age_minutes: 0 },
+      { max_age_minutes: 10081 },
+    ])
+      expect(() => svc.setDigest(human, kb.id, input)).toThrow();
+    svc.setDigest(human, kb.id, { min_items: 2, max_age_minutes: 60 });
+    expect(svc.setDigest(human, kb.id, { enabled: false })).toMatchObject({
+      min_items: 2,
+      max_age_minutes: 60,
+    });
+    expect(store.hasNewInput(kb.id)).toBe(false);
+    expect(store.claim(kb.id, 60, true)).toBeNull();
+    expect(
+      db.query("SELECT attempts FROM kb_digest_inputs WHERE source='session:recent'").get(),
+    ).toBeNull();
+    db.run(
+      "INSERT INTO audit_log(id,created_at,action,entity_type) VALUES ('a',unixepoch(),'update','memory')",
+    );
+    expect(store.hasNewInput(kb.id)).toBe(true);
+    svc.setDigest(human, kb.id, { min_items: 3 });
+    expect(store.claim(kb.id, 60, true)).toBeNull();
+    db.run("UPDATE audit_log SET created_at=unixepoch()-3600 WHERE id='a'");
+    const claim = new KbDigestStore(db).claim(kb.id, 60, true);
+    if (!claim) throw new Error("Expected the oldest pending item to trigger the batch");
+    expect(claim.sessions.map((s) => s.id)).toEqual(["recent"]);
+    expect(claim.activity.map((a) => a.id)).toEqual(["a"]);
+    store.complete(claim.token, "no_change", "processed", "codex");
+    expect(store.hasNewInput(kb.id)).toBe(false);
+  });
+
+  test("should bypass batching for manual runs and pending comments", () => {
+    const kb = svc.createKb(human, { name: "Manual", project_id: null });
+    svc.setDigest(human, kb.id, { min_items: 30 });
+    const store = new KbDigestStore(db);
+    db.run(
+      "INSERT INTO sessions(id,agent,summary,created_at) VALUES ('manual','codex','new',unixepoch())",
+    );
+    expect(store.claim(kb.id, 60, true)).toBeNull();
+    const manual = store.claim(kb.id, 60);
+    if (!manual) throw new Error("Expected a manual claim");
+    expect(manual.sessions).toHaveLength(1);
+    store.complete(manual.token, "no_change", "read", "codex");
+    svc.addComment(human, kb.id, { body: "Please check this" });
+    expect(store.hasNewInput(kb.id)).toBe(true);
+    const comment = store.claim(kb.id, 60, true);
+    if (!comment) throw new Error("Expected a pending comment");
+    store.complete(comment.token, "no_change", "read", "codex");
+    expect(store.hasNewInput(kb.id)).toBe(false);
+  });
+
   test("scheduled input receipts survive restart, preserve deferred work and cap attempts", () => {
     const kb = svc.createKb(human, { name: "Queue", project_id: null });
     svc.setDigest(human, kb.id, {});

@@ -162,15 +162,21 @@ describe("/api/kb collaboration", () => {
 
     const set = await call("PUT", `/bases/${kbId}/digest`, {
       backend: "claude",
+      min_items: 3,
+      max_age_minutes: 90,
       schedule: { type: "cron", cron: "0 4 * * *" },
     });
     expect(set.status).toBe(200);
     const digest = await set.json();
     expect(digest).toMatchObject({
       backend: "claude",
+      min_items: 3,
+      max_age_minutes: 90,
       schedule: { cron: "0 4 * * *" },
       open_comments: 2,
     });
+    expect((await call("PUT", `/bases/${kbId}/digest`, { min_items: 0 })).status).toBe(400);
+    expect((await call("PUT", `/bases/${kbId}/digest`, { max_age_minutes: -1 })).status).toBe(400);
     expect(
       (await call("PUT", `/bases/${kbId}/digest`, { schedule: { type: "cron", cron: "nope" } }))
         .status,
