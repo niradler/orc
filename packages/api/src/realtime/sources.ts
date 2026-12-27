@@ -160,9 +160,9 @@ function startCheckout(key: string, checkout: WatchedCheckout): Promise<void> | 
   }
   const recheck = (path: string): boolean =>
     !!checkout.gitDirectory && /(^|\/)refs\/remotes\//.test(path);
-  // Windows watches the whole subtree with one handle. Scanning every directory
+  // Windows and macOS watch the whole subtree with one handle. Scanning every directory
   // here can block the event loop for seconds even when registration is async.
-  if (process.platform === "win32") {
+  if (process.platform === "win32" || process.platform === "darwin") {
     active.set(
       key,
       watchResourcePath(
