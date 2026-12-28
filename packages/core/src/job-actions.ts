@@ -8,7 +8,9 @@ export const PICKUP_COMMAND = "__internal:flow-pickup__";
 export const RoutineSchema = z.enum(["morning-brief", "memory-digest", "heartbeat"]);
 export type Routine = z.infer<typeof RoutineSchema>;
 
-export const MEMORY_DIGEST_INSTRUCTIONS =
+export const MEMORY_DIGEST_PROFILE = "orc-assistant/memory-digest";
+export const MEMORY_DIGEST_INSTRUCTIONS = "Review this project's memories and report the results.";
+export const LEGACY_DIGEST_INSTRUCTIONS =
   "Read the memory-digest skill with skill_read and follow it exactly.";
 export const DEFAULT_DIGEST_DAYS = 30;
 export const NativeMemoryMode = z.enum(["off", "learn", "maintain"]);
@@ -20,11 +22,7 @@ export const MemoryDigestSchema = z.strictObject({
 });
 
 export function legacyMemoryDigestPrompt(projectName: string) {
-  return [
-    "Read the memory-digest skill with skill_read and follow it exactly.",
-    `project: ${projectName}`,
-    "stale_days: 30",
-  ].join("\n");
+  return [LEGACY_DIGEST_INSTRUCTIONS, `project: ${projectName}`, "stale_days: 30"].join("\n");
 }
 
 export const LearningChangeSchema = z.strictObject({

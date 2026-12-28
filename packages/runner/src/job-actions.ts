@@ -3,7 +3,7 @@ import { agentRunSessionOptions, withAgentRunEffort } from "@orcai/core/agent-ru
 import { execHostFor, hostAlias, hostWorkingDir, resolveExecHost } from "@orcai/core/exec-host";
 import { readFlow } from "@orcai/core/flow-service";
 import { ulid } from "@orcai/core/ids";
-import type { JobAction } from "@orcai/core/job-actions";
+import { type JobAction, MEMORY_DIGEST_PROFILE } from "@orcai/core/job-actions";
 import { createJobOutputRedactor, type JobOutputRedactor } from "@orcai/core/job-environment";
 import type { JobSettings } from "@orcai/core/job-settings";
 import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
@@ -96,6 +96,12 @@ export async function runJobAction(
         .get(job.project_id)
     : null;
   const native = action.memory_digest?.native_mode && action.memory_digest.native_mode !== "off";
+  const piDigest =
+    action.memory_digest &&
+    action.agent === "pi" &&
+    action.permissions === "read_only" &&
+    action.mcp === "meta" &&
+    (native || action.profile === MEMORY_DIGEST_PROFILE);
   const sessionId = ulid();
   const host =
     job.settings?.host === undefined ? resolveExecHost() : execHostFor(job.settings.host);
@@ -182,7 +188,7 @@ export async function runJobAction(
       permissionMode: run.permissionMode,
       ...(run.toolAllowlist ? { toolAllowlist: run.toolAllowlist } : {}),
       orcMcp: !!action.mcp && action.mcp !== "none",
-      ...(native && project ? { orcMcpProject: project.name } : {}),
+      ...((native || piDigest) && project ? { orcMcpProject: project.name } : {}),
       ...(action.mcp && action.mcp !== "none" ? { orcMcpMode: action.mcp } : {}),
       ...(chatAgentOptions ? { chatAgentOptions } : {}),
       systemPromptAppend:
@@ -195,19 +201,24 @@ export async function runJobAction(
     const activeSession = session;
     const events = (async () => {
       let completed = false;
-      const requiredReads = new Set(["skill_read", "memory_list"]);
-      const requests = new Map<string, string>();
+      let listedMemories = false;
+      const listRequests = new Set<string>();
       for await (const event of activeSession.events()) {
-        if (native && action.agent === "pi" && project) {
+        if (piDigest && project) {
           if (event.type === "tool_use" && event.data.name.endsWith("__tool_invoke")) {
             const input = JSON.parse(event.data.input);
-            if (allowDigestRead({ tool: event.data.name, input }, project.name))
-              requests.set(event.data.id, input.name);
+            if (
+              input?.name === "memory_list" &&
+              allowDigestRead({ tool: event.data.name, input }, project.name)
+            )
+              listRequests.add(event.data.id);
           }
-          if (event.type === "tool_result" && !event.data.isError) {
-            const name = requests.get(event.data.toolUseId);
-            if (name) requiredReads.delete(name);
-          }
+          if (
+            event.type === "tool_result" &&
+            !event.data.isError &&
+            listRequests.has(event.data.toolUseId)
+          )
+            listedMemories = true;
         }
         sqlite
           .query("UPDATE gateway_sessions SET last_activity_at=unixepoch() WHERE id=?")
@@ -223,12 +234,7 @@ export async function runJobAction(
         if (event.type === "permission_request")
           activeSession.respondPermission(
             event.data.requestId,
-            run.autoApprove ||
-              (native &&
-                project &&
-                action.agent === "pi" &&
-                action.mcp === "meta" &&
-                allowDigestRead(event.data, project.name))
+            run.autoApprove || (piDigest && project && allowDigestRead(event.data, project.name))
               ? "approved"
               : "denied",
           );
@@ -236,8 +242,8 @@ export async function runJobAction(
         if (event.type === "result") {
           if (event.data.outcome === "failed" || event.data.outcome === "stopped")
             throw new Error("Agent did not complete successfully");
-          if (native && action.agent === "pi" && requiredReads.size)
-            throw new Error("Native review incomplete. Required ORC reads did not succeed.");
+          if (piDigest && !listedMemories)
+            throw new Error("Memory review incomplete. The project memory list was not read.");
           runtimeId = event.data.runtimeSessionId ?? runtimeId;
           completed = true;
           break;

@@ -88,9 +88,25 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   if (!digest) throw new Error("Missing digest");
   const readDigest = async () =>
     (await req(app, "GET", `/jobs/${digest.id}`)).json<{ action: Record<string, unknown> }>();
-  expect(await readDigest()).toMatchObject({ action: { memory_digest: { stale_days: 30 } } });
+  const profile = "orc-assistant/memory-digest";
+  const fresh = await readDigest();
+  expect(fresh).toMatchObject({ action: { profile, memory_digest: { stale_days: 30 } } });
+  expect(fresh.action.prompt).not.toContain("skill_read");
+  db.query(
+    "UPDATE jobs SET action=json_set(json_remove(action,'$.profile'),'$.prompt',?,'$.memory_digest.stale_days',7,'$.memory_digest.native_mode','learn') WHERE id=?",
+  ).run("Read the memory-digest skill with skill_read and follow it exactly.", digest.id);
+  upgradeMemoryDigests(db);
+  upgradeMemoryDigests(db);
+  expect(await readDigest()).toMatchObject({
+    enabled: false,
+    action: {
+      profile,
+      prompt: fresh.action.prompt,
+      memory_digest: { stale_days: 7, native_mode: "learn" },
+    },
+  });
   const legacy = db.query(
-    "UPDATE jobs SET action=json_set(json_remove(action,'$.memory_digest'),'$.prompt',?) WHERE id=?",
+    "UPDATE jobs SET action=json_set(json_remove(action,'$.memory_digest','$.profile'),'$.prompt',?) WHERE id=?",
   );
   legacy.run("Custom review", digest.id);
   upgradeMemoryDigests(db);
@@ -108,7 +124,7 @@ test("the Assistant never adopts a user project named assistant, and re-seeds on
   expect(await readDigest()).toMatchObject({
     enabled: false,
     system: true,
-    action: { memory_digest: { stale_days: 30 } },
+    action: { profile, prompt: fresh.action.prompt, memory_digest: { stale_days: 30 } },
   });
 
   getSqlite().query("DELETE FROM jobs WHERE project_id = ? AND name = 'morning-brief'").run(own.id);

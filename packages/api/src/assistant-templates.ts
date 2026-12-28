@@ -1,6 +1,7 @@
 import {
   DEFAULT_DIGEST_DAYS,
   MEMORY_DIGEST_INSTRUCTIONS,
+  MEMORY_DIGEST_PROFILE,
   type Routine,
   RoutineSchema,
 } from "@orcai/core/job-actions";
@@ -29,6 +30,7 @@ export function memoryDigestJob(
       permissions: "read_only",
       mcp: "meta",
       prompt: MEMORY_DIGEST_INSTRUCTIONS,
+      profile: MEMORY_DIGEST_PROFILE,
       memory_digest: { stale_days: staleDays },
     },
   };

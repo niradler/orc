@@ -234,11 +234,13 @@ if (tarball && failures.length === 0) {
     } else {
       ok("installed orc-ai ships dist/index.js");
     }
-    for (const name of ["orc-platform", "orc-sdlc", "memory-digest"]) {
+    for (const name of ["orc-platform", "orc-sdlc"]) {
       const entry = join(tmp, "node_modules", "orc-ai", "dist", "skills", name, "SKILL.md");
       if (existsSync(entry)) ok(`installed package ships ${name}`);
       else fail(`installed package is missing required built-in skill ${name}`);
     }
+    if (existsSync(join(tmp, "node_modules", "orc-ai", "dist", "skills", "memory-digest")))
+      fail("installed package still ships the retired memory-digest skill");
 
     // Resolve each external dep the way the runtime does — from the installed
     // package's own location.

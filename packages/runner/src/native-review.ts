@@ -11,7 +11,7 @@ import { collectSources, revision, type Source, safeFile } from "./native-source
 
 type Mode = "learn" | "maintain";
 const invoke = z.strictObject({
-  name: z.enum(["skill_read", "memory_list", "memory_read"]),
+  name: z.enum(["memory_list", "memory_read"]),
   arguments: z.record(z.string(), z.unknown()),
 });
 
@@ -24,7 +24,6 @@ export function allowDigestRead(
   if (!parsed.success) return false;
   const { name, arguments: args } = parsed.data;
   if (args.project !== project || args.global || args.scope || args.session_id) return false;
-  if (name === "skill_read") return args.name === "memory-digest" && args.ref === undefined;
   return name === "memory_list" || (args.name !== "agent-notes" && args.name !== "user-profile");
 }
 const changed =
@@ -143,7 +142,7 @@ export function prepareNativeReview(job: Job, project: string, mode: Mode) {
       "ORC verifies native evidence separately. Do not read or edit native files. Preserve conflicts for review. Leave these project facts to ORC: " +
         ([...names].join(", ") || "none") +
         ".",
-      "Use tool_invoke directly for skill_read (name memory-digest), memory_list and memory_read. Include the exact project name in arguments on every call. Do not use tool_execute or external tools. This is read-only. Report any other proposed work for human review.",
+      "Use tool_invoke directly for memory_list and memory_read. Include the exact project name in arguments on every call. Do not use tool_execute or external tools. This is read-only. Report any other proposed work for human review.",
       "Only after successfully reviewing project memory, use this exact standalone final line (replace N with digits, no Markdown):\nmemory-digest: merged N, corrected N, promoted N to KB, N skill proposals\nIf blocked report the error without that line.",
     ].join("\n"),
     finish(runId: string) {

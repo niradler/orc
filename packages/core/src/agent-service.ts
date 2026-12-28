@@ -1,3 +1,4 @@
+/// <reference path="./memory-digest-profile.d.ts" />
 import {
   existsSync,
   lstatSync,
@@ -11,7 +12,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { z } from "zod";
 import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
 import { orcHome } from "./home.js";
+import { MEMORY_DIGEST_PROFILE } from "./job-actions.js";
 import { parseMarkdownFrontmatter } from "./markdown-frontmatter.js";
+import digestProfile from "./memory-digest.agent.md" with { type: "text" };
 import { getPackagesDir } from "./package-paths.js";
 import type { AgentFields, AgentFull, AgentProfile, BrokenAgent } from "./primitive-types.js";
 
@@ -69,6 +72,22 @@ export function parseAgent(
       name: fields.data.name ?? basename(filename, ".agent.md"),
     },
     body: parsed.body,
+  };
+}
+
+function memoryDigestAgent(): AgentFull {
+  const path = "orc-assistant/.apm/agents/memory-digest.agent.md";
+  const raw = digestProfile.replaceAll("\r\n", "\n");
+  const { fields, body } = parseAgent(raw, path);
+  return {
+    id: MEMORY_DIGEST_PROFILE,
+    name: fields.name ?? "memory-digest",
+    description: fields.description,
+    source: "package",
+    path,
+    fields,
+    raw,
+    content: body,
   };
 }
 
@@ -130,6 +149,9 @@ export function discoverAgents(cwd = process.cwd()): {
   const projectApm = join(cwd, ".apm");
   if (!existsSync(projectApm) || !lstatSync(projectApm).isSymbolicLink())
     scan(join(projectApm, "agents"), "project");
+  // A workspace must not be able to replace a scheduled system reviewer.
+  const { content: _content, raw: _raw, ...digest } = memoryDigestAgent();
+  agents.set(digest.id, digest);
   return {
     agents: [...agents.values()].sort((a, b) => a.id.localeCompare(b.id)),
     broken,
@@ -137,6 +159,7 @@ export function discoverAgents(cwd = process.cwd()): {
 }
 
 export function readAgent(id: string, cwd = process.cwd()): AgentFull | null {
+  if (id === MEMORY_DIGEST_PROFILE) return memoryDigestAgent();
   const agent = discoverAgents(cwd).agents.find((entry) => entry.id === id);
   if (!agent) return null;
   const raw = readSkillFile(dirname(agent.path), basename(agent.path), false).content;
@@ -168,10 +191,13 @@ export function createAgent(id: string, content: string): AgentFull {
 }
 
 export function renderAgentInstructions(agent: AgentFull): string {
+  if (agent.id === MEMORY_DIGEST_PROFILE)
+    return `## Agent profile: ${agent.name}\n${agent.content}`;
   return `## Agent profile: ${agent.name}\n${agent.content}\n\nAgent definition: ${agent.path}\nResolve references relative to this file's directory.\n${agent.fields.handoffs ? `Declared handoffs: ${JSON.stringify(agent.fields.handoffs)}\nORC flow edges determine which handoff runs; declarations do not start agents automatically.` : ""}`;
 }
 
 function agentFilePath(id: string, cwd: string): string {
+  if (id === MEMORY_DIGEST_PROFILE) throw new ValidationError("Built-in agents are read-only");
   validateSkillPath(id);
   const agent = discoverAgents(cwd).agents.find((entry) => entry.id === id);
   if (!agent) throw new NotFoundError("Agent", id);

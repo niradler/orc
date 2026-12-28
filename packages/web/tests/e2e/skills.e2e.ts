@@ -99,11 +99,7 @@ test.describe("Skills", () => {
     request,
   }) => {
     const { skills } = await apiGet<{ skills: SkillMeta[] }>(request, "/skills?source=builtin");
-    expect(skills.map((skill) => skill.name).sort()).toEqual([
-      "memory-digest",
-      "orc-platform",
-      "orc-sdlc",
-    ]);
+    expect(skills.map((skill) => skill.name).sort()).toEqual(["orc-platform", "orc-sdlc"]);
     await gotoView(page, "skills");
     await expect(page.getByTestId("view-title")).toHaveText(/skills/i);
     await page.getByTestId("skill-search-input").fill("orc-platform");

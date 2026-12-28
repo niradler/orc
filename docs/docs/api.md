@@ -187,7 +187,7 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 
 ### Jobs, webhooks and channels
 
-For a project agent job, set `action.memory_digest` to `{"stale_days":30}` to check memory activity before scheduled reviews. ORC supplies the current project name and threshold to the worker. Omit this field for an ordinary agent job. A manual run always requests a review.
+For a project agent job, set `action.memory_digest` to `{"stale_days":30}` to check memory activity before scheduled reviews. ORC uses the built-in `orc-assistant/memory-digest` agent profile unless you specify another profile. It supplies the current project name and threshold to the worker. Omit `memory_digest` for an ordinary agent job. A manual run always requests a review.
 
 For example, use this action on a local Git project with a configured Pi model. Select a model explicitly if the provider has no default.
 
@@ -197,7 +197,8 @@ For example, use this action on a local Git project with a configured Pi model. 
   "agent": "pi",
   "permissions": "read_only",
   "mcp": "meta",
-  "prompt": "Read the memory-digest skill with skill_read and follow it exactly.",
+  "profile": "orc-assistant/memory-digest",
+  "prompt": "Review this project's memories and report the results.",
   "memory_digest": { "stale_days": 30, "native_mode": "learn" }
 }
 ```

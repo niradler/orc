@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { updateGlobalConfig } from "@orcai/core/config";
 import { getSqlite } from "@orcai/db/client";
 import { SkillHistory } from "@orcai/db/skill-history";
 import type { createApp } from "../server.js";
@@ -9,9 +8,6 @@ let app: ReturnType<typeof createApp>;
 let history: SkillHistory;
 beforeAll(() => {
   app = setupTestApp();
-  updateGlobalConfig((raw) => {
-    raw.skills = { hidden_builtins: ["memory-digest"] };
-  });
   getSqlite().exec(
     "INSERT INTO projects(id,name) VALUES ('skills-one','skills-one'),('skills-two','skills-two'),('skills-three','skills-three')",
   );
