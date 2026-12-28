@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
-import { ConflictError, NotFoundError, ValidationError } from "@orc/core/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   MAX_SKILL_DOWNLOAD_TOKEN_CHARS,
   SKILL_DOWNLOAD_TTL_MS,
   type SkillDownload,
-} from "@orc/core/skill-download";
-import { validateSkillPath } from "@orc/core/skill-files";
-import type { SkillRefContent } from "@orc/core/skill-service";
-import { getSqlite } from "@orc/db/client";
-import { SkillHistory } from "@orc/db/skill-history";
+} from "@orcai/core/skill-download";
+import { validateSkillPath } from "@orcai/core/skill-files";
+import type { SkillRefContent } from "@orcai/core/skill-service";
+import { getSqlite } from "@orcai/db/client";
+import { SkillHistory } from "@orcai/db/skill-history";
 import { z } from "zod";
 import { TokenSigner } from "./lib/signed-token.js";
 

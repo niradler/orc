@@ -39,6 +39,12 @@
   --color-tertiary-dim: rgb(var(--warning));
 
   --color-warning: rgb(var(--warning));
+  --color-series-1: light-dark(#2a78d6, #3987e5);
+  --color-series-2: light-dark(#eb6834, #d95926);
+  --color-series-3: light-dark(#1baf7a, #199e70);
+  --color-series-4: light-dark(#eda100, #c98500);
+  --color-series-5: light-dark(#7c5cd6, #9b7ce8);
+  --color-series-6: light-dark(#6b7280, #9ca3af);
   --color-on-surface: rgb(var(--foreground));
   --color-on-surface-variant: rgb(var(--muted-foreground));
   --color-outline-variant: rgb(var(--border));
@@ -49,15 +55,187 @@
 
   --tracking-widest: 0.06em;
 
-  --font-headline: IBM Plex Sans, Segoe UI, sans-serif;
-  --font-body: IBM Plex Sans, Segoe UI, sans-serif;
-  --font-label: IBM Plex Sans, Segoe UI, sans-serif;
+  --animate-bell-jump: bell-jump 0.9s ease-in-out 1 both;
+  --animate-orc-spin: orc-spin 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  --animate-orc-spin-reverse: orc-spin 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite reverse;
+
+  @keyframes orc-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* A few quick hops and rings, then rest; one burst plays it once. */
+  @keyframes bell-jump {
+    0%,
+    100% {
+      transform: translateY(0) rotate(0deg);
+    }
+    12% {
+      transform: translateY(-4px) rotate(-14deg);
+    }
+    24% {
+      transform: translateY(0) rotate(12deg);
+    }
+    36% {
+      transform: translateY(-4px) rotate(-12deg);
+    }
+    48% {
+      transform: translateY(0) rotate(10deg);
+    }
+    60% {
+      transform: translateY(-2px) rotate(-6deg);
+    }
+    72% {
+      transform: translateY(0) rotate(4deg);
+    }
+    84% {
+      transform: rotate(-2deg);
+    }
+  }
+
+  --font-headline: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-label: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: IBM Plex Mono, Consolas, monospace;
 
   --radius: 0.125rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
+}
+
+/* Appearance font size (Settings → General → Appearance): scales the rem-based interface
+   text on this device. Unlayered so it wins over the preflight root size. */
+html[data-font-size="small"] {
+  font-size: 93.75%;
+}
+html[data-font-size="large"] {
+  font-size: 112.5%;
+}
+html[data-font-size="x-large"] {
+  font-size: 125%;
+}
+html[data-font="geist"] {
+  --font-headline: "Geist Variable", system-ui, sans-serif;
+  --font-body: "Geist Variable", system-ui, sans-serif;
+  --font-label: "Geist Variable", system-ui, sans-serif;
+}
+html[data-font="inter"] {
+  --font-headline: "Inter Variable", system-ui, sans-serif;
+  --font-body: "Inter Variable", system-ui, sans-serif;
+  --font-label: "Inter Variable", system-ui, sans-serif;
+}
+html {
+  --chat-width: 64rem;
+  --chat-text: 18px;
+  --font-reading: var(--font-body);
+}
+html[data-chat-width="comfortable"] {
+  --chat-width: 48rem;
+}
+html[data-chat-width="full"] {
+  --chat-width: 100%;
+}
+html[data-chat-text="small"] {
+  --chat-text: 15px;
+}
+html[data-chat-text="default"] {
+  --chat-text: 16px;
+}
+html[data-chat-text="x-large"] {
+  --chat-text: 20px;
+}
+html[data-chat-font="system"] {
+  --font-reading: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+html[data-chat-font="inter"] {
+  --font-reading: "Inter Variable", system-ui, sans-serif;
+}
+html[data-chat-font="geist"] {
+  --font-reading: "Geist Variable", system-ui, sans-serif;
+}
+html[data-chat-font="serif"] {
+  --font-reading: ui-serif, "New York", Georgia, serif;
+}
+.chat-message {
+  font-family: var(--font-reading);
+  font-size: var(--chat-text);
+  line-height: 1.65;
+  letter-spacing: 0.01em;
+}
+.chat-message:has([data-timed-summary]) .chat-footer-duration {
+  display: none;
+}
+
+.chat-message [data-streamdown="code-block"] {
+  gap: 0;
+  padding: 0;
+  background: var(--color-surface);
+  border: 0;
+  border-radius: 0.75rem;
+}
+
+.chat-message [data-streamdown="code-block-header"] {
+  height: 2.5rem;
+  padding-inline: 0.75rem 3.25rem;
+}
+
+.chat-message [data-streamdown="code-block-header"] span {
+  margin: 0;
+  font-family: inherit;
+  text-transform: capitalize;
+}
+
+.chat-message
+  [data-streamdown="code-block-header"]:is([data-language="ts"], [data-language="typescript"]) {
+  --code-label: "TypeScript";
+}
+
+.chat-message
+  [data-streamdown="code-block-header"]:is([data-language="js"], [data-language="javascript"]) {
+  --code-label: "JavaScript";
+}
+
+.chat-message
+  [data-streamdown="code-block-header"]:is(
+    [data-language="ts"],
+    [data-language="typescript"],
+    [data-language="js"],
+    [data-language="javascript"]
+  )
+  span {
+  display: none;
+}
+
+.chat-message [data-streamdown="code-block-header"]::before {
+  content: var(--code-label, none);
+}
+
+.chat-message [data-streamdown="code-block-actions"] {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: -0.5rem -0.5rem 0 0;
+}
+
+.chat-message [data-streamdown="code-block-copy-button"] {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.chat-message [data-streamdown="code-block-body"] {
+  padding: 0.25rem 0.75rem 0.75rem;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+.chat-message [data-streamdown="code-block-body"] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /*
@@ -97,6 +275,17 @@
   padding-left: env(safe-area-inset-left);
 }
 
+/* Keep intrinsic widths from tool output and future inline cards inside chat. */
+@utility chat-content {
+  min-width: 0;
+  max-width: 100%;
+  contain: inline-size;
+  overflow-wrap: anywhere;
+  & > * {
+    min-width: 0;
+  }
+}
+
 @utility chat-messages {
   html[data-compact-viewport="true"] & {
     padding-top: 4px;
@@ -107,22 +296,6 @@
 @utility chat-workspace {
   html[data-compact-viewport="true"] & {
     display: none;
-  }
-}
-
-@utility chat-scroll-latest {
-  html[data-compact-viewport="true"] & {
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-  }
-}
-
-@utility chat-compact-activity {
-  display: none;
-  html[data-compact-viewport="true"] & {
-    display: block;
   }
 }
 
@@ -149,6 +322,14 @@
   }
 }
 
+/* With the software keyboard open the chat page gives its space to messages:
+   the shell header and the breadcrumb row would leave the composer off-screen. */
+@utility chat-page {
+  html[data-compact-viewport="true"]:has(&) .workspace-header {
+    display: none;
+  }
+}
+
 @utility chat-header-controls {
   html[data-compact-viewport="true"] & {
     display: none;
@@ -170,8 +351,86 @@
 }
 
 @utility chat-composer-box {
+  container-type: inline-size;
+  container-name: chat-composer;
   html[data-compact-viewport="true"] & {
     padding: 4px;
+  }
+}
+
+.chat-composer-tools .composer-chip {
+  border: 0;
+}
+
+@container chat-composer (width < 640px) {
+  .composer-chip {
+    width: 32px;
+    flex-shrink: 0;
+    justify-content: center;
+    gap: 0;
+    padding-inline: 0;
+  }
+
+  .composer-chip [data-chip-label] {
+    display: none;
+  }
+
+  .composer-chip [data-chip-main] {
+    justify-content: center;
+    gap: 0;
+  }
+
+  .chat-workspace-controls {
+    flex-wrap: nowrap;
+  }
+
+  .chat-context-value {
+    display: none;
+  }
+
+  .chat-composer-row {
+    flex-wrap: wrap;
+  }
+
+  .chat-composer-tools {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
+
+  .chat-composer-tools > * {
+    flex-shrink: 0;
+  }
+}
+
+@container chat-composer (width < 420px) {
+  .chat-composer-row,
+  .chat-send-actions,
+  .chat-composer-tools,
+  .chat-workspace-controls {
+    column-gap: 0;
+  }
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  .composer-chip {
+    min-width: 44px;
+  }
+}
+
+/* Touch: a truncated row label inside the open picker scrolls sideways instead
+   of relying on hover; the scrollbar stays hidden and scrolling does not chain
+   to the picker list. The closed chip stays a plain truncation. */
+@media (pointer: coarse) {
+  [data-chip-scroll] {
+    overflow-x: auto;
+    text-overflow: clip;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  [data-chip-scroll]::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -187,21 +446,12 @@
 @utility chat-composer-tools {
   html[data-compact-viewport="true"] & {
     flex-wrap: nowrap;
-  }
-}
+    overflow-x: auto;
+    scrollbar-width: none;
 
-@utility chat-composer-selectors {
-  html[data-compact-viewport="true"] & {
-    flex: 0 1 auto;
-    max-width: 60%;
-
-    & > :first-child {
+    & > *,
+    & .chat-workspace-controls > * {
       flex-shrink: 0;
-    }
-
-    & button {
-      max-width: 100%;
-      min-height: 44px;
     }
   }
 }
@@ -221,20 +471,7 @@
 
 @utility chat-workspace-controls {
   html[data-compact-viewport="true"] & {
-    flex: 1 1 11rem;
-    min-width: 44px;
-  }
-}
-
-@utility chat-workspace-actions {
-  html[data-compact-viewport="true"] & {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: thin;
-
-    & > :not(.workspace-path-trigger) {
-      flex-shrink: 0;
-    }
   }
 }
 
@@ -319,15 +556,15 @@
   }
 
   :root.dark {
-    --background: 0 0 0;
-    --surface: 20 20 20;
-    --surface-low: 0 0 0;
-    --surface-high: 28 28 28;
-    --surface-highest: 36 36 36;
-    --surface-bright: 82 82 82;
-    --foreground: 229 229 229;
-    --muted-foreground: 163 163 163;
-    --border: 38 38 38;
+    --background: 31 31 30;
+    --surface: 40 40 38;
+    --surface-low: 31 31 30;
+    --surface-high: 48 48 46;
+    --surface-highest: 58 58 55;
+    --surface-bright: 92 92 88;
+    --foreground: 236 234 228;
+    --muted-foreground: 168 166 160;
+    --border: 56 56 53;
     --primary: 222 222 222;
     --primary-foreground: 0 0 0;
     --success: 133 193 157;
@@ -340,6 +577,18 @@
     color-scheme: dark;
   }
 
+  :root.dark[data-dark-background="black"] {
+    --background: 0 0 0;
+    --surface: 20 20 20;
+    --surface-low: 0 0 0;
+    --surface-high: 28 28 28;
+    --surface-highest: 36 36 36;
+    --surface-bright: 82 82 82;
+    --foreground: 229 229 229;
+    --muted-foreground: 163 163 163;
+    --border: 38 38 38;
+  }
+
   * {
     border-color: rgb(var(--border));
   }
@@ -347,8 +596,7 @@
   body {
     background-color: rgb(var(--background));
     color: rgb(var(--foreground));
-    font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
-    -webkit-font-smoothing: antialiased;
+    font-family: var(--font-body);
     overscroll-behavior: none;
   }
 
@@ -408,6 +656,18 @@
   }
   .chat-history-drawer > * {
     flex-shrink: 0;
+  }
+  .chat-history-drawer[data-session-list-wide="true"] {
+    width: 100vw;
+  }
+  @media (width < 640px) {
+    .chat-history-drawer {
+      width: 100vw;
+    }
+    .chat-history-drawer > button {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
   .work-form-dialog > :first-child {
     flex-shrink: 0;
@@ -499,7 +759,8 @@
       inset: 6px;
     }
 
-    html:root a[href] {
+    html:root a[href],
+    html:root input.form-control-single {
       min-height: 44px;
     }
 

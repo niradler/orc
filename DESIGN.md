@@ -198,6 +198,11 @@ the actual application with realistic data and preserve its working behavior.
   Use one neutral filled action per working area. Secondary actions are ghost or
   a restrained outline; use a contextual menu for infrequent row actions. Give
   icon actions an accessible name. Do not hide touch actions behind hover.
+  In a repeated-row group, align leading icons and text across rows. Keep
+  secondary controls in a fixed trailing group so changing labels and status
+  text do not move the actions. When pane space runs out, compact their labels
+  or use a menu and preserve steady hit targets. Verify at the actual pane width,
+  including a narrow docked pane on a wide screen.
 - **Headers and lists:** use `ViewHeader` for a compact title, concise count,
   optional title-adjacent help and main action. Dense list titles use16px; the
   standalone page-title token remains22px. Search/filter/view controls share one
@@ -223,15 +228,21 @@ the actual application with realistic data and preserve its working behavior.
   every step before saving; reveal and focus an invalid field's step. Short forms
   stay on one page. Phone footers reach the dialog bottom without stretching
   gaps between fields.
-- **Chat:** show one selected conversation. Session history is **one flat list,
-  newest activity first**. Open, selected, working and needs-input states use icons
-  and selection styling; they never create sections or override date order. Do not
-  add Open/Earlier, source or date groups without explicit new direction. This is
+- **Chat:** show one selected conversation. Session history has two sections:
+  **Recents**, one flat list newest activity first, and **Projects**, which groups
+  sessions under their project with an Unassigned group — the directed exception
+  from the session-view work (#237). Within a section, order is newest activity
+  first; opening a session keeps its place and only new activity moves it up. Open,
+  selected, working and needs-input states use icons and selection styling; they
+  never create sections or override activity order. Do not add Open/Earlier, source
+  or date groups beyond these without explicit new direction. This is
   an intentional exception to the general secondary-list disclosure guidance. Use a
   collapsible sidebar in desktop fullscreen and a named phone drawer. Keep agent
   and model controls in the composer and infrequent conversation actions in one
   named menu. Changing agents after a session starts creates a separate session;
-  changing models applies to the next turn. Align assistant and composer columns,
+  changing models applies to the next turn. Inline chat content uses the shared
+  `chat-content` sizing boundary; requests, errors and future cards must wrap long
+  tokens or scroll within their own bounds, never widen the conversation. Align assistant and composer columns,
   including16px phone insets. Closing an open session leaves it in this same list with its drafts/history
   and background activity, but pauses pending-message dispatch. Stop, requests,
   errors and paused queues remain discoverable. Provider catalogs and model
@@ -239,12 +250,24 @@ the actual application with realistic data and preserve its working behavior.
   A newest-activity list must not move a row under the pointer. While the list is
   hovered or has keyboard focus, update state in place and defer re-ordering behind
   a quiet "N updated" control; re-sort when the pointer leaves or on request.
-  Filters (All, Needs you, Working, Done) narrow the flat list without sections.
+  Filters (All, Needs you, Working, Done) narrow the current section without adding
+  sections.
 - **Settings:** named sections have clear save ownership. Appearance saves
   immediately; browser connection and server terminal font each have their own
   actions. Embedded server/host/chat/notification/knowledge forms own their saves.
   Keep sections mounted so switching categories does not erase drafts. URLs
   restore the current section on Back/reload.
+- **Help and descriptions (project-wide):** keep long explanations, examples and
+  secondary field guidance behind an adjacent info icon using the shared
+  `HelpPopover`. Show the text on hover and keyboard focus; tapping or activating
+  the icon must also open it. Keep the overlay within the viewport, readable in
+  both themes, dismissible with Escape/outside interaction, and usable on touch.
+  Forms show labels, values and concise current status. Validation errors and
+  essential warnings needed for an action remain visible beside that action.
+  Apply this rule to new and modified UI; do not repeat help paragraphs below
+  fields or section headings. Keep a popover body to one or two short sentences
+  (about 260 characters); `packages/web/tests/unit/copy-budget.test.ts` fails
+  longer copy. Verify hover, focus, tap and dismissal end to end.
 - **Verification:** review populated desktop and phone states, both themes,
   keyboard focus, touch targets, long content and recoverable failures. Exercise
   real save/reopen, selection/filter scope, native session resume, stream/queue
@@ -294,6 +317,9 @@ Dark chrome uses equal RGB channels. Sidebar, header and main canvas share the
 same #000000 background: one continuous workspace, not contrasting panels. Avoid
 even a subtle blue cast. This reflects Nir’s preference after
 the Activity comparison. Fonts remain; control sizing follows the compact platform rules above.
+Black is the default dark background and off-white the default light one. Charcoal and
+a custom color are per-browser choices. A custom color derives its surfaces, borders and
+text in `packages/web/src/lib/background.ts`, which keeps text at 4.5:1 or better.
 Appearance offers System, Dark and Light, plus a high-contrast variant of each
 theme. Dark remains the initial default; System follows `prefers-color-scheme`
 live; an explicit choice persists. Terminal ANSI, diff and syntax colors derive
@@ -332,6 +358,13 @@ the relevant non-text contrast requirement. Never dim essential session text or
 use placeholder color for saved content. Validate actual rendered combinations,
 including hover, selection, links, disabled states and editor syntax colors.
 
+Charts use Recharts, never hand-drawn SVG or another chart library. Series
+colors come from the `--color-series-1`…`--color-series-4` tokens in `index.css`, which are
+validated for color-blind separation in both themes. Every chart ships a tooltip
+and a legend or direct labels with the values, so identity is never color alone.
+Pick the form by the job: change over time is a line or area, part-to-whole with
+one dominant share is a labeled list, not a pie.
+
 ## Typography
 
 Use one UI family and one code family. Prefer regular 400 and medium 500; reserve
@@ -341,6 +374,10 @@ Repeated semibold labels and large headings make a tool feel unnecessarily loud.
 - Page titles: 22px / 500. Section headings: 16px / 500.
 - UI content: 14px / 400. Controls and navigation: 13px / 500.
 - Supporting metadata: 12px / 400, used sparingly and with readable contrast.
+- Two fixed-geometry exceptions keep their smaller sizes because the glyphs are part
+  of a diagram or badge: FlowGraph SVG node text (10–11px) and the notification
+  unread count badge (10px). Do not apply these sizes to other metadata, and do not
+  enlarge them past their compact role.
 - Document and conversation reading: 16px with generous 1.65 line height and a
   comfortable measure around 65–78 characters.
 - Code/editor defaults: 13px IBM Plex Mono; allow users to enlarge text. Use mono
@@ -367,13 +404,16 @@ expandable details.
 
 The shell is project-centered: a compact sidebar, project dropdown and one
 contextual navigation row. Keep Activity first and the default at `/activity`.
-Knowledge has exactly Knowledge base and Memories as sibling destinations.
-KB settings, digest, comments and document history are contextual actions. Chat opens from
-the header; it is not another sidebar destination. Agent sessions have one
-full-width presentation, reached from that header action's fullscreen mode:
-session list, conversation and an inspector opened on demand. In full width the
-workspace sidebar stays visible as its collapsed icon rail; Minimize returns to the
-previous page. Other surfaces that list sessions link into it and reuse its row
+Knowledge has exactly Knowledge base, Memories and Scratchpads as sibling
+destinations; Scratchpads keep their own list and reader grammar (#589).
+KB settings, digest, comments and document history are contextual actions. Chat
+is a sidebar destination under Activity, at `/chat`, and also opens beside the
+current page from the command palette or a `chat=open` link. The chat page is a normal page: session list, conversation
+and an inspector opened on demand, with the workspace header in place, the
+sidebar at the width the user chose and Chat marked active. It replaces the side
+panel below the wide breakpoint, so phones and narrow windows never get two chat
+surfaces. **Close chat** returns to the previous page. Other surfaces that list
+sessions link into it and reuse its row
 design. The separate Agents/Packages
 relationship remains an open UX decision; this document does not silently resolve it.
 
@@ -404,7 +444,22 @@ Larger screens offer a resizable panel and a full-screen icon. Keep the same
 conversation and stream while switching presentation. Use one compact header and
 composer; activity indicators must not move or obscure Send/Stop.
 
-Put the model choice in the composer and conversation history in the header.
+Keep the title clear of duplicate status icons. Show progress and requests in the
+conversation and status in the session list. Show the local date and time below
+each message beside a visible message actions menu on desktop and phone. Preserve
+native text selection and keyboard access.
+
+Use one bottom composer for an interactive session. Keep the provider mark and model
+together with permissions in one menu. Use **+** for attachments. Show Voice when
+available and dictation only when
+configured and enabled. Show queue and steering controls only when they apply.
+An empty delivery history takes no space. An explicit read-only transcript identifies
+itself, offers search and puts analytics in the actions menu. It has no send form or
+prompt to enter chat. Opening it must leave the stored conversation unchanged.
+
+Recents and Projects share session rows. The title opens the conversation, the
+provider icon reveals details and the overflow menu groups actions. Keep the
+menu reachable by keyboard and touch. Show the project only when it adds context.
 Keep provider thinking and tool input/results collapsed by default, with native
 details/summary keyboard and touch interaction. Show real provider events only;
 use the responding indicator while a provider is quiet. Preserve activity with
@@ -425,6 +480,46 @@ On narrow screens, Knowledge Browse is a modal with trapped focus and a visible
 close action. Restore focus to its trigger when dismissed; selecting a document
 closes it. Document details use the shared sheet. Validate phone portrait and
 landscape, tablet and desktop, in both themes and Chromium/WebKit.
+
+## Mobile
+
+Phone means below 768px. One useful working pane at a time; navigation lives in
+the drawer; detail surfaces fill the width instead of squeezing desktop columns.
+Keep 44px touch targets, 16px input text, safe-area insets and the themed
+scrollbars from the global stylesheet. Presentation may adapt per surface, but
+the logic and available actions stay the same on desktop and phone.
+
+- **Notifications are a page on phone, never a modal.** The bell, Alt+N and
+  `/activity?notifications=open` links navigate to `/notifications`, a full page
+  with a compact back bar (back, title, unread count, mark-all-read). Desktop
+  keeps the anchored popover; the page URL is shareable at every size. Both
+  surfaces render the same inbox: unread by default, Show read and Needs you
+  filters, and Latest / By project grouping (persisted). Updates from one
+  session or request collapse into a quiet summary row — count, most urgent
+  state, newest title — and expand to slim child rows; project sections use
+  sticky quiet headers. Human requests keep the shared review card in the row
+  so questions, approvals and commands are answered inline; drafts and focus
+  survive the row leaving the unread list. Phone row actions live in one named
+  menu; desktop rows keep direct icons.
+- **Compact views are the phone default for repeated work.** Tasks opens as the
+  compact list on phone (title-first slim rows, status and priority visible,
+  related edits in the row menu); the board remains one tap away and scrolls
+  locally. Tables never squeeze their columns onto a phone. Detail sheets fill
+  the phone width with a page-like header and close action.
+- **Chat on phone is a full-screen sheet with one compact header row:** a
+  Sessions trigger, truncated title with project subtitle and compact actions.
+  Open the title menu for workspace details such as host, branch and folder. Session history opens as a full-screen drawer. Pending permissions
+  and questions stay pinned above the composer with 44px answer controls, so a
+  notification can be answered without hunting through the conversation. The
+  composer respects the visual viewport and safe areas; opening chat does not
+  force the keyboard.
+- **Answering complex sessions:** human requests answer inline in the inbox;
+  managed chat sessions open their thread with the pending request above the
+  composer; observed external sessions open Sessions with resume/continue
+  actions. No request type requires a desktop-only modal.
+
+Verify phone and desktop renders of every changed surface, both themes, with
+populated data, and keep the E2E coverage for each flow above.
 
 ## Elevation & Depth
 
@@ -450,7 +545,8 @@ Use a small, consistent vocabulary: 4px tags, 6px controls, 8px necessary panels
 12px dialogs. Rounded corners communicate a boundary; they are not decoration.
 Do not turn every filter into a pill or place rounded cards inside rounded cards.
 Icons share a restrained stroke weight and use the same foreground hierarchy as
-text. Decorative icons should not add color to otherwise neutral controls.
+text. Use 14px icons inline with text and 16px icons for standalone actions and
+controls. Decorative icons should not add color to otherwise neutral controls.
 
 ## Components
 
@@ -504,6 +600,11 @@ Commands live in one registry shared by the Ctrl+K palette and the keymap. Show 
 bound key beside each command in the palette, menus and `ActionHelp`. Shortcuts are
 scoped (global, chat, terminal), never fire while typing unless scoped there, avoid
 browser/OS reserved keys, and are remappable.
+
+The header Search control carries the shared keycap: a 16px Search icon, the
+visible **Search** label when space allows, and a compact `⌘/Ctrl K` chip with a
+4px outline-variant boundary, surface-high fill and mono 12px text. Hide the keycap
+on coarse pointers and narrow widths; keep the icon and accessible name.
 
 ### Inputs and filters
 
@@ -592,6 +693,10 @@ Avoid a border around every assistant paragraph or a new card for each chunk.
 The composer is a recognizable working area with clear send/cancel states.
 Keep assistant-ui integration, Codex as initial default and saved agent choice.
 
+In Inspector Files, an opened file starts in reading mode and owns the pane.
+Open the file tree on demand. Keep file actions beside the filename, and show
+the editing toolbar only after an explicit edit action.
+
 Terminal output retains a dark, ANSI-readable canvas in either theme. Surrounding
 chrome follows the app theme. Match file/editor/diff toolbars to shared variants;
 do not add another permanent navigation column. Changes to layout must preserve
@@ -618,9 +723,12 @@ Loading skeletons should resemble content without dominating the page. Empty
 states explain the next useful action. Errors remain readable, actionable and
 distinct from empty results. Inline feedback should stay near its cause.
 
-Use short, user-triggered transitions around 120–180ms. Honor reduced motion.
-Selective Magic UI interactions must support orientation; theme switching does
-not need a decorative reveal to feel polished.
+Use short, user-triggered transitions around 120–180ms. Animate named properties
+only: `transition-colors`, `transition-transform`, `transition-opacity`, or a
+specific property such as `transition-[height]`. Never use `transition-all`; it
+animates layout and unintended properties. Honor reduced motion. Selective Magic UI
+interactions must support orientation; theme switching does not need a decorative
+reveal to feel polished.
 
 Notify about work the user is not looking at, at two levels. **Needs you**
 (question, approval, failure) is active: a toast that stays until acted on or
@@ -666,7 +774,7 @@ Activity uses #000000 throughout its shell, #141414 hover, #242424 selection, #E
 These flows define ORC's daily loop. A change that touches one must keep its step
 budget, and each has an end-to-end browser test.
 
-1. **Start**: from anywhere, Ctrl+K or the header opens a new session; the composer
+1. **Start**: from anywhere, Ctrl+K or the sidebar opens a new session; the composer
    shows project, branch, agent and model before the first message (one screen).
 2. **Watch**: the user can tell which sessions need them from any page (tab title
    count, toast) without opening chat.
@@ -728,8 +836,12 @@ content. Keep table headers secondary and titles primary. Avoid adding labels,
 extra headings or explanatory UI copy merely to fill space. Preserve current sizing;
 Nir confirmed the earlier perceived size issue was browser zoom.
 
-Knowledge remains a reading/editing workspace: Knowledge base and Memories
-keep their names and shareable tabs. Chat keeps its dedicated components, Codex default
+Knowledge remains a reading/editing workspace: Knowledge base, Memories and
+Scratchpads keep their names and shareable tabs. The knowledge base is a 288px
+navigation rail (knowledge bases, folders and labels), a full-width reader with
+Read/Edit, and a 264px context rail that is closed by default and remembered per
+view. Scratchpads stay a separate object in their own tab after Memories; their
+list and reader grammar is #589. Chat keeps its dedicated components, Codex default
 and persisted provider selection. Terminals retain terminal state, PTY lifecycle,
 scrollback and key input. Syntax colors may remain domain-specific where needed for
 legibility; no blanket grayscale filters or broad descendant color overrides.
@@ -745,10 +857,14 @@ resources. Project-owned work and session history use exact project filtering.
 Unknown session ownership belongs in All projects only. Unassigned requires a
 session known to have no project; never invent ownership for older saved chats.
 
-Markdown content fields provide compact Edit/Preview controls using the existing
-safe renderer. Content-only panels should fill their available height and scroll
-within the reading/editing region. Keep native validation, unsaved work and the
-established document editor's Read/Edit/Split workflow intact.
+Markdown is edited through one shared live-preview editor (CodeMirror 6) on every
+surface. Markdown stays canonical: syntax appears on the active line and renders as
+you write, with a toolbar, slash block menu, task checkboxes, table rendering and
+image paste. Raw source is a toggle; the permanent raw/preview split is gone. Read
+and Edit remain the document modes, and Read renders the safe Markdown renderer.
+Keep native form validation, unsaved-work protection, explicit Save, autosave state
+and revision-conflict handling intact. Content-only panels fill their available
+height and scroll within the reading/editing region.
 
 Resource lists should support selecting specific entries and applying common actions
 without opening an editor for each item. Jobs and Projects are the first adopters.

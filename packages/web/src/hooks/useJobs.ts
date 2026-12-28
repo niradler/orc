@@ -82,6 +82,7 @@ export function useTriggerJob() {
   return useMutation({
     mutationFn: (id: string) => api.jobs.trigger(id),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["job-runs"] });
       qc.invalidateQueries({ queryKey: ["jobs"] });
       qc.invalidateQueries({ queryKey: ["webhooks"] });
     },
@@ -97,9 +98,9 @@ export function useJobRuns(jobId: string | null) {
   });
 }
 
-export function useJobRunLogs(jobId: string | null, runId: string | null) {
+export function useJobRunLogs(jobId: string | null, runId: string | null, live = false) {
   return useQuery({
-    queryKey: ["job-run-logs", jobId, runId],
+    queryKey: ["job-run-logs", jobId, runId, live],
     queryFn: () => api.jobs.runLogs(jobId as string, runId as string),
     enabled: Boolean(jobId) && Boolean(runId),
     select: (data) => data.logs,

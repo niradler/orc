@@ -1,29 +1,47 @@
 import { basename, dirname } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { ChatModelSchema, ChatPermissionModeSchema } from "@orcai/core/chat";
+import { TERMINAL_LAUNCH_SUPPORT } from "@orcai/core/chat-options";
+import { agentForSessionBackend } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   createHostFolder,
   execHostFor,
   LOCAL_HOST,
   listHostDirectories,
-} from "@orc/core/exec-host";
-import { AgentSetupSchema } from "@orc/core/package-launch";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions } from "@orc/db/schema";
+} from "@orcai/core/exec-host";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
+import { jobShellArgv } from "@orcai/core/job-settings";
+import { AgentSetupSchema } from "@orcai/core/package-launch";
+import { SecretRefsMapSchema } from "@orcai/core/project-secrets";
+import { ProviderIdSchema } from "@orcai/core/providers";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
+import { RuleStore } from "@orcai/db/rules";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, eq } from "drizzle-orm";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
+import { recordAudit } from "../lib/audit-actor.js";
 import { preparePackageLaunch } from "../lib/package-launch.js";
 import { createRouter } from "../lib/router.js";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
 import {
+  BrowseListingSchema,
+  BrowseQuerySchema,
   selectedTerminalHost,
   TerminalHostQuerySchema,
   TerminalHostSchema,
 } from "../terminals/host.js";
-import { availableLaunchers, buildLaunch, LAUNCH_KINDS } from "../terminals/launch.js";
+import {
+  availableLaunchers,
+  buildLaunch,
+  configureProviderLaunch,
+  LAUNCH_KINDS,
+  providerLaunchDeps,
+} from "../terminals/launch.js";
 import {
   getTerminalManager,
   launchDeps,
@@ -33,7 +51,13 @@ import {
   sessionDirDeps,
   terminalsAvailability,
 } from "../terminals/service.js";
-import { prepareSessionDirectory } from "../terminals/session-dir.js";
+import {
+  projectById,
+  projectFolderOn,
+  projectWorkspaceConfig,
+  resolveProjectForPath,
+  workspaceLaunch,
+} from "../workspaces/service.js";
 
 const app = createRouter();
 
@@ -52,6 +76,10 @@ const TerminalSchema = z
     exit_code: z.number().nullable(),
     pid: z.number().nullable(),
     live_session_id: z.string().nullable(),
+    project_id: z.string().nullable(),
+    worktree_path: z.string().nullable(),
+    dev: z.boolean(),
+    preview_url: z.string().nullable(),
     created_at: z.string().datetime(),
   })
   .openapi("Terminal");
@@ -94,6 +122,7 @@ const createTerminalRoute = createRoute({
         "application/json": {
           schema: z.object({
             kind: LaunchKindSchema.optional(),
+            providerId: ProviderIdSchema.optional(),
             host: TerminalHostSchema.optional().openapi({
               description:
                 "SSH config alias, or null for Local. Omit to use the configured default.",
@@ -101,10 +130,34 @@ const createTerminalRoute = createRoute({
             cwd: z.string().min(1).optional(),
             name: z.string().max(120).optional(),
             live_session_id: z.string().min(1).optional(),
+            fork: z.boolean().optional().openapi({
+              description:
+                "With live_session_id: open a new session from that session's history instead of resuming it. The source session is left untouched.",
+            }),
             worktree: z.boolean().optional().openapi({
               description: "Start an agent in a new git worktree of the cwd's repo",
             }),
+            project_id: z.string().optional().openapi({
+              description: "Project whose workspace environment and ports this terminal uses",
+            }),
+            dev: z.boolean().optional().openapi({
+              description:
+                "Run the project's dev script in a shell and publish the first printed URL as a preview",
+            }),
             setup: AgentSetupSchema.optional(),
+            model: ChatModelSchema.optional(),
+            effort: z
+              .string()
+              .regex(/^[a-z]{1,16}$/)
+              .optional(),
+            permissionMode: ChatPermissionModeSchema.optional().openapi({
+              description:
+                "Fresh agent terminals only. Mapped to the CLI's own flags; a mode the CLI lacks is rejected.",
+            }),
+            secret_refs: SecretRefsMapSchema.optional().openapi({
+              description:
+                "Opt-in project secret references (ENV_VAR -> project/<name>) injected into the launched process.",
+            }),
           }),
         },
       },
@@ -157,19 +210,14 @@ const browseRoute = createRoute({
   tags: ["Terminals"],
   summary: "List the folders inside a folder on the machine where terminals run",
   request: {
-    query: z.object({ path: z.string().max(4096).default(""), host: TerminalHostQuerySchema }),
+    query: BrowseQuerySchema,
   },
   responses: {
     200: {
       description: "Folders",
       content: {
         "application/json": {
-          schema: z.object({
-            host: z.string().nullable(),
-            path: z.string(),
-            parent: z.string().nullable(),
-            directories: z.array(z.string()),
-          }),
+          schema: BrowseListingSchema,
         },
       },
     },
@@ -308,7 +356,11 @@ app.openapi(createTerminalRoute, async (c) => {
   let deps = await launchDeps(config, host);
   const checkRules = (cwd: string | undefined | null): void => {
     if (!config.rules.enabled) return;
-    if (new RuleStore(getSqlite()).active(cwd ?? deps.home).length)
+    if (
+      new RuleStore(getSqlite())
+        .active(cwd ?? deps.home)
+        .some((revision) => revision.policy?.rules.some((rule) => rule.enabled))
+    )
       throw new ValidationError(
         "Protected workspace requires the Claude SDK adapter; native agent terminals have unverified hook coverage",
       );
@@ -324,7 +376,18 @@ app.openapi(createTerminalRoute, async (c) => {
     checkRules(scope);
   };
 
+  const options = { model: body.model, effort: body.effort, permissionMode: body.permissionMode };
+  if (
+    (options.model || options.effort || options.permissionMode) &&
+    (body.live_session_id || body.setup || body.dev)
+  )
+    throw new ValidationError("Model, effort and mode apply to new agent terminals only");
+  if (body.fork && !body.live_session_id)
+    throw new ValidationError("A fork needs the live session it starts from");
+
   if (body.setup) {
+    if (body.providerId)
+      throw new ValidationError("Package setups manage their own provider configuration.");
     checkRules(body.setup.cwd);
     if (body.live_session_id || body.worktree)
       throw new ValidationError(
@@ -333,24 +396,38 @@ app.openapi(createTerminalRoute, async (c) => {
     if (body.kind && body.kind !== body.setup.backend)
       throw new ValidationError("Terminal backend must match the selected setup");
     manager.assertCapacity();
-    const { plan, argv } = await preparePackageLaunch(body.setup, host);
-    const info = manager.create({
-      launch: await launchOnHost(host, {
-        kind: plan.setup.backend,
-        argv,
-        cwd: plan.setup.cwd,
-        resume: false,
-      }),
-      name: body.name ?? plan.setup.name,
-    });
+    const { plan, argv, staging } = await preparePackageLaunch(body.setup, host);
+    let info: ReturnType<typeof manager.create>;
+    try {
+      info = manager.create({
+        launch: await launchOnHost(host, {
+          kind: plan.setup.backend,
+          argv,
+          cwd: plan.setup.cwd,
+          resume: false,
+        }),
+        name: body.name ?? plan.setup.name,
+        staging,
+      });
+    } catch (error) {
+      // Creation failed (capacity race, spawn failure): the manager never took
+      // ownership of the staging dir, so remove it here instead of leaking it.
+      if (staging) removeTreeBestEffort(staging);
+      throw error;
+    }
     rememberTerminalFolder(info.cwd, info.host);
+    recordAudit(c, {
+      action: "terminal.created",
+      subject_ids: [info.id],
+      snapshot: { kind: info.kind, host: info.host, cwd: info.cwd, source: "setup" },
+    });
     return c.json(info, 201);
   }
 
   if (body.live_session_id) {
     if (body.worktree) throw new ValidationError("A resumed session keeps its own folder");
     if (body.host !== undefined) throw new ValidationError("A resumed session keeps its own host");
-    const existing = manager.findByLiveSession(body.live_session_id);
+    const existing = body.fork ? null : manager.findByLiveSession(body.live_session_id);
     if (existing) {
       checkRules(existing.cwd);
       return c.json(existing, 200);
@@ -362,11 +439,12 @@ app.openapi(createTerminalRoute, async (c) => {
       ),
     });
     if (!row) throw new NotFoundError("Live session", body.live_session_id);
-    const handoff = await getHandoffService().verifyResume(row.id);
+    const forking = body.fork === true;
+    const handoff = forking ? null : await getHandoffService().verifyResume(row.id);
     host = execHostFor(row.execution_host ?? null, config);
     deps = await launchDeps(config, host);
     checkRules(row.cwd);
-    if (row.status === "idle" || row.status === "running") {
+    if (!forking && (row.status === "idle" || row.status === "running")) {
       const original = manager.linkLiveSession(
         {
           id: row.id,
@@ -379,6 +457,15 @@ app.openapi(createTerminalRoute, async (c) => {
       );
       if (original) return c.json(original, 200);
     }
+    const resumedKind = agentForSessionBackend(row.backend)?.id;
+    if (resumedKind)
+      deps = providerLaunchDeps(
+        resumedKind,
+        body.providerId ?? resumedKind,
+        deps,
+        host.kind === "ssh",
+        true,
+      );
     const launch = await buildLaunch(
       {
         live: {
@@ -386,12 +473,23 @@ app.openapi(createTerminalRoute, async (c) => {
           session_id: row.runtime_session_id ?? null,
           cwd: row.cwd ?? null,
         },
+        fork: forking,
       },
       deps,
     );
     if (handoff && launch.kind === "codex" && launch.cwd) launch.argv.push("--cd", launch.cwd);
-    const resumedLaunch = await launchOnHost(host, launch);
-    const concurrent = manager.findByLiveSession(row.id);
+    const movedMode = handoff
+      ? ChatPermissionModeSchema.safeParse(row.permission_mode).data
+      : undefined;
+    const permissionMode =
+      movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode)
+        ? movedMode
+        : undefined;
+    const resumedLaunch = await launchOnHost(
+      host,
+      configureProviderLaunch(launch, body.providerId ?? launch.kind, true, { permissionMode }),
+    );
+    const concurrent = forking ? null : manager.findByLiveSession(row.id);
     if (concurrent) {
       checkRules(concurrent.cwd);
       return c.json(concurrent, 200);
@@ -399,32 +497,102 @@ app.openapi(createTerminalRoute, async (c) => {
     checkRules(row.cwd);
     const info = manager.create({
       launch: resumedLaunch,
-      name: body.name ?? row.title ?? undefined,
-      liveSessionId: row.id,
+      name:
+        body.name ??
+        (forking ? `${row.display_title ?? row.title ?? row.backend} (fork)` : row.title) ??
+        undefined,
+      ...(forking ? {} : { liveSessionId: row.id }),
     });
     if (handoff) await getHandoffService().markResumed(row.id);
     rememberTerminalFolder(info.cwd, info.host);
+    recordAudit(c, {
+      action: "terminal.created",
+      subject_ids: [info.id],
+      snapshot: {
+        kind: info.kind,
+        host: info.host,
+        cwd: info.cwd,
+        source: forking ? "fork" : "resume",
+        live_session_id: row.id,
+      },
+    });
     return c.json(info, 201);
   }
 
   // Validate the launcher and limit before making a worktree, so a failed start leaves nothing behind.
-  const launch = await buildLaunch({ kind: body.kind, cwd: body.cwd }, deps);
+  if (body.dev && body.kind && body.kind !== "shell")
+    throw new ValidationError("A dev server runs in a shell terminal");
+  if (body.dev && body.providerId)
+    throw new ValidationError("A dev server does not use a coding provider");
+  const kind = body.dev ? "shell" : body.kind;
+  deps = providerLaunchDeps(
+    kind ?? "shell",
+    body.dev ? undefined : body.providerId,
+    deps,
+    host.kind === "ssh",
+  );
+  const requestedCwd = body.cwd?.trim() ? body.cwd : projectFolderOn(body.project_id, host);
+  const launch = configureProviderLaunch(
+    await buildLaunch({ kind, cwd: requestedCwd }, deps),
+    body.dev ? undefined : body.providerId,
+    false,
+    options,
+  );
   if (launch.kind !== "shell") checkRules(launch.cwd);
   if (body.worktree && launch.kind === "shell") {
     throw new ValidationError("Worktrees are only created for agent terminals");
   }
   manager.assertCapacity();
   const cwd = await prepareSessionDirectory(
-    { cwd: body.cwd, worktree: body.worktree },
+    { cwd: requestedCwd, worktree: body.worktree },
     { ...sessionDirDeps(deps, host), validateDirectory: checkPlannedRules },
   );
   if (launch.kind !== "shell") checkRules(cwd);
-  const name = body.name ?? (cwd !== launch.cwd ? worktreeName(cwd) : undefined);
+  const workspace = await workspaceLaunch(host, cwd, body.project_id);
+  const project = body.project_id ? projectById(body.project_id) : resolveProjectForPath(cwd);
+  const injectedSecrets = resolveExplicitSecretRefs(
+    getSqlite(),
+    project?.id ?? workspace.projectId,
+    body.secret_refs,
+  );
+  const devScript = project ? projectWorkspaceConfig(project).dev_script?.trim() : null;
+  if (body.dev && !devScript)
+    throw new ValidationError("This project has no dev script. Add one in project settings.");
+  const withWorkspace: typeof launch = {
+    ...launch,
+    cwd,
+    env: { ...launch.env, ...workspace.env, ...injectedSecrets.env },
+    ...(body.dev && devScript ? { argv: jobShellArgv(undefined, devScript, deps.platform) } : {}),
+  };
+  const name =
+    body.name ??
+    (body.dev && project
+      ? `${project.name} preview`
+      : cwd !== launch.cwd
+        ? worktreeName(cwd)
+        : undefined);
   const info = manager.create({
-    launch: await launchOnHost(host, { ...launch, cwd }),
+    launch: await launchOnHost(host, withWorkspace),
     name,
+    metadata: {
+      projectId: workspace.projectId,
+      worktreePath: workspace.worktreePath,
+      dev: Boolean(body.dev),
+    },
+    notice: workspace.warning,
   });
   rememberTerminalFolder(info.cwd, info.host);
+  recordAudit(c, {
+    action: "terminal.created",
+    subject_ids: [info.id],
+    snapshot: {
+      kind: info.kind,
+      host: info.host,
+      cwd: info.cwd,
+      worktree: Boolean(body.worktree),
+      source: "launch",
+    },
+  });
   return c.json(info, 201);
 });
 
@@ -445,7 +613,8 @@ app.openapi(browseRoute, async (c) => {
   requireTerminals(config);
   const requested = c.req.valid("query").host;
   const host = selectedTerminalHost(config, requested === "" ? null : requested);
-  const listing = await listHostDirectories(host, c.req.valid("query").path);
+  const { path, offset = 0, filter = "" } = c.req.valid("query");
+  const listing = await listHostDirectories(host, path, { offset, filter });
   return c.json({ host: host.kind === "ssh" ? host.alias : null, ...listing }, 200);
 });
 
@@ -464,7 +633,14 @@ app.openapi(getTerminalRoute, (c) => {
 
 app.openapi(deleteTerminalRoute, (c) => {
   requireTerminals(loadConfig());
-  getTerminalManager().remove(c.req.valid("param").id);
+  const { id } = c.req.valid("param");
+  const info = getTerminalManager().get(id);
+  getTerminalManager().remove(id);
+  recordAudit(c, {
+    action: "terminal.removed",
+    subject_ids: [id],
+    snapshot: { kind: info.kind, host: info.host, cwd: info.cwd, status: info.status },
+  });
   return c.body(null, 204);
 });
 

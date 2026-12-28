@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { getDb } from "@orc/db/client";
-import { sessions } from "@orc/db/schema";
+import { getDb } from "@orcai/db/client";
+import { sessions } from "@orcai/db/schema";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

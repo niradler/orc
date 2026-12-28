@@ -1,4 +1,4 @@
-import type { IntegrationConnectionSource } from "@orc/sdk/types";
+import type { IntegrationConnectionSource } from "@orcai/sdk/types";
 
 export type ConnectionType = IntegrationConnectionSource["type"];
 export type Pair = { key: string; value: string };

@@ -1,14 +1,35 @@
+import type { AgentDefinition, AgentInventory } from "@orcai/core/agent-instances";
 import type {
   ChannelConnection,
   ChannelPairingView,
   ChannelProviderInfo,
   ChannelReceipt,
+  ChannelRetryView,
   ChannelSend,
   ChannelView,
-} from "@orc/core/channels";
-import type { ChatHistoryPage, ChatModels, ChatThread } from "@orc/core/chat";
-import type { HumanRequest, HumanResponse } from "@orc/core/human-requests";
+} from "@orcai/core/channels";
 import type {
+  AssistantConversation,
+  AssistantSelection,
+  ChatHistoryPage,
+  ChatMessage,
+  ChatModels,
+  ChatThread,
+} from "@orcai/core/chat";
+import type { ChatAnalytics } from "@orcai/core/chat-analytics";
+import type { TerminalLaunchOptions } from "@orcai/core/chat-options";
+import type { ChatUiActionReport } from "@orcai/core/chat-ui";
+import type { PreviewFile, PreviewRequest } from "@orcai/core/desktop-preview";
+import type { FactoryDraft, FactoryFlow, FactoryRun } from "@orcai/core/factory";
+import type { GithubSyncState } from "@orcai/core/github-sync";
+import type {
+  HumanRequest,
+  HumanRequestSnoozeInput,
+  HumanRespondPayload,
+} from "@orcai/core/human-requests";
+import type {
+  KbBulkAction,
+  KbBulkResult,
   KbComment,
   KbCommentClose,
   KbCommentCounts,
@@ -24,6 +45,7 @@ import type {
   KbDocumentListing,
   KbDocumentUpdate,
   KbDocumentWithContent,
+  KbLabelManage,
   KbMaintenanceQueue,
   KbParserInfo,
   KbRevision,
@@ -35,20 +57,78 @@ import type {
   KbSource,
   KbSourceScan,
   KbStatus,
+  KbTrashItem,
   KbUpdate,
   KbUsageStats,
   KnowledgeBase,
-} from "@orc/core/kb";
-import type { McpServerSettings } from "@orc/core/mcp-prompts";
-import type { PackageDiscovery } from "@orc/core/primitive-types";
-import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orc/core/push";
-import type { RuleEventCapability } from "@orc/core/rule-events";
-import type { Scratchpad, ScratchpadKind, ScratchpadListItem } from "@orc/core/scratchpad";
-import type { ArchiveSearchResult, ArchiveSession, ArchiveUpload } from "@orc/core/session-archive";
-import type { SessionHandoff } from "@orc/core/session-handoff";
+} from "@orcai/core/kb";
+import type { McpServerSettings } from "@orcai/core/mcp-prompts";
+import type { Monitor } from "@orcai/core/monitors";
+import type {
+  NotificationDelivery,
+  NotificationFilter,
+  NotificationForwardingPolicy,
+  NotificationPage,
+  NotificationUpdate,
+  OrcNotification,
+} from "@orcai/core/notifications";
+import type { PortForward, PortForwardInput, PortForwardPage } from "@orcai/core/port-proxy";
+import type { PackageDiscovery } from "@orcai/core/primitive-types";
+import type {
+  ProjectSecretCheck,
+  ProjectSecretCheckResult,
+  ProjectSecretMetadata,
+  ProjectSecretRotate,
+  ProjectSecretUpsert,
+} from "@orcai/core/project-secrets";
+import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orcai/core/push";
+import type { RuleEventCapability } from "@orcai/core/rule-events";
+import type { Scratchpad, ScratchpadKind, ScratchpadListItem } from "@orcai/core/scratchpad";
+import type {
+  ArchiveSearchResult,
+  ArchiveSession,
+  ArchiveUpload,
+} from "@orcai/core/session-archive";
+import type { SessionHandoff } from "@orcai/core/session-handoff";
+import type { SessionAssociation } from "@orcai/core/session-messages";
+import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orcai/core/session-send";
+import type { TeamChange, TeamSettings } from "@orcai/core/team";
+import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orcai/core/usage";
+import type {
+  GithubIssueComment,
+  GithubIssueCreate,
+  GithubIssueCreated,
+  GithubIssueDiscussion,
+  GithubIssueEdit,
+  GithubIssueOptions,
+  GithubIssueRelated,
+  GithubIssueRepositories,
+  GithubIssueSearch,
+  LinkedPullStatus,
+  SessionArtifacts,
+} from "@orcai/sdk/types";
+import type { ChatCursor } from "@/lib/chat-cursor";
+import type { ChatTool } from "@/lib/chat-tools";
 import { API_ACCESS_CHANGED, type WorkspacePreferences } from "../lib/api-credentials";
+import { activeApiHeaders, readApiUrl } from "../lib/api-hosts";
 
-export type { PackageDiscovery } from "@orc/core/primitive-types";
+export type RemoteHost = {
+  id: string;
+  label: string;
+  url: string;
+  has_token: boolean;
+  header_names: string[];
+};
+export type RemoteHostDraft = {
+  id?: string;
+  label: string;
+  url: string;
+  token?: string;
+  clear_token?: boolean;
+  headers?: { name: string; value: string }[];
+};
+
+export type { PackageDiscovery } from "@orcai/core/primitive-types";
 
 import type {
   AuditEntry,
@@ -77,7 +157,7 @@ import type {
   SkillUpdate,
   SkillVisibility,
   SystemAbout,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 
 export type {
   LocalSkill,
@@ -91,12 +171,12 @@ export type {
   SkillDiscovery,
   SkillImportInput,
   SkillImportOrigin,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 
-import type { RulePolicy, RuleRevision } from "@orc/core/rule-types";
+import type { RulePolicy, RuleRevision } from "@orcai/core/rule-types";
 
 // Browser-compatible ORC API client.
-// Types imported from @orc/sdk for end-to-end type safety.
+// Types imported from @orcai/sdk for end-to-end type safety.
 // Dev: Vite proxies /api/* → http://localhost:7701/api/*
 // Override via localStorage: orc_api_url. Auth is the HttpOnly session cookie from sign-in.
 
@@ -107,6 +187,7 @@ export type {
   BrokenAgent,
   BrokenFlow,
   Comment,
+  CreateGoalInput,
   CreateJobInput,
   CreateProjectInput,
   CreateSkillInput,
@@ -117,6 +198,10 @@ export type {
   FlowNodeRun,
   FlowRun,
   FlowSource,
+  Goal,
+  GoalCheckVisit,
+  GoalRunStatus,
+  GoalSpec,
   HealthResponse,
   IntegrationAuthorization,
   IntegrationConnection,
@@ -151,14 +236,20 @@ export type {
   Session,
   SessionDetail,
   SessionEvent,
+  SessionMessage,
+  SessionMessageResult,
   SessionSearchResult,
   SessionSyncResult,
+  SetupAgent,
+  SetupProjectSuggestion,
+  SetupStatus,
   SkillFileInput,
   SkillFull,
   SkillMeta,
   SkillRefContent,
   SkillSource,
   Task,
+  TaskFlowRunSummary,
   TaskLink,
   TaskLinkType,
   TaskPriority,
@@ -169,7 +260,8 @@ export type {
   UpdateJobInput,
   UpdateProjectInput,
   UpdateTaskInput,
-} from "@orc/sdk/types";
+  WorkspaceRecord,
+} from "@orcai/sdk/types";
 
 import type {
   AgentBackendInfo,
@@ -178,6 +270,7 @@ import type {
   BrokenAgent,
   BrokenFlow,
   Comment,
+  CreateGoalInput,
   CreateJobInput,
   CreateProjectInput,
   CreateSkillInput,
@@ -187,6 +280,8 @@ import type {
   FlowMeta,
   FlowRun,
   FlowSource,
+  Goal,
+  GoalCheckVisit,
   HealthResponse,
   IntegrationAuthorization,
   IntegrationConnection,
@@ -206,6 +301,7 @@ import type {
   JobRun,
   JobRunLog,
   LiveSession,
+  LiveSessionStatus,
   PackageFull,
   PackageMeta,
   Project,
@@ -214,23 +310,28 @@ import type {
   ResumeFlowInput,
   Session,
   SessionDetail,
+  SessionMessage,
+  SessionMessageResult,
   SessionSearchResult,
   SessionSyncResult,
+  SetupStatus,
   SkillFileInput,
   SkillFull,
   SkillMeta,
   SkillRefContent,
   Task,
+  TaskFlowRunSummary,
   TaskLink,
   TranscriptPage,
   UpdateJobInput,
   UpdateProjectInput,
   UpdateTaskInput,
-} from "@orc/sdk/types";
+  WorkspaceRecord,
+} from "@orcai/sdk/types";
 
 export type SecuritySettings = { session_days: number; cors_origins: string[] };
 
-export const getApiUrl = (): string => localStorage.getItem("orc_api_url") ?? "/api";
+export const getApiUrl = (): string => readApiUrl();
 
 export type TerminalKind = string;
 export type AgentSetup = {
@@ -256,6 +357,10 @@ export type Terminal = {
   pid: number | null;
   live_session_id: string | null;
   host: string | null;
+  project_id: string | null;
+  worktree_path: string | null;
+  dev: boolean;
+  preview_url: string | null;
   created_at: string;
 };
 
@@ -273,6 +378,7 @@ export type HostDirectoryListing = {
   path: string;
   parent: string | null;
   directories: string[];
+  total?: number;
 };
 
 export type SshState = {
@@ -299,13 +405,17 @@ export type SshTest = {
 
 export type CreateTerminalInput = {
   kind: TerminalKind;
+  providerId?: string;
   host?: string | null;
   cwd?: string;
   name?: string;
   live_session_id?: string;
+  fork?: boolean;
   worktree?: boolean;
+  project_id?: string;
+  dev?: boolean;
   setup?: AgentSetup;
-};
+} & TerminalLaunchOptions;
 
 export type Worktree = {
   path: string;
@@ -323,6 +433,13 @@ export type Worktree = {
 };
 
 export type WorktreeListing = { root: string | null; worktrees: Worktree[] };
+export type GitBranchListing = {
+  root: string | null;
+  current: string | null;
+  default_branch: string | null;
+  local: string[];
+  remote: string[];
+};
 export type BranchPull = {
   number: number;
   title: string;
@@ -413,6 +530,8 @@ export type CreateWebhookInput = {
   enabled?: boolean;
 };
 
+export const PROXY_SIGN_IN = "PROXY_SIGN_IN";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -423,6 +542,14 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
+
+export type IssueSession = {
+  id: string;
+  title: string;
+  projectId: string | null;
+  status: string;
+  kind: "chat" | "live";
+};
 
 // ---- Memories: short per-project facts; identity is (project_id, name) ----
 
@@ -517,7 +644,18 @@ export function terminalSocketUrl(
   apiUrl: string = getApiUrl(),
   location: Pick<Location, "protocol" | "host"> = window.location,
 ): string {
-  const path = `/terminals/${encodeURIComponent(id)}/ws?ticket=${encodeURIComponent(ticket)}`;
+  return apiSocketUrl(
+    `/terminals/${encodeURIComponent(id)}/ws?ticket=${encodeURIComponent(ticket)}`,
+    apiUrl,
+    location,
+  );
+}
+
+export function apiSocketUrl(
+  path: string,
+  apiUrl: string = getApiUrl(),
+  location: Pick<Location, "protocol" | "host"> = window.location,
+): string {
   const base = apiUrl.replace(/\/+$/, "");
   if (/^https?:\/\//i.test(base)) return `${base.replace(/^http/i, "ws")}${path}`;
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
@@ -537,6 +675,8 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
   const headers = new Headers(init.headers);
   for (const [name, value] of Object.entries(authHeaders()))
     if (!headers.has(name)) headers.set(name, value);
+  for (const [name, value] of Object.entries(activeApiHeaders()))
+    if (!headers.has(name)) headers.set(name, value);
   return fetch(`${getApiUrl()}${path.startsWith("/") ? path : `/${path}`}`, {
     credentials: "include",
     ...init,
@@ -544,12 +684,16 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
   });
 }
 
-async function req<T>(
+export async function req<T>(
   method: string,
   path: string,
   body?: unknown,
   query?: Record<string, string | number | boolean | undefined>,
-  opts?: { nullOn404?: boolean; signal?: AbortSignal | undefined },
+  opts?: {
+    nullOn404?: boolean;
+    signal?: AbortSignal | undefined;
+    headers?: Record<string, string>;
+  },
 ): Promise<T> {
   let url = `${getApiUrl()}${path}`;
   if (query) {
@@ -563,14 +707,23 @@ async function req<T>(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...authHeaders(),
+    ...activeApiHeaders(),
+    ...opts?.headers,
   };
   const res = await fetch(url, {
     method,
     headers,
     credentials: "include",
+    redirect: "manual",
     signal: opts?.signal,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))
+    throw new ApiError(
+      "The sign-in to the proxy in front of ORC expired. Reload the page to sign in again.",
+      res.status,
+      PROXY_SIGN_IN,
+    );
   if (res.status === 401) window.dispatchEvent(new Event(API_ACCESS_CHANGED));
   if (res.status === 204) return null as T;
   // "Not there yet" is a normal state for some resources (a task that has never
@@ -597,6 +750,8 @@ export type ScratchpadListParams = {
   session_id?: string;
   tag?: string;
   q?: string;
+  expiry?: "expiring" | "expired";
+  pinned?: "true" | "false";
   limit?: number;
 };
 
@@ -607,6 +762,10 @@ export type CreateScratchpadInput = {
   project_id?: string | null;
   session_id?: string | null;
   tags?: string[];
+  ttl?: string;
+  expires_at?: number | null;
+  pinned?: boolean;
+  keep_alive?: boolean;
 };
 
 export type UpdateScratchpadInput = {
@@ -615,17 +774,139 @@ export type UpdateScratchpadInput = {
   project_id?: string | null;
   session_id?: string | null;
   tags?: string[];
+  ttl?: string | null;
+  expires_at?: number | null;
+  pinned?: boolean;
+  keep_alive?: boolean;
   if_revision?: number;
 };
 
 // ---- API client ----
 
+/** `orc:<id>` / `orc:<id>/<ssh alias>` addresses a saved remote ORC server. */
+function remoteTarget(host: string | null | undefined): { id: string; host: string | null } | null {
+  const match = host?.match(/^orc:([a-z0-9][a-z0-9-]{0,63})(?:\/(.+))?$/);
+  return match?.[1] ? { id: match[1], host: match[2] ?? null } : null;
+}
+
 export const api = {
+  team: {
+    read: () => req<TeamSettings>("GET", "/settings/team"),
+    change: (input: TeamChange) =>
+      req<{ settings: TeamSettings; credential?: string }>("POST", "/settings/team", input),
+  },
+  agentInstances: {
+    list: () => req<AgentInventory>("GET", "/agent-instances"),
+    save: ({ definition, previous }: { definition: AgentDefinition; previous?: AgentDefinition }) =>
+      req<AgentDefinition>("PUT", `/agent-instances/${encodeURIComponent(definition.id)}`, {
+        definition,
+        previous,
+      }),
+    conversations: (id: string) =>
+      req<AssistantConversation[]>(
+        "GET",
+        `/agent-instances/${encodeURIComponent(id)}/conversations`,
+      ),
+    selectConversation: (id: string, selection: AssistantSelection) =>
+      req<ChatThread>(
+        "POST",
+        `/agent-instances/${encodeURIComponent(id)}/conversations`,
+        selection,
+      ),
+    thread: (id: string) =>
+      req<ChatThread>("POST", `/agent-instances/${encodeURIComponent(id)}/thread`),
+    export: (id: string) =>
+      req<AgentDefinition>("GET", `/agent-instances/${encodeURIComponent(id)}/export`),
+  },
+  proxies: {
+    list: (sessionId: string) =>
+      req<PortForwardPage>("GET", `/sessions/${encodeURIComponent(sessionId)}/port-forwards`),
+    create: (sessionId: string, input: PortForwardInput) =>
+      req<PortForward>("POST", `/sessions/${encodeURIComponent(sessionId)}/port-forwards`, input),
+    stop: (sessionId: string, id: string) =>
+      req<void>(
+        "DELETE",
+        `/sessions/${encodeURIComponent(sessionId)}/port-forwards/${encodeURIComponent(id)}`,
+      ),
+  },
+  preview: {
+    session: (session_id: string) =>
+      req<{ id: string; cwd: string; host: string | null; projectId: string | null }>(
+        "GET",
+        "/desktop-preview/session",
+        undefined,
+        { session_id },
+      ),
+    register: (
+      client_id: string,
+      session_id: string | null,
+      agent_access: boolean,
+      lease?: string,
+      browser_ready = false,
+    ) =>
+      req<{ client_id: string; lease: string }>(
+        "POST",
+        "/desktop-preview/clients",
+        { client_id, session_id, agent_access, browser_ready },
+        undefined,
+        { headers: lease ? { "X-Preview-Lease": lease } : {} },
+      ),
+    pending: (id: string, lease: string) =>
+      req<{ requests: PreviewRequest[] }>(
+        "GET",
+        `/desktop-preview/clients/${enc(id)}/requests`,
+        undefined,
+        undefined,
+        { headers: { "X-Preview-Lease": lease } },
+      ),
+    ack: (
+      id: string,
+      client_id: string,
+      lease: string,
+      status: "opened" | "completed" | "failed",
+      error: string | null = null,
+      result?: unknown,
+    ) =>
+      req<PreviewRequest>(
+        "POST",
+        `/desktop-preview/requests/${enc(id)}/ack`,
+        { client_id, status, error, ...(result === undefined ? {} : { result }) },
+        undefined,
+        { headers: { "X-Preview-Lease": lease } },
+      ),
+    file: (session_id: string, target: string) =>
+      req<PreviewFile>("GET", "/desktop-preview/file", undefined, { session_id, target }),
+    attachmentImage: (session_id: string, attachment_id: string) =>
+      req<{ data: string; mimeType: string }>(
+        "GET",
+        "/desktop-preview/attachment-image",
+        undefined,
+        {
+          session_id,
+          attachment_id,
+        },
+      ),
+    save: (session_id: string, target: string, content: string, original: string) =>
+      req<void>("PUT", "/desktop-preview/file", { session_id, target, content, original }),
+  },
   channels: {
+    notificationPolicy: () =>
+      req<NotificationForwardingPolicy>("GET", "/channels/notification-policy"),
+    saveNotificationPolicy: (input: NotificationForwardingPolicy) =>
+      req<NotificationForwardingPolicy>("PUT", "/channels/notification-policy", input),
+    notificationDeliveries: () =>
+      req<NotificationDelivery[]>("GET", "/channels/notification-deliveries"),
+    notificationPreview: (input: {
+      filter: NotificationFilter;
+      project_ids: string[];
+      event: { type: string; level: "needs-you" | "done"; project_id: string | null };
+    }) =>
+      req<{ matches: boolean; summary: string }>("POST", "/channels/notification-preview", input),
     list: () => req<ChannelView[]>("GET", "/channels"),
     providers: () => req<ChannelProviderInfo[]>("GET", "/channels/providers"),
     save: (input: ChannelConnection) =>
       req<ChannelView>("PUT", `/channels/${enc(input.id)}`, input),
+    remove: (id: string) => req<void>("DELETE", `/channels/${enc(id)}`),
     verify: (id: string) =>
       req<{ id: string; name: string }>("POST", `/channels/${enc(id)}/verify`),
     send: (input: ChannelSend) => req<ChannelReceipt>("POST", "/channels/messages", input),
@@ -637,12 +918,18 @@ export const api = {
     pairing: (id: string) => req<ChannelPairingView>("GET", `/channels/pairings/${enc(id)}`),
     confirmPairing: (id: string) => req<unknown>("POST", `/channels/pairings/${enc(id)}/confirm`),
     manifest: () => req<Record<string, unknown>>("GET", "/channels/slack-manifest"),
+    slackUserSession: () =>
+      req<{ token: string; cookie: string }>("POST", "/channels/slack-user/session"),
+    retries: (id: string) => req<ChannelRetryView[]>("GET", `/channels/${enc(id)}/retries`),
+    retry: (id: string, retryId: string) =>
+      req<{ queued: true }>("POST", `/channels/${enc(id)}/retries/${enc(retryId)}`),
     routeTest: (id: string, input: Record<string, unknown>) =>
-      req<{ authorized: boolean; route_id: string | null; action: unknown }>(
-        "POST",
-        `/channels/${enc(id)}/route-test`,
-        input,
-      ),
+      req<{
+        authorized: boolean;
+        route_id: string | null;
+        action: unknown;
+        blocked_by: "destination" | "sender" | "project" | null;
+      }>("POST", `/channels/${enc(id)}/route-test`, input),
   },
   push: {
     config: () => req<PushConfig>("GET", "/push/config"),
@@ -659,6 +946,8 @@ export const api = {
       ),
   },
   humanRequests: {
+    view: (id: string) =>
+      req<HumanRequest>("GET", `/human-requests/${encodeURIComponent(id)}/view`),
     run: (id: string, version: number, script: string, values: Record<string, string>) =>
       req<HumanRequest>("POST", `/human-requests/${encodeURIComponent(id)}/run`, {
         version,
@@ -666,15 +955,67 @@ export const api = {
         values,
       }),
     list: () => req<HumanRequest[]>("GET", "/human-requests"),
-    respond: (id: string, version: number, response: HumanResponse) =>
+    respond: (id: string, version: number, response: HumanRespondPayload) =>
       req<HumanRequest>("POST", `/human-requests/${encodeURIComponent(id)}/respond`, {
         version,
         response,
       }),
     cancel: (id: string, version: number) =>
       req<HumanRequest>("POST", `/human-requests/${encodeURIComponent(id)}/cancel`, { version }),
+    snooze: (id: string, input: HumanRequestSnoozeInput) =>
+      req<HumanRequest>("POST", `/human-requests/${encodeURIComponent(id)}/snooze`, input),
+    unsnooze: (id: string, version?: number) =>
+      req<HumanRequest>(
+        "DELETE",
+        `/human-requests/${encodeURIComponent(id)}/snooze${version === undefined ? "" : `?version=${version}`}`,
+      ),
+  },
+  projectSecrets: {
+    list: (projectId: string) =>
+      req<{ secrets: ProjectSecretMetadata[] }>(
+        "GET",
+        `/projects/${encodeURIComponent(projectId)}/secrets`,
+      ),
+    upsert: (projectId: string, input: ProjectSecretUpsert) =>
+      req<ProjectSecretMetadata>(
+        "POST",
+        `/projects/${encodeURIComponent(projectId)}/secrets`,
+        input,
+      ),
+    rotate: (projectId: string, name: string, input: ProjectSecretRotate) =>
+      req<ProjectSecretMetadata>(
+        "PUT",
+        `/projects/${encodeURIComponent(projectId)}/secrets/${encodeURIComponent(name)}`,
+        input,
+      ),
+    delete: (projectId: string, name: string) =>
+      req<void>(
+        "DELETE",
+        `/projects/${encodeURIComponent(projectId)}/secrets/${encodeURIComponent(name)}`,
+      ),
+    check: (projectId: string, name: string, check?: ProjectSecretCheck) =>
+      req<ProjectSecretCheckResult>(
+        "POST",
+        `/projects/${encodeURIComponent(projectId)}/secrets/${encodeURIComponent(name)}/check`,
+        check ? { check } : {},
+      ),
   },
   chat: {
+    assistantThread: () => req<ChatThread>("POST", "/chat/assistant/thread"),
+    capabilities: (agent: string, threadId?: string) =>
+      req<{
+        backend: string;
+        supportsToolAllowlist: boolean;
+        capabilities: import("@orcai/core/types").AgentCapabilities;
+      }>(
+        "GET",
+        `/chat/capabilities?${new URLSearchParams({ agent, ...(threadId ? { threadId } : {}) })}`,
+      ),
+    steer: (runId: string, input: string, requestId: string = crypto.randomUUID()) =>
+      req<import("@orcai/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
+        input,
+        requestId,
+      }),
     waiting: () =>
       req<{
         waiting: {
@@ -687,54 +1028,226 @@ export const api = {
           host: string | null;
         }[];
       }>("GET", "/chat/waiting"),
-    models: (agent: string, threadId?: string) =>
-      req<ChatModels>("GET", "/chat/models", undefined, { agent, threadId }),
-    list: () =>
+    models: (
+      agent: string,
+      threadId?: string,
+      host?: string | null,
+      cwd?: string,
+      providerId?: string,
+    ) =>
+      req<ChatModels>("GET", "/chat/models", undefined, {
+        agent,
+        threadId,
+        host: host === null ? "__local__" : host,
+        cwd,
+        providerId,
+      }),
+    commands: (
+      agent: string,
+      threadId?: string,
+      host?: string | null,
+      cwd?: string,
+      providerId?: string,
+    ) =>
+      req<import("@orcai/core/chat").ChatAgentCommands>("GET", "/chat/commands", undefined, {
+        agent,
+        threadId,
+        host: host === null ? "__local__" : host,
+        cwd,
+        providerId,
+      }),
+    files: (path: string, threadId?: string, host?: string | null, cwd?: string, q?: string) =>
+      req<import("@orcai/core/chat").ChatFiles>("GET", "/chat/files", undefined, {
+        path,
+        threadId,
+        host: host === null ? "__local__" : host,
+        cwd,
+        q,
+      }),
+    list: (includeHidden = false) =>
       req<{
         threads: {
           id: string;
           title: string;
           updatedAt: number;
           running: boolean;
+          assistantId?: string | null;
+          workingChildren: number;
+          waitingChildren: number;
           agent?: string | null;
           runtimeId?: string | null;
+          runtimeModel?: string | null;
+          model?: string | null;
           sourceId?: string | null;
           host?: string | null;
+          projectId?: string | null;
+          spawnedFrom?: string | null;
         }[];
-      }>("GET", "/chat/threads"),
+      }>("GET", "/chat/threads", undefined, includeHidden ? { include_hidden: true } : undefined),
     cancel: (runId: string) =>
       req<{ ok: boolean }>("POST", `/chat/runs/${encodeURIComponent(runId)}/cancel`),
-    get: (id: string) => req<ChatThread>("GET", `/chat/threads/${encodeURIComponent(id)}`),
-    session: (id: string) =>
-      req<{ changed: boolean; running: boolean; queued: { id: string; title: string }[] }>(
+    get: (id: string, signal?: AbortSignal) =>
+      req<ChatThread>(
         "GET",
-        `/chat/threads/${encodeURIComponent(id)}/session`,
+        `/chat/threads/${encodeURIComponent(id)}`,
+        undefined,
+        { window: "tail" },
+        { signal },
       ),
+    tool: (id: string, toolId: string, signal?: AbortSignal) =>
+      req<ChatTool>(
+        "GET",
+        `/chat/threads/${encodeURIComponent(id)}/tools/${encodeURIComponent(toolId)}`,
+        undefined,
+        undefined,
+        { signal },
+      ),
+    issueSessions: (url: string, projectId?: string) =>
+      req<{ sessions: IssueSession[] }>("GET", "/chat/github-issue/sessions", undefined, {
+        url,
+        projectId,
+      }),
+    startIssue: (input: {
+      url: string;
+      title?: string | undefined;
+      projectId?: string | undefined;
+      taskId?: string | undefined;
+      cwd?: string | undefined;
+      delaySeconds?: number;
+      fresh?: boolean;
+    }) => req<ChatThread>("POST", "/chat/github-issue/start", input),
+    issueStartAction: (id: string, action: "edit" | "send") =>
+      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/issue-start`, { action }),
+    analytics: (id: string) =>
+      req<ChatAnalytics>("GET", `/chat/threads/${encodeURIComponent(id)}/analytics`),
+    byMessage: (messageId: string, signal?: AbortSignal) =>
+      req<ChatThread | null>(
+        "GET",
+        `/chat/threads/by-message/${encodeURIComponent(messageId)}`,
+        undefined,
+        undefined,
+        { nullOn404: true, signal },
+      ),
+    fork: (id: string, messageId: string) =>
+      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/fork`, { messageId }),
+    session: (id: string) =>
+      req<{
+        title: string;
+        changed: boolean;
+        running: boolean;
+        idleCompactionRunId?: string;
+        backgroundRunId?: string;
+        backgroundTasks?: import("@orcai/core/chat").ChatLostBackgroundWorkItem[];
+        workingChildren: number;
+        waitingChildren: number;
+        stopping: boolean;
+        live: {
+          id: string;
+          agent: string;
+          tokens_used: number | null;
+          tokens_estimated: boolean;
+          status: LiveSessionStatus;
+          waiting_for_human: boolean;
+          waiting_for: LiveSession["waiting_for"];
+          background_work: boolean;
+          created_at: string;
+          last_activity_at: string | null;
+        } | null;
+        queued: { id: string; title: string }[];
+      }>("GET", `/chat/threads/${encodeURIComponent(id)}/session`),
     refresh: (id: string) =>
-      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/refresh`),
-    configure: (id: string, agentOptions: ChatThread["config"]["agentOptions"]) =>
-      req<ChatThread>("PATCH", `/chat/threads/${encodeURIComponent(id)}/config`, { agentOptions }),
-    history: (id: string, before: number) =>
+      req<ChatThread>("POST", `/chat/threads/${encodeURIComponent(id)}/refresh`, undefined, {
+        window: "tail",
+      }),
+    configure: (
+      id: string,
+      patch: {
+        providerId?: string;
+        model?: ChatThread["config"]["model"];
+        agentOptions?: ChatThread["config"]["agentOptions"];
+        sendWhileRunning?: ChatThread["config"]["sendWhileRunning"];
+      },
+    ) => req<ChatThread>("PATCH", `/chat/threads/${encodeURIComponent(id)}/config`, patch),
+    history: (id: string, before: ChatCursor, view?: "inventory") =>
       req<ChatHistoryPage>("GET", `/chat/threads/${encodeURIComponent(id)}/history`, undefined, {
-        before,
+        ...(typeof before === "string" ? { beforeId: before } : { before }),
+        view,
       }),
     resume: (sourceSessionId: string) =>
-      req<ChatThread>("POST", "/chat/threads", { sourceSessionId }),
+      req<ChatThread>("POST", "/chat/threads", { sourceSessionId }, { window: "tail" }),
     fromSetup: (setup: AgentSetup) => req<ChatThread>("POST", "/chat/threads", { setup }),
-    permission: (runId: string, requestId: string, decision: "approved" | "denied") =>
+    permission: (
+      runId: string,
+      requestId: string,
+      decision: "approved" | "session" | "denied",
+      feedback?: string,
+    ) =>
       req<{ ok: boolean }>("POST", `/chat/runs/${encodeURIComponent(runId)}/permission`, {
         requestId,
         decision,
+        ...(feedback ? { feedback } : {}),
       }),
     answer: (runId: string, requestId: string, answers: Record<string, string[]>) =>
-      req<{ ok: boolean }>("POST", `/chat/runs/${encodeURIComponent(runId)}/answer`, {
-        requestId,
-        answers,
-      }),
+      req<{ ok: boolean; message: ChatMessage }>(
+        "POST",
+        `/chat/runs/${encodeURIComponent(runId)}/answer`,
+        {
+          requestId,
+          answers,
+        },
+      ),
     permissionMode: (runId: string, mode: NonNullable<ChatThread["config"]["permissionMode"]>) =>
       req<ChatThread>("POST", `/chat/runs/${encodeURIComponent(runId)}/permission-mode`, { mode }),
   },
   settings: {
+    assistant: {
+      get: () =>
+        req<{ id: "assistant"; settings: import("@orcai/core/chat").AssistantSettings }>(
+          "GET",
+          "/settings/assistant",
+        ),
+      save: (settings: import("@orcai/core/chat").AssistantSettings) =>
+        req<{ id: "assistant"; settings: import("@orcai/core/chat").AssistantSettings }>(
+          "PUT",
+          "/settings/assistant",
+          settings,
+        ),
+    },
+    portProxy: {
+      get: () =>
+        req<import("@orcai/core/port-proxy").PortProxySettings>("GET", "/settings/port-proxy"),
+      save: (settings: import("@orcai/core/port-proxy").PortProxySettings) =>
+        req<import("@orcai/core/port-proxy").PortProxySettings>(
+          "PUT",
+          "/settings/port-proxy",
+          settings,
+        ),
+    },
+    providers: {
+      get: () =>
+        req<import("@orcai/core/providers").ProviderSettings>("GET", "/settings/providers"),
+      accounts: () =>
+        req<import("@orcai/core/providers").ProviderAccounts>(
+          "GET",
+          "/settings/providers/accounts",
+        ),
+      save: (settings: import("@orcai/core/providers").ProviderSettings) =>
+        req<import("@orcai/core/providers").ProviderSettings>(
+          "PUT",
+          "/settings/providers",
+          settings,
+        ),
+    },
+    usageHistory: (days: string) => req<UsageHistory>("GET", "/usage/history", undefined, { days }),
+    usageReport: (params: {
+      days: string;
+      granularity: "day" | "hour";
+      agent?: string;
+      model?: string;
+      project_id?: string;
+    }) => req<UsageReport>("GET", "/usage/report", undefined, params),
+    usageQuotas: (refresh = false) =>
+      req<{ accounts: UsageQuota[] }>("GET", `/usage/quotas${refresh ? "?refresh=true" : ""}`),
     mcp: {
       get: () => req<McpServerSettings>("GET", "/settings/mcp"),
       save: (settings: McpServerSettings) =>
@@ -783,6 +1296,36 @@ export const api = {
       }),
     revert: (id: string, reason: string) =>
       req<RuleRevision>("POST", "/rules/revert", { id, reason }),
+    metrics: (workspace?: string, days = 30) =>
+      req<{
+        days: number;
+        totals: {
+          events: number;
+          abstains: number;
+          outcomes: number;
+          denials: number;
+          abstain_rate: number;
+        };
+        per_workspace: {
+          workspace: string;
+          events: number;
+          abstains: number;
+          outcomes: number;
+          last_seen: number;
+        }[];
+        per_rule: {
+          workspace: string;
+          revision_id: string;
+          rule_id: string;
+          outcome: string;
+          count: number;
+          last_seen: number;
+        }[];
+        per_day: { day: number; events: number; abstains: number }[];
+      }>("GET", "/rules/metrics", undefined, {
+        ...(workspace ? { workspace } : {}),
+        days,
+      }),
   },
   health: {
     check: (signal?: AbortSignal) =>
@@ -879,15 +1422,35 @@ export const api = {
     addComment: (id: string, content: string, author = "human") =>
       req<Comment>("POST", `/tasks/${id}/comments`, { content, author }),
     listComments: (id: string) => req<{ comments: Comment[] }>("GET", `/tasks/${id}/comments`),
-    listLinks: (id: string) => req<{ links: TaskLink[] }>("GET", `/tasks/${id}/links`),
+    listLinks: (id: string) =>
+      req<{
+        links: TaskLink[];
+        watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+        attachments: import("@orcai/core/session-messages").AttachmentLink[];
+      }>("GET", `/tasks/${id}/links`),
+    setAttachment: (
+      taskId: string,
+      target: import("@orcai/core/session-messages").AttachmentTarget,
+      attached: boolean,
+    ) =>
+      req<null>(
+        attached ? "PUT" : "DELETE",
+        `/tasks/${encodeURIComponent(taskId)}/links/${target.kind}/${encodeURIComponent(target.id)}`,
+      ),
     addLink: (id: string, data: CreateTaskLinkInput) =>
       req<TaskLink>("POST", `/tasks/${id}/links`, data),
     deleteLink: (id: string, linkId: string) => req<null>("DELETE", `/tasks/${id}/links/${linkId}`),
     // null (not an error) when the task has never run a flow.
-    flow: (id: string) =>
-      req<FlowRun | null>("GET", `/tasks/${id}/flow`, undefined, undefined, {
-        nullOn404: true,
-      }),
+    flow: (id: string, runId?: string) =>
+      req<FlowRun | null>(
+        "GET",
+        `/tasks/${id}/flow`,
+        undefined,
+        { run_id: runId },
+        {
+          nullOn404: true,
+        },
+      ),
     resumeFlow: (id: string, data: ResumeFlowInput) =>
       req<{ ok: boolean; next_nodes: string[] }>("POST", `/tasks/${id}/flow/resume`, data),
     haltFlow: (id: string, reason?: string) =>
@@ -898,15 +1461,73 @@ export const api = {
     list: () => req<{ backends: AgentBackendInfo[]; default_backend: string }>("GET", "/backends"),
   },
 
+  setup: {
+    status: () => req<SetupStatus>("GET", "/setup"),
+  },
+
+  factory: {
+    preview: (project_id: string, definition: FactoryFlow["definition"]) =>
+      req<FactoryDraft>("POST", "/factory/drafts", { project_id, definition }),
+    runs: (project_id: string, flow_id: string) =>
+      req<{ runs: FactoryRun[] }>("GET", "/factory/runs", undefined, { project_id, flow_id }),
+    draft: (id: string) => req<FactoryDraft>("GET", `/factory/drafts/${encodeURIComponent(id)}`),
+    save: (id: string) =>
+      req<{ id: string; revision: number }>(
+        "POST",
+        `/factory/drafts/${encodeURIComponent(id)}/save`,
+        {},
+      ),
+    simulate: (id: string, outcomes: Record<string, string[]>) =>
+      req<{ path: string[]; status: string; reason: string | null }>(
+        "POST",
+        `/factory/drafts/${encodeURIComponent(id)}/simulate`,
+        { outcomes },
+      ),
+    flows: (project_id?: string) =>
+      req<{ flows: FactoryFlow[] }>("GET", "/factory/flows", undefined, { project_id }),
+    taskRuns: (task_id: string) =>
+      req<{ runs: FactoryRun[] }>("GET", "/factory/runs", undefined, { task_id }),
+    run: (id: string) => req<FactoryRun>("GET", `/factory/runs/${encodeURIComponent(id)}`),
+    cancel: (id: string) =>
+      req<FactoryRun>("POST", `/factory/runs/${encodeURIComponent(id)}/cancel`, {}),
+    start: (input: {
+      flow_id: string;
+      revision: number;
+      project_id: string;
+      task_id?: string;
+      input?: Record<string, unknown>;
+      key: string;
+      budget?: { tokens?: number; seconds?: number };
+    }) => req<FactoryRun>("POST", "/factory/runs", input),
+    answer: (id: string, input: { step_id: string; outcome: string; summary?: string }) =>
+      req<FactoryRun>("POST", `/factory/runs/${encodeURIComponent(id)}/answer`, input),
+  },
+
   flows: {
-    list: (params?: { q?: string; source?: FlowSource }) =>
+    taskRuns: (projectId: string) =>
+      req<{ runs: TaskFlowRunSummary[] }>(
+        "GET",
+        `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
+      ),
+    list: (params?: { q?: string; source?: FlowSource; project_id?: string }) =>
       req<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
         "GET",
         "/flows",
         undefined,
         params as Record<string, string | number | boolean | undefined>,
       ),
-    get: (name: string) => req<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`),
+    get: (name: string, project_id?: string) =>
+      req<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`, undefined, { project_id }),
+  },
+
+  goals: {
+    list: () => req<{ goals: Goal[] }>("GET", "/goals"),
+    get: (id: string) => req<{ goal: Goal; history: GoalCheckVisit[] }>("GET", `/goals/${id}`),
+    create: (data: CreateGoalInput) => req<{ goal: Goal }>("POST", "/goals", data),
+    stop: (id: string) => req<{ goal: Goal }>("POST", `/goals/${id}/stop`, {}),
+    // null (not an error) when the task has no goal attached.
+    forTask: (taskId: string) =>
+      req<{ goal: Goal | null }>("GET", `/tasks/${taskId}/goal`).then((r) => r.goal),
   },
 
   memories: {
@@ -973,6 +1594,11 @@ export const api = {
   },
 
   scratchpads: {
+    listLinks: (id: string) =>
+      req<{ attachments: import("@orcai/core/session-messages").AttachmentLink[] }>(
+        "GET",
+        `/scratchpads/${encodeURIComponent(id)}/links`,
+      ),
     list: (params: ScratchpadListParams) =>
       req<{ scratchpads: ScratchpadListItem[]; total: number }>(
         "GET",
@@ -985,10 +1611,17 @@ export const api = {
       req<Scratchpad>("POST", "/scratchpads", { ...data, author: UI_AUTHOR }),
     update: (id: string, data: UpdateScratchpadInput) =>
       req<Scratchpad>("PATCH", `/scratchpads/${enc(id)}`, { ...data, author: UI_AUTHOR }),
-    delete: (id: string) => req<null>("DELETE", `/scratchpads/${enc(id)}`),
+    delete: (id: string, ttlDays = 30) =>
+      req<Scratchpad | null>("DELETE", `/scratchpads/${enc(id)}?ttl_days=${ttlDays}`),
+    restore: (id: string) => req<Scratchpad>("POST", `/scratchpads/${enc(id)}/restore`),
   },
 
   jobs: {
+    nativeSession: (id: string, runId: string) =>
+      req<{ session_id: string | null }>(
+        "GET",
+        `/jobs/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/session`,
+      ),
     list: (params?: { enabled?: boolean; project_id?: string; limit?: number; offset?: number }) =>
       req<JobPage>(
         "GET",
@@ -1046,6 +1679,8 @@ export const api = {
   },
 
   projects: {
+    syncGithub: (id: string) =>
+      req<GithubSyncState>("POST", `/projects/${encodeURIComponent(id)}/github-sync`),
     list: (params?: { status?: string; tag?: string; limit?: number; offset?: number }) =>
       req<ProjectPage>(
         "GET",
@@ -1075,17 +1710,57 @@ export const api = {
     create: (data: CreateProjectInput) => req<Project>("POST", "/projects", data),
     update: (id: string, data: UpdateProjectInput) =>
       req<Project>("PATCH", `/projects/${id}`, data),
-    delete: (id: string) => req<null>("DELETE", `/projects/${id}`),
+    delete: (id: string, ttlDays = 30) =>
+      req<Project | null>("DELETE", `/projects/${id}?ttl_days=${ttlDays}`),
+    restore: (id: string) => req<Project>("POST", `/projects/${id}/restore`),
     addComment: (id: string, content: string, author = "human") =>
       req<Comment>("POST", `/projects/${id}/comments`, { content, author }),
     listComments: (id: string) => req<{ comments: Comment[] }>("GET", `/projects/${id}/comments`),
   },
 
+  monitors: {
+    list: (sessionId: string, signal?: AbortSignal) =>
+      req<{ monitors: Monitor[] }>(
+        "GET",
+        "/monitors",
+        undefined,
+        { session_id: sessionId },
+        { signal },
+      ),
+    stop: (id: string) =>
+      req<{ monitor: Monitor }>("POST", `/monitors/${encodeURIComponent(id)}/stop`),
+  },
   sessions: {
+    pullStatus: (id: string, url: string, signal?: AbortSignal) =>
+      req<LinkedPullStatus>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/pull-status?${new URLSearchParams({ url })}`,
+        undefined,
+        undefined,
+        { signal },
+      ),
+    pullReview: (id: string, url: string) =>
+      req<PullReview>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/pull-review?${new URLSearchParams({ url })}`,
+      ),
+    postPullComment: (id: string, url: string, input: PullCommentInput) =>
+      req<void>(
+        "POST",
+        `/sessions/live/${encodeURIComponent(id)}/pull-review/comments?${new URLSearchParams({ url })}`,
+        input,
+      ),
+    artifacts: (id: string) =>
+      req<SessionArtifacts>("GET", `/sessions/live/${encodeURIComponent(id)}/artifacts`),
+    cacheUsage: (id: string) =>
+      req<SessionCacheUsage>("GET", `/sessions/live/${encodeURIComponent(id)}/cache`),
+    analytics: (id: string) =>
+      req<ChatAnalytics>("GET", `/sessions/live/${encodeURIComponent(id)}/analytics`),
     archive: (params: {
       q?: string;
       project_id?: string;
       agent?: string;
+      mode?: "auto" | "lexical" | "semantic" | "hybrid";
       offset?: number;
       limit?: number;
     }) => req<ArchiveSearchResult>("GET", "/sessions/archive", undefined, params),
@@ -1095,10 +1770,6 @@ export const api = {
       req<{ indexed: number; failed: number; skipped: number }>("POST", "/sessions/archive/index", {
         project_id,
       }),
-    archiveTranscript: (
-      id: string,
-      params?: { revision?: number; offset?: number; limit?: number },
-    ) => req<TranscriptPage>("GET", `/sessions/archive/${id}/transcript`, undefined, params),
     archiveResume: (
       id: string,
       input: {
@@ -1109,6 +1780,12 @@ export const api = {
         subdirectory?: string;
       },
     ) => req<SessionHandoff>("POST", `/sessions/archive/${id}/resume`, input),
+    sendPreview: (id: string) =>
+      req<SessionSendPreview>("GET", `/sessions/live/${encodeURIComponent(id)}/send-preview`),
+    sendTo: (id: string, input: SessionSendInput) =>
+      req<SessionSend>("POST", `/sessions/live/${encodeURIComponent(id)}/send-to`, input),
+    sends: (id: string) =>
+      req<{ sends: SessionSend[] }>("GET", `/sessions/live/${encodeURIComponent(id)}/sends`),
     list: (params?: {
       agent?: string;
       job_run_id?: string;
@@ -1125,7 +1802,13 @@ export const api = {
       ),
     get: (id: string) => req<SessionDetail>("GET", `/sessions/${id}`),
     sync: () => req<{ results: SessionSyncResult[] }>("POST", "/sessions/live/sync"),
-    search: (params: { q: string; agent?: string; project_id?: string; limit?: number }) =>
+    search: (params: {
+      q: string;
+      agent?: string;
+      project_id?: string;
+      include_hidden?: boolean;
+      limit?: number;
+    }) =>
       req<SessionSearchResult>(
         "GET",
         "/sessions/live/search",
@@ -1144,7 +1827,10 @@ export const api = {
       task_id?: string;
       project_id?: string;
       active?: boolean;
+      include_hidden?: boolean;
+      include_children?: boolean;
       limit?: number;
+      ids?: string;
     }) =>
       req<{ sessions: LiveSession[] }>(
         "GET",
@@ -1152,8 +1838,64 @@ export const api = {
         undefined,
         params as Record<string, string | number | boolean | undefined>,
       ),
-    linkTask: (id: string, task_id: string | null) =>
-      req<LiveSession>("PATCH", `/sessions/live/${id}`, { task_id }),
+    liveOne: (id: string) => req<LiveSession>("GET", `/sessions/live/${encodeURIComponent(id)}`),
+    update: (
+      id: string,
+      input: {
+        project_id?: string;
+        display_title?: string | null;
+        hidden?: boolean;
+      },
+    ) => req<LiveSession>("PATCH", `/sessions/live/${id}`, input),
+    associate: (id: string, association: SessionAssociation) =>
+      req<LiveSession>("PATCH", `/sessions/live/${encodeURIComponent(id)}`, {
+        association,
+      }),
+    lineage: (id: string) =>
+      req<import("@orcai/core/session-messages").SessionLineage>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/lineage`,
+      ),
+    subagents: (id: string) =>
+      req<import("@orcai/core/session-messages").SessionSubagents>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/subagents`,
+      ),
+    children: (id: string) =>
+      req<{ sessions: import("@orcai/core/session-messages").SessionStatus[] }>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/children`,
+      ),
+    stop: (id: string, cascade = true) =>
+      req<import("@orcai/core/session-messages").SessionStatus>(
+        "POST",
+        `/sessions/live/${encodeURIComponent(id)}/stop`,
+        undefined,
+        { cascade: String(cascade) },
+      ),
+    messages: (id: string) =>
+      req<{ messages: SessionMessage[] }>(
+        "GET",
+        `/sessions/live/${encodeURIComponent(id)}/messages`,
+      ),
+    sendMessage: (id: string, body: string) =>
+      req<SessionMessageResult>("POST", `/sessions/live/${encodeURIComponent(id)}/messages`, {
+        body,
+      }),
+    reportUiAction: (id: string, report: ChatUiActionReport) =>
+      req<SessionMessageResult>(
+        "POST",
+        `/sessions/live/${encodeURIComponent(id)}/ui-actions`,
+        report,
+      ),
+    cancelMessage: (messageId: string) =>
+      req<SessionMessage>("POST", `/session-messages/${encodeURIComponent(messageId)}/cancel`),
+    moveMessage: (messageId: string, direction: "up" | "down") =>
+      req<SessionMessage>("POST", `/session-messages/${encodeURIComponent(messageId)}/move`, {
+        direction,
+      }),
+    deliverMessage: (messageId: string) =>
+      req<SessionMessage>("POST", `/session-messages/${encodeURIComponent(messageId)}/deliver`),
   },
 
   skills: {
@@ -1236,6 +1978,10 @@ export const api = {
       }),
     projects: (name: string) =>
       req<{ project_ids: string[] }>("GET", `/skills/${encodeURIComponent(name)}/projects`),
+    setProjects: (name: string, project_ids: string[]) =>
+      req<{ project_ids: string[] }>("PUT", `/skills/${encodeURIComponent(name)}/projects`, {
+        project_ids,
+      }),
     create: (data: CreateSkillInput) => req<SkillFull>("POST", "/skills", data),
   },
   agents: {
@@ -1317,8 +2063,31 @@ export const api = {
   },
 
   audit: {
-    list: (scope: ScopeQuery = {}) =>
-      req<{ entries: AuditEntry[] }>("GET", "/audit", undefined, scope),
+    list: (
+      scope: Omit<ScopeQuery, "scope"> & {
+        scope?: "global" | "all";
+        entity_type?: string;
+        limit?: number;
+        snapshot?: "preview" | "full";
+      } = {},
+    ) => req<{ entries: AuditEntry[] }>("GET", "/audit", undefined, scope),
+  },
+  notifications: {
+    list: (
+      query: {
+        limit?: number;
+        offset?: number;
+        unread?: boolean;
+        action?: boolean;
+        project_id?: string;
+      } = {},
+    ) => req<NotificationPage>("GET", "/notifications", undefined, query),
+    update: (id: string, update: NotificationUpdate) =>
+      req<OrcNotification>("PATCH", `/notifications/${encodeURIComponent(id)}`, update),
+    markSessionRead: (session_id: string) =>
+      req<{ ok: true }>("POST", "/notifications/read", undefined, { session_id }),
+    markAllRead: (projectId?: string) =>
+      req<{ ok: true }>("POST", "/notifications/read", undefined, { project_id: projectId }),
   },
 
   kb: {
@@ -1334,6 +2103,29 @@ export const api = {
     documents: (kbId: string) => req<KbDocumentListing>("GET", `/kb/bases/${enc(kbId)}/documents`),
     createDocument: (kbId: string, input: KbDocumentCreate) =>
       req<KbDocument>("POST", `/kb/bases/${enc(kbId)}/documents`, input),
+    bulk: (kbId: string, input: KbBulkAction) =>
+      req<KbBulkResult>("POST", `/kb/bases/${enc(kbId)}/bulk`, input),
+    manageLabel: (kbId: string, input: KbLabelManage) =>
+      req<{ updated: number; failures: { id: string; error: string }[] }>(
+        "POST",
+        `/kb/bases/${enc(kbId)}/labels/manage`,
+        input,
+      ),
+    exportOkf: async (kbId: string): Promise<Blob> => {
+      const res = await apiFetch(`/kb/bases/${enc(kbId)}/export/okf`);
+      if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status, null);
+      return res.blob();
+    },
+    uploadAsset: async (kbId: string, file: File): Promise<{ path: string; name: string }> => {
+      const form = new FormData();
+      form.set("file", file, file.name || "image.png");
+      const res = await apiFetch(`/kb/bases/${enc(kbId)}/assets`, {
+        method: "POST",
+        body: form,
+      });
+      if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status, null);
+      return (await res.json()) as { path: string; name: string };
+    },
     /** XHR rather than fetch so the UI can show per-file upload progress. */
     upload: (
       kbId: string,
@@ -1359,7 +2151,8 @@ export const api = {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `${getApiUrl()}/kb/bases/${enc(kbId)}/upload`);
         xhr.withCredentials = true;
-        for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v);
+        for (const [k, v] of Object.entries({ ...authHeaders(), ...activeApiHeaders() }))
+          xhr.setRequestHeader(k, v);
         xhr.upload.onprogress = (e) => {
           if (e.lengthComputable) onProgress?.(e.loaded / e.total);
         };
@@ -1388,6 +2181,13 @@ export const api = {
       req<KbDocumentWithContent>("GET", `/kb/documents/${enc(id)}`, undefined, opts),
     updateDocument: (id: string, input: KbDocumentUpdate) =>
       req<KbDocument>("PATCH", `/kb/documents/${enc(id)}`, input),
+    trash: (kbId: string) => req<KbTrashItem[]>("GET", `/kb/bases/${enc(kbId)}/trash`),
+    undelete: (id: string) => req<KbDocument>("POST", `/kb/documents/${enc(id)}/undelete`),
+    purge: (item: KbTrashItem, confirm: string) =>
+      req<null>("POST", `/kb/documents/${enc(item.id)}/purge`, {
+        confirm,
+        deleted_at: item.deleted_at,
+      }),
     removeDocument: (id: string) => req<null>("DELETE", `/kb/documents/${enc(id)}`),
     revisions: (id: string) =>
       req<{ revisions: KbRevision[] }>("GET", `/kb/documents/${enc(id)}/revisions`),
@@ -1479,15 +2279,46 @@ export const api = {
         "POST",
         `/terminals/${encodeURIComponent(id)}/ticket`,
       ),
-    pickFolder: (initial?: string, host?: string | null) =>
-      req<{ path: string | null }>("POST", "/terminals/pick-folder", { initial, host }),
-    browse: (path?: string, host?: string | null) =>
-      req<HostDirectoryListing>("GET", "/terminals/browse", undefined, {
+    browse: (
+      path?: string,
+      host?: string | null,
+      options?: { filter?: string; offset?: number; signal?: AbortSignal },
+    ) => {
+      const remote = remoteTarget(host);
+      return req<HostDirectoryListing>(
+        "GET",
+        remote ? `/remote-hosts/${remote.id}/browse` : "/terminals/browse",
+        undefined,
+        {
+          path,
+          host: remote ? (remote.host ?? "") : host === null ? "" : host,
+          filter: options?.filter || undefined,
+          offset: options?.offset || undefined,
+        },
+        { signal: options?.signal },
+      );
+    },
+    createFolder: (host: string | null, parent: string, name: string) => {
+      const remote = remoteTarget(host);
+      if (remote)
+        return req<{ path: string }>("POST", `/remote-hosts/${remote.id}/browse/folders`, {
+          host: remote.host,
+          parent,
+          name,
+        });
+      return req<{ path: string }>("POST", "/terminals/browse/folders", { host, parent, name });
+    },
+  },
+
+  workspaces: {
+    list: (params: { project_id?: string; path?: string } = {}) =>
+      req<{ workspaces: WorkspaceRecord[] }>("GET", "/workspaces", undefined, params),
+    byPath: async (path: string): Promise<WorkspaceRecord | null> => {
+      const result = await req<{ workspaces: WorkspaceRecord[] }>("GET", "/workspaces", undefined, {
         path,
-        host: host === null ? "" : host,
-      }),
-    createFolder: (host: string | null, parent: string, name: string) =>
-      req<{ path: string }>("POST", "/terminals/browse/folders", { host, parent, name }),
+      });
+      return result.workspaces[0] ?? null;
+    },
   },
 
   ssh: {
@@ -1498,6 +2329,28 @@ export const api = {
         ...(remote_port !== undefined ? { remote_port } : {}),
       }),
     test: (host?: string) => req<SshTest>("POST", "/ssh/test", host ? { host } : {}),
+  },
+
+  remoteHosts: {
+    list: () => req<{ hosts: RemoteHost[] }>("GET", "/remote-hosts"),
+    save: (draft: RemoteHostDraft) => req<{ hosts: RemoteHost[] }>("POST", "/remote-hosts", draft),
+    remove: (id: string) =>
+      req<{ hosts: RemoteHost[] }>("DELETE", `/remote-hosts/${encodeURIComponent(id)}`),
+    test: (id: string) =>
+      req<{ ok: boolean; version: string | null; error: string | null }>(
+        "POST",
+        `/remote-hosts/${encodeURIComponent(id)}/test`,
+      ),
+    targets: (id: string) =>
+      req<{ host: string | null; hosts: string[] }>(
+        "GET",
+        `/remote-hosts/${encodeURIComponent(id)}/hosts`,
+      ),
+    projects: (id: string) =>
+      req<{ projects: { name: string; git_remote_url: string | null; scope: string | null }[] }>(
+        "GET",
+        `/remote-hosts/${encodeURIComponent(id)}/projects`,
+      ),
   },
 
   git: {
@@ -1532,23 +2385,92 @@ export const api = {
         content,
         original,
       }),
-    files: (id: string, path: string) =>
+    files: (id: string, path: string, showIgnored = false) =>
       req<{
         root: string;
         path: string;
-        entries: { name: string; path: string; directory: boolean }[] | null;
+        entries: { name: string; path: string; directory: boolean; ignored?: boolean }[] | null;
         content: string | null;
         binary: boolean;
         truncated: boolean;
       }>("GET", `/terminals/${encodeURIComponent(id)}/files`, undefined, {
         path,
+        ...(showIgnored ? { ignored: "1" } : {}),
       }),
+    resolveFile: (id: string, target: string) =>
+      req<{ path: string; directory: boolean }>(
+        "GET",
+        `/terminals/${encodeURIComponent(id)}/files/resolve`,
+        undefined,
+        { target },
+      ),
     commit: (id: string, message: string) =>
       req<null>("POST", `/terminals/${encodeURIComponent(id)}/git/commit`, {
         message,
       }),
     addWorktree: (id: string) =>
       req<{ path: string }>("POST", `/terminals/${encodeURIComponent(id)}/git/worktrees`),
+    githubIssue: (url: string) =>
+      req<{ title: string; state: "open" | "closed"; state_reason: string | null }>(
+        "GET",
+        "/github/issue",
+        undefined,
+        { url },
+      ),
+    issueRepositories: (project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueRepositories>(
+        "GET",
+        "/github/issue-repositories",
+        undefined,
+        { project_id },
+        { signal },
+      ),
+    createIssue: (input: GithubIssueCreate) =>
+      req<GithubIssueCreated>("POST", "/github/new-issue", input),
+    newIssueOptions: (repo: string, project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueOptions>(
+        "GET",
+        "/github/new-issue/options",
+        undefined,
+        { repo, project_id },
+        { signal },
+      ),
+    searchGithubIssues: (q: string, project_id: string | undefined, signal: AbortSignal) =>
+      req<GithubIssueSearch>(
+        "GET",
+        "/github/issue-search",
+        undefined,
+        { q, project_id },
+        { signal },
+      ),
+    issueDiscussion: (url: string, page: number, signal: AbortSignal) =>
+      req<GithubIssueDiscussion>(
+        "GET",
+        "/github/issue-detail",
+        undefined,
+        { url, page },
+        { signal },
+      ),
+    issueRelated: (url: string, signal: AbortSignal) =>
+      req<GithubIssueRelated>(
+        "GET",
+        "/github/issue-detail/related",
+        undefined,
+        { url },
+        { signal },
+      ),
+    issueOptions: (url: string, signal: AbortSignal) =>
+      req<GithubIssueOptions>(
+        "GET",
+        "/github/issue-detail/options",
+        undefined,
+        { url },
+        { signal },
+      ),
+    editIssue: (url: string, edit: GithubIssueEdit, expected: string) =>
+      req<GithubIssueDiscussion["issue"]>("PATCH", "/github/issue-detail", edit, { url, expected }),
+    postIssueComment: (url: string, body: string) =>
+      req<GithubIssueComment>("POST", "/github/issue-detail/comment", { body }, { url }),
     githubItems: (filter: string, project_id?: string) =>
       req<GithubFeed>("GET", "/github/items", undefined, {
         filter,
@@ -1574,13 +2496,56 @@ export const api = {
         cwd,
         host: host === null ? "" : host,
       }),
+    branches: (cwd: string, host?: string | null) =>
+      req<GitBranchListing>("GET", "/git/branches", undefined, {
+        cwd,
+        host: host === null ? "" : host,
+      }),
     removeWorktree: (data: { cwd: string; path: string; force?: boolean; host?: string | null }) =>
       req<null>("POST", "/git/worktrees/remove", data),
   },
 
-  gateway: {
-    status: () => req<{ running: boolean; status: string }>("GET", "/gateway/status"),
-    send: (data: { platform: string; chat_id: string; text: string; thread_id?: string }) =>
-      req<null>("POST", "/gateway/send", data),
+  speech: {
+    status: () =>
+      req<{ available: boolean; max_bytes: number; voice_mode: boolean }>("GET", "/speech/status"),
+    settings: () => req<SpeechSettings>("GET", "/speech/settings"),
+    saveSettings: (data: { language?: string; voice?: string }) =>
+      req<SpeechSettings>("PATCH", "/speech/settings", data),
+    voiceTicket: (threadId: string) =>
+      req<{ ticket: string; expires_in: number }>(
+        "POST",
+        `/chat/threads/${encodeURIComponent(threadId)}/voice/ticket`,
+      ),
+    transcribe: async (audio: Blob, signal?: AbortSignal) => {
+      const form = new FormData();
+      form.set("audio", audio, "dictation.wav");
+      const res = await apiFetch("/speech/transcribe", { method: "POST", body: form, signal });
+      const json = (await res.json().catch(() => ({}))) as {
+        text?: string;
+        error?: unknown;
+        code?: unknown;
+      };
+      if (!res.ok)
+        throw new ApiError(
+          typeof json.error === "string" ? json.error : `HTTP ${res.status}`,
+          res.status,
+          typeof json.code === "string" ? json.code : null,
+        );
+      return json.text ?? "";
+    },
   },
+};
+
+export type SpeechVoiceOption = {
+  id: string;
+  name: string;
+  language?: string;
+  gender?: string;
+};
+
+export type SpeechSettings = {
+  language: string;
+  voice: string;
+  voices: SpeechVoiceOption[];
+  voice_source: "provider" | "catalog" | "none";
 };

@@ -2,7 +2,7 @@ import type {
   IntegrationPrompt,
   IntegrationPromptResult,
   IntegrationResourceContents,
-} from "@orc/sdk/types";
+} from "@orcai/sdk/types";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { Badge } from "@/components/ui/badge";

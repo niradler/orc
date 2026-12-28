@@ -1,21 +1,27 @@
 {
-  "name": "@orc/channels",
-  "version": "0.1.60",
+  "name": "@orcai/channels",
+  "version": "0.1.90",
   "type": "module",
   "exports": {
+    "./notifications": "./src/notifications.ts",
     ".": "./src/service.ts",
-    "./providers": "./src/providers.ts",
+    "./providers": "./src/providers/registry.ts",
+    "./providers/base": "./src/providers/base.ts",
+    "./providers/github": "./src/providers/github.ts",
+    "./providers/slack": "./src/providers/slack.ts",
+    "./providers/slack-user": "./src/providers/slack-user.ts",
     "./routing": "./src/routing.ts",
-    "./render": "./src/render.ts"
+    "./providers/markdown": "./src/providers/markdown.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "bun test"
+    "test": "bun test --parallel"
   },
   "dependencies": {
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
+    "@niradler55/earshot": "^0.0.4",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
     "marked": "^18.0.11"
   }
 }

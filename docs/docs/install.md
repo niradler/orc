@@ -1,18 +1,8 @@
-# Install
-
-How to install ORC as a desktop app, a standalone binary, an npm package, a Docker container or from source, and how to upgrade each.
-
-| Method | Best for | Needs |
-| --- | --- | --- |
-| [Desktop app](#desktop-app) | Your own machine | Nothing |
-| [Pre-built binary](#pre-built-binary) | Servers, CI, headless machines | Nothing |
-| [npm](#npm) | Machines that already have Bun | Bun >= 1.4.4 |
-| [Docker](#docker) | Containers, shared hosts | Docker |
-| [From source](#from-source) | Contributors | Bun >= 1.4.4, git |
+# Install ORC Desktop
 
 ## Desktop app
 
-The recommended install. Download the installer for your machine from [GitHub Releases](https://github.com/niradler/orc/releases/latest).
+Download the installer for your machine from [GitHub Releases](https://github.com/niradler/orc/releases/latest).
 
 | OS | Installer |
 | --- | --- |
@@ -34,32 +24,17 @@ chmod +x orc-*-linux-*.AppImage
 On macOS, right-click the app and choose **Open** the first time. On Windows, choose **More info**, then **Run anyway**.
 :::
 
-### What the app sets up
+Launch ORC. The app starts its local service and opens the dashboard. [Start your first session](./quick-start.md).
 
-On launch the app:
-
-| Step | Detail |
-| --- | --- |
-| Starts the daemon | Reuses a daemon already healthy on the configured port (`api.port`, default `7700`), otherwise starts the bundled `orc` binary. Only a daemon the app started is stopped when the app quits. |
-| Sets an API secret | When no secret is configured and the app starts the daemon, it generates one, saves it as `api.secret` in `~/.orc/config.json` and sends it on every dashboard request. |
-| Installs the CLI | Copies `orc` to `~/.orc/bin` (`orc.exe` on Windows). Re-copied when the app version changes. |
-| Adds the CLI to `PATH` | zsh: `~/.zshenv`. bash: `~/.bash_profile` (and `~/.bashrc` if present) on macOS, `~/.bashrc` (and `~/.profile` if present) on Linux. fish: `~/.config/fish/conf.d/orc.fish`. Windows: the user `PATH`. Open a new terminal afterwards. |
-| Starts at login | Enabled on first run, started hidden. Toggle it from the tray menu. |
-| Adds a tray icon | **Open orc**, **Start at login**, **Quit orc**. |
-
-Daemon output goes to `~/.orc/desktop-daemon.log`.
-
-Verify the CLI from a new terminal:
-
-```bash
-orc status
-```
-
-See [Desktop app and web dashboard](./desktop-and-web.md) for the app tour.
+For a server, see [self-hosting](./self-hosted.md). For other installation methods, see [binary](#pre-built-binary), [npm](#npm) or [Docker](#docker).
 
 ## Pre-built binary
 
 Single-file binaries with the web dashboard embedded. No runtime needed.
+
+The standalone binary ignores `.env` and `bunfig.toml` in the current directory.
+Set startup environment variables in your shell or service manager, or use the
+[ORC configuration file](./configuration.md#files-and-directories).
 
 ```bash
 # macOS (Apple Silicon)
@@ -90,7 +65,7 @@ See [Configuration](./configuration.md#run-as-a-background-service).
 
 ## npm
 
-Needs [Bun](https://bun.sh) >= 1.4.4 on `PATH`.
+Needs [Bun](https://bun.sh) >= 1.4.5 on `PATH`.
 
 ```bash
 npm install -g orc-ai
@@ -109,11 +84,12 @@ Published image: `niradler/orc` (`latest` and one tag per version, `linux/amd64`
 docker run -d --name orc \
   -p 127.0.0.1:7700:7700 \
   -v orc-data:/data \
-  -v orc-home:/home/bun \
   -e ORC_API_SECRET=$(openssl rand -hex 32) \
   -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
   niradler/orc:latest
 ```
+
+`orc-data` holds the database, config, secret key, knowledge, logs, and your user flows, agents and packages. Add `-v orc-home:/home/bun` to keep agent CLI logins and session histories.
 
 Or, from a clone of the repository, with the bundled [`docker-compose.yml`](https://github.com/niradler/orc/blob/master/docker-compose.yml):
 
@@ -124,14 +100,18 @@ docker compose up -d
 | Item | Value |
 | --- | --- |
 | Port | `7700`, bound to `0.0.0.0` inside the container |
-| Database, config, logs | `/home/bun/.orc/` (persist `/home/bun` as a volume) |
-| `/data` | `ORC_HOME`: daemon PID file |
+| Database, config, secret, knowledge and logs | `/data/` (`ORC_HOME`, mounted as `orc-data`) |
+| `/home/bun` | Optional: agent CLI logins and session histories |
 | Health check | `GET /api/health` every 30 s |
 | Bundled agent CLIs | Node, ACPX, Claude Code, Codex (versions pinned in the `Dockerfile`) |
 | Default backend | `claude` (Anthropic SDK) |
 
 ::: warning Set a secret before exposing the port
 Without `ORC_API_SECRET` every endpoint is open, including job execution, which runs shell commands. Keep the port on `127.0.0.1` or set a strong secret.
+:::
+
+::: tip Upgrading from an earlier image
+Earlier images kept user flows, agents and packages in `~/.orc`. On first start, the container entrypoint moves those folders into `ORC_HOME` and never overwrites an existing destination folder. Back up the data volume before upgrading, then confirm your flows and agents after the restart. Package revision archives stay in `~/.orc/package-revisions`; move that folder to `ORC_HOME/package-revisions` if you keep the history.
 :::
 
 Agent credentials are not included:
@@ -153,7 +133,7 @@ Mount your repositories into the container and use the container path as the pro
 | `ANTHROPIC_API_KEY` | Claude backend |
 | `OPENAI_API_KEY` | Codex backend |
 | `ORC_API_SECRET` | API bearer secret |
-| `ORC_TELEGRAM_TOKEN` | Telegram gateway |
+| `ORC_TELEGRAM_TOKEN` | Telegram bot token, referenced from a channel connection as `env:ORC_TELEGRAM_TOKEN` in Settings → Connections → Channels |
 | `ORC_AGENT_LOOP_DEFAULT_BACKEND` | Default backend (default `claude`) |
 | `AGENTAPI_URL` | agentapi server (default `http://host.docker.internal:3284`) |
 | `ORC_SSH_HOST` | `~/.ssh/config` host alias to run agents, terminals and git on |
@@ -196,23 +176,27 @@ bun run --filter orc-ai build:bin
 Build the desktop app (needs Bun >= 1.4.2 first on `PATH`):
 
 ```bash
-bun run --filter @orc/desktop dist        # installer for this machine -> packages/desktop/release
-bun run --filter @orc/desktop dev         # run the app from source
+bun run --filter @orcai/desktop dist        # installer for this machine -> packages/desktop/release
+bun run --filter @orcai/desktop dev         # run the app from source
 ```
 
 ## Upgrading
 
-Database migrations run automatically when ORC opens the database. Back up `~/.orc/orc.db` first if you want a rollback point.
+To start using automatic desktop updates, manually install a build that contains the updater once. Earlier desktop builds cannot update themselves into this feature.
+
+Database migrations run automatically when ORC opens the database. Back up `ORC_HOME/orc.db` (the `orc-data` volume in Docker) first if you want a rollback point.
 
 | Method | Upgrade |
 | --- | --- |
-| Desktop app | Quit from the tray (**Quit orc**), install the new installer over the old one, launch. The app replaces `~/.orc/bin/orc` on first launch. There is no auto-update. |
+| Desktop app | Open **Settings → About**. After the download, choose **Restart to update**. Quitting alone won’t install it. |
 | Binary | Re-run the `curl` command, then restart the daemon (`orc daemon stop`, then start it again or let the service restart it). |
 | npm | `npm install -g orc-ai@latest`, then restart the daemon. |
 | Docker | `docker pull niradler/orc:latest` and recreate the container, or `docker compose pull && docker compose up -d`. |
 | Source | `git pull`, `bun install`, `bun run build`. |
 
-From the dashboard, **Settings → Server → Restart ORC server** restarts the running server without losing settings. It closes active terminals.
+On macOS, move ORC out of the disk image into a writable Applications folder before updating.
+
+From the dashboard, **Settings → About → Restart ORC server** restarts the running server without losing settings. It closes active terminals.
 
 Check the running version:
 

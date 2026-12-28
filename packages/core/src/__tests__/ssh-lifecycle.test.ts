@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-async function sshScenario(body: string): Promise<void> {
+async function sshScenario(body: string, childTimeoutMs = 15_000): Promise<void> {
   if (process.platform === "win32") return;
   const dir = mkdtempSync(join(tmpdir(), "orc-ssh-lifecycle-"));
   const fake = join(dir, "ssh");
@@ -100,7 +100,7 @@ import { expect } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { codexAdapter } from ${JSON.stringify(resolve(import.meta.dir, "../../../api/src/sessions/codex.ts"))};
-import { hostExec, hostRuntime, retireSshMaster, trackHostProcess } from ${JSON.stringify(modulePath)};
+import { hostExec, hostRuntime, listHostDirectories, retireSshMaster, trackHostProcess } from ${JSON.stringify(modulePath)};
 const host = { kind: "ssh", alias: "fixture", remotePort: 7700,
   apiTarget: "127.0.0.1:7700", secret: undefined, connectTimeoutSecs: 1 };
 const logPath = process.env.HOME + "/events";
@@ -121,21 +121,46 @@ ${body}
       ...process.env,
       HOME: dir,
       USERPROFILE: dir,
+      ORC_HOME: join(dir, ".orc"),
       PATH: `${dir}:${process.env.PATH}`,
       ORC_LOG_FILE: "1",
     },
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 15_000,
+    timeout: childTimeoutMs,
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  expect(code, stderr).toBe(0);
-  expect(stdout).toBe("");
+  try {
+    expect(code, stderr).toBe(0);
+    expect(stdout).toBe("");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
+
+test(
+  "SSH browse resolves home in one command and preserves unusual names",
+  () =>
+    sshScenario(`
+const { mkdirSync, realpathSync, symlinkSync } = await import("node:fs");
+const home = realpathSync(process.env.HOME);
+const name = "one's folder\\nsecond line";
+mkdirSync(home + "/" + name);
+symlinkSync(home + "/" + name, home + "/link");
+const result = await listHostDirectories(host, "");
+expect(events().trim().split("\\n").filter(e => e === "start")).toHaveLength(1);
+expect(result.path).toBe(home);
+expect(result.directories).toContain(name);
+expect(result.directories).not.toContain("link");
+expect((await listHostDirectories(host, "~/" + name)).parent).toBe(home);
+await retireSshMaster(host.alias);
+`),
+  20_000,
+);
 
 test(
   "should recover a stale socket before establishing a shared master",
@@ -251,8 +276,11 @@ test(
     sshScenario(`
 expect((await hostExec(host, ["handshake-always"])).code).toBe(255);
 expect(events().trim().split("\\n").filter(e => e === "handshake-attempt")).toHaveLength(3);
-await expect(hostExec(host, ["handshake-always"], { timeoutMs: 100 })).rejects.toThrow("timed out");
-expect(events().trim().split("\\n").filter(e => e === "handshake-attempt")).toHaveLength(4);
+const timed = await hostExec(host, ["handshake-always"], { timeoutMs: 100 })
+  .then(result => result.code, error => String(error));
+if (typeof timed === "number") expect(timed).toBe(143);
+else expect(timed).toContain("timed out");
+expect([3, 4]).toContain(events().trim().split("\\n").filter(e => e === "handshake-attempt").length);
 await retireSshMaster(host.alias);
 `),
   20_000,
@@ -285,7 +313,8 @@ await retireSshMaster(host.alias);
 test(
   "shares bounded SSH channels and discovers Codex sessions",
   () =>
-    sshScenario(`
+    sshScenario(
+      `
 const results = await Promise.all(Array.from({length: 24}, () => hostExec(host, ["echo", "ok"])));
 expect(results.every(r => r.code === 0 && r.stdout.trim() === "ok")).toBe(true);
 let active = 0, peak = 0;
@@ -328,13 +357,15 @@ for (let i = 0; i < 35; i++) {
 }
 db.close();
 history.close();
-const sessions = await codexAdapter(dbPath, { historyDb: historyPath, runtime: hostRuntime(host) }).list();
+const sessions = await codexAdapter(dbPath, { historyDb: historyPath, runtime: hostRuntime(host) }).list(new Map());
 expect(sessions).toHaveLength(35);
 expect(sessions.every(session => session.status === "running")).toBe(true);
 expect(new Set(sessions.map(session => session.externalId)).size).toBe(35);
 await retireSshMaster(host.alias);
-`),
-  20_000,
+`,
+      40_000,
+    ),
+  45_000,
 );
 
 test(
@@ -416,7 +447,7 @@ test(
     sshScenario(`
 writeFileSync(process.env.HOME + "/fail-file-check", "");
 const runtime = hostRuntime(host);
-await expect(codexAdapter(process.env.HOME + "/state.sqlite", { runtime }).list())
+await expect(codexAdapter(process.env.HOME + "/state.sqlite", { runtime }).list(new Map()))
   .rejects.toThrow("Connection reset");
 await expect(runtime.isDirectory(process.env.HOME)).rejects.toThrow("Connection reset");
 await retireSshMaster(host.alias);

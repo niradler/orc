@@ -1,6 +1,18 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
-import { API_SECRET, apiDelete, apiPatch, apiPost, gotoView, selectProject, tid } from "./_helpers";
+import {
+  API_SECRET,
+  apiDelete,
+  apiPatch,
+  apiPost,
+  gotoView,
+  selectProject,
+  setThemeViaSettings,
+  tid,
+  toggleThemeInPlace,
+} from "./_helpers";
+import { selectKnowledgeBase } from "./_knowledge-ui";
 
 test("themes persist, grouped navigation works, and the mobile project shortcut opens one dialog", async ({
   page,
@@ -12,32 +24,23 @@ test("themes persist, grouped navigation works, and the mobile project shortcut 
   });
   await gotoView(page, "tasks");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByTestId("workspace-sidebar").locator("nav > button")).toHaveCount(6);
-  // Reloading before the server save lands would load the old theme back.
-  const saved = page.waitForResponse(
-    (response) => response.url().endsWith("/settings") && response.request().method() === "PATCH",
-  );
-  await page.getByTestId("theme-toggle").click();
-  expect((await saved).status()).toBe(200);
+  await expect(page.getByTestId("workspace-sidebar").locator("nav > button")).toHaveCount(5);
+  await expect(page.getByTestId("nav-terminals")).toBeVisible();
+  await expect(page.getByTestId("nav-settings")).toBeVisible();
+  // Theme lives in Settings → Appearance; saving there persists across a reload.
+  await setThemeViaSettings(page, "light");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByTestId("nav-activity").click();
-  await page.getByTestId("nav-sessions").click();
-  await expect(page).toHaveURL(/\/sessions/);
+  await page.getByTestId("nav-chat").click();
+  await expect(page).toHaveURL(/\/chat/);
   await page.getByTestId("nav-library").click();
   await page.getByTestId("nav-rules").click();
   await expect(page).toHaveURL(/\/rules/);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.getByTestId("theme-toggle").click();
+  // Incidental theme switches for rendering use the same cross-tab storage sync.
+  await toggleThemeInPlace(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator("html")).not.toHaveAttribute("data-magicui-theme-vt", "active");
-  await page.evaluate(() =>
-    Object.defineProperty(document, "startViewTransition", {
-      value: undefined,
-      configurable: true,
-    }),
-  );
-  await page.getByTestId("theme-toggle").click();
+  await toggleThemeInPlace(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -70,7 +73,7 @@ test("knowledge base document links use real documents and edits reopen after th
     await write(to, "# Agent backends\n\nOriginal content.");
     await gotoView(page, "knowledge");
     await selectProject(page, project.id);
-    await page.locator(`[data-testid="kb-row"][data-kb-name="${kb.name}"]`).click();
+    await selectKnowledgeBase(page, kb.name);
     await page.locator(`[data-testid="kb-document-row"][data-document-title="${from}"]`).click();
     await expect(page.getByTestId("markdown-preview")).toContainText("Task flows");
     await page.getByTestId(`wiki-link-${to}`).click();
@@ -81,7 +84,7 @@ test("knowledge base document links use real documents and edits reopen after th
     await page
       .getByTestId("kb-document-content")
       .fill("# Agent backends\n\nSaved and reopened document content.");
-    await page.getByTestId("theme-toggle").click();
+    await toggleThemeInPlace(page);
     await expect(page.getByTestId("kb-document-content")).toContainText("Saved and reopened");
     await page.getByTestId("document-save").click();
     await expect(page.getByTestId("document-save-status")).toHaveText("Saved");
@@ -98,8 +101,9 @@ test("knowledge base document links use real documents and edits reopen after th
         .getByRole("button", { name: "Browse", exact: true })
         .click();
       await expect(page.getByTestId("kb-sidebar")).toBeVisible();
-      await page.locator(`[data-testid="kb-nav-document"][data-document-title="${from}"]`).click();
+      await page.locator(`[data-testid="kb-row"][data-kb-name="${kb.name}"]`).click();
       await expect(page.getByTestId("kb-sidebar")).not.toBeVisible();
+      await page.locator(`[data-testid="kb-document-row"][data-document-title="${from}"]`).click();
       await expect(page.getByTestId("markdown-preview")).toContainText("Task flows");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
@@ -119,8 +123,10 @@ test("Codex chat streams and keeps history while switching between desktop and m
     API_SECRET,
   );
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
-  await expect(page.getByTestId("chat-agent-button")).toHaveText("Codex");
+  await openChatSurface(page);
+  await expect(
+    page.getByTestId("chat-agent-model-button").filter({ visible: true }),
+  ).toHaveAccessibleName(/Codex/);
   const marker = tid("chat-continuity");
   await page.getByTestId("chat-input").fill(`Reply with exactly: ${marker}.`);
   await page.getByTestId("chat-send-button").click();
@@ -129,12 +135,21 @@ test("Codex chat streams and keeps history while switching between desktop and m
     marker,
   );
   await page.getByRole("button", { name: "Close chat", exact: true }).click();
+  await expect(page.getByTestId("chat-panel")).toBeHidden();
+  // Below 1280px the Chat navigation opens the Chat page, and the side chat and the
+  // Chat page hold independent sessions: the closed side chat is not carried over.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId("chat-open-button").click();
-  await expect(page.getByTestId("mobile-chat-sheet")).toContainText(marker);
-  await page.getByRole("button", { name: "Close chat", exact: true }).click();
+  await page.getByTestId("mobile-nav-open").click();
+  await page.getByTestId("mobile-nav-drawer").getByTestId("nav-chat").click();
+  await expect(page.getByTestId("session-home")).toBeVisible();
+  await expect(page.getByTestId("session-home")).not.toContainText(marker);
+  // The phone chat page has no close button: Back returns to the page that opened it.
+  await page.goBack();
+  await expect(page.getByTestId("session-home")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/tasks\?/);
+  // The desktop side chat still holds its own conversation.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("chat-messages")).toContainText(marker);
 });
 
@@ -177,21 +192,11 @@ test("a conflicting knowledge base document save keeps its draft and explicit di
       { title, content: "# Original note" },
     );
     await gotoView(page, "knowledge");
-    await page.locator(`[data-testid="kb-row"][data-kb-name="${kb.name}"]`).click();
+    await selectKnowledgeBase(page, kb.name);
     await row.click();
     await page.getByTestId("markdown-mode-edit").click();
     await page.getByTestId("kb-document-content").fill("# My unsaved draft");
-    let sameNoteDialogs = 0;
-    const unexpectedDiscard = async (dialog: import("@playwright/test").Dialog) => {
-      sameNoteDialogs++;
-      await dialog.dismiss();
-    };
-    page.on("dialog", unexpectedDiscard);
-    // Picking the open document again from the sidebar is not a navigation away from the draft.
-    await page.locator(`[data-testid="kb-nav-document"][data-document-title="${title}"]`).click();
-    expect(sameNoteDialogs).toBe(0);
     await expect(page.getByTestId("document-save-status")).toHaveText("Unsaved changes");
-    page.off("dialog", unexpectedDiscard);
     await apiPatch(request, `/kb/documents/${doc.id}`, {
       expected_revision: doc.revision,
       content: "# New external revision",

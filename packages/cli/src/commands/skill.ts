@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { encodeSkillFile, listSkillFiles, validateSkillPath } from "@orc/core/skill-files";
-import { parseFrontmatter } from "@orc/core/skill-service";
-import { createOrcClient } from "@orc/sdk/client";
-import type { SkillFull, SkillRefContent } from "@orc/sdk/types";
+import { userHome } from "@orcai/core/home";
+import { encodeSkillFile, listSkillFiles, validateSkillPath } from "@orcai/core/skill-files";
+import { parseFrontmatter } from "@orcai/core/skill-service";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { SkillFull, SkillRefContent } from "@orcai/sdk/types";
 import { Command } from "commander";
-import { isJson, jsonOut } from "../output.js";
+import { commandError, isJson, jsonOut } from "../output.js";
 
 function color(text: string, code: string) {
   return `\x1b[${code}m${text}\x1b[0m`;
@@ -36,7 +36,7 @@ function matchText(match: { name: string; level: string; score: number; where: s
 /** A bare word is an agent id; anything that looks like a path is a folder. */
 function exportTarget(value: string): { agent: string } | { path: string } {
   if (/^[a-z][a-z0-9-]*$/.test(value) && !existsSync(value)) return { agent: value };
-  const expanded = value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
+  const expanded = value.startsWith("~/") ? join(userHome(), value.slice(2)) : value;
   return { path: resolve(expanded) };
 }
 
@@ -368,7 +368,7 @@ export function skillCommand() {
         limit: Number(opts.limit),
         offset: Number(opts.offset),
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       const skills = data?.skills ?? [];
       if (isJson()) return jsonOut(data);
       for (const issue of data?.broken ?? []) console.error(`${issue.path}: ${issue.error}`);
@@ -395,8 +395,8 @@ export function skillCommand() {
     .action(async (name: string, opts) => {
       const client = createOrcClient({ source: "cli" });
       const { data, error } = await client.skills.read(name, opts.ref, opts.projectId);
-      if (error) return console.error("Error:", error);
-      if (!data) return console.error("Skill not found.");
+      if (error) return commandError("Error:", error);
+      if (!data) return commandError("Skill not found.");
       if (isJson()) return jsonOut(data);
 
       if (opts.ref) {
@@ -434,7 +434,7 @@ export function skillCommand() {
         : await readContent(opts);
 
       if (!content.trim()) {
-        return console.error(
+        return commandError(
           "Error: No content provided. Use --content, --file, or pipe via stdin.",
         );
       }
@@ -451,8 +451,8 @@ export function skillCommand() {
         content,
         files,
       });
-      if (error) return console.error("Error:", error);
-      if (!data) return console.error("Failed to create skill.");
+      if (error) return commandError("Error:", error);
+      if (!data) return commandError("Failed to create skill.");
       if (isJson()) return jsonOut(data);
       console.log(`Created skill: ${data.name} at ${data.path}`);
     });

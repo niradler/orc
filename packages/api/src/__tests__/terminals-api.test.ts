@@ -1,19 +1,18 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { loadConfig, OrcConfigSchema, resetConfig } from "@orc/core/config";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+import { loadConfig, OrcConfigSchema, resetConfig } from "@orcai/core/config";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { z } from "zod";
 import { createApp } from "../server.js";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
@@ -31,7 +30,7 @@ import {
   terminalSocketTarget,
   terminalWebsocket,
 } from "../terminals/ws.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 class FakePty implements PtyHandle {
   pid = 7;
@@ -67,11 +66,17 @@ const ptys: FakePty[] = [];
 const root = realpathSync(mkdtempSync(join(tmpdir(), "orc-terminals-")));
 const binDir = join(root, "bin");
 const originalPath = process.env.PATH;
+const originalSshHost = process.env.ORC_SSH_HOST;
 let app: ReturnType<typeof createApp>;
 
-function installFakeBinary(name: string) {
+function installFakeBinary(name: string, exitCode = 0) {
   const file = join(binDir, process.platform === "win32" ? `${name}.cmd` : name);
-  writeFileSync(file, process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\nexit 0\n");
+  writeFileSync(
+    file,
+    process.platform === "win32"
+      ? `@echo off\r\nexit /b ${exitCode}\r\n`
+      : `#!/bin/sh\nexit ${exitCode}\n`,
+  );
   if (process.platform !== "win32") chmodSync(file, 0o755);
 }
 
@@ -101,6 +106,9 @@ beforeAll(async () => {
   require("node:fs").mkdirSync(binDir, { recursive: true });
   installFakeBinary("claude");
   installFakeBinary("codex");
+  installFakeBinary("opencode");
+  // The remote-unavailable case must not depend on real DNS or SSH timing.
+  installFakeBinary("ssh", 255);
   process.env.PATH = `${binDir}${delimiter}${originalPath}`;
   await getDb()
     .insert(bridge_chats)
@@ -120,17 +128,24 @@ beforeAll(async () => {
   );
 });
 
-afterAll(() => {
+afterAll(async () => {
   getTerminalManager().shutdown();
   setTerminalManager(null);
   process.env.PATH = originalPath;
   delete process.env.ORC_TERMINALS_ENABLED;
   teardownTestApp();
   resetConfig();
-  rmSync(root, { recursive: true, force: true });
+  // Executed probe binaries can keep Windows handles open past exit under
+  // load; Bun ignores rmSync maxRetries, so retry EBUSY explicitly.
+  await removeTempTree(root);
 });
 
 describe("per-terminal hosts", () => {
+  afterEach(() => {
+    if (originalSshHost === undefined) delete process.env.ORC_SSH_HOST;
+    else process.env.ORC_SSH_HOST = originalSshHost;
+    resetConfig();
+  });
   test("should not inspect another host's recorded session folders in the local checkout registry", async () => {
     const remoteFolder = "/remote-only/checkout/host-registry-regression";
     await seedLive("host-registry-regression", { cwd: remoteFolder, execution_host: "other-host" });
@@ -211,6 +226,32 @@ describe("per-terminal hosts", () => {
       ).toBe(400);
     }
     expect(ptys).toHaveLength(before);
+  });
+
+  test("browse filters before paging and keeps folders beyond the first thousand reachable", async () => {
+    const parent = join(root, "large-listing");
+    mkdirSync(parent);
+    for (let i = 0; i < 1001; i++) mkdirSync(join(parent, `project-${String(i).padStart(4, "0")}`));
+    mkdirSync(join(parent, ".hidden"));
+    writeFileSync(join(parent, "project-file"), "");
+    const url = `/terminals/browse?host=&path=${encodeURIComponent(parent)}`;
+    const first = await (await req(app, "GET", url)).json<{
+      directories: string[];
+      total: number;
+    }>();
+    expect(first.total).toBe(1001);
+    expect(first.directories).toHaveLength(1000);
+    expect(first.directories.at(-1)).toBe("project-0999");
+    expect(await (await req(app, "GET", `${url}&offset=1000`)).json()).toMatchObject({
+      total: 1001,
+      directories: ["project-1000"],
+    });
+    expect(await (await req(app, "GET", `${url}&filter=JECT-1000`)).json()).toMatchObject({
+      total: 1,
+      directories: ["project-1000"],
+    });
+    for (const invalid of ["offset=-1", "offset=0.5", "offset=abc", `filter=${"a".repeat(256)}`])
+      expect((await req(app, "GET", `${url}&${invalid}`)).status).toBe(400);
   });
 
   test("should create one new folder in the browsed folder and reject bad names and duplicates", async () => {
@@ -407,7 +448,7 @@ describe("POST /terminals", () => {
       null,
       "Protect isolated terminal fixture",
     );
-    loadConfig({ rules: { enabled: true } });
+    loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
     try {
       const before = ptys.length;
       for (const body of [
@@ -441,8 +482,42 @@ describe("POST /terminals", () => {
       await req(app, "DELETE", `/terminals/${(await shell.json()).id}`);
     } finally {
       store.revert(revision.id, "End isolated terminal fixture");
-      loadConfig({ rules: { enabled: false } });
+      loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
       await req(app, "DELETE", `/terminals/${terminal.id}`);
+    }
+  });
+  test("a revision whose rules are all disabled does not block agent terminals", async () => {
+    const store = new RuleStore(getSqlite());
+    const revision = store.activate(
+      {
+        workspace: root,
+        project_id: null,
+        rules: [
+          {
+            id: "dormant",
+            kind: "event",
+            enabled: false,
+            reason: "Dormant fixture",
+            scope: { agents: "all", events: ["pre_tool"] },
+            filter: {
+              match: "all",
+              conditions: [{ predicate: { field: "tool", operator: "in", value: ["Bash"] } }],
+            },
+            target: { type: "block" },
+          },
+        ],
+      },
+      store.history(root).find((revision) => revision.current)?.id ?? null,
+      "Dormant terminal fixture",
+    );
+    loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
+    try {
+      const res = await req(app, "POST", "/terminals", { kind: "claude", cwd: root });
+      expect(res.status).toBe(201);
+      await req(app, "DELETE", `/terminals/${(await res.json()).id}`);
+    } finally {
+      store.revert(revision.id, "End dormant terminal fixture");
+      loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
     }
   });
   test("rejects unknown package configuration before spawning a PTY", async () => {
@@ -469,6 +544,19 @@ describe("POST /terminals", () => {
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body).toMatchObject({ kind: "shell", cwd: root, status: "running" });
+    await req(app, "DELETE", `/terminals/${body.id}`);
+  });
+
+  test("starts in the project's folder when only the project is given", async () => {
+    const scope = join(root, "project-default");
+    mkdirSync(scope, { recursive: true });
+    const project = await (
+      await req(app, "POST", "/projects", { name: "terminal-default", scope })
+    ).json();
+    const res = await req(app, "POST", "/terminals", { kind: "shell", project_id: project.id });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body).toMatchObject({ cwd: scope, project_id: project.id });
     await req(app, "DELETE", `/terminals/${body.id}`);
   });
 
@@ -530,7 +618,7 @@ describe("POST /terminals", () => {
     expect(first.status).toBe(201);
     const info = await first.json();
     const pty = ptys.at(-1);
-    expect(pty?.argv.slice(1)).toEqual(["--resume", "sess-live-ok"]);
+    expect(pty?.argv.slice(1, 3)).toEqual(["--resume", "sess-live-ok"]);
     expect(pty?.argv[0]).toContain("claude");
     expect(pty?.options.cwd).toBe(root);
     expect(info.live_session_id).toBe("live-ok");
@@ -553,6 +641,47 @@ describe("POST /terminals", () => {
     expect(res.status).toBe(201);
     expect(ptys.at(-1)?.argv.slice(1)).toEqual(["resume", "sess-live-codex"]);
     await req(app, "DELETE", `/terminals/${(await res.json()).id}`);
+  });
+
+  test("forks claude into a new terminal without claiming the source session", async () => {
+    await seedLive("live-fork", { title: "original work" });
+    const forked = await req(app, "POST", "/terminals", {
+      live_session_id: "live-fork",
+      fork: true,
+    });
+    expect(forked.status).toBe(201);
+    const info = await forked.json();
+    expect(ptys.at(-1)?.argv.slice(1, 4)).toEqual(["--resume", "sess-live-fork", "--fork-session"]);
+    expect(info.live_session_id).toBeNull();
+    expect(info.name).toBe("original work (fork)");
+    expect(getTerminalManager().findByLiveSession("live-fork")).toBeNull();
+
+    const resumed = await req(app, "POST", "/terminals", {
+      live_session_id: "live-fork",
+    });
+    expect(resumed.status).toBe(201);
+    const resumeInfo = await resumed.json();
+    expect(resumeInfo.id).not.toBe(info.id);
+    expect(resumeInfo.live_session_id).toBe("live-fork");
+    expect(ptys.at(-1)?.argv.slice(1, 3)).toEqual(["--resume", "sess-live-fork"]);
+
+    await req(app, "DELETE", `/terminals/${info.id}`);
+    await req(app, "DELETE", `/terminals/${resumeInfo.id}`);
+  });
+
+  test("a backend without a CLI fork is refused before spawning", async () => {
+    await seedLive("live-fork-codex", { backend: "codex" });
+    const before = ptys.length;
+    const res = await req(app, "POST", "/terminals", {
+      live_session_id: "live-fork-codex",
+      fork: true,
+    });
+    expect(res.status).toBe(400);
+    expect(ptys.length).toBe(before);
+  });
+
+  test("a fork flag without a source session is refused", async () => {
+    expect((await req(app, "POST", "/terminals", { kind: "claude", fork: true })).status).toBe(400);
   });
 });
 
@@ -601,6 +730,21 @@ describe("GET /terminals and tickets", () => {
     await req(app, "DELETE", `/terminals/${created.id}`);
   });
 
+  test("audits terminal creation and removal without the launch command", async () => {
+    const created = await (
+      await req(app, "POST", "/terminals", { kind: "shell" }, { "X-Orc-Actor-Name": "audit-agent" })
+    ).json();
+    await req(app, "DELETE", `/terminals/${created.id}`);
+    const rows = getSqlite()
+      .query<{ action: string; actor: string; snapshot: string }, [string]>(
+        "SELECT a.action, a.actor, a.snapshot FROM audit_log a, json_each(a.subject_ids) s WHERE s.value=? ORDER BY a.rowid",
+      )
+      .all(created.id);
+    expect(rows.map((row) => row.action)).toEqual(["terminal.created", "terminal.removed"]);
+    expect(rows[0]?.actor).toBe("audit-agent");
+    expect(JSON.parse(rows[0]?.snapshot ?? "{}")).toMatchObject({ kind: "shell" });
+  });
+
   test("delete kills the process", async () => {
     const created = await (await req(app, "POST", "/terminals", { kind: "shell" })).json();
     const pty = ptys.at(-1);
@@ -618,6 +762,11 @@ describe("control frame parsing", () => {
       rows: 30,
     });
     expect(parseControl('{"type":"stop"}')).toEqual({ type: "stop" });
+    expect(parseControl('{"type":"ping"}')).toEqual({ type: "ping" });
+    expect(parseControl('{"type":"reply","data":"\\u001b[1;1R"}')).toEqual({
+      type: "reply",
+      data: "\x1b[1;1R",
+    });
   });
 
   test.each([
@@ -631,6 +780,11 @@ describe("control frame parsing", () => {
     '{"type":"resize","cols":100,"rows":30,"x":1}',
     '{"type":"stop","force":true}',
     '{"type":"other"}',
+    '{"type":"ping","x":1}',
+    '{"type":"reply"}',
+    '{"type":"reply","data":""}',
+    '{"type":"reply","data":1}',
+    `{"type":"reply","data":"${"x".repeat(4097)}"}`,
   ])("is not a control frame: %s", (text) => {
     expect(parseControl(text)).toBeNull();
   });
@@ -662,25 +816,30 @@ describe("terminal WebSocket", () => {
     server.stop(true);
   });
 
-  function connect(id: string, ticket: string) {
+  function connect(id: string, ticket: string, since?: number) {
+    const query = since === undefined ? "" : `&since=${since}`;
     const ws = new WebSocket(
-      `ws://127.0.0.1:${server.port}/api/terminals/${id}/ws?ticket=${ticket}`,
+      `ws://127.0.0.1:${server.port}/api/terminals/${id}/ws?ticket=${ticket}${query}`,
     );
     ws.binaryType = "arraybuffer";
     const binary: string[] = [];
     const text: string[] = [];
+    const errors: string[] = [];
     ws.onmessage = (e) => {
       if (typeof e.data === "string") text.push(e.data);
       else binary.push(new TextDecoder().decode(e.data as ArrayBuffer));
     };
     const opened = new Promise<boolean>((resolve) => {
       ws.onopen = () => resolve(true);
-      ws.onerror = () => resolve(false);
+      ws.onerror = (event) => {
+        errors.push(event.message);
+        resolve(false);
+      };
     });
     const closed = new Promise<void>((resolve) => {
       ws.onclose = () => resolve();
     });
-    return { ws, binary, text, opened, closed };
+    return { ws, binary, text, errors, opened, closed };
   }
 
   const until = async (check: () => boolean) => {
@@ -718,8 +877,13 @@ describe("terminal WebSocket", () => {
 
     const one = connect(info.id, manager.mintTicket(info.id).ticket);
     expect(await one.opened).toBe(true);
+    await until(() => one.text.includes('{"type":"replay-end"}'));
     pty.emit("prompt> ");
     await until(() => one.binary.join("") === "prompt> ");
+    expect(one.text.map((frame) => JSON.parse(frame))).toEqual([
+      { type: "replay", start: 0, reset: true },
+      { type: "replay-end" },
+    ]);
 
     // Keystrokes are binary frames; text frames are control messages only.
     one.ws.send(new TextEncoder().encode("ls\r"));
@@ -738,33 +902,164 @@ describe("terminal WebSocket", () => {
     // A text frame that is not a control message is dropped, not written to the shell.
     one.ws.send("ls -la\r");
     one.ws.send('{"type":"resize","cols":"wide","rows":25}');
-    await new Promise((r) => setTimeout(r, 50));
+    // A pong confirms the server has processed both preceding frames.
+    one.ws.send('{"type":"ping"}');
+    await until(() => one.text.includes('{"type":"pong"}'));
     expect(pty.written).toHaveLength(2);
     expect(pty.sizes).toEqual([[90, 25]]);
 
     one.ws.close();
     await one.closed;
-    await new Promise((r) => setTimeout(r, 30));
     expect(pty.killed).toBe(0);
     expect(manager.get(info.id).status).toBe("running");
 
     pty.emit("while away");
     const two = connect(info.id, manager.mintTicket(info.id).ticket);
-    expect(await two.opened).toBe(true);
+    expect({ opened: await two.opened, errors: two.errors }).toEqual({ opened: true, errors: [] });
     await until(() => two.binary.join("") === "prompt> while away");
     // The scrollback is marked as history, so the client can mute terminal replies to it.
-    await until(() => two.text.length > 0);
-    expect(JSON.parse(two.text[0] as string)).toEqual({ type: "replay-end" });
+    await until(() => two.text.length > 1);
+    expect(JSON.parse(two.text[1] as string)).toEqual({ type: "replay-end" });
 
     two.ws.send('{"type":"stop"}');
-    await until(() => two.text.length > 1);
-    expect(JSON.parse(two.text[1] as string)).toEqual({
+    await until(() => two.text.length > 2);
+    expect(JSON.parse(two.text[2] as string)).toEqual({
       type: "exit",
       code: 137,
     });
     expect(pty.killed).toBe(1);
     expect(manager.get(info.id).status).toBe("exited");
     two.ws.close();
+    manager.remove(info.id);
+  });
+
+  test("a reconnect from a retained revision receives only the bytes it missed", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    pty.emit("seen ");
+    const one = connect(info.id, manager.mintTicket(info.id).ticket);
+    expect(await one.opened).toBe(true);
+    await until(() => one.binary.join("") === "seen ");
+    one.ws.close();
+    await one.closed;
+    pty.emit("missed");
+    const two = connect(info.id, manager.mintTicket(info.id).ticket, 5);
+    expect(await two.opened).toBe(true);
+    await until(() => two.text.length === 2);
+    expect(two.binary.join("")).toBe("missed");
+    expect(JSON.parse(two.text[0] as string)).toEqual({ type: "replay", start: 5, reset: false });
+    two.ws.close();
+    manager.remove(info.id);
+  });
+
+  test("one viewer answers terminal queries until it detaches, and a ping gets a pong", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const one = connect(info.id, manager.mintTicket(info.id).ticket);
+    const two = connect(info.id, manager.mintTicket(info.id).ticket);
+    expect(await one.opened).toBe(true);
+    expect(await two.opened).toBe(true);
+    await until(() => one.text.length === 2 && two.text.length === 2);
+    const reply = (ws: WebSocket, data: string) => ws.send(JSON.stringify({ type: "reply", data }));
+    reply(two.ws, "two-first");
+    reply(one.ws, "one-ignored");
+    reply(two.ws, "two-again");
+    await until(() => pty.written.length === 2);
+    two.ws.close();
+    await two.closed;
+    await new Promise((r) => setTimeout(r, 30));
+    reply(one.ws, "one-now");
+    await until(() => pty.written.length === 3);
+    expect(pty.written).toEqual(["two-first", "two-again", "one-now"]);
+    one.ws.send('{"type":"ping"}');
+    await until(() => one.text.includes('{"type":"pong"}'));
+    one.ws.close();
+    manager.remove(info.id);
+  });
+
+  function slowViewer(terminalId: string) {
+    const frames: string[] = [];
+    const state = { buffered: 0 };
+    const data: TerminalSocketData = { terminalId, since: null, sent: 0, lagging: false };
+    const ws = {
+      data,
+      getBufferedAmount: () => state.buffered,
+      sendBinary: (bytes: Uint8Array) => {
+        frames.push(new TextDecoder().decode(bytes));
+        return bytes.length;
+      },
+      send: (text: string) => {
+        frames.push(text);
+        return text.length;
+      },
+      close: () => {},
+    } as unknown as Parameters<NonNullable<typeof terminalWebsocket.open>>[0];
+    terminalWebsocket.open?.(ws);
+    return { ws, data, frames, state };
+  }
+
+  test("a viewer that falls behind skips live output and catches up with only what it missed", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const viewer = slowViewer(info.id);
+    pty.emit("one");
+    viewer.state.buffered = 8 * 1024 * 1024;
+    pty.emit("x".repeat(70_000));
+    pty.emit("tail");
+    manager.stop(info.id);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(viewer.frames).toEqual([
+      '{"type":"replay","start":0,"reset":true}',
+      '{"type":"replay-end"}',
+      "one",
+    ]);
+    expect(viewer.data.lagging).toBe(true);
+    viewer.state.buffered = 0;
+    terminalWebsocket.drain?.(viewer.ws);
+    expect(viewer.frames.slice(3)).toEqual([
+      '{"type":"replay","start":70003,"reset":true}',
+      "tail",
+      '{"type":"replay-end"}',
+      '{"type":"exit","code":137}',
+    ]);
+    expect(viewer.data).toMatchObject({ lagging: false, sent: 70_007 });
+    terminalWebsocket.close?.(viewer.ws, 1000, "");
+    manager.remove(info.id);
+  });
+
+  test("a lagging viewer whose missed bytes are retained gets exactly those bytes", async () => {
+    const manager = getTerminalManager();
+    const info = manager.create({
+      launch: { kind: "shell", argv: ["sh"], cwd: undefined, resume: false },
+    });
+    const pty = ptys.at(-1) as FakePty;
+    const viewer = slowViewer(info.id);
+    pty.emit("one");
+    viewer.state.buffered = 8 * 1024 * 1024;
+    pty.emit("two");
+    pty.emit("three");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(viewer.frames).toHaveLength(3);
+    viewer.state.buffered = 0;
+    terminalWebsocket.drain?.(viewer.ws);
+    expect(viewer.frames.slice(3)).toEqual([
+      '{"type":"replay","start":3,"reset":false}',
+      "twothree",
+      '{"type":"replay-end"}',
+    ]);
+    pty.emit("live");
+    await until(() => viewer.frames.length > 6);
+    expect(viewer.frames.at(-1)).toBe("live");
+    terminalWebsocket.close?.(viewer.ws, 1000, "");
     manager.remove(info.id);
   });
 
@@ -944,7 +1239,7 @@ describe("worktree terminals and /git/worktrees", () => {
       null,
       "Isolated derived workspace regression",
     );
-    loadConfig({ rules: { enabled: true } });
+    loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
     try {
       expect(store.active(repo)).toHaveLength(0);
       const before = ptys.length;
@@ -962,7 +1257,7 @@ describe("worktree terminals and /git/worktrees", () => {
       expect(await git(["worktree", "list", "--porcelain"], repo)).toBe(directories);
     } finally {
       store.revert(revision.id, "End isolated derived workspace fixture");
-      loadConfig({ rules: { enabled: false } });
+      loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
     }
   });
 
@@ -976,4 +1271,168 @@ describe("worktree terminals and /git/worktrees", () => {
     const res = await app.request(`/api/git/worktrees?cwd=${encodeURIComponent(repo)}`);
     expect(res.status).toBe(401);
   });
+});
+
+test("native terminal provider environment and model stay out of metadata and plain shells", async () => {
+  const previous = loadConfig();
+  try {
+    loadConfig({
+      ...previous,
+      providers: {
+        default_id: "claude-proxy",
+        instances: [
+          {
+            id: "claude-proxy",
+            name: "Claude proxy",
+            agent: "claude",
+            enabled: true,
+            executable: "",
+            model: "gateway-model",
+            environment: [
+              { name: "PROVIDER_FIXTURE_ENDPOINT", value: "http://127.0.0.1:4000", secret: false },
+            ],
+          },
+        ],
+      },
+    });
+    const response = await req(app, "POST", "/terminals", {
+      kind: "claude",
+      providerId: "claude-proxy",
+      cwd: root,
+      host: null,
+    });
+    expect(response.status).toBe(201);
+    expect(ptys.at(-1)?.argv.slice(-2)).toEqual(["--model", "gateway-model"]);
+    expect(ptys.at(-1)?.options.env.PROVIDER_FIXTURE_ENDPOINT).toBe("http://127.0.0.1:4000");
+    expect(await response.text()).not.toContain("PROVIDER_FIXTURE_ENDPOINT");
+    expect(
+      (
+        await req(app, "POST", "/terminals", {
+          kind: "shell",
+          providerId: "claude-proxy",
+          cwd: root,
+          host: null,
+        })
+      ).status,
+    ).toBe(400);
+    const shell = await req(app, "POST", "/terminals", { kind: "shell", cwd: root, host: null });
+    expect(shell.status).toBe(201);
+    expect(ptys.at(-1)?.options.env.PROVIDER_FIXTURE_ENDPOINT).toBeUndefined();
+    expect(
+      (
+        await req(app, "POST", "/terminals", {
+          kind: "codex",
+          providerId: "claude-proxy",
+          cwd: root,
+          host: null,
+        })
+      ).status,
+    ).toBe(400);
+  } finally {
+    loadConfig(previous);
+  }
+});
+
+test("should apply OpenCode 2 terminal options in a private server without changing defaults", async () => {
+  const binary = join(binDir, process.platform === "win32" ? "opencode.cmd" : "opencode");
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  try {
+    writeFileSync(
+      binary,
+      process.platform === "win32"
+        ? "@echo opencode v2.4.1\r\n"
+        : "#!/bin/sh\necho 'opencode v2.4.1'\n",
+    );
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ theme: "dark", model: "old/model" });
+    const input = {
+      kind: "opencode",
+      host: null,
+      cwd: root,
+      model: "provider/new",
+      permissionMode: "plan",
+    };
+    const response = await req(app, "POST", "/terminals", input);
+    expect(response.status).toBe(201);
+    await req(app, "DELETE", `/terminals/${(await response.json()).id}`);
+    const pty = ptys.at(-1);
+    expect(pty?.argv.slice(1)).toEqual(["--standalone"]);
+    expect(JSON.parse(pty?.options.env.OPENCODE_CONFIG_CONTENT ?? "{}")).toEqual({
+      theme: "dark",
+      model: "provider/new",
+      default_agent: "plan",
+    });
+    process.env.OPENCODE_CONFIG_CONTENT = "invalid";
+    expect((await req(app, "POST", "/terminals", input)).status).toBe(400);
+  } finally {
+    installFakeBinary("opencode");
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
+  }
+});
+
+test("new agent terminals map model, effort and mode to each CLI's flags", async () => {
+  const launch = (body: Record<string, unknown>) =>
+    req(app, "POST", "/terminals", { cwd: root, host: null, ...body });
+  const tail = async (body: Record<string, unknown>, length: number) => {
+    const response = await launch(body);
+    expect(response.status).toBe(201);
+    await req(app, "DELETE", `/terminals/${(await response.json()).id}`);
+    return ptys.at(-1)?.argv.slice(-length);
+  };
+  expect(
+    await tail({ kind: "claude", model: "opus", effort: "max", permissionMode: "plan" }, 6),
+  ).toEqual(["--model", "opus", "--effort", "max", "--permission-mode", "plan"]);
+  expect(await tail({ kind: "claude", permissionMode: "default" }, 1)).not.toContain(
+    "--permission-mode",
+  );
+  expect(
+    await tail(
+      { kind: "codex", model: "gpt-5.5", effort: "high", permissionMode: "acceptEdits" },
+      8,
+    ),
+  ).toEqual([
+    "--model",
+    "gpt-5.5",
+    "-c",
+    'model_reasoning_effort="high"',
+    "--sandbox",
+    "workspace-write",
+    "--ask-for-approval",
+    "on-request",
+  ]);
+  expect(await tail({ kind: "codex", permissionMode: "default" }, 4)).toEqual([
+    "--sandbox",
+    "read-only",
+    "--ask-for-approval",
+    "on-request",
+  ]);
+  expect(await tail({ kind: "codex", permissionMode: "auto" }, 6)).toEqual([
+    "--sandbox",
+    "workspace-write",
+    "--ask-for-approval",
+    "on-request",
+    "-c",
+    'approvals_reviewer="auto_review"',
+  ]);
+  expect(await tail({ kind: "codex", permissionMode: "bypassPermissions" }, 4)).toEqual([
+    "--sandbox",
+    "danger-full-access",
+    "--ask-for-approval",
+    "never",
+  ]);
+  expect(
+    await tail({ kind: "opencode", model: "openai/gpt-5", permissionMode: "plan" }, 4),
+  ).toEqual(["--model", "openai/gpt-5", "--agent", "plan"]);
+  for (const body of [
+    { kind: "codex", permissionMode: "plan" },
+    { kind: "opencode", effort: "high" },
+    { kind: "claude", effort: "high; rm" },
+    { kind: "claude", model: "-x" },
+    { kind: "shell", model: "opus" },
+    { kind: "shell", dev: true, permissionMode: "plan" },
+  ]) {
+    const count = ptys.length;
+    expect((await launch(body)).status).toBe(400);
+    expect(ptys.length).toBe(count);
+  }
 });

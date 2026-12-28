@@ -129,7 +129,19 @@ export const FlowConditionSchema: z.ZodType<FlowCondition> = z.lazy(() =>
 // Nodes and edges
 // ---------------------------------------------------------------------------
 
-export const FlowNodeKindSchema = z.enum(["agent", "gate", "human", "terminal"]);
+export const FlowNodeKindSchema = z.enum([
+  "agent",
+  "gate",
+  "human",
+  "terminal",
+  "command",
+  "event",
+  "timer",
+  "task",
+  "subflow",
+  "job",
+  "notify",
+]);
 export type FlowNodeKind = z.infer<typeof FlowNodeKindSchema>;
 
 export const FlowJoinSchema = z.strictObject({
@@ -142,6 +154,16 @@ export type FlowJoin = z.infer<typeof FlowJoinSchema>;
 export const FlowNodeSchema = z.strictObject({
   kind: FlowNodeKindSchema,
   description: z.string().optional(),
+  event: z.string().min(1).max(128).optional(),
+  delay_secs: z.number().int().min(1).max(604800).optional(),
+  flow_id: z.string().min(1).max(128).optional(),
+  job_id: z.string().min(1).max(128).optional(),
+  inputs: z.record(z.string(), z.unknown()).optional(),
+  reference_hash: z.string().max(200).optional(),
+  channel: z.string().min(1).max(512).optional(),
+  message: z.string().min(1).max(8000).optional(),
+  title: z.string().min(1).max(200).optional(),
+  body: z.string().max(20000).optional(),
 
   // agent nodes
   skill: z.string().max(200).optional(),
@@ -153,7 +175,17 @@ export const FlowNodeSchema = z.strictObject({
   model: z.string().optional(),
   role: z.enum(["worker", "reviewer"]).optional(),
 
+  // command nodes: run a shell command as a flow step (a goal's success check).
+  // Exit 0 reports outcome "passed", anything else "failed"; the exit code,
+  // bounded output and an optional extracted metric land in run vars as
+  // `<node>_exit`, `<node>_output`, `<node>_metric`, `<node>_stall` so edges can
+  // guard on them. The command runs with the task's worktree and host, under
+  // the node timeout — never from an edge condition, which stays declarative.
+  command: z.string().min(1).max(4000).optional(),
+  metric_pattern: z.string().max(500).optional(),
+
   // routing
+  require_summary: z.boolean().optional(),
   outcomes: z.array(z.string().min(1)).optional(),
   routing: z.enum(["first", "all"]).optional(),
   on_error: z.string().optional(),
@@ -177,21 +209,16 @@ export const FlowEdgeSchema = z.strictObject({
 export type FlowEdge = z.infer<typeof FlowEdgeSchema>;
 
 export const FlowLimitsSchema = z.strictObject({
+  max_tokens: z.number().int().min(1).max(100_000_000).optional(),
   max_node_executions: z.number().int().min(1).max(500).default(24),
-  execution_timeout_secs: z.number().int().min(1).max(604_800).default(14_400),
+  execution_timeout_secs: z.number().int().min(1).max(604_800).default(3_600),
   max_parallel: z.number().int().min(1).max(32).default(4),
   reset_on_revisit: z.boolean().default(true),
   halt_task_status: TaskStatusSchema.default("paused"),
 });
 export type FlowLimits = z.infer<typeof FlowLimitsSchema>;
 
-export const DEFAULT_FLOW_LIMITS: FlowLimits = {
-  max_node_executions: 24,
-  execution_timeout_secs: 14_400,
-  max_parallel: 4,
-  reset_on_revisit: true,
-  halt_task_status: "paused",
-};
+export const DEFAULT_FLOW_LIMITS: FlowLimits = FlowLimitsSchema.parse({});
 
 export const FLOW_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
@@ -202,6 +229,7 @@ export const FlowDefinitionSchema = z.strictObject({
   description: z.string().max(2_000).default(""),
   version: z.number().int().min(1).default(1),
   entry: z.string().min(1),
+  isolation: z.enum(["shared", "worktree"]).default("shared"),
   limits: FlowLimitsSchema.default(DEFAULT_FLOW_LIMITS),
   nodes: z
     .record(z.string().min(1).max(64), FlowNodeSchema)
@@ -297,6 +325,28 @@ export function validateFlowGraph(def: FlowDefinition): FlowValidationIssue[] {
         path: `nodes.${id}`,
         message: `agent/skill/backend/model only apply to agent nodes, not ${node.kind}`,
       });
+    }
+    if (node.kind === "command" && !node.command) {
+      issues.push({
+        path: `nodes.${id}`,
+        message: "command node needs a command to run",
+      });
+    }
+    if (node.kind !== "command" && (node.command || node.metric_pattern)) {
+      issues.push({
+        path: `nodes.${id}`,
+        message: `command/metric_pattern only apply to command nodes, not ${node.kind}`,
+      });
+    }
+    if (node.metric_pattern) {
+      try {
+        new RegExp(node.metric_pattern);
+      } catch {
+        issues.push({
+          path: `nodes.${id}.metric_pattern`,
+          message: "metric_pattern is not a valid regular expression",
+        });
+      }
     }
 
     // An unconditional edge shadows everything after it — first match wins, so
@@ -447,7 +497,7 @@ function guardShape(raw: unknown): string | null {
  * Total: always returns a result, never throws. Callers include the loop cycle,
  * where a throw on one poisoned task would abort every other task's turn.
  */
-export function parseFlowDefinition(raw: unknown): ParsedFlow {
+export function parseFlowDefinition(raw: unknown, catalog = false): ParsedFlow {
   const tooBig = guardShape(raw);
   if (tooBig) return { ok: false, errors: [`(root): flow definition has ${tooBig}`] };
 
@@ -471,6 +521,28 @@ export function parseFlowDefinition(raw: unknown): ParsedFlow {
 
   try {
     const issues = validateFlowGraph(parsed.data);
+    for (const [id, node] of Object.entries(parsed.data.nodes)) {
+      if (id in Object.prototype) issues.push({ path: `nodes.${id}`, message: "Reserved node ID" });
+      if (node.require_summary !== undefined && (node.kind !== "agent" || !catalog))
+        issues.push({
+          path: `nodes.${id}.require_summary`,
+          message: "Only saved flow agents support require_summary",
+        });
+      if (!catalog && !["gate", "terminal", "human", "agent", "command"].includes(node.kind))
+        issues.push({ path: `nodes.${id}`, message: "This node requires a saved catalog flow" });
+      if (
+        (node.kind === "timer" && !node.delay_secs) ||
+        (node.kind === "event" && !node.event) ||
+        (node.kind === "task" && !node.title) ||
+        (node.kind === "subflow" && !node.flow_id) ||
+        (node.kind === "job" && !node.job_id) ||
+        (node.kind === "notify" && (!node.channel || !node.message))
+      )
+        issues.push({
+          path: `nodes.${id}`,
+          message: `Missing required ${node.kind} configuration`,
+        });
+    }
     if (issues.length > 0) {
       return {
         ok: false,

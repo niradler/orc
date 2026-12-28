@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type ParsedDocument, ParsedDocumentSchema } from "@orc/core/kb";
+import { type ParsedDocument, ParsedDocumentSchema } from "@orcai/core/kb";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const EXT = /^[a-z0-9]{1,10}$/;
@@ -133,8 +133,48 @@ export class KnowledgeStorage {
     this.writeAtomic(this.projectionPath(kbId, docId), markdown);
   }
 
+  relocate(from: string, to: string, id: string) {
+    const moved: [string, string][] = [];
+    const undo = () => {
+      for (const [src, dst] of moved.reverse()) renameSync(dst, src);
+    };
+    try {
+      for (const [src, dst] of [
+        [this.projectionPath(from, id), this.projectionPath(to, id)],
+        [this.inside("originals", from, id), this.inside("originals", to, id)],
+      ] as const) {
+        if (existsSync(dst)) throw new Error("Destination storage conflict");
+        if (!existsSync(src)) continue;
+        mkdirSync(dirname(dst), { recursive: true });
+        renameSync(src, dst);
+        moved.push([src, dst]);
+      }
+      return undo;
+    } catch (error) {
+      undo();
+      throw error;
+    }
+  }
+
   hasProjection(kbId: string, docId: string) {
     return existsSync(this.projectionPath(kbId, docId));
+  }
+
+  /** Inline image for a knowledge document; same-origin URL served by the KB asset route. */
+  putAsset(kbId: string, name: string, bytes: Uint8Array): { file: string; path: string } {
+    if (!ID.test(kbId)) throw new Error("Invalid ID");
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    const safeExt = EXT.test(ext) ? ext : "bin";
+    const file = `${Date.now().toString(36)}-${KnowledgeStorage.sha256(bytes).slice(0, 12)}.${safeExt}`;
+    const full = this.inside("assets", kbId, file);
+    this.writeAtomic(full, bytes);
+    return { file, path: `/api/kb/assets/${kbId}/${file}` };
+  }
+
+  readAsset(kbId: string, file: string): Buffer {
+    if (!ID.test(kbId) || !/^[A-Za-z0-9_.-]{1,128}$/.test(file))
+      throw new Error("Invalid asset path");
+    return readFileSync(this.inside("assets", kbId, file));
   }
 
   removeDocument(kbId: string, docId: string) {
@@ -148,6 +188,7 @@ export class KnowledgeStorage {
     for (const id of docIds) rmSync(this.inside("artifacts", id), { recursive: true, force: true });
     rmSync(this.inside("originals", kbId), { recursive: true, force: true });
     rmSync(this.inside("documents", kbId), { recursive: true, force: true });
+    rmSync(this.inside("assets", kbId), { recursive: true, force: true });
   }
 
   /** Writes upload bytes for a parser job; parsers read a stable file path. */

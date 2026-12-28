@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolveApiBase } from "@orc/core/config";
-import { SCRATCHPAD_KINDS, scratchpadFilename } from "@orc/core/scratchpad";
-import { createOrcClient } from "@orc/sdk/client";
-import type { ApiResult, Scratchpad, ScratchpadKind } from "@orc/sdk/types";
+import { resolveDashboardBase } from "@orcai/core/config";
+import { SCRATCHPAD_KINDS, scratchpadFilename } from "@orcai/core/scratchpad";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { ApiResult, Scratchpad, ScratchpadKind } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";
@@ -32,7 +32,7 @@ function formatTime(epochSeconds: number): string {
 }
 
 function padLink(id: string): string {
-  return new URL(`/scratchpad/${id}`, resolveApiBase()).toString();
+  return new URL(`/knowledge/scratchpads/${id}`, resolveDashboardBase()).toString();
 }
 
 function parseKind(kind: string): ScratchpadKind {
@@ -143,14 +143,14 @@ export function padCommand() {
           ? await resolveProject(client, { project: opts.project })
           : undefined;
         if (opts.project && !project) fail(`Project not found: ${opts.project}`);
-        const session_id = opts.session ? sessionId() : undefined;
+        const session_id = opts.session ? sessionId() : null;
         const pad = unwrap(
           await client.scratchpads.create({
             kind: parseKind(kind),
             title,
             ...(opts.file ? { content: readFileSync(opts.file, "utf8") } : {}),
             ...(project ? { project_id: project.id } : {}),
-            ...(session_id ? { session_id } : {}),
+            session_id,
             ...(opts.tag.length ? { tags: opts.tag } : {}),
             author: AUTHOR,
           }),
@@ -191,11 +191,24 @@ export function padCommand() {
 
   cmd
     .command("rm <id>")
-    .description("Delete a scratchpad (cannot be undone)")
+    .description("Delete a scratchpad; it is permanently removed after 30 days")
+    .option("--now", "Delete permanently now instead of scheduling it")
+    .action(async (id: string, opts: { now?: boolean }) => {
+      const pad = unwrap(
+        await createOrcClient({ source: "cli" }).scratchpads.delete(id, opts.now ? 0 : 30),
+      );
+      if (isJson()) return jsonOut(opts.now ? { deleted: id } : pad);
+      if (opts.now) return console.log(`Deleted scratchpad ${id}`);
+      console.log(`Scheduled deletion of scratchpad ${id}; restore with: orc pad restore ${id}`);
+    });
+
+  cmd
+    .command("restore <id>")
+    .description("Cancel a scratchpad's scheduled deletion")
     .action(async (id: string) => {
-      unwrap(await createOrcClient({ source: "cli" }).scratchpads.delete(id));
-      if (isJson()) return jsonOut({ deleted: id });
-      console.log(`Deleted scratchpad ${id}`);
+      const pad = unwrap(await createOrcClient({ source: "cli" }).scratchpads.restore(id));
+      if (isJson()) return jsonOut(pad);
+      console.log(`Restored scratchpad ${id}`);
     });
 
   return cmd;

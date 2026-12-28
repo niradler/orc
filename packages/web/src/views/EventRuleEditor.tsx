@@ -2,14 +2,16 @@ import {
   RULE_EVENT_ADAPTERS,
   type RuleHookBackend,
   ruleEventCapability,
-} from "@orc/core/rule-events";
+} from "@orcai/core/rule-events";
 import {
   type EventRule,
   EventRuleSchema,
   ORC_RULE_ACTIONS,
   type RuleOrcAction,
-} from "@orc/core/rule-types";
+} from "@orcai/core/rule-types";
+import { X } from "lucide-react";
 import { useState } from "react";
+import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +25,7 @@ type Condition = {
   valueType: "string" | "json";
   negate: boolean;
   ignoreCase: boolean;
+  and?: EventRule["filter"]["conditions"][number]["and"];
 };
 const selectClass = "w-full rounded-md border border-control-border bg-background p-2 text-sm";
 const agentNames: Record<RuleHookBackend, string> = {
@@ -30,6 +33,8 @@ const agentNames: Record<RuleHookBackend, string> = {
   cursor: "Cursor",
   gemini: "Gemini CLI",
   codex: "Codex",
+  pi: "Pi",
+  opencode: "OpenCode",
 };
 
 export function EventRuleEditor({
@@ -57,8 +62,9 @@ export function EventRuleEditor({
   const [match, setMatch] = useState(rule?.filter.match ?? "all");
   const [conditions, setConditions] = useState<Condition[]>(
     () =>
-      rule?.filter.conditions.map(({ predicate, negate }) => ({
+      rule?.filter.conditions.map(({ predicate, negate, and }) => ({
         key: crypto.randomUUID(),
+        and,
         field: predicate.field,
         operator: predicate.operator,
         value:
@@ -89,10 +95,13 @@ export function EventRuleEditor({
   const [requestPrompt, setRequestPrompt] = useState(
     rule?.target.type === "ask_user" ? rule.target.prompt : "May this agent continue?",
   );
-  const [requestChoices, setRequestChoices] = useState(
-    rule?.target.type === "ask_user" ? rule.target.choices.join("\n") : "",
+  const [requestChoices, setRequestChoices] = useState<Array<{ id: string; value: string }>>(() =>
+    (rule?.target.type === "ask_user" ? rule.target.choices : []).map((value) => ({
+      id: crypto.randomUUID(),
+      value,
+    })),
   );
-  const [requestNotify, setRequestNotify] = useState<("telegram" | "slack")[]>(
+  const [requestNotify, setRequestNotify] = useState<("telegram" | "slack" | "slack-user")[]>(
     rule?.target.type === "ask_user" ? rule.target.notify : [],
   );
   const [requestExpiry, setRequestExpiry] = useState(
@@ -184,6 +193,7 @@ export function EventRuleEditor({
           match,
           conditions: conditions.map((condition) => ({
             negate: condition.negate,
+            ...(condition.and ? { and: condition.and } : {}),
             predicate: {
               field: condition.field,
               operator: condition.operator,
@@ -212,10 +222,7 @@ export function EventRuleEditor({
                 expires_in_seconds: requestExpiry,
                 choices:
                   requestKind === "question"
-                    ? requestChoices
-                        .split("\n")
-                        .map((value) => value.trim())
-                        .filter(Boolean)
+                    ? requestChoices.map((choice) => choice.value.trim()).filter(Boolean)
                     : [],
               }
             : type === "block"
@@ -362,7 +369,13 @@ export function EventRuleEditor({
         </div>
       </fieldset>
       <fieldset className="space-y-3">
-        <legend className="font-medium mb-2">2. Filtering</legend>
+        <legend className="mb-2 flex items-center gap-1 font-medium">
+          2. Filtering
+          <HelpPopover label="Filtering" testId="rule-filtering-help">
+            No conditions matches every selected event. Regex uses RE2 syntax. Filters apply equally
+            to every target.
+          </HelpPopover>
+        </legend>
         <select
           aria-label="Combine conditions"
           data-testid="rule-filter-match"
@@ -379,6 +392,12 @@ export function EventRuleEditor({
             key={condition.key}
             className="space-y-2 border-l border-outline-variant pl-3 py-1"
           >
+            {condition.and && (
+              <p className="text-xs text-muted-foreground" data-testid="rule-condition-and">
+                and {condition.and.field} {condition.and.operator}{" "}
+                {"value" in condition.and ? JSON.stringify(condition.and.value) : ""}
+              </p>
+            )}
             <div className="grid gap-2 md:grid-cols-3">
               <Input
                 aria-label={`Field ${index + 1}`}
@@ -487,10 +506,6 @@ export function EventRuleEditor({
         >
           Add condition
         </Button>
-        <p className="text-xs text-muted-foreground">
-          No conditions matches every selected event. Regex uses RE2 syntax. Filters apply equally
-          to every target.
-        </p>
       </fieldset>
       <fieldset className="space-y-3">
         <legend className="font-medium mb-2" data-testid="rule-target-heading">
@@ -558,22 +573,56 @@ export function EventRuleEditor({
               than this limit.
             </p>
             {requestKind === "question" && (
-              <>
-                <Label htmlFor="rule-request-choices">Choices (one per line, optional)</Label>
-                <textarea
-                  id="rule-request-choices"
-                  data-testid="rule-request-choices"
-                  className={selectClass}
-                  value={requestChoices}
-                  onChange={(event) => setRequestChoices(event.target.value)}
-                />
-              </>
+              <div className="space-y-2">
+                <Label>Choices (optional)</Label>
+                {requestChoices.map((choice, index) => (
+                  <div key={choice.id} className="flex items-center gap-2">
+                    <Input
+                      aria-label={`Choice ${index + 1}`}
+                      data-testid={`rule-request-choice-${index}`}
+                      className="min-w-0 flex-1"
+                      value={choice.value}
+                      placeholder={`Choice ${index + 1}`}
+                      onChange={(event) =>
+                        setRequestChoices(
+                          requestChoices.map((item) =>
+                            item.id === choice.id ? { ...item, value: event.target.value } : item,
+                          ),
+                        )
+                      }
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-11 shrink-0 lg:size-9"
+                      aria-label={`Remove choice ${index + 1}`}
+                      data-testid={`rule-request-choice-remove-${index}`}
+                      onClick={() =>
+                        setRequestChoices(requestChoices.filter((item) => item.id !== choice.id))
+                      }
+                    >
+                      <X aria-hidden />
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="rule-request-choice-add"
+                  onClick={() =>
+                    setRequestChoices([...requestChoices, { id: crypto.randomUUID(), value: "" }])
+                  }
+                >
+                  Add choice
+                </Button>
+              </div>
             )}
             <p className="text-xs text-outline">
-              Waits in Attention needed. Approval lets the agent act with its existing permissions.
+              Waits in Notifications. Approval lets the agent act with its existing permissions.
             </p>
             <div className="flex gap-4 text-sm">
-              {(["telegram", "slack"] as const).map((channel) => (
+              {(["telegram", "slack", "slack-user"] as const).map((channel) => (
                 <label key={channel} className="flex gap-2 items-center">
                   <input
                     type="checkbox"
@@ -587,7 +636,12 @@ export function EventRuleEditor({
                       )
                     }
                   />
-                  Notify {channel === "telegram" ? "Telegram" : "Slack"}
+                  Notify{" "}
+                  {channel === "telegram"
+                    ? "Telegram"
+                    : channel === "slack-user"
+                      ? "Slack (user session)"
+                      : "Slack"}
                 </label>
               ))}
             </div>
@@ -599,7 +653,13 @@ export function EventRuleEditor({
         )}
         {type === "orc_action" && (
           <>
-            <Label htmlFor="rule-orc-action">ORC action</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="rule-orc-action">ORC action</Label>
+              <HelpPopover label="ORC action" testId="rule-orc-action-help">
+                Uses the existing ORC services and agent connection. Failures are visible in action
+                history.
+              </HelpPopover>
+            </div>
             <select
               id="rule-orc-action"
               data-testid="rule-orc-action"
@@ -615,17 +675,19 @@ export function EventRuleEditor({
             </select>
             {orcAction === "sync_agent_memory" && (
               <>
-                <Label htmlFor="rule-memory-directory">Claude memory directory</Label>
+                <div className="flex items-center gap-1">
+                  <Label htmlFor="rule-memory-directory">Claude memory directory</Label>
+                  <HelpPopover label="Claude memory directory" testId="rule-memory-directory-help">
+                    Use auto or the absolute local directory. Only Markdown topic files inside that
+                    directory are shared. Session end catches writes without file-tool events.
+                  </HelpPopover>
+                </div>
                 <Input
                   id="rule-memory-directory"
                   data-testid="rule-memory-directory"
                   value={memoryDirectory}
                   onChange={(event) => setMemoryDirectory(event.target.value)}
                 />
-                <p className="text-xs text-muted-foreground">
-                  Use auto or the absolute local directory. Only Markdown topic files inside that
-                  directory are shared. Session end catches writes without file-tool events.
-                </p>
               </>
             )}
             {orcAction === "record_event" && (
@@ -668,10 +730,6 @@ export function EventRuleEditor({
               value={orcTimeout}
               onChange={(event) => setOrcTimeout(Number(event.target.value))}
             />
-            <p className="text-xs text-muted-foreground">
-              Uses the existing ORC services and agent connection. Failures are visible in action
-              history.
-            </p>
           </>
         )}
         {type === "inject_context" && (
@@ -685,30 +743,32 @@ export function EventRuleEditor({
         )}
         {type === "job" && (
           <>
-            <select
-              aria-label="ORC job"
-              data-testid="rule-job"
-              className={selectClass}
-              value={jobId}
-              onChange={(event) => setJobId(event.target.value)}
-            >
-              <option value="">Select an enabled job</option>
-              {jobs.data
-                ?.filter(
-                  (job) =>
-                    (job.project_id ?? null) === projectId &&
-                    !job.command.startsWith("__internal:"),
-                )
-                .map((job) => (
-                  <option key={job.id} value={job.id}>
-                    {job.name}
-                  </option>
-                ))}
-            </select>
+            <div className="flex items-center gap-1">
+              <select
+                aria-label="ORC job"
+                data-testid="rule-job"
+                className={selectClass}
+                value={jobId}
+                onChange={(event) => setJobId(event.target.value)}
+              >
+                <option value="">Select an enabled job</option>
+                {jobs.data
+                  ?.filter(
+                    (job) =>
+                      (job.project_id ?? null) === projectId &&
+                      !job.command.startsWith("__internal:"),
+                  )
+                  .map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.name}
+                    </option>
+                  ))}
+              </select>
+              <HelpPopover label="ORC job" testId="rule-job-help">
+                Jobs run in the background and must belong to this policy's project.
+              </HelpPopover>
+            </div>
             {jobs.error && <p role="alert">{String(jobs.error)}</p>}
-            <p className="text-xs text-muted-foreground">
-              Jobs run in the background and must belong to this policy's project.
-            </p>
           </>
         )}
         {type === "script" && (
@@ -720,10 +780,18 @@ export function EventRuleEditor({
               value={mode}
               onChange={(event) => setMode(event.target.value as "sync" | "background")}
             >
-              <option value="sync">Synchronous — return a decision or context</option>
-              <option value="background">Background — run through the job queue</option>
+              <option value="sync">Synchronous: return a decision or context</option>
+              <option value="background">Background: run through the job queue</option>
             </select>
-            <Label htmlFor="rule-script-argv">Executable and arguments (JSON array)</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="rule-script-argv">Executable and arguments (JSON array)</Label>
+              <HelpPopover label="Script output" testId="rule-script-help">
+                Event JSON is sent to stdin. Synchronous stdout:{" "}
+                {`{"decision":"abstain","context":["..."]}`} or{" "}
+                {`{"decision":"deny","reason":"..."}`}. Blocking/context results require event
+                support. Background output is recorded in Jobs.
+              </HelpPopover>
+            </div>
             <textarea
               id="rule-script-argv"
               data-testid="rule-script-argv"
@@ -741,19 +809,20 @@ export function EventRuleEditor({
               value={timeout}
               onChange={(event) => setTimeoutValue(Number(event.target.value))}
             />
-            <p className="text-xs text-muted-foreground">
-              Event JSON is sent to stdin. Synchronous stdout:{" "}
-              {`{"decision":"abstain","context":["..."]}`} or {`{"decision":"deny","reason":"..."}`}
-              . Blocking/context results require event support. Background output is recorded in
-              Jobs.
-            </p>
           </>
         )}
         {type === "rewrite_command" && (
           <>
-            <Label htmlFor="rule-processor-argv">
-              Command processor (executable and arguments)
-            </Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="rule-processor-argv">
+                Command processor (executable and arguments)
+              </Label>
+              <HelpPopover label="Command processor" testId="rule-processor-help">
+                Trusted local CLI. Event JSON goes to stdin; {"{command}"} passes the original
+                command without shell interpolation. Stdout is the replacement command; other
+                failures block the call.
+              </HelpPopover>
+            </div>
             <textarea
               id="rule-processor-argv"
               data-testid="rule-processor-argv"
@@ -789,13 +858,6 @@ export function EventRuleEditor({
               value={passthroughCodes}
               onChange={(event) => setPassthroughCodes(event.target.value)}
             />
-            <p className="text-xs text-muted-foreground">
-              Use any trusted local CLI. Event JSON goes to stdin; {"{command}"} as a complete
-              argument passes the original command without shell interpolation. Stdout must contain
-              the replacement command. Claude Bash executes it and returns its output, with normal
-              permission checks. RTK example: rewrite codes [0, 3], passthrough [1]. Other failures
-              block the call.
-            </p>
           </>
         )}
       </fieldset>

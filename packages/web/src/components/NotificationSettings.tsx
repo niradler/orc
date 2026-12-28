@@ -1,7 +1,13 @@
-import { PUSH_TOPICS, type PushDevice, type PushTopic } from "@orc/core/push";
-import { Bell, BellOff, Send, Trash2 } from "lucide-react";
+import { PUSH_TOPICS, type PushDevice, type PushTopic } from "@orcai/core/push";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell, BellOff, Send, Trash2, Volume2 } from "lucide-react";
+import { useState } from "react";
+import { api } from "@/api/client";
+import { HelpPopover } from "@/components/HelpPopover";
+import { SearchMultiSelect } from "@/components/SearchMultiSelect";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { useProjects } from "@/hooks/useProjects";
 import {
   useDisablePush,
   useEnablePush,
@@ -11,15 +17,22 @@ import {
   useThisPushDevice,
   useUpdatePushTopics,
 } from "@/hooks/usePush";
+import {
+  playNeedsYouSound,
+  setNotificationPrefs,
+  unlockNotificationSound,
+  useNotificationPrefs,
+} from "@/lib/notification-sound";
 import { type PushSupport, pushSupport } from "@/lib/pwa";
 
 const TOPIC_LABELS: Record<PushTopic, string> = {
-  attention: "Attention needed (approvals and questions from agents)",
+  attention: "Human requests (approvals and questions from agents)",
   chat: "Chat replies and chat approvals",
+  jobs: "Job results you asked to be notified about",
 };
 
 const UNSUPPORTED_REASONS: Record<Exclude<PushSupport, "supported">, string> = {
-  insecure: "Notifications need HTTPS. Open ORC through an https:// address to enable them.",
+  insecure: "Push notifications need HTTPS. Open ORC through an https:// address to enable them.",
   "install-required":
     "On iPhone and iPad, add ORC to the Home Screen (Share → Add to Home Screen), then open it from there.",
   unsupported: "This browser does not support push notifications.",
@@ -42,10 +55,13 @@ function TopicToggles({ device }: { device: PushDevice }) {
     update.mutate({ id: device.id, topics });
   };
   return (
-    <fieldset className="space-y-2" disabled={update.isPending}>
+    <fieldset className="space-y-0 sm:space-y-2" disabled={update.isPending}>
       <legend className="mb-1 text-sm font-medium">Notify this device about</legend>
       {PUSH_TOPICS.map((topic) => (
-        <label key={topic} className="flex items-center gap-2 text-sm">
+        <label
+          key={topic}
+          className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0 [@media(pointer:coarse)]:min-h-11"
+        >
           <input
             type="checkbox"
             data-testid={`push-topic-${topic}`}
@@ -56,6 +72,118 @@ function TopicToggles({ device }: { device: PushDevice }) {
         </label>
       ))}
     </fieldset>
+  );
+}
+
+function ExternalSessions() {
+  const [pending, setPending] = useState<boolean | null>(null);
+  const client = useQueryClient();
+  const preferences = useQuery({ queryKey: ["workspace-preferences"], queryFn: api.settings.get });
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => api.settings.save({ notify_external_sessions: enabled }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["workspace-preferences"] }),
+    onSettled: () => setPending(null),
+  });
+  return (
+    <div className="mt-4">
+      <div className="flex items-center gap-2">
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            data-testid="notification-external"
+            disabled={!preferences.data || save.isPending}
+            checked={pending ?? preferences.data?.notify_external_sessions ?? false}
+            onChange={(e) => {
+              setPending(e.target.checked);
+              save.mutate(e.target.checked);
+            }}
+          />
+          Also notify for sessions started outside ORC
+        </label>
+        <HelpPopover label="External sessions" testId="notification-external-help">
+          Applies to this workspace. By default only sessions started or resumed in ORC send alerts.
+          External sessions remain visible in Sessions.
+        </HelpPopover>
+      </div>
+      {(save.error || preferences.error) && (
+        <p role="alert">{(save.error ?? preferences.error)?.message}</p>
+      )}
+    </div>
+  );
+}
+function SoundSettings() {
+  const prefs = useNotificationPrefs();
+  const projects = useProjects({ status: "active" });
+  const preview = () => {
+    unlockNotificationSound();
+    window.setTimeout(() => playNeedsYouSound(prefs.volume), 50);
+  };
+  return (
+    <div className="mt-6 space-y-3" data-testid="notification-sound-settings">
+      <div className="flex items-center gap-1">
+        <h3 className="text-sm font-medium">Sound</h3>
+        <HelpPopover label="Sound" testId="notification-sound-help">
+          Sound is off by default. Enable it to hear a short chime when work needs you. Completed
+          work stays silent.
+        </HelpPopover>
+      </div>
+      <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0 [@media(pointer:coarse)]:min-h-11">
+        <input
+          type="checkbox"
+          data-testid="notification-sound-enabled"
+          checked={prefs.sound}
+          onChange={(event) => setNotificationPrefs({ sound: event.target.checked })}
+        />
+        Play a sound for Needs-you notifications
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="notification-volume" className="text-sm">
+          Volume
+        </label>
+        <input
+          id="notification-volume"
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          data-testid="notification-sound-volume"
+          disabled={!prefs.sound}
+          value={Math.round(prefs.volume * 100)}
+          onChange={(event) => setNotificationPrefs({ volume: Number(event.target.value) / 100 })}
+          className="w-40 accent-primary"
+        />
+        <span className="w-10 text-sm tabular-nums text-outline">
+          {Math.round(prefs.volume * 100)}%
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          data-testid="notification-sound-test"
+          disabled={!prefs.sound || prefs.volume === 0}
+          onClick={preview}
+        >
+          <Volume2 className="size-4" />
+          Play test sound
+        </Button>
+      </div>
+      {projects.data && (projects.data.length > 0 || prefs.mutedProjects.length > 0) && (
+        <div className="max-w-lg">
+          <SearchMultiSelect
+            label="Mute projects"
+            noun="projects"
+            testId="notification-mute"
+            choices={projects.data.map(({ id, name }) => ({ id, label: name }))}
+            value={prefs.mutedProjects}
+            onChange={(mutedProjects) => setNotificationPrefs({ mutedProjects })}
+          />
+        </div>
+      )}
+      {projects.isError && (
+        <p role="alert" className="text-sm">
+          Could not load projects.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -73,13 +201,14 @@ export function NotificationSettings() {
 
   return (
     <section aria-labelledby="notifications-title">
-      <h2 id="notifications-title" className="mb-1 text-base font-medium">
-        Notifications
-      </h2>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Get a push notification on this device when an agent needs your approval or answer, or a
-        chat reply is ready. Notifications are skipped while ORC is open and focused.
-      </p>
+      <div className="mb-2 flex items-center gap-1">
+        <h2 id="notifications-title" className="text-base font-medium">
+          Notifications
+        </h2>
+        <HelpPopover label="Notifications" testId="notifications-help">
+          Choose alerts and sounds. Push stays quiet while ORC is focused.
+        </HelpPopover>
+      </div>
       <Separator className="mb-4" />
       {support !== "supported" ? (
         <p data-testid="push-unsupported" className="text-sm text-muted-foreground">
@@ -98,7 +227,7 @@ export function NotificationSettings() {
                   onClick={() => test.mutate(current.id)}
                 >
                   <Send className="mr-2 size-4" />
-                  Send test notification
+                  {test.isPending ? "Sending…" : "Send test notification"}
                 </Button>
                 <Button
                   variant="outline"
@@ -107,7 +236,7 @@ export function NotificationSettings() {
                   onClick={() => disable.mutate(current.id)}
                 >
                   <BellOff className="mr-2 size-4" />
-                  Turn off on this device
+                  {disable.isPending ? "Turning off…" : "Turn off on this device"}
                 </Button>
               </div>
             </>
@@ -135,6 +264,8 @@ export function NotificationSettings() {
           {error}
         </p>
       )}
+      <ExternalSessions />
+      <SoundSettings />
       {others.length > 0 && (
         <div className="mt-6">
           <h3 className="mb-2 text-sm font-medium">Other devices</h3>

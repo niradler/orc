@@ -1,37 +1,34 @@
 import {
-  SCRATCHPAD_FILES,
   SCRATCHPAD_KINDS,
-  SCRATCHPAD_TITLE_MAX,
-  type Scratchpad,
   type ScratchpadKind,
-  scratchpadFilename,
-} from "@orc/core/scratchpad";
+  type ScratchpadListItem,
+} from "@orcai/core/scratchpad";
+import { ttlDaysLeft } from "@orcai/core/ttl";
 import {
   ArrowLeft,
   Check,
-  Download,
   Link2,
   Maximize2,
   Minimize2,
+  Pin,
   Plus,
+  RotateCcw,
   Search,
   Settings2,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import type { LiveSession } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
-import { FormDialog } from "@/components/FormDialog";
 import { ResponsiveFilters } from "@/components/ResponsiveFilters";
+import { ScratchpadDownloadMenu } from "@/components/scratchpad/ScratchpadDownloadMenu";
 import { ScratchpadEditor } from "@/components/scratchpad/ScratchpadEditor";
-import { TagInput } from "@/components/TagInput";
+import { ScratchpadFormDialog } from "@/components/scratchpad/ScratchpadFormDialog";
+import { PadTasks } from "@/components/TaskAttachments";
 import { Button } from "@/components/ui/button";
-import { DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -52,15 +49,13 @@ import { ViewHeader } from "@/components/ViewHeader";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { useProjects } from "@/hooks/useProjects";
 import {
-  useCreateScratchpad,
   useDeleteScratchpad,
+  useRestoreScratchpad,
   useScratchpad,
   useScratchpads,
   useUpdateScratchpad,
 } from "@/hooks/useScratchpads";
-import { useLiveSessions } from "@/hooks/useSessions";
 import { formatWhen } from "@/lib/live-sessions";
-import { saveFile } from "@/lib/save-file";
 import { KIND_META } from "@/lib/scratchpad-kinds";
 import { SCRATCHPADS_PATH, scratchpadPath, scratchpadShareUrl } from "@/lib/scratchpad-routes";
 import { formatBytes } from "@/lib/utils";
@@ -101,6 +96,24 @@ function KindLabel({ kind }: { kind: ScratchpadKind }) {
   );
 }
 
+/** Expiry and pin state in a list row; archived pads show their delete deadline instead. */
+function ExpiryNote({ pad }: { pad: ScratchpadListItem }) {
+  const parts: string[] = [];
+  if (pad.pinned) parts.push("pinned");
+  if (pad.expires_at && !pad.archived_at) parts.push(`expires in ${ttlDaysLeft(pad.expires_at)}d`);
+  if (pad.expiry_skipped_reason) parts.push("expiry skipped");
+  if (!parts.length) return null;
+  return (
+    <span
+      data-testid="scratchpad-expiry-note"
+      title={pad.expiry_skipped_reason ?? undefined}
+      className="ml-2 font-label text-xs text-warning"
+    >
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
 function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
   const desktop = useBreakpoint("lg");
   const navigate = useNavigate();
@@ -118,6 +131,11 @@ function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
   const [kind, setKind] = useViewParam<ScratchpadKind | typeof ALL>("padKind", ALL, [
     ALL,
     ...SCRATCHPAD_KINDS,
+  ]);
+  const [expiry, setExpiry] = useViewParam<"all" | "expiring" | "expired">("padExpiry", "all", [
+    "all",
+    "expiring",
+    "expired",
   ]);
   const [query, setQuery] = useViewParam<string>("padQuery", "");
   const [searchInput, setSearchInput] = useState(query);
@@ -144,12 +162,13 @@ function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
     include_global: project !== ALL && project !== UNASSIGNED ? "true" : undefined,
     unassigned: project === UNASSIGNED ? "true" : undefined,
     q: query || undefined,
+    expiry: expiry === "all" ? undefined : expiry,
     limit: LIST_LIMIT,
   });
   const pads = list.data?.scratchpads ?? [];
   const projectName = (id: string | null) =>
     id ? (projects?.find((p) => p.id === id)?.name ?? id) : "Global";
-  const filtered = Boolean(query) || kind !== ALL || project !== ALL;
+  const filtered = Boolean(query) || kind !== ALL || project !== ALL || expiry !== "all";
 
   return (
     <div>
@@ -193,7 +212,9 @@ function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
             className="h-11 pl-9 text-base lg:h-9 lg:text-sm"
           />
         </div>
-        <ResponsiveFilters activeCount={Number(kind !== ALL) + Number(project !== ALL)}>
+        <ResponsiveFilters
+          activeCount={Number(kind !== ALL) + Number(project !== ALL) + Number(expiry !== "all")}
+        >
           <Select value={project} onValueChange={(value) => setProject(value)}>
             <SelectTrigger
               aria-label="Project"
@@ -219,6 +240,29 @@ function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
                   {p.name}
                 </SelectItem>
               ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={expiry}
+            onValueChange={(value) => setExpiry(value as "all" | "expiring" | "expired")}
+          >
+            <SelectTrigger
+              aria-label="Expiry"
+              data-testid="scratchpad-expiry-filter"
+              className="h-11 w-40 max-w-full bg-background font-body text-base text-on-surface lg:h-9 lg:text-sm"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="bg-surface border-outline-variant">
+              <SelectItem value="all" className="font-body text-sm">
+                All pads
+              </SelectItem>
+              <SelectItem value="expiring" className="font-body text-sm">
+                Expiring soon
+              </SelectItem>
+              <SelectItem value="expired" className="font-body text-sm">
+                Archived
+              </SelectItem>
             </SelectContent>
           </Select>
           <div className="flex shrink-0 flex-wrap gap-1.5">
@@ -299,6 +343,12 @@ function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
                           {pad.tags.map((t) => `#${t}`).join(" ")}
                         </span>
                       )}
+                      {pad.delete_after && (
+                        <span className="ml-2 font-label text-xs text-destructive">
+                          deletes in {ttlDaysLeft(pad.delete_after)} days
+                        </span>
+                      )}
+                      <ExpiryNote pad={pad} />
                     </TableCell>
                     <TableCell>
                       <KindLabel kind={pad.kind} />
@@ -346,6 +396,12 @@ function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
                     {pad.tags.length > 0 && (
                       <span>{pad.tags.map((tag) => `#${tag}`).join(" ")}</span>
                     )}
+                    {pad.delete_after && (
+                      <span className="text-destructive">
+                        deletes in {ttlDaysLeft(pad.delete_after)} days
+                      </span>
+                    )}
+                    <ExpiryNote pad={pad} />
                   </div>
                 </Link>
               ))}
@@ -365,226 +421,6 @@ function ScratchpadList({ defaultProjectId }: { defaultProjectId: string }) {
   );
 }
 
-const NO_PROJECT = "none";
-const NO_SESSION = "none";
-const SESSION_CHOICES = 50;
-
-/**
- * The most recent agent sessions to offer, in the chosen project when there is one. The pad's
- * current session stays listed even when it is older or in another project.
- */
-function sessionChoices(
-  sessions: LiveSession[] | undefined,
-  projectId: string,
-  current: string,
-): LiveSession[] {
-  const recent = (sessions ?? [])
-    .filter(
-      (s) =>
-        s.session_id &&
-        (projectId === NO_PROJECT || s.project_id === projectId || s.session_id === current),
-    )
-    .sort((a, b) =>
-      (b.last_activity_at ?? b.created_at).localeCompare(a.last_activity_at ?? a.created_at),
-    )
-    .slice(0, SESSION_CHOICES);
-  const kept = sessions?.find((s) => s.session_id === current);
-  return kept && !recent.includes(kept) ? [kept, ...recent] : recent;
-}
-
-/** Creates a pad, or edits an existing pad's title, project, session and tags. */
-export function ScratchpadFormDialog({
-  pad,
-  defaultProjectId = "",
-  defaultKind = "doc",
-  onClose,
-  onSaved,
-}: {
-  pad?: Scratchpad;
-  defaultProjectId?: string;
-  defaultKind?: ScratchpadKind;
-  onClose: () => void;
-  onSaved?: (pad: Scratchpad) => void;
-}) {
-  const [kind, setKind] = useState<ScratchpadKind>(pad?.kind ?? defaultKind);
-  const [title, setTitle] = useState(pad?.title ?? "");
-  const [projectId, setProjectId] = useState(
-    (pad ? pad.project_id : defaultProjectId) || NO_PROJECT,
-  );
-  const [sessionId, setSessionId] = useState(pad?.session_id ?? NO_SESSION);
-  const [tags, setTags] = useState<string[]>(pad?.tags ?? []);
-  const [tagDraft, setTagDraft] = useState("");
-  const initialFields = useRef(JSON.stringify([kind, title, projectId, sessionId, tags]));
-  const { data: projects } = useProjects({ status: "active" });
-  const { data: sessions } = useLiveSessions(false);
-  const sessionOptions = sessionChoices(sessions, projectId, sessionId);
-  const create = useCreateScratchpad();
-  const update = useUpdateScratchpad();
-  const mutation = pad ? update : create;
-
-  function submit(afterSave: () => void) {
-    const fields = {
-      title: title.trim(),
-      project_id: projectId === NO_PROJECT ? null : projectId,
-      session_id: sessionId === NO_SESSION ? null : sessionId,
-      tags,
-    };
-    const done = (saved: Scratchpad) => {
-      afterSave();
-      onSaved?.(saved);
-    };
-    if (pad) update.mutate({ id: pad.id, ...fields }, { onSuccess: done });
-    else create.mutate({ kind, ...fields }, { onSuccess: done });
-  }
-
-  return (
-    <FormDialog
-      open
-      onClose={onClose}
-      busy={mutation.isPending}
-      dirty={
-        Boolean(tagDraft.trim()) ||
-        JSON.stringify([kind, title, projectId, sessionId, tags]) !== initialFields.current
-      }
-      testId="scratchpad-form"
-    >
-      {(requestClose, closeAfterSave) => (
-        <>
-          <DialogHeader>
-            <DialogTitle>{pad ? "Scratchpad properties" : "New scratchpad"}</DialogTitle>
-          </DialogHeader>
-          <form
-            className="min-h-0"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit(closeAfterSave);
-            }}
-          >
-            <div className="work-form-body grid grid-cols-1 gap-4 md:grid-cols-2">
-              {!pad && (
-                <fieldset className="space-y-2 md:col-span-2">
-                  <legend className="font-label text-sm">Kind</legend>
-                  <div className="grid grid-cols-3 gap-2">
-                    {SCRATCHPAD_KINDS.map((value) => {
-                      const { label, icon: Icon } = KIND_META[value];
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          data-testid={`scratchpad-form-kind-${value}`}
-                          aria-pressed={kind === value}
-                          onClick={() => setKind(value)}
-                          className={`flex min-h-8 items-center justify-center gap-1 rounded-md border px-2 py-2 transition-colors ${
-                            kind === value
-                              ? "border-primary bg-surface-low"
-                              : "border-outline-variant hover:bg-surface-low"
-                          }`}
-                        >
-                          <span className="inline-flex items-center gap-1.5 font-label text-[13px]">
-                            <Icon size={14} aria-hidden /> {label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="text-xs text-muted-foreground" data-testid="scratchpad-kind-hint">
-                    {KIND_META[kind].hint}
-                  </p>
-                </fieldset>
-              )}
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="scratchpad-title">Title</Label>
-                <Input
-                  id="scratchpad-title"
-                  data-testid="scratchpad-form-title"
-                  value={title}
-                  maxLength={SCRATCHPAD_TITLE_MAX}
-                  autoFocus
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="scratchpad-project">Project</Label>
-                <Select value={projectId} onValueChange={setProjectId}>
-                  <SelectTrigger id="scratchpad-project" data-testid="scratchpad-form-project">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-surface border-outline-variant">
-                    <SelectItem value={NO_PROJECT}>No project</SelectItem>
-                    {projects?.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="scratchpad-session">Session</Label>
-                <Select value={sessionId} onValueChange={setSessionId}>
-                  <SelectTrigger id="scratchpad-session" data-testid="scratchpad-form-session">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-surface border-outline-variant">
-                    <SelectItem value={NO_SESSION}>No session</SelectItem>
-                    {sessionId !== NO_SESSION &&
-                      !sessionOptions.some((s) => s.session_id === sessionId) && (
-                        <SelectItem value={sessionId}>{sessionId.slice(0, 8)}</SelectItem>
-                      )}
-                    {sessionOptions.map((s) => (
-                      <SelectItem
-                        key={s.id}
-                        value={s.session_id as string}
-                        data-testid="scratchpad-form-session-option"
-                      >
-                        {s.agent} · {s.name ?? "Untitled session"} ·{" "}
-                        {formatWhen(s.last_activity_at ?? s.created_at)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2 md:col-span-2">
-                <Label>Tags</Label>
-                <TagInput
-                  value={tags}
-                  onChange={setTags}
-                  onDraftChange={setTagDraft}
-                  placeholder="Add a tag"
-                  aria-label="Tags"
-                  data-testid="scratchpad-form-tags"
-                />
-              </div>
-              {mutation.error && (
-                <p role="alert" className="text-sm text-destructive md:col-span-2">
-                  {mutation.error.message}
-                </p>
-              )}
-            </div>
-            <DialogFooter className="work-form-footer">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={requestClose}
-                disabled={mutation.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                data-testid="scratchpad-form-submit"
-                disabled={!title.trim() || mutation.isPending}
-              >
-                {pad ? "Save" : "Create"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </>
-      )}
-    </FormDialog>
-  );
-}
-
 function ScratchpadPage({ id }: { id: string }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -593,8 +429,11 @@ function ScratchpadPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const remove = useDeleteScratchpad();
+  const restore = useRestoreScratchpad();
+  const pin = useUpdateScratchpad();
   const back = `${SCRATCHPADS_PATH}${location.search}`;
 
   useEffect(() => {
@@ -677,6 +516,31 @@ function ScratchpadPage({ id }: { id: string }) {
               </span>
             )}
             {pad.tags.length > 0 && <span>{pad.tags.map((t) => `#${t}`).join(" ")}</span>}
+            {pad.pinned && (
+              <span data-testid="scratchpad-pinned" className="text-warning">
+                pinned
+              </span>
+            )}
+            {pad.expires_at && !pad.archived_at && (
+              <span data-testid="scratchpad-expires" className="text-warning">
+                expires in {ttlDaysLeft(pad.expires_at)} days
+              </span>
+            )}
+            {pad.keep_alive && pad.expires_at && <span>extends on edit</span>}
+            {pad.expiry_skipped_reason && (
+              <span
+                data-testid="scratchpad-expiry-skipped"
+                title={pad.expiry_skipped_reason}
+                className="text-warning"
+              >
+                expiry skipped
+              </span>
+            )}
+            {pad.delete_after && (
+              <span data-testid="scratchpad-deletes" className="text-destructive">
+                deletes in {ttlDaysLeft(pad.delete_after)} days
+              </span>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -701,19 +565,16 @@ function ScratchpadPage({ id }: { id: string }) {
             )}
             {copy === "copied" ? "Copied" : "Copy link"}
           </Button>
+          <ScratchpadDownloadMenu pad={pad} onError={setDownloadError} />
           <Button
-            data-testid="scratchpad-download"
+            data-testid="scratchpad-pin"
             size="sm"
             variant="outline"
-            title="Download the saved file"
-            onClick={() =>
-              saveFile(
-                new Blob([pad.content], { type: SCRATCHPAD_FILES[pad.kind].mime }),
-                scratchpadFilename(pad.title, pad.kind),
-              )
-            }
+            aria-pressed={pad.pinned}
+            disabled={pin.isPending}
+            onClick={() => pin.mutate({ id: pad.id, pinned: !pad.pinned })}
           >
-            <Download size={12} className="mr-1" /> Download
+            <Pin size={12} className="mr-1" /> {pad.pinned ? "Unpin" : "Pin"}
           </Button>
           <Button
             data-testid="scratchpad-properties"
@@ -723,14 +584,26 @@ function ScratchpadPage({ id }: { id: string }) {
           >
             <Settings2 size={12} className="mr-1" /> Properties
           </Button>
-          <Button
-            data-testid="scratchpad-delete"
-            size="sm"
-            variant="outline"
-            onClick={() => setDeleting(true)}
-          >
-            <Trash2 size={12} className="mr-1" /> Delete
-          </Button>
+          {pad.delete_after ? (
+            <Button
+              data-testid="scratchpad-restore"
+              size="sm"
+              variant="outline"
+              disabled={restore.isPending}
+              onClick={() => restore.mutate(pad.id)}
+            >
+              <RotateCcw size={12} className="mr-1" /> Restore
+            </Button>
+          ) : (
+            <Button
+              data-testid="scratchpad-delete"
+              size="sm"
+              variant="outline"
+              onClick={() => setDeleting(true)}
+            >
+              <Trash2 size={12} className="mr-1" /> Delete
+            </Button>
+          )}
         </div>
       </div>
       {copy === "failed" && (
@@ -738,7 +611,19 @@ function ScratchpadPage({ id }: { id: string }) {
           Clipboard access failed. Copy the link from the address bar instead.
         </p>
       )}
+      {downloadError && (
+        <p
+          role="alert"
+          data-testid="scratchpad-download-error"
+          className="mb-3 text-sm text-destructive"
+        >
+          {downloadError}
+        </p>
+      )}
 
+      {pad.project_id && !pad.archived_at && !fullscreen && (
+        <PadTasks id={pad.id} projectId={pad.project_id} />
+      )}
       {/* Dialogs sit at z-50, so the properties and access dialogs still open over full screen. */}
       <div
         data-testid="scratchpad-stage"
@@ -772,24 +657,27 @@ function ScratchpadPage({ id }: { id: string }) {
         <ConfirmDialog
           open
           title="Delete scratchpad"
-          description={`Delete "${pad.title}"? This cannot be undone.`}
+          description={`Delete "${pad.title}"? It stays readable and is permanently removed after 30 days; restore it before then.`}
           confirmLabel="Delete"
           variant="destructive"
           isPending={remove.isPending}
           onConfirm={() =>
-            remove.mutate(pad.id, {
-              onSuccess: () => {
-                setDeleting(false);
-                navigate(back);
+            remove.mutate(
+              { id: pad.id },
+              {
+                onSuccess: () => {
+                  setDeleting(false);
+                  navigate(back);
+                },
               },
-            })
+            )
           }
           onCancel={() => setDeleting(false)}
         />
       )}
-      {remove.error && (
+      {(remove.error || restore.error) && (
         <p role="alert" className="mt-2 text-sm text-destructive">
-          {remove.error.message}
+          {(remove.error ?? restore.error)?.message}
         </p>
       )}
     </div>

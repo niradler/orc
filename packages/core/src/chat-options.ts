@@ -1,6 +1,85 @@
 import { z } from "zod";
 
-export const ChatPermissionModeSchema = z.enum(["default", "acceptEdits", "bypassPermissions"]);
+export const ChatPermissionModeSchema = z.enum([
+  "default",
+  "plan",
+  "acceptEdits",
+  "auto",
+  "bypassPermissions",
+]);
+
+export type ChatPermissionMode = z.infer<typeof ChatPermissionModeSchema>;
+
+export function unsupportedPermissionMode(mode: string): string {
+  return `This agent does not support the "${mode}" permission mode.`;
+}
+
+export const CODEX_PERMISSION_PRESETS = {
+  default: { approvalPolicy: "on-request", sandbox: "read-only", approvalsReviewer: "user" },
+  plan: { approvalPolicy: "never", sandbox: "read-only", approvalsReviewer: "user" },
+  acceptEdits: {
+    approvalPolicy: "on-request",
+    sandbox: "workspace-write",
+    approvalsReviewer: "user",
+  },
+  auto: {
+    approvalPolicy: "on-request",
+    sandbox: "workspace-write",
+    approvalsReviewer: "auto_review",
+  },
+  bypassPermissions: {
+    approvalPolicy: "never",
+    sandbox: "danger-full-access",
+    approvalsReviewer: "user",
+  },
+} as const satisfies Record<
+  ChatPermissionMode,
+  { approvalPolicy: string; sandbox: string; approvalsReviewer: string }
+>;
+
+export const TERMINAL_LAUNCH_SUPPORT: Record<
+  string,
+  { effort: boolean; modes: readonly ChatPermissionMode[] }
+> = {
+  claude: { effort: true, modes: ["default", "plan", "acceptEdits", "auto", "bypassPermissions"] },
+  codex: { effort: true, modes: ["default", "acceptEdits", "auto", "bypassPermissions"] },
+  opencode: { effort: false, modes: ["default", "plan"] },
+  cursor: { effort: false, modes: ["default", "plan", "bypassPermissions"] },
+};
+
+export type TerminalLaunchOptions = {
+  model?: string | undefined;
+  effort?: string | undefined;
+  permissionMode?: ChatPermissionMode | undefined;
+};
+
+export function terminalLaunchArgs(agent: string, options: TerminalLaunchOptions): string[] {
+  const { model, effort, permissionMode: mode } = options;
+  if (!model && !effort && !mode) return [];
+  const support = TERMINAL_LAUNCH_SUPPORT[agent];
+  if (!support) throw new Error(`${agent} terminals take no model, effort or mode`);
+  if (effort && !support.effort) throw new Error(`${agent} terminals have no effort flag`);
+  if (mode && !support.modes.includes(mode)) throw new Error(unsupportedPermissionMode(mode));
+  if (effort && !/^[a-z]{1,16}$/.test(effort)) throw new Error("Invalid effort");
+  const args = model ? ["--model", model] : [];
+  if (agent === "claude") {
+    if (effort) args.push("--effort", effort);
+    if (mode && mode !== "default") args.push("--permission-mode", mode);
+  } else if (agent === "codex") {
+    if (effort) args.push("-c", `model_reasoning_effort="${effort}"`);
+    if (mode) {
+      const preset = CODEX_PERMISSION_PRESETS[mode];
+      args.push("--sandbox", preset.sandbox, "--ask-for-approval", preset.approvalPolicy);
+      if (mode === "auto") args.push("-c", `approvals_reviewer="${preset.approvalsReviewer}"`);
+    }
+  } else if (agent === "opencode") {
+    if (mode === "plan") args.push("--agent", "plan");
+  } else if (agent === "cursor") {
+    if (mode === "plan") args.push("--mode", "plan");
+    if (mode === "bypassPermissions") args.push("--force");
+  }
+  return args;
+}
 const argument = z
   .string()
   .min(1)
@@ -159,7 +238,40 @@ export const ClaudeChatOptionsSchema = z
   .strict();
 export type ClaudeChatOptions = z.infer<typeof ClaudeChatOptionsSchema>;
 
+/** OpenCode effort levels are model-dependent, so the value is validated by the
+ *  live ACP config option rather than a fixed enum here. */
+export const OpenCodeChatOptionsSchema = z
+  .object({
+    effort: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{0,31}$/i)
+      .optional(),
+  })
+  .strict();
+export type OpenCodeChatOptions = z.infer<typeof OpenCodeChatOptionsSchema>;
+
+export const CursorChatOptionsSchema = z.object({}).strict();
+export type CursorChatOptions = z.infer<typeof CursorChatOptionsSchema>;
+
 export const ChatAgentOptionsSchema = z.discriminatedUnion("runtime", [
+  z.object({ runtime: z.literal("opencode"), options: OpenCodeChatOptionsSchema }).strict(),
+  z.object({ runtime: z.literal("cursor"), options: CursorChatOptionsSchema }).strict(),
+  z
+    .object({
+      runtime: z.literal("pi"),
+      options: z
+        .object({
+          thinkingLevel: z
+            .enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
+            .optional(),
+          steeringMode: z.enum(["all", "one-at-a-time"]).optional(),
+          followUpMode: z.enum(["all", "one-at-a-time"]).optional(),
+          autoCompaction: z.boolean().optional(),
+          autoRetry: z.boolean().optional(),
+        })
+        .strict(),
+    })
+    .strict(),
   z.object({ runtime: z.literal("claude-sdk"), options: ClaudeChatOptionsSchema }).strict(),
   z
     .object({
@@ -178,20 +290,100 @@ export type ChatAgentOptions = z.infer<typeof ChatAgentOptionsSchema>;
 export function chatRuntime(agent: string): ChatAgentOptions["runtime"] {
   if (agent === "claude") return "claude-sdk";
   if (agent === "codex") return "codex";
+  if (agent === "pi") return "pi";
+  if (agent === "opencode") return "opencode";
+  if (agent === "cursor") return "cursor";
   return "acpx";
+}
+
+/** Effort values a runtime accepts, in increasing order. `null` means the agent
+ *  reports its own live values, and an empty list means it takes no effort. */
+export function agentEffortValues(agent: string): readonly string[] | null {
+  const runtime = chatRuntime(agent);
+  if (runtime === "claude-sdk") return ["low", "medium", "high", "xhigh", "max"];
+  if (runtime === "pi") return ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  if (runtime === "codex") return ["minimal", "low", "medium", "high", "xhigh"];
+  if (runtime === "opencode") return null;
+  return [];
+}
+
+/** Drops every Codex `-c` entry for the key so a new value can replace it cleanly. */
+function withoutSetting(args: readonly string[], key: string): string[] {
+  const kept: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index] ?? "";
+    const equals = token.indexOf("=");
+    const flag = equals >= 0 ? token.slice(0, equals) : token;
+    if (flag !== "-c" && flag !== "--config") {
+      kept.push(token);
+      continue;
+    }
+    const value = equals >= 0 ? token.slice(equals + 1) : args[index + 1];
+    const split = value?.indexOf("=") ?? -1;
+    if (value !== undefined && split > 0 && value.slice(0, split).trim() === key) {
+      if (equals < 0) index++;
+      continue;
+    }
+    kept.push(token);
+    if (equals < 0 && index + 1 < args.length) kept.push(args[++index] ?? "");
+  }
+  return kept;
+}
+
+/** Applies a reasoning effort to an agent's launch options, keeping every other
+ *  option. Returns undefined for runtimes that take no effort. `""` clears it. */
+export function withChatEffort(
+  agent: string,
+  saved: ChatAgentOptions | undefined,
+  effort: string,
+): ChatAgentOptions | undefined {
+  const runtime = chatRuntime(agent);
+  if (runtime === "claude-sdk") {
+    const next = saved?.runtime === "claude-sdk" ? { ...saved.options } : {};
+    if (effort) next.effort = effort as NonNullable<typeof next.effort>;
+    else delete next.effort;
+    return { runtime, options: next };
+  }
+  if (runtime === "pi") {
+    const next = saved?.runtime === "pi" ? { ...saved.options } : {};
+    if (effort) next.thinkingLevel = effort as NonNullable<typeof next.thinkingLevel>;
+    else delete next.thinkingLevel;
+    return { runtime, options: next };
+  }
+  if (runtime === "codex") {
+    const args = withoutSetting(
+      saved?.runtime === "codex" ? saved.args : [],
+      "model_reasoning_effort",
+    );
+    if (effort) args.push("-c", `model_reasoning_effort="${effort}"`);
+    return { runtime, args };
+  }
+  if (runtime === "opencode") {
+    const next = saved?.runtime === "opencode" ? { ...saved.options } : {};
+    if (effort) next.effort = effort;
+    else delete next.effort;
+    return { runtime, options: next };
+  }
+  return undefined;
 }
 export const ChatAgentOptionsMapSchema = z
   .record(z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i), ChatAgentOptionsSchema)
   .superRefine((value, context) => {
     if (Object.keys(value).length > 20)
       context.addIssue({ code: "custom", message: "Too many agent configurations" });
-    for (const [agent, options] of Object.entries(value))
-      if (options.runtime !== chatRuntime(agent))
+    for (const [agent, options] of Object.entries(value)) {
+      const expected = chatRuntime(agent);
+      // OpenCode and Cursor moved from ACPX to direct ACP; saved ACPX arguments
+      // stay parseable so the composer can offer to clear them.
+      const legacyAcp =
+        (expected === "opencode" || expected === "cursor") && options.runtime === "acpx";
+      if (options.runtime !== expected && !legacyAcp)
         context.addIssue({
           code: "custom",
           path: [agent],
-          message: `Options must target ${chatRuntime(agent)} for ${agent}`,
+          message: `Options must target ${expected} for ${agent}`,
         });
+    }
   });
 export function acpxPermissionArgs(values: string[]): boolean {
   return values.some((value) => ["--approve-all", "--approve-reads", "--deny-all"].includes(value));

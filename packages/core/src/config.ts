@@ -1,42 +1,45 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { ChannelConnectionSchema } from "./channels.js";
-import { ChatSettingsSchema } from "./chat.js";
-import { AGENT_ID_PATTERN } from "./coding-agents.js";
-import { userHome } from "./home.js";
+import {
+  AssistantSettingsSchema,
+  ChatSettingsSchema,
+  ComposerProfilesSchema,
+  FavoriteModelsSchema,
+  IdleCompactionPolicySchema,
+} from "./chat.js";
+import { AGENT_ID_PATTERN, ProviderPathsSchema } from "./coding-agents.js";
+import { orcHome, userHome } from "./home.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
+import { monitorPreferenceFields } from "./monitors.js";
+import { PortProxyConfigSchema } from "./port-proxy.js";
+import { StoredProvidersSchema } from "./providers.js";
 import { decryptSecret } from "./secrets.js";
+import { ModelPricingMapSchema } from "./usage.js";
 
-const ChannelDefaultModeSchema = z
-  .enum(["direct", "multi"])
-  .or(z.string().regex(/^agent:/))
-  .or(z.string().regex(/^job:/))
-  .default("direct");
+export function localAgentBinary(name: string): string | null {
+  const paths = loadConfig().preferences.provider_paths;
+  let target = (name === "claude" || name === "codex" ? paths?.[name] : undefined) || name;
+  if (target.startsWith("~/") || target.startsWith("~\\"))
+    target = join(userHome(), target.slice(2));
+  return Bun.which(target, { PATH: process.env.PATH ?? "" });
+}
 
-export const GatewayPlatformConfigSchema = z.object({
-  enabled: z.boolean().default(false),
-  token: z.string().optional(),
-  bot_token: z.string().optional(),
-  app_token: z.string().optional(),
-  authorized_users: z.array(z.union([z.string(), z.number()])).default([]),
-  default_chat_id: z.string().optional(),
-  mode: ChannelDefaultModeSchema,
-  allow_channel_mentions: z.boolean().default(true),
-  share_session_in_channel: z.boolean().default(false),
-  streaming_preview: z.boolean().default(true),
+const ShellArgumentSchema = z.string().refine((value) => !value.includes("\0"), {
+  message: "Shell arguments cannot contain NUL",
 });
-
-// Zod v4: .default(val) returns val as-is without running it through the inner schema,
-// so nested defaults are not applied. All default objects must be fully explicit.
-const DEFAULT_GATEWAY_PLATFORM = {
-  enabled: false,
-  authorized_users: [] as (string | number)[],
-  mode: "direct" as const,
-  allow_channel_mentions: true,
-  share_session_in_channel: false,
-  streaming_preview: true,
-};
+const ShellCommandSchema = z.union([
+  ShellArgumentSchema,
+  z
+    .tuple([
+      z
+        .string()
+        .min(1)
+        .refine((value) => !value.includes("\0")),
+    ])
+    .rest(ShellArgumentSchema)
+    .refine((argv) => argv.length <= 64, "Shell commands support at most 64 arguments"),
+]);
 
 export const SpeechProviderConfigSchema = z.object({
   api_key: z.string().optional(),
@@ -44,33 +47,106 @@ export const SpeechProviderConfigSchema = z.object({
   model: z.string().optional(),
 });
 
+const SpeechProviderSchema = z.enum(["openai", "groq", "qwen"]);
+const TtsProviderSchema = z.enum(["openai", "qwen"]);
+const SpeechSiteSchema = z.object({
+  provider: SpeechProviderSchema.optional(),
+  model: z.string().optional(),
+});
+
 export const SpeechConfigSchema = z.object({
   enabled: z.boolean().default(false),
-  provider: z.enum(["openai", "groq", "qwen"]).default("openai"),
+  provider: SpeechProviderSchema.default("openai"),
   language: z.string().default(""),
   openai: SpeechProviderConfigSchema.default({}),
   groq: SpeechProviderConfigSchema.default({}),
   qwen: SpeechProviderConfigSchema.default({}),
+  dictation: SpeechSiteSchema.default({}),
+  voice_mode: SpeechSiteSchema.extend({
+    silence_ms: z.number().int().min(200).max(5000).default(800),
+    threshold_db: z.number().min(-90).max(0).default(-45),
+  }).default({ silence_ms: 800, threshold_db: -45 }),
 });
 
 export const TtsConfigSchema = z.object({
   enabled: z.boolean().default(false),
-  provider: z.enum(["openai", "qwen"]).default("openai"),
-  voice: z.string().default("alloy"),
+  provider: TtsProviderSchema.default("openai"),
+  voice: z.string().default(""),
   mode: z.enum(["voice_only", "always"]).default("voice_only"),
   max_text_len: z.number().int().min(0).default(0),
   openai: SpeechProviderConfigSchema.default({}),
   qwen: SpeechProviderConfigSchema.default({}),
+  voice_mode: z
+    .object({
+      provider: TtsProviderSchema.optional(),
+      model: z.string().optional(),
+      voice: z.string().optional(),
+    })
+    .default({}),
 });
 
+const defaultDbPath = () => join(orcHome(), "orc.db");
+
+export const REMOTE_HOST_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export const RemoteHostSchema = z.object({
+  id: z.string().regex(REMOTE_HOST_ID),
+  label: z.string().trim().min(1).max(200),
+  url: z
+    .string()
+    .url()
+    .max(2048)
+    .refine((value) => /^https?:\/\//.test(value), "remote host url must be http(s)"),
+  token: z.string().max(8192).default(""),
+  headers: z
+    .array(z.object({ name: z.string().min(1).max(256), value: z.string().max(8192) }))
+    .max(32)
+    .default([]),
+});
+export type RemoteHost = z.infer<typeof RemoteHostSchema>;
+
 export const OrcConfigSchema = z.object({
+  port_proxy: PortProxyConfigSchema.optional(),
+  idle_compaction: IdleCompactionPolicySchema.extend({
+    providers: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    projects: z.record(z.string(), IdleCompactionPolicySchema).optional(),
+    excluded_sessions: z.array(z.uuid()).optional(),
+  }).optional(),
+  providers: StoredProvidersSchema.optional(),
+  assistant: AssistantSettingsSchema.partial().optional(),
+  assistant_state: z
+    .object({
+      project_id: z.string().optional(),
+      seeded_jobs: z.array(z.string()).optional(),
+    })
+    .optional(),
   preferences: z
     .object({
       theme: z.enum(["dark", "light"]).optional(),
       terminal_font: z.string().max(200).optional(),
       attention_retention_hours: z.number().int().min(1).max(8760).optional(),
+      ...monitorPreferenceFields,
+      /** Days of finished job, flow and stopped gateway history to keep. */
+      job_history_retention_days: z.number().int().min(1).max(3650).optional(),
+      /** Days of answered human requests and finished MCP tasks to keep. */
+      request_retention_days: z.number().int().min(1).max(3650).optional(),
+      /** Soft database size limit in MB; 0 disables the check. */
+      database_size_limit_mb: z.number().int().min(0).max(1_000_000).optional(),
+      /** Over the limit: "warn" only, or "prune" terminal history in one pass. */
+      database_size_action: z.enum(["warn", "prune"]).optional(),
+      /** Grace days between a pad's expiry and its permanent purge. */
+      scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
+      notify_external_sessions: z.boolean().optional(),
+      notification_retention_days: z.number().int().min(1).max(3650).optional(),
+      audit_retention_days: z.number().int().min(1).max(3650).optional(),
+      ai_session_titles: z.boolean().optional(),
       chat: ChatSettingsSchema.optional(),
+      favorite_models: FavoriteModelsSchema.optional(),
+      composer_profiles: ComposerProfilesSchema.optional(),
       agents: z.array(z.string().regex(AGENT_ID_PATTERN)).max(64).optional(),
+      provider_paths: ProviderPathsSchema.optional(),
+      model_pricing: ModelPricingMapSchema.optional(),
+      setup_dismissed: z.boolean().optional(),
     })
     .default({}),
   skills: z
@@ -82,9 +158,9 @@ export const OrcConfigSchema = z.object({
   github: z.object({ token: z.string().optional() }).default({}),
   db: z
     .object({
-      path: z.string().default("~/.orc/orc.db"),
+      path: z.string().default(() => defaultDbPath()),
     })
-    .default({ path: "~/.orc/orc.db" }),
+    .default(() => ({ path: defaultDbPath() })),
 
   api: z
     .object({
@@ -105,7 +181,7 @@ export const OrcConfigSchema = z.object({
     .object({
       enabled: z.boolean().default(true),
       max: z.number().int().min(1).max(64).default(8),
-      shell: z.string().optional(),
+      shell: ShellCommandSchema.optional(),
       scrollback_bytes: z.number().int().min(0).default(524288),
       allow_without_secret: z.boolean().default(false),
     })
@@ -130,6 +206,8 @@ export const OrcConfigSchema = z.object({
     })
     .default({ connect_timeout_secs: 10 }),
 
+  remote_hosts: z.array(RemoteHostSchema).default([]),
+
   mcp: z
     .object({
       transport: z.enum(["stdio", "http"]).default("stdio"),
@@ -137,17 +215,6 @@ export const OrcConfigSchema = z.object({
       ...McpSettingsSchema.shape,
     })
     .prefault({}),
-
-  channels: z.array(ChannelConnectionSchema).default([]),
-  gateway: z
-    .object({
-      telegram: GatewayPlatformConfigSchema.default(DEFAULT_GATEWAY_PLATFORM),
-      slack: GatewayPlatformConfigSchema.default(DEFAULT_GATEWAY_PLATFORM),
-    })
-    .default({
-      telegram: DEFAULT_GATEWAY_PLATFORM,
-      slack: DEFAULT_GATEWAY_PLATFORM,
-    }),
 
   runner: z
     .object({
@@ -222,7 +289,28 @@ export const OrcConfigSchema = z.object({
       embedding: { provider: "none", batch_size: 32, timeout_secs: 60 },
     }),
 
-  rules: z.object({ enabled: z.boolean().default(false) }).default({ enabled: false }),
+  rules: z
+    .object({
+      enabled: z.boolean().default(true),
+      retention_days: z.number().int().min(1).max(3650).default(30),
+      max_decision_rows: z.number().int().min(1000).max(1_000_000).default(200_000),
+    })
+    .default({ enabled: true, retention_days: 30, max_decision_rows: 200_000 }),
+
+  agent_output: z
+    .object({
+      max_message_bytes: z
+        .number()
+        .int()
+        .min(1024 * 1024)
+        .default(64 * 1024 * 1024),
+      max_turn_bytes: z
+        .number()
+        .int()
+        .min(1024 * 1024)
+        .default(8 * 1024 * 1024),
+    })
+    .default({ max_message_bytes: 64 * 1024 * 1024, max_turn_bytes: 8 * 1024 * 1024 }),
 
   agent_loop: z
     .object({
@@ -230,6 +318,53 @@ export const OrcConfigSchema = z.object({
       poll_interval_minutes: z.number().int().min(1).default(5),
       max_workers: z.number().int().min(1).default(1),
       default_backend: z.string().default("claude"),
+      acp_commands: z
+        .record(
+          z
+            .string()
+            .regex(/^[a-z][a-z0-9-]{0,31}$/)
+            .refine(
+              (id) =>
+                ![
+                  "claude",
+                  "codex",
+                  "acp",
+                  "acpx",
+                  "claude-cli",
+                  "codex-cli",
+                  "agentapi",
+                  "a2a",
+                ].includes(id),
+              "Use a distinct ACP agent ID, such as codex-acp",
+            ),
+          z
+            .object({
+              command: z
+                .string()
+                .min(1)
+                .max(4096)
+                .refine(
+                  (value) =>
+                    !Array.from(value).some((char) => [0, 10, 13].includes(char.charCodeAt(0))),
+                  "Command cannot contain control characters",
+                ),
+              args: z
+                .array(
+                  z
+                    .string()
+                    .max(4096)
+                    .refine(
+                      (value) =>
+                        !Array.from(value).some((char) => [0, 10, 13].includes(char.charCodeAt(0))),
+                      "Arguments cannot contain control characters",
+                    ),
+                )
+                .max(64)
+                .default([]),
+            })
+            .strict(),
+        )
+        .optional(),
       session_idle_timeout_minutes: z.number().int().min(1).default(20),
       session_max_lifetime_minutes: z.number().int().min(1).default(120),
       worker_auto_approve: z.boolean().default(true),
@@ -268,22 +403,24 @@ export const OrcConfigSchema = z.object({
     openai: {},
     groq: {},
     qwen: {},
+    dictation: {},
+    voice_mode: { silence_ms: 800, threshold_db: -45 },
   }),
   tts: TtsConfigSchema.default({
     enabled: false,
     provider: "openai",
-    voice: "alloy",
+    voice: "",
     mode: "voice_only",
     max_text_len: 0,
     openai: {},
     qwen: {},
+    voice_mode: {},
   }),
 
   activeProject: z.string().optional(),
 });
 
 export type OrcConfig = z.infer<typeof OrcConfigSchema>;
-export type GatewayPlatformConfig = z.infer<typeof GatewayPlatformConfigSchema>;
 
 function resolvePath(p: string): string {
   if (p.startsWith("~/")) return join(userHome(), p.slice(2));
@@ -373,6 +510,13 @@ function fromEnv(): Record<string, unknown> {
     context.layer1_memory_limit = Number(process.env.ORC_LAYER1_MEMORIES);
   if (Object.keys(context).length) env.context = context;
 
+  const agentOutput: Record<string, unknown> = {};
+  if (process.env.ORC_AGENT_MAX_MESSAGE_BYTES)
+    agentOutput.max_message_bytes = Number(process.env.ORC_AGENT_MAX_MESSAGE_BYTES);
+  if (process.env.ORC_AGENT_MAX_TURN_BYTES)
+    agentOutput.max_turn_bytes = Number(process.env.ORC_AGENT_MAX_TURN_BYTES);
+  if (Object.keys(agentOutput).length) env.agent_output = agentOutput;
+
   const knowledge: Record<string, unknown> = {};
   if (process.env.ORC_KNOWLEDGE_ROOT) knowledge.root = process.env.ORC_KNOWLEDGE_ROOT;
   if (process.env.ORC_KNOWLEDGE_PARSER) knowledge.parser = process.env.ORC_KNOWLEDGE_PARSER;
@@ -413,19 +557,6 @@ function fromEnv(): Record<string, unknown> {
     agent_loop.max_flow_runs_per_task = Number(process.env.ORC_AGENT_LOOP_MAX_FLOW_RUNS);
   if (Object.keys(agent_loop).length) env.agent_loop = agent_loop;
 
-  const gateway: Record<string, unknown> = {};
-  if (process.env.ORC_TELEGRAM_TOKEN) {
-    gateway.telegram = { token: process.env.ORC_TELEGRAM_TOKEN, enabled: true };
-  }
-  if (process.env.ORC_SLACK_BOT_TOKEN || process.env.ORC_SLACK_APP_TOKEN) {
-    gateway.slack = {
-      bot_token: process.env.ORC_SLACK_BOT_TOKEN,
-      app_token: process.env.ORC_SLACK_APP_TOKEN,
-      enabled: true,
-    };
-  }
-  if (Object.keys(gateway).length) env.gateway = gateway;
-
   const speech: Record<string, unknown> = {};
   if (process.env.ORC_SPEECH_PROVIDER) speech.provider = process.env.ORC_SPEECH_PROVIDER;
   if (process.env.ORC_SPEECH_LANGUAGE) speech.language = process.env.ORC_SPEECH_LANGUAGE;
@@ -455,6 +586,17 @@ export function configuredApiSecret(secret: string | undefined | null): string |
 }
 
 /**
+ * Host a client on this machine dials for a configured API bind address: a
+ * wildcard bind is reached on loopback, and an IPv6 literal keeps the URL
+ * brackets that `host:port` needs. "localhost" is dialled as written because
+ * Bun may bind it to ::1 only.
+ */
+export function dialableHost(host: string): string {
+  const target = ["0.0.0.0", "::", "[::]", ""].includes(host) ? "127.0.0.1" : host;
+  return target.includes(":") && !target.startsWith("[") ? `[${target}]` : target;
+}
+
+/**
  * Origin of the local ORC API (no trailing slash or `/api`) for clients on this host.
  * `ORC_API_BASE` wins (set for agents on remote exec hosts); a wildcard bind address
  * is dialled on loopback.
@@ -463,10 +605,13 @@ export function resolveApiBase(config?: Pick<OrcConfig, "api">): string {
   const env = process.env.ORC_API_BASE?.trim();
   if (env) return env.replace(/\/+$/, "").replace(/\/api$/, "");
   const { host, port } = (config ?? loadConfig()).api;
-  // "localhost" is dialled as written: Bun may bind it to ::1 only.
-  const target = ["0.0.0.0", "::", "[::]", ""].includes(host) ? "127.0.0.1" : host;
-  const bracketed = target.includes(":") && !target.startsWith("[") ? `[${target}]` : target;
-  return `http://${bracketed}:${port}`;
+  return `http://${dialableHost(host)}:${port}`;
+}
+
+/** Human-facing links only. API calls and signed transfers keep their transport origin. */
+export function resolveDashboardBase(requestOrigin?: string): string {
+  const config = loadConfig();
+  return config.port_proxy?.dashboard_origin ?? requestOrigin ?? resolveApiBase(config);
 }
 
 let _config: OrcConfig | null = null;
@@ -479,15 +624,18 @@ export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
 
   let raw: Record<string, unknown> = {};
   if (existsSync(globalPath)) raw = deepMerge(raw, loadJsonFile(globalPath));
-  if (existsSync(localConfigPath)) raw = deepMerge(raw, loadJsonFile(localConfigPath));
+  if (existsSync(localConfigPath)) {
+    // The workspace must not choose the endpoint that receives the user's API credential.
+    const {
+      api: _workspaceApi,
+      assistant: _workspaceAssistant,
+      assistant_state: _workspaceAssistantState,
+      ...workspaceConfig
+    } = loadJsonFile(localConfigPath) ?? {};
+    raw = deepMerge(raw, workspaceConfig);
+  }
   raw = deepMerge(raw, fromEnv());
   if (overrides) raw = deepMerge(raw, overrides as Record<string, unknown>);
-
-  // Backwards compatibility: bridge: key was renamed to gateway: in v0.1.0
-  if (raw.bridge && !raw.gateway) {
-    raw.gateway = raw.bridge;
-  }
-  delete raw.bridge;
 
   const parsed = OrcConfigSchema.safeParse(raw);
   if (!parsed.success) {
@@ -521,7 +669,7 @@ export function resetConfig(): void {
 }
 
 export function globalConfigPath(): string {
-  return join(userHome(), ".orc", "config.json");
+  return join(orcHome(), "config.json");
 }
 
 export function hiddenBuiltinSkills(): string[] {
@@ -551,4 +699,13 @@ export function updateGlobalConfig(mutate: (raw: Record<string, unknown>) => voi
   renameSync(temp, path);
   resetConfig();
   return loadConfig();
+}
+
+/** The first-run setup screen stays dismissed only until a project exists. */
+export function clearSetupDismissal(): void {
+  if (!loadConfig().preferences.setup_dismissed) return;
+  updateGlobalConfig((raw) => {
+    const preferences = raw.preferences as Record<string, unknown> | undefined;
+    if (preferences) delete preferences.setup_dismissed;
+  });
 }

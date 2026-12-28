@@ -1,3 +1,4 @@
+export type { AcpEffortChoice } from "./acp.js";
 export {
   ACPX_MISSING_MESSAGE,
   type AcpxResolution,
@@ -5,28 +6,46 @@ export {
   resolveAcpx,
   resolveAcpxCli,
 } from "./acpx.js";
+export { chatBackendFor, UNKNOWN_CAPABILITIES } from "./capabilities.js";
 export { hostClaudeLoggedIn } from "./claude-sdk.js";
-export { type AgentModel, discoverAgentModels } from "./models.js";
+export { agentEventSize, boundAgentEvent } from "./io.js";
+export {
+  type AgentModel,
+  discoverAgentCommands,
+  discoverAgentModels,
+  discoverOpenCodeEffortChoices,
+} from "./models.js";
+export { peerRpc, readPeerResponse } from "./peer-rpc.js";
 export { type BackendProbe, probeBackend, probeBackends } from "./probe.js";
 export {
+  backendSupportsIsolation,
+  backendSupportsToolAllowlist,
   createBackend,
   hasBackend,
   listRegisteredBackends,
   registerBackend,
+  toolAllowlistBackends,
 } from "./registry.js";
-export { sessionRules } from "./rules.js";
-export { openAgentSession, pickUsableBackend } from "./session-factory.js";
+export { type RuleGap, sessionRules } from "./rules.js";
+export {
+  openAgentSession,
+  pickUsableBackend,
+  resolveToolAllowlistSupport,
+} from "./session-factory.js";
 export type {
   AgentBackend,
   AgentBackendName,
   AgentEvent,
   AgentSession,
+  AgentUnexpectedExit,
   BackendDescription,
   BackendKind,
   ImageAttachment,
   PermissionResult,
+  PromptCacheObservation,
   SessionOpts,
 } from "./types.js";
+export { NativeSessionUnavailableError, SteerNotConsumedError } from "./types.js";
 
 // Registration order matters: `claude` is the in-process SDK backend, and
 // claude-cli / codex-cli register under their own names so they are selectable
@@ -35,6 +54,10 @@ export type {
 import "./claude-sdk.js";
 import "./claude.js";
 import "./acpx.js";
+import "./acp.js";
+import "./pi.js";
 import "./codex.js";
 import "./a2a.js";
 import "./agentapi.js";
+
+export { beginManagerTurn, buildOrcMcpServer, verifiedManager } from "./orc-mcp.js";

@@ -1,169 +1,90 @@
 # Desktop app and web dashboard
 
-A tour of every page in the ORC dashboard and what the desktop app adds on top of it.
+ORC's web dashboard and desktop app provide the same workspace. The desktop app opens the dashboard in a dedicated window and adds local browser and terminal integrations. For installation and startup, see [Quick start](./quick-start.md).
 
-The dashboard is served by the daemon at `http://localhost:7700`. The desktop app shows the same dashboard in its own window, so everything below applies to both.
+## Open a project and navigate
 
-## Layout
+Select a project in the header to scope your work. Choose **All projects** for an overview or **Unassigned** to find work without a project.
 
-| Area | Contents |
-| --- | --- |
-| Sidebar | Activity, Tasks, Knowledge, Terminals, Library, Settings. Shows the execution host, for example `Connected (local)`. |
-| Project picker | Scopes most pages to one project, all projects, or unassigned items |
-| Chat panel | Talk to any enabled coding agent from any page. Pick the agent and model at the top. Claude and Codex run natively; other agents run through ACPX. |
-| Command palette | **Ctrl+K** (**Cmd+K** on macOS) to search and run commands |
+| Action                                     | Shortcut                  |
+| ------------------------------------------ | ------------------------- |
+| Find a command                             | **Ctrl+K** or **Cmd+K**   |
+| Jump to the next session needing attention | **Alt+J** or **Option+J** |
 
-Pages are grouped in the sidebar:
+Open **Terminals** or **Settings** at the bottom of the sidebar. The dot beside them is green when connected and red when offline. Hover, focus or tap it to check the connection and execution host.
 
-| Group | Pages |
-| --- | --- |
-| Activity | Activity, Attention needed, Sessions, Jobs, Webhooks, Audit |
-| Tasks | Tasks |
-| Knowledge | Knowledge base, Memories |
-| Terminals | Terminals |
-| Library | Skills, Packages, Agents, Rules, Scratchpads |
-| Settings | Settings |
+Change theme, background, text size and chat width under **Settings → General → Appearance**. The dark theme starts with a black background. Choose **Charcoal** or **Custom** for another color. A light color switches ORC to the light theme.
 
-Projects has its own page at `/projects`. Every page has a shareable URL.
+## Chat with an agent
 
-The sun and moon button in the header switches between the dark and light themes:
+1. Open **Chat** and choose a session or start a new one.
+2. Check the agent, model and working folder. Enter your request.
+3. Open **Inspector → Changes** to review the patch or **Files** to browse the checkout.
 
-![Dashboard in the light theme](/screens/dashboard-light.png)
+An agent can offer a button in its reply, for example to turn on a job. Press it to run the action with your access. The agent then gets the result and replies, which uses one turn. If you cancel the confirmation, that action does not run. The agent is not woken when nothing ran.
 
-## Activity
+Open the model picker beside **+** to choose an agent, provider, model and supported reasoning effort. Select **+** or drop files into the composer. **Voice mode** appears in a conversation when voice mode is available. The microphone inserts dictated text into your draft when speech transcription is configured and enabled.
 
-![Activity](/screens/dashboard.png)
+While an agent responds, use **Send now** to steer the current response when the agent supports it, or **Queue message** to wait for the next turn. Attachments always queue. Text also queues if the agent is starting, waiting for an answer or unable to accept a live message. If delivery is unconfirmed, check the reply before sending the same text again.
 
-The **Activity** page: task metrics plus recent jobs, memories and sessions for the selected project.
+Expand **pending** above the composer to review queued messages. After a reload, ORC restores unsent messages and attachments for a saved chat in the same browser. The restored queue is paused. **Send now** stops any active response and sends the selected message first. Sending a new message also resumes the queue. Clearing site data clears unsent messages.
 
-## Tasks
+Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. In the browser, an absolute path outside the checkout opens read-only if the conversation names that exact file. Images display inline and HTML opens as source. Missing files, folders, `.git` paths and files over the preview limit show an error.
 
-![Tasks](/screens/tasks.png)
+In a read-only preview outside the checkout, select the filename to see the full path.
 
-The task board. Switch between **Board** (kanban) and **Table** views and filter the list. The GitHub panel lists issues and pull requests from known repositories (yours, assigned to you, or all open) and links them to tasks.
+Open the terminal drawer to run a command in the session folder. Closing the drawer leaves the process running. See [terminal workspaces](./terminal-workspace.md).
 
-Open a task to see its body, status, comments, linked sessions and Git links, and its flow run:
+Each message shows the local date and time. Messages from other years also show the year. Hover over the time to see the full timestamp. Select **…** beside the time to copy the message, save it to a scratchpad or fork an assistant reply into a new session. To save only an excerpt, select the text first. On a phone, long-press to select text.
 
-![Task detail](/screens/task-detail.png)
+New chats get a short local title immediately. On supported local Claude Code and Codex providers, ORC can refine it in the background with one low-cost model request. This does not add a session to history. If you rename the chat, your title takes priority.
 
-**Edit task → View flow** shows the nodes and edges of the task's [flow](./task-flows.md), including loops back for review:
+To avoid the extra request, open **Settings → Agents → Chat**, clear **Generate session titles with AI** and choose **Save chat defaults**.
 
-![Task flow](/screens/task-flow.png)
+Select the chat title for settings, analytics, refresh and supported actions such as **Continue in terminal** and **Compact context**. Select the project beside the title (on a phone, tap the title and choose **Workspace**) to check the host, copy the working folder or see the current branch. Choose the workspace in the composer before sending the first message.
 
-## Sessions
+If ORC reports that a chat reached its history size limit, start a new chat. You can still read the original. ORC checks for 20 million characters of saved message data before each turn, including tool output and formatting. Imported history is excluded. Refreshing or compacting the model’s context does not shrink saved history.
 
-![Sessions](/screens/sessions.png)
+In a session viewer, select the magnifying glass to search the transcript. Open **Session actions** (•••) to copy the resume command, refresh, attach a task, rename, hide or send the session to a host. Linked tasks and scratchpads appear there when available.
 
-Live and archived sessions from Claude Code, Codex, Cursor, Gemini CLI and OpenCode on this machine or the selected host. Working sessions update live; waiting sessions stay available to resume in a terminal or in chat. Search across archived conversations. See [Live sessions](./live-sessions.md).
+Select the chat title and choose **Session analytics** to review usage. In a read-only transcript, open **Session actions** and choose **Analytics**. The **Context breakdown** map and list show what fills the current context, grouped into system and tools, files, shell, skills, agents, MCP, web, other tools, messages and reasoning. Select a category to see its largest items. The breakdown estimates transcript content and reconciles it to the context size the agent recorded. System prompts, tool definitions and any part of the context not stored in the transcript appear as the remaining baseline. The page also summarizes tokens, turns, models, context and cache, tools, skills and compactions; the skills table includes context tokens per skill. Use the turn timeline to switch between tokens, duration and cache views. Select **Raw** to view or copy the JSON payload, and the download icon to save it as `session-analytics-<id>.json`.
 
-## Terminals
+For requests requiring a decision, answer them from **Notifications**. See [Agent questions and approvals](./human-requests.md) and [Notifications](./notifications.md).
 
-![Terminals](/screens/terminals.png)
+## Tasks and activity
 
-Browser terminals for shells and coding agents, with split panes and Files and Git panels beside them. Terminals run on the selected execution host. See [Terminal workspace](./terminal-workspace.md).
+Open **Tasks** to create work, inspect its status and review submitted results. A task may run a saved flow; see [Task flows](./task-flows.md). Activity pages show recent events, jobs, webhook deliveries and audit records. Open a task or session link to inspect its details.
 
-## Projects
+## Knowledge and reusable work
 
-Create, edit and archive projects. A project has a name, description, tags and an optional Git remote URL. Deleting a project deletes its memories and scratchpads and keeps its tasks, jobs and sessions without a project.
+[Search project knowledge](./usage-guide.md) for decisions. Open **Library** to reuse skills, agent profiles and packages.
 
-## Memories
+## Phone and desktop behavior
 
-Short project facts (ports, conventions, decisions) that agents load at session start. Create, edit, and view each memory's change history. Under **Knowledge → Memories**.
+On a phone, chat and Inspector open as full pages. On desktop, drag a divider to resize a panel or double-click to restore its width.
 
-## Knowledge
+The desktop app adds a **Browser** tab to the session inspector when available. Browser actions run in the desktop environment. In a browser you can still chat, review tasks and search project knowledge.
 
-![Knowledge](/screens/knowledge.png)
+### Browser profiles and imports
 
-Knowledge bases: upload PDFs, Office files, HTML, CSV and Markdown, write Markdown in place, or register a folder to copy in. Search returns cited passages. Each knowledge base can have a digest agent that maintains it on a schedule.
+Each chat uses the shared ORC browser profile unless you pick a named profile or **Temporary · this chat only** in the browser options. Named profiles keep logins and imported data separate and survive restarts; temporary profiles and their imported data last for the current app session.
 
-## Jobs
+To import from another browser, open **Browser options → Browser data…** inside the browser panel, or open **Settings → General → Browser → Browser profiles → Import from another browser** and select the target profile there. Scan browser profiles, then choose a source profile:
 
-![Jobs](/screens/jobs.png)
+- **Bookmarks, history and saved passwords** are available for Chromium profiles (Chrome, Edge, Brave, Chromium, Vivaldi). They merge into the target profile. Open the **Bookmarks** and **History** sections of the browser data dialog to visit entries, or use **Fill** in **Saved logins** to fill the matching site's login form in the current browser tab. Saved passwords are encrypted on this computer and are never shown in the list or to agents.
+- **Logins (cookies)** copy cookies for the sites you select. On Windows, Chrome and Edge use app-bound cookie encryption, so ORC cannot copy their cookies from profile files; use the live-browser connection for those logins instead.
+- **Clear imported data** removes the target profile's imported bookmarks, history and saved passwords without signing out its sites. Removing a saved profile or clearing the ORC browser also removes its imported data.
 
-Scheduled and on-demand automation. A job runs a shell command, an agent or creates a task, triggered manually, by cron, by a file watch, once, or by a webhook. Each job keeps its run history with logs and linked agent sessions.
+## Live chat visuals
 
-## Webhooks
+Ask a connected agent to render a chart in chat. Try “Chart the last week of test durations by suite. Link the slowest run.” Give it access to the results first.
 
-Inbound event sources. Configure a webhook once, then connect it to one or more jobs, each with its own event filters and action.
-
-## Attention needed
-
-Questions and approval requests from your agents in one queue. Answer here and the reply goes back to the waiting session. See [Human requests](./human-requests.md).
-
-## Audit
-
-Recorded session summaries and events. Use Sessions to read full conversations or resume an agent.
-
-## Skills
-
-Reusable agent instructions stored as skill folders. Import skills from a repository or from local agent folders, create your own, edit files, view history, and assign skills to projects. See [Skills](./skills.md).
-
-## Packages
-
-Packages bundle instructions, skills and tools for reuse. Launch a package in chat or a terminal on the host and folder you choose. See [Agent packages](./agent-packages.md).
-
-## Agents
-
-Shared specialist agent definitions: instructions, model and tools, reusable across coding agents and packable into packages. Under **Library → Agents**.
-
-## Rules
-
-Applied rules and their outcomes per workspace, plus rule settings for enforcement and agent assignment. See [Agent rules](./agent-rules.md).
+Open **Inspector → Overview → Recents** to find the chart alongside links, tasks and scratchpads. Select the chart to inspect it or jump back to its message. Switch to **Changes** to compare the report with the patch.
 
 ## Scratchpads
 
-Working documents, diagrams and HTML pages that you or an agent create and come back to. Agents use the `pad_*` MCP tools. Share one by copying its link.
+Use **Knowledge → Scratchpads** for a draft you want to revisit. Open the pad, edit it and save a revision. Share its ORC link with an agent that has access to the same project.
 
-## Settings
+In a task, choose **Links → Attach pad**, search for a pad in that project and select it. Expand **Pads** to open the attached work. From a pad, use **Attach task** or expand **Tasks** to open a task. One pad can belong to several tasks. **Detach** removes just that connection.
 
-![Settings](/screens/settings.png)
-
-| Section | Controls |
-| --- | --- |
-| Connection | API URL for this browser |
-| Security | Sign-in status and sign-out, default sign-in lifetime, allowed web origins, access tokens (minted by entering the secret) |
-| Appearance | Theme |
-| Execution host | Run agents, terminals and git locally or on an SSH host from `~/.ssh/config` |
-| Server | **Restart ORC server** (closes terminals, keeps settings, reconnects) |
-| Notifications | Browser push notifications for approvals, questions and chat replies. Needs HTTPS. |
-| Agents | Which coding agents appear in the chat agent picker, channel agent choices and the terminal launcher. Claude Code and Codex are native; Cursor, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Factory Droid, Kimi CLI, Kiro CLI and any custom agent id run through ACPX. The terminal launcher only lists enabled agents installed on the selected host. |
-| Channels | Telegram and Slack connections |
-| Chat | Default models, instructions, tools and permission mode for chat |
-| MCP | Build the MCP config snippet for your agent. See [Connect agents](./connect-agents.md). |
-| Integrations | APIs and MCP servers in the `spec` CLI registry |
-| Knowledge | Parser, embeddings and knowledge defaults |
-| Terminals | Terminal font for new terminals |
-| Storage | Where settings are stored |
-| About | Server, desktop and Electron versions, platform, runtime, data folder, uptime and project links |
-
-![Coding agents settings](/screens/settings-agents.png)
-
-Enabled agents, including custom ACPX ids, appear in the chat agent picker:
-
-![Chat agent picker](/screens/chat-agent-picker.png)
-
-## Desktop app only
-
-The desktop app is an Electron shell around the same dashboard. On top of the browser experience it:
-
-| Capability | Detail |
-| --- | --- |
-| Runs the daemon for you | Starts the bundled `orc` daemon, or attaches to one already running on the configured port |
-| Configures auth | Generates an API secret when none is set and sends it on every request. No sign-in screen. |
-| Installs the CLI | `~/.orc/bin/orc`, added to your shell `PATH` |
-| Tray icon | **Open orc**, **Start at login** toggle, **Quit orc** |
-| Start at login | On by default, starts hidden in the tray |
-| Keeps running when closed | Closing the window hides it; the tray icon and the daemon keep running. **Quit orc** in the tray (or **Cmd+Q** on macOS) quits. |
-| Recovers from crashes | If the daemon stops, offers **Retry** or **Quit** |
-| Remembers the window | Size, position and maximized state |
-
-Quitting the app (**Quit orc**) stops the daemon only if the app started it.
-
-Command-line flags for the app executable:
-
-| Flag | Effect |
-| --- | --- |
-| `--hidden` | Start without opening a window |
-| `--quit` | Quit the running instance and the daemon it started |
-
-Links to other sites open in your system browser. The app has no auto-update; see [Upgrading](./install.md#upgrading).
+A task attachment protects a pad from automatic expiry like a reference in a task description. Archiving the pad hides its attachments until you restore it. Permanently deleting either item clears its connections. Links grant no permissions and start no watches.

@@ -1,8 +1,19 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { Database } from "bun:sqlite";
+import { describe, expect, spyOn, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../config.js";
+import * as execHostNs from "../exec-host.js";
 import {
   connectionSharing,
   describeSshFailure,
@@ -10,9 +21,12 @@ import {
   execHostFor,
   expandHostPath,
   forwardedEnv,
+  hostSqliteQuery,
+  hostWorkingDir,
   isSshTransportFailure,
   LOCAL_HOST,
   listHostDirectories,
+  listHostEntries,
   parseProbe,
   parseSshConfigHosts,
   parseTunnelReady,
@@ -24,6 +38,7 @@ import {
   sshMasterArgv,
   sshTunnelArgv,
 } from "../exec-host.js";
+import { userHome } from "../home.js";
 
 const host: SshExecHost = {
   kind: "ssh",
@@ -35,10 +50,32 @@ const host: SshExecHost = {
 };
 
 test("should resolve local home paths and list the default folder", async () => {
-  expect(await expandHostPath(LOCAL_HOST, "~")).toBe(homedir());
-  expect(await expandHostPath(LOCAL_HOST, "~/projects")).toBe(join(homedir(), "projects"));
+  expect(await expandHostPath(LOCAL_HOST, "~")).toBe(userHome());
+  expect(await expandHostPath(LOCAL_HOST, "~/projects")).toBe(join(userHome(), "projects"));
   expect(await expandHostPath(LOCAL_HOST, "/literal/path")).toBe("/literal/path");
-  expect((await listHostDirectories(LOCAL_HOST, "")).path).toBe(homedir());
+  expect((await listHostDirectories(LOCAL_HOST, "")).path).toBe(userHome());
+});
+
+test("should list files and folders for composer mentions, following folder links and hiding .git", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orc-entries-"));
+  try {
+    mkdirSync(join(root, "src"));
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, "README.md"), "");
+    writeFileSync(join(root, ".env"), "");
+    symlinkSync(join(root, "src"), join(root, "linked"));
+    expect(await listHostEntries(LOCAL_HOST, root)).toEqual([
+      { name: ".env", directory: false },
+      { name: "linked", directory: true },
+      { name: "README.md", directory: false },
+      { name: "src", directory: true },
+    ]);
+    await expect(listHostEntries(LOCAL_HOST, join(root, "missing"))).rejects.toThrow(
+      "Not a readable folder",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 async function runRemote(script: string): Promise<{ code: number; stdout: string }> {
@@ -63,25 +100,29 @@ describe("shQuote", () => {
 describe("remoteCommand", () => {
   test("sources and deletes the env file, records its pid, and runs argv in cwd", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "orc-exec-host-")));
-    const envFile = join(dir, "env");
-    const pidFile = join(dir, "pid");
-    writeFileSync(envFile, envScript({ ORC_TEST_VALUE: "it's $not expanded", "BAD-KEY": "x" }));
-    // A relative read proves the cwd without comparing path formats (MSYS pwd prints /tmp/...).
-    writeFileSync(join(dir, "marker"), "in-cwd");
-    const script = remoteCommand(
-      ["/bin/sh", "-c", 'printf "%s|%s" "$ORC_TEST_VALUE" "$(cat marker)"'],
-      {
-        cwd: dir,
-        envFile,
-        pidFile,
-        login: false,
-      },
-    );
-    const { code, stdout } = await runRemote(script);
-    expect(code).toBe(0);
-    expect(stdout).toBe("it's $not expanded|in-cwd");
-    expect(existsSync(envFile)).toBe(false);
-    expect(Number(readFileSync(pidFile, "utf8").trim())).toBeGreaterThan(0);
+    try {
+      const envFile = join(dir, "env");
+      const pidFile = join(dir, "pid");
+      writeFileSync(envFile, envScript({ ORC_TEST_VALUE: "it's $not expanded", "BAD-KEY": "x" }));
+      // A relative read proves the cwd without comparing path formats (MSYS pwd prints /tmp/...).
+      writeFileSync(join(dir, "marker"), "in-cwd");
+      const script = remoteCommand(
+        ["/bin/sh", "-c", 'printf "%s|%s" "$ORC_TEST_VALUE" "$(cat marker)"'],
+        {
+          cwd: dir,
+          envFile,
+          pidFile,
+          login: false,
+        },
+      );
+      const { code, stdout } = await runRemote(script);
+      expect(code).toBe(0);
+      expect(stdout).toBe("it's $not expanded|in-cwd");
+      expect(existsSync(envFile)).toBe(false);
+      expect(Number(readFileSync(pidFile, "utf8").trim())).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("expands a leading ~ in cwd to the remote home", async () => {
@@ -267,6 +308,7 @@ describe("parseProbe", () => {
       [
         "os=Linux",
         "home=/home/me",
+        "data_home=/data/me",
         "shell=/usr/bin/fish",
         "bin.claude=/home/me/.local/bin/claude",
         "bin.codex=",
@@ -276,6 +318,7 @@ describe("parseProbe", () => {
     expect(probe).toEqual({
       os: "Linux",
       home: "/home/me",
+      dataHome: "/data/me",
       shell: "/usr/bin/fish",
       binaries: {
         claude: "/home/me/.local/bin/claude",
@@ -328,5 +371,48 @@ describe("retryTransientSqlite", () => {
     };
     await expect(retryTransientSqlite(busy, 3, 1)).rejects.toThrow("SQLITE_BUSY");
     expect(calls).toBe(3);
+  });
+});
+
+test("should read a WAL database whose writer removed its shared-memory file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orc-wal-"));
+  const file = join(dir, "state.sqlite");
+  const db = new Database(file);
+  db.run("PRAGMA journal_mode=WAL");
+  db.run("CREATE TABLE t (n INTEGER)");
+  db.run("INSERT INTO t VALUES (7)");
+  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  db.close();
+  rmSync(`${file}-shm`, { force: true });
+  rmSync(`${file}-wal`, { force: true });
+  try {
+    expect(await hostSqliteQuery(LOCAL_HOST, file, "SELECT n FROM t")).toEqual([{ n: 7 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("hostWorkingDir", () => {
+  test("redirects only a container-local cwd on an SSH host, at a path boundary", async () => {
+    const previous = process.env.ORC_HOME;
+    process.env.ORC_HOME = "/data";
+    const ssh = { kind: "ssh", alias: "lab" } as SshExecHost;
+    const homeSpy = spyOn(execHostNs, "hostHome").mockResolvedValue("/home/nir");
+    try {
+      // Local sessions keep their cwd, even under the data home.
+      expect(await hostWorkingDir(LOCAL_HOST, "/data/assistant")).toBe("/data/assistant");
+      // A host-valid folder on the SSH host is untouched.
+      expect(await hostWorkingDir(ssh, "/home/nir/project")).toBe("/home/nir/project");
+      // Container-local folders resolve to the host home.
+      expect(await hostWorkingDir(ssh, "/data")).toBe("/home/nir");
+      expect(await hostWorkingDir(ssh, "/data/assistant")).toBe("/home/nir");
+      expect(await hostWorkingDir(ssh, "/data/assistant/sub")).toBe("/home/nir");
+      // A mere string prefix that is not a path boundary is not container-local.
+      expect(await hostWorkingDir(ssh, "/database")).toBe("/database");
+    } finally {
+      homeSpy.mockRestore();
+      if (previous === undefined) delete process.env.ORC_HOME;
+      else process.env.ORC_HOME = previous;
+    }
   });
 });

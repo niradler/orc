@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { MemoryStore } from "@orc/db/memories";
-import { projects, sessions, tasks } from "@orc/db/schema";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { MemoryStore } from "@orcai/db/memories";
+import { projects, sessions, tasks } from "@orcai/db/schema";
 import { executeTool } from "../tools.js";
 
 const originalActiveProject = process.env.ORC_ACTIVE_PROJECT;
@@ -30,11 +30,25 @@ afterAll(() => {
 const store = () => new MemoryStore(getSqlite());
 
 describe("MCP memory tools", () => {
-  test("should require a project", async () => {
-    await expect(executeTool("memory_list", {})).rejects.toThrow("Memories belong to a project");
+  test("lists across projects without one, but writes still require a project", async () => {
+    // A project-less caller gets every accessible memory instead of a dead end.
+    expect(await executeTool("memory_list", {})).toBe("No memories found.");
     await expect(
       executeTool("memory_create", { name: "no-project", description: "d", content: "c" }),
     ).rejects.toThrow("Memories belong to a project");
+  });
+
+  test("an explicit project wins over the connection's scoped projects", async () => {
+    await executeTool("memory_create", {
+      name: "beta-memory",
+      description: "d",
+      content: "c",
+      project: "mem-b",
+    });
+    const scoped = { projectScopes: [{ id: "scope-a", name: "scope-a" }] };
+    expect(await executeTool("memory_list", {}, scoped)).not.toContain("beta-memory");
+    expect(await executeTool("memory_list", { project: "mem-b" }, scoped)).toContain("beta-memory");
+    await executeTool("memory_delete", { name: "beta-memory", project: "mem-b" });
   });
 
   test("should create, read and list a memory, counting mcp reads", async () => {
@@ -146,7 +160,7 @@ describe("MCP memory tools", () => {
     ).rejects.toThrow("Memory changed since review");
   });
 
-  test("should record the agent session id and list its memories in session_log", async () => {
+  test("should record the agent session id and attribute changes to it", async () => {
     await executeTool(
       "memory_create",
       {
@@ -168,21 +182,11 @@ describe("MCP memory tools", () => {
       { agentSessionId: "native-session-2" },
     );
     expect(store().get("mem-b", "session-fact").session_id).toBe("native-session-1");
-
-    const logged = await executeTool("session_log", {
-      agent: "test",
-      summary: "Did work",
-      session_id: "native-session-1",
-      project: "mem-b",
-    });
-    expect(logged).toMatch(/^Session logged:/);
-    const row = getSqlite()
-      .query<{ summary: string }, []>(
-        "SELECT summary FROM sessions WHERE summary LIKE 'Did work%' LIMIT 1",
-      )
-      .get();
-    expect(row?.summary).toContain("Memories: session-fact");
-    expect(row?.summary).not.toContain("other-fact");
+    const changes = store()
+      .sessionChanges("native-session-1")
+      .map((change) => change.memory_name);
+    expect(changes).toContain("session-fact");
+    expect(changes).not.toContain("other-fact");
   });
 });
 
@@ -267,4 +271,42 @@ describe("Memory context and search", () => {
     expect(before).toContain("[memory] deploy-cited (project: mem-a)");
     expect(before).toContain("[memory] deploy-loose (project: mem-a)");
   });
+});
+
+test("should expose one shared fact across projects and never infer a writer from session metadata", async () => {
+  const input = {
+    global: true,
+    name: "shared-zone",
+    description: "shared convention",
+    content: "UTC",
+    priority: 100,
+  };
+  await expect(
+    executeTool("memory_create", input, { agentSessionId: "assistant" }),
+  ).rejects.toThrow("session_send");
+  await expect(executeTool("memory_create", { ...input, project: "mem-a" })).rejects.toThrow(
+    "global or project",
+  );
+  await executeTool("memory_create", input, {
+    memoryPrincipal: () => ({ kind: "agent", instance: "assistant", thread: "verified" }),
+  });
+  for (const project of ["mem-a", "mem-b"]) {
+    expect(await executeTool("memory_read", { project, name: input.name })).toContain("UTC");
+    expect(await executeTool("context", { project })).toContain("[global]");
+  }
+  await executeTool("memory_create", {
+    ...input,
+    global: false,
+    project: "mem-a",
+    content: "local",
+    description: "override",
+  });
+  expect(await executeTool("memory_read", { project: "mem-a", name: input.name })).toContain(
+    "local",
+  );
+  expect(await executeTool("memory_read", { project: "mem-b", name: input.name })).toContain("UTC");
+  expect(await executeTool("memory_list", { global: true })).not.toContain("override");
+  expect(await executeTool("memory_list", { project: "mem-a", q: "shared-zone" })).not.toContain(
+    "shared convention",
+  );
 });

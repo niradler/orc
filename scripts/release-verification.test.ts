@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publishDockerRelease } from "./release-docker.js";
@@ -24,6 +24,10 @@ const bytes = Buffer.from("prepared release archive");
 const revision = "a".repeat(40);
 const digest = `sha256:${"b".repeat(64)}`;
 let sequence = 0;
+
+afterAll(() => {
+  rmSync(folder, { recursive: true, force: true });
+});
 
 function prepared(): ReturnType<typeof npmArtifact> {
   const file = join(folder, `release-${sequence++}.tgz`);
@@ -400,6 +404,28 @@ describe("release completion", () => {
     expect(releaseIsComplete(release)).toBe(false);
     release.completed.push("verify");
     expect(releaseIsComplete(release)).toBe(true);
+  });
+
+  test("should require a non-empty install waiver or completed installation", () => {
+    const release = state();
+    release.completed = RELEASE_STAGES.filter((stage) => stage !== "install");
+    expect(releaseIsComplete(release)).toBe(false);
+    release.install_waiver = "   ";
+    expect(releaseIsComplete(release)).toBe(false);
+    release.install_waiver = "Nir: skip the local installation update";
+    expect(releaseIsComplete(release)).toBe(true);
+    release.verification_required = true;
+    expect(releaseIsComplete(release)).toBe(false);
+    release.completed.push("verify");
+    expect(releaseIsComplete(release)).toBe(true);
+  });
+
+  test("should report a skipped local installation honestly in release notes", () => {
+    const notes = verifiedReleaseNotes("Authored notes.", "1.2.3", digest, {
+      installSkipped: true,
+    });
+    expect(notes).toContain("Local desktop installation and daemon update were skipped");
+    expect(notes).not.toContain("local desktop and daemon version verified");
   });
 
   test("should preserve authored release notes and update the managed summary without duplication", () => {

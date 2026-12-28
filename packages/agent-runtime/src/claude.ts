@@ -4,9 +4,10 @@ import {
   hostExec,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { ACPX_CAPABILITIES } from "./capabilities.js";
 import { sessionExecHost } from "./execution-host.js";
 import { endStdin, readProcessOutput, writeToStdin } from "./io.js";
 import { ORC_TOOLS_RULE, type OrcMcpConfigFile, writeOrcMcpConfigFile } from "./orc-mcp.js";
@@ -49,6 +50,7 @@ type ClaudeStdoutMsg = {
   input?: unknown;
   is_error?: boolean | undefined;
   usage?: unknown;
+  duration_ms?: number | undefined;
 };
 
 type StreamState = {
@@ -57,7 +59,7 @@ type StreamState = {
   lastAssistantText: string;
 };
 
-function buildClaudeEnv(): Record<string, string> {
+function buildClaudeEnv(overrides: Record<string, string> = {}): Record<string, string> {
   const allowed = new Set([
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
@@ -84,10 +86,12 @@ function buildClaudeEnv(): Record<string, string> {
       env[k] = v;
     }
   }
-  return env;
+  return { ...env, ...overrides };
 }
 
-async function findClaudeCli(host: ExecHost): Promise<string | null> {
+async function findClaudeCli(host: ExecHost, override?: string): Promise<string | null> {
+  if (host.kind === "local" && override)
+    return Bun.which(override, { PATH: process.env.PATH ?? "" });
   const found = await hostBinary(host, "claude");
   if (!found) return null;
   return found.replaceAll("\\", "/");
@@ -127,6 +131,8 @@ export class ClaudeSession implements AgentSession {
   private drainOutput: () => Promise<void> = async () => {};
   private cwd: string;
   private runtimeSessionId: string | undefined;
+  /** The first send resumes the source with `--fork-session`; later sends resume the new id. */
+  private forkPending: boolean;
   private readonly claudePath: string;
   private readonly autoApprove: boolean;
   private readonly model: string | undefined;
@@ -134,12 +140,18 @@ export class ClaudeSession implements AgentSession {
   private readonly useOrcMcp: boolean;
   private readonly orcMcpProject: string | undefined;
   private readonly orcMcpMode: SessionOpts["orcMcpMode"];
+  private readonly previewSession: string | undefined;
   private readonly host: ExecHost;
 
-  constructor(opts: SessionOpts, claudePath: string, host: ExecHost) {
+  constructor(
+    private readonly opts: SessionOpts,
+    claudePath: string,
+    host: ExecHost,
+  ) {
     this.host = host;
     this.cwd = opts.cwd;
     this.runtimeSessionId = opts.runtimeSessionId;
+    this.forkPending = !!opts.forkSourceRuntimeId;
     this.claudePath = claudePath;
     this.autoApprove = opts.autoApprove ?? false;
     this.model = opts.model;
@@ -147,6 +159,7 @@ export class ClaudeSession implements AgentSession {
     this.useOrcMcp = opts.orcMcp ?? false;
     this.orcMcpProject = opts.orcMcpProject;
     this.orcMcpMode = opts.orcMcpMode;
+    this.previewSession = opts.orcPreviewSessionId ?? opts.attentionContext?.chatThreadId;
   }
 
   private mcpConfig: OrcMcpConfigFile | null = null;
@@ -159,7 +172,14 @@ export class ClaudeSession implements AgentSession {
   private async spawn(extraArgs: string[] = [], printPrompt?: string | undefined): Promise<void> {
     this.releaseMcpConfig();
     if (this.toolAllowlist !== undefined || this.useOrcMcp)
-      this.mcpConfig = await writeOrcMcpConfigFile(this.host, this.orcMcpProject, this.orcMcpMode);
+      this.mcpConfig = await writeOrcMcpConfigFile(
+        this.host,
+        this.orcMcpProject,
+        this.orcMcpMode,
+        "claude",
+        undefined,
+        this.previewSession,
+      );
     const args = [
       this.claudePath,
       "-p",
@@ -192,7 +212,8 @@ export class ClaudeSession implements AgentSession {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
-      env: buildClaudeEnv(),
+      env: buildClaudeEnv(this.opts.env),
+      passEnv: Object.keys(this.opts.env ?? {}),
     });
     this.proc = handle.proc;
     this.killProc = handle.kill;
@@ -286,7 +307,11 @@ export class ClaudeSession implements AgentSession {
       if (msg.session_id) this.runtimeSessionId = msg.session_id;
       this.push({
         type: "result",
-        data: { runtimeSessionId: this.runtimeSessionId, usage: msg.usage },
+        data: {
+          runtimeSessionId: this.runtimeSessionId,
+          usage: msg.usage,
+          durationMs: msg.duration_ms,
+        },
       });
       this.done = true;
       this.resolveNext?.();
@@ -340,7 +365,14 @@ export class ClaudeSession implements AgentSession {
     if (this.proc) {
       await this.close().catch(() => {});
     }
-    const resumeArgs = this.runtimeSessionId ? ["--resume", this.runtimeSessionId] : [];
+    const forkId =
+      !this.runtimeSessionId && this.forkPending ? this.opts.forkSourceRuntimeId : undefined;
+    const resumeArgs = this.runtimeSessionId
+      ? ["--resume", this.runtimeSessionId]
+      : forkId
+        ? ["--resume", forkId, "--fork-session"]
+        : [];
+    this.forkPending = false;
     this.runtimeSessionId = undefined;
     this.done = false;
     this.state.hasReceivedResult = false;
@@ -400,6 +432,7 @@ export class ClaudeSession implements AgentSession {
 function createClaudeBackend(): AgentBackend {
   return {
     name: "claude-cli",
+    capabilities: { ...ACPX_CAPABILITIES, toolOutput: false, fork: true },
     profileCapabilities: { model: true, toolAllowlist: true },
 
     async describe(): Promise<BackendDescription> {
@@ -417,10 +450,10 @@ function createClaudeBackend(): AgentBackend {
       };
     },
 
-    async preflight() {
-      const host = resolveExecHost();
+    async preflight(opts = {}) {
+      const host = sessionExecHost(opts);
       try {
-        const path = await findClaudeCli(host);
+        const path = await findClaudeCli(host, opts.providerExecutable);
         if (!path) return { ok: false, error: claudeMissing(host) };
         const result = await hostExec(host, [path, "--version"], {
           timeoutMs: 30_000,
@@ -445,7 +478,7 @@ function createClaudeBackend(): AgentBackend {
 
     async startSession(opts) {
       const host = sessionExecHost(opts);
-      const path = await findClaudeCli(host);
+      const path = await findClaudeCli(host, opts.providerExecutable);
       if (!path) throw new Error(claudeMissing(host));
       const session = new ClaudeSession(opts, path, host);
       await session.start(opts);
@@ -454,10 +487,24 @@ function createClaudeBackend(): AgentBackend {
 
     async resumeSession(runtimeSessionId, opts) {
       const host = sessionExecHost(opts);
-      const path = await findClaudeCli(host);
+      const path = await findClaudeCli(host, opts.providerExecutable);
       if (!path) throw new Error(claudeMissing(host));
       const session = new ClaudeSession({ ...opts, runtimeSessionId }, path, host);
       await session.start({ ...opts, runtimeSessionId });
+      return session;
+    },
+
+    async forkSession(sourceRuntimeId, opts) {
+      const host = sessionExecHost(opts);
+      const path = await findClaudeCli(host, opts.providerExecutable);
+      if (!path) throw new Error(claudeMissing(host));
+      // The fork id is minted by the CLI on the first send, so start() stays lazy.
+      const session = new ClaudeSession(
+        { ...opts, forkSourceRuntimeId: sourceRuntimeId },
+        path,
+        host,
+      );
+      await session.start({ ...opts, forkSourceRuntimeId: sourceRuntimeId });
       return session;
     },
 

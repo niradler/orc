@@ -1,4 +1,4 @@
-import { type Scratchpad, scratchpadFilename } from "@orc/core/scratchpad";
+import { type Scratchpad, scratchpadFilename } from "@orcai/core/scratchpad";
 import { Shield, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, getApiUrl } from "@/api/client";
@@ -6,6 +6,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SourceCodeEditor } from "@/components/SourceCodeEditor";
 import { Button } from "@/components/ui/button";
 import { staysInApi } from "@/lib/api-path";
+import { withOrcKit } from "@/lib/orc-kit";
+import { useBackground, useTheme } from "@/lib/theme";
 import { useViewParam } from "@/lib/view-params";
 import { ModeButton, PadSaveBar } from "./PadSaveBar";
 import { usePadDraft } from "./usePadDraft";
@@ -121,8 +123,15 @@ export function HtmlPreview({
   trusted?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const { theme } = useTheme();
+  const background = useBackground();
   // biome-ignore lint/correctness/useExhaustiveDependencies: each new document gets a new nonce
   const nonce = useMemo(() => (trusted ? newNonce() : ""), [trusted, html]);
+  // The kit makes the pad read as a native view; a theme flip rebuilds the document it follows.
+  const srcDoc = useMemo(() => {
+    const kitted = withOrcKit(html, theme, background);
+    return nonce ? withBridge(kitted, nonce) : kitted;
+  }, [html, theme, background, nonce]);
   useEffect(() => {
     if (!nonce) return;
     const onMessage = (event: MessageEvent) => {
@@ -143,7 +152,7 @@ export function HtmlPreview({
       title={`${title} preview`}
       sandbox={SANDBOX}
       referrerPolicy="no-referrer"
-      srcDoc={nonce ? withBridge(html, nonce) : html}
+      srcDoc={srcDoc}
       className={`h-(--pad-height,70vh) w-full border bg-white ${trusted ? "border-destructive" : "border-outline-variant"}`}
     />
   );
@@ -244,7 +253,7 @@ export function ScratchpadHtmlEditor({ pad }: { pad: Scratchpad }) {
       <ConfirmDialog
         open={confirming}
         title="Render with ORC access?"
-        description="The page's scripts will be able to call the ORC API as you through orc.fetch: read and change anything, including starting agents and terminals. They stay in the sandbox; the dashboard does not hand them your API secret, though API calls such as terminals can reach anything you can. Only do this for a page you trust. Access ends when you go back to the sandbox, leave the page, or someone else edits it."
+        description="The page's scripts can call the ORC API as you through orc.fetch, including starting agents and terminals. The dashboard never hands them your API secret. Only render a page you trust; access ends in the sandbox or when you leave."
         confirmLabel="Render with access"
         variant="destructive"
         onCancel={() => setConfirming(false)}

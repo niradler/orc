@@ -4,9 +4,11 @@ import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { type AgentFull, type AgentSetup, api } from "@/api/client";
 import { AgentEditor } from "@/components/AgentEditor";
+import { AgentInstances } from "@/components/AgentInstances";
 import { CodeEditor } from "@/components/CodeEditor";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ErrorState } from "@/components/ErrorState";
+import { HelpPopover } from "@/components/HelpPopover";
 import { PackageRunDialog } from "@/components/PackageRunDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -18,7 +20,7 @@ import { useDetailRoute } from "@/hooks/useDetailRoute";
 import { useViewParam } from "@/lib/view-params";
 import { workspaceDestination } from "@/lib/workspace-navigation";
 
-export default function Agents({ embedded = false }: { embedded?: boolean }) {
+export default function Agents() {
   const location = useLocation();
   const projectId = new URLSearchParams(location.search).get("project") ?? "all";
   const [editorMode, setEditorMode] = useViewParam<"read" | "edit" | "split">(
@@ -32,10 +34,7 @@ export default function Agents({ embedded = false }: { embedded?: boolean }) {
     queryKey: ["agents"],
     queryFn: () => api.agents.list(),
   });
-  const { selectedId, openDetail, closeDetail } = useDetailRoute(
-    embedded ? "/packages/agents" : "/agents",
-    "agentId",
-  );
+  const { selectedId, openDetail, closeDetail } = useDetailRoute("/packages/agents", "agentId");
   const agent = useQuery({
     queryKey: ["agent", selectedId],
     queryFn: () => api.agents.get(selectedId as string),
@@ -44,6 +43,7 @@ export default function Agents({ embedded = false }: { embedded?: boolean }) {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<AgentFull>();
   const [deleting, setDeleting] = useState(false);
+  const [persistentProfile, setPersistentProfile] = useState<string>();
   const [launch, setLaunch] = useState<AgentSetup>();
   const create = useMutation({
     mutationFn: api.agents.create,
@@ -86,8 +86,8 @@ export default function Agents({ embedded = false }: { embedded?: boolean }) {
   return (
     <div className="space-y-4">
       <ViewHeader
-        title={embedded ? "Agent definitions" : "Agents"}
-        level={embedded ? 2 : 1}
+        title="Agents"
+        level={1}
         meta={agents.data?.agents.length ?? 0}
         help="Shared specialist instructions, models and tools for connected coding agents. Add definitions to packages for reuse."
         action={
@@ -137,6 +137,10 @@ export default function Agents({ embedded = false }: { embedded?: boolean }) {
             </Button>
           </div>
         }
+      />
+      <AgentInstances
+        newProfile={persistentProfile}
+        clearProfile={() => setPersistentProfile(undefined)}
       />
       {(agents.data?.broken ?? []).map((issue) => (
         <p key={issue.path} role="alert" className="text-destructive">
@@ -227,6 +231,16 @@ export default function Agents({ embedded = false }: { embedded?: boolean }) {
                   >
                     Launch agent
                   </Button>
+                  {agent.data.source !== "project" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="agent-persist"
+                      onClick={() => setPersistentProfile(agent.data?.id)}
+                    >
+                      Create persistent agent
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     data-testid="agent-edit"
@@ -290,19 +304,21 @@ export default function Agents({ embedded = false }: { embedded?: boolean }) {
                   <summary className="cursor-pointer text-muted-foreground">
                     Source and configuration
                   </summary>
-                  <p className="my-3 text-xs text-muted-foreground break-all">
-                    {agent.data.id} · {agent.data.source} definition
-                  </p>
+                  <div className="my-3 flex items-center gap-1">
+                    <p className="text-xs text-muted-foreground break-all">
+                      {agent.data.id} · {agent.data.source} definition
+                    </p>
+                    <HelpPopover label="Using this agent in a flow" testId="agent-flow-help">
+                      To use this agent in a flow, set <code>"agent": "{agent.data.id}"</code> on
+                      its agent node.
+                    </HelpPopover>
+                  </div>
                   <pre
                     data-testid="agent-fields"
                     className="max-h-80 overflow-auto rounded bg-background p-3 text-xs"
                   >
                     {JSON.stringify(agent.data.fields, null, 2)}
                   </pre>
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    To use this agent in a flow, set <code>"agent": "{agent.data.id}"</code> on its
-                    agent node.
-                  </p>
                 </details>
               </div>
             ) : (

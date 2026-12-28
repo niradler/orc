@@ -1,29 +1,57 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { DEFAULT_ENABLED_AGENTS } from "@orcai/core/coding-agents";
 import { expect, test } from "@playwright/test";
-import { chooseChatAgent, openChatSettings } from "./_chat-ui";
+import { chooseChatAgent, openChatSettings, showSessionSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
+
+let previousSettings: { agents?: string[]; chat?: unknown };
+
+// Narrowing the enabled agents disables the codex provider and moves the chat default
+// to claude. Restore the prior state so later specs keep the pristine codex default;
+// resetting only `chat` cannot recover it while codex stays disabled.
+test.beforeEach(async ({ request }) => {
+  const current = await request.get("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+  });
+  expect(current.ok()).toBe(true);
+  previousSettings = await current.json();
+  const response = await request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: { agents: ["claude", "gemini"], chat: ChatSettingsSchema.parse({ mcp: "native" }) },
+  });
+  expect(response.ok()).toBe(true);
+});
+test.afterEach(async ({ request }) => {
+  const response = await request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: {
+      agents: previousSettings.agents ?? [...DEFAULT_ENABLED_AGENTS],
+      chat: ChatSettingsSchema.parse(previousSettings.chat ?? {}),
+    },
+  });
+  expect(response.ok()).toBe(true);
+});
 
 for (const width of [390, 1440]) {
   test(`agent-specific launch options apply and survive conversation reopen at ${width}px`, async ({
     page,
-    request,
   }, info) => {
-    await request.patch("/api/settings", {
-      headers: { Authorization: `Bearer ${API_SECRET}` },
-      data: { chat: ChatSettingsSchema.parse({ mcp: "native" }) },
-    });
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
     await page.setViewportSize({ width, height: 900 });
-    await gotoView(page, "dashboard");
+    await gotoView(page, "activity");
     await page.goto("/?chat=open");
     const editor = page.getByTestId("chat-agent-options-input");
     const apply = page.getByTestId("chat-agent-options-apply");
     await chooseChatAgent(page, "gemini");
-    await openChatSettings(page);
+    await openChatSettings(page, "customize");
     await page.getByTestId("chat-agent-options").locator("summary").click();
-    await expect(page.getByTestId("chat-agent-options-help")).toContainText("--approve-all");
+    await page.getByTestId("chat-agent-options-help").focus();
+    await expect(page.getByTestId("chat-agent-options-help-content")).toContainText(
+      "--approve-all",
+    );
+    await page.keyboard.press("Escape");
     await editor.fill('["--format", "text"]');
     await apply.click();
     await expect(page.getByTestId("chat-agent-options-error")).toContainText(
@@ -36,7 +64,7 @@ for (const width of [390, 1440]) {
     );
     await page.keyboard.press("Escape");
     await chooseChatAgent(page, "claude");
-    await openChatSettings(page);
+    await openChatSettings(page, "customize");
     await page.getByTestId("chat-agent-options").locator("summary").click();
     await expect(editor).toHaveValue("{}");
     await editor.fill('{"permissionMode":"bypassPermissions","maxTurns":3,"effort":"low"}');
@@ -56,7 +84,7 @@ for (const width of [390, 1440]) {
       },
     });
     await expect(page.getByTestId("chat-input").filter({ visible: true })).toBeEnabled();
-    await openChatSettings(page);
+    await openChatSettings(page, "customize");
     await page.getByTestId("chat-agent-options").locator("summary").click();
     await editor.fill('["--deny-all", "--timeout", "20"]');
     const saved = page.waitForResponse(
@@ -71,8 +99,9 @@ for (const width of [390, 1440]) {
     );
     await page.reload();
     await page.getByTestId("chat-sessions-button").filter({ visible: true }).click();
+    await showSessionSection(page, "recents");
     await page.getByTestId("chat-session-select").filter({ hasText: title }).click();
-    await openChatSettings(page);
+    await openChatSettings(page, "customize");
     await page.getByTestId("chat-agent-options").locator("summary").click();
     await expect(editor).toHaveValue(JSON.stringify(["--deny-all", "--timeout", "20"], null, 2));
     await page.keyboard.press("Escape");

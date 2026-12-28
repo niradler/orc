@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { inFixtureBatches } from "../fixtures/batches.js";
 import { settingsSection } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import { apiDelete, apiGet, apiPost, gotoView, selectProject, tid } from "./_helpers";
@@ -70,13 +71,10 @@ for (const width of [1440, 390]) {
       await expect(page.getByTestId("rule-policy-project")).toHaveValue(late.id);
 
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByTestId("channel-add").click();
       const editor = page.getByTestId("channel-editor").filter({ visible: true });
-      await editor
-        .locator("summary")
-        .filter({ hasText: /^Inbound routing/ })
-        .click();
+      await editor.getByTestId("channel-routing").click();
       await editor.getByRole("button", { name: "Add routing rule", exact: true }).click();
       await editor.getByTestId("channel-route-project").selectOption(late.id);
       await expect(editor.getByTestId("channel-route-project")).toHaveValue(late.id);
@@ -88,7 +86,9 @@ for (const width of [1440, 390]) {
         path: `../../.claude/docs/channels-project-pagination-${width}.png`,
       });
     } finally {
-      await Promise.all(projects.map((project) => apiDelete(request, `/projects/${project.id}`)));
+      await inFixtureBatches(projects, (project) =>
+        apiDelete(request, `/projects/${project.id}?ttl_days=0`),
+      );
     }
   });
 }

@@ -1,11 +1,21 @@
 import {
+  TERMINAL_LAUNCH_SUPPORT,
+  type TerminalLaunchOptions,
+  terminalLaunchArgs,
+} from "@orcai/core/chat-options";
+import {
   agentForSessionBackend,
   CODING_AGENTS,
   type CodingAgent,
   codingAgent,
   enabledAgents,
-} from "@orc/core/coding-agents";
-import { ValidationError } from "@orc/core/errors";
+} from "@orcai/core/coding-agents";
+import { ValidationError } from "@orcai/core/errors";
+import {
+  providerExecutable,
+  providerForAgent,
+  resolveProviderEnvironment,
+} from "@orcai/core/provider-service";
 
 export const LAUNCH_KINDS: readonly string[] = ["shell", ...CODING_AGENTS.map((agent) => agent.id)];
 
@@ -35,7 +45,7 @@ export interface LaunchDeps {
   which: (command: string) => string | null;
   isDirectory: (path: string) => boolean | Promise<boolean>;
   home: string;
-  shell?: string | undefined;
+  shell?: string | readonly string[] | undefined;
 }
 
 export interface LiveSessionRef {
@@ -48,6 +58,8 @@ export interface LaunchRequest {
   kind?: LaunchKind | undefined;
   cwd?: string | null | undefined;
   live?: LiveSessionRef;
+  /** Fork the live session's history into a new native session instead of resuming it. */
+  fork?: boolean | undefined;
 }
 
 export interface Launch {
@@ -57,6 +69,65 @@ export interface Launch {
   resume: boolean;
   host?: string | null | undefined;
   spawnArgv?: string[] | undefined;
+  env?: Record<string, string>;
+  openCode?: { argv: string[]; model?: string; default_agent?: "plan" };
+}
+
+export function providerLaunchDeps(
+  kind: string,
+  providerId: string | undefined,
+  deps: LaunchDeps,
+  remote = false,
+  resuming = false,
+): LaunchDeps {
+  if (kind === "shell") {
+    if (providerId) throw new ValidationError("A shell cannot use a coding provider.");
+    return deps;
+  }
+  const profile = providerForAgent(kind, providerId, resuming || !providerId);
+  const executable = remote ? undefined : providerExecutable(profile);
+  if (!executable) return deps;
+  const resolved = Bun.which(executable, { PATH: process.env.PATH ?? "" });
+  if (!resolved) throw new ValidationError("The provider executable could not be found.");
+  return {
+    ...deps,
+    which: (command) =>
+      codingAgent(kind)?.binaries.includes(command) ? resolved : deps.which(command),
+  };
+}
+
+export function configureProviderLaunch(
+  launch: Launch,
+  providerId?: string,
+  resuming = false,
+  options: TerminalLaunchOptions = {},
+): Launch {
+  if (launch.kind === "shell") {
+    if (providerId) throw new ValidationError("A shell cannot use a coding provider.");
+    if (options.model || options.effort || options.permissionMode)
+      throw new ValidationError("A shell takes no model, effort or mode.");
+    return launch;
+  }
+  const profile = providerForAgent(launch.kind, providerId, resuming || !providerId);
+  const model =
+    options.model ||
+    (profile?.model && TERMINAL_LAUNCH_SUPPORT[launch.kind] ? profile.model : undefined);
+  let args: string[];
+  try {
+    args = terminalLaunchArgs(launch.kind, { ...options, model });
+  } catch (error) {
+    throw new ValidationError(error instanceof Error ? error.message : String(error));
+  }
+  const configured: Launch = { ...launch, argv: [...launch.argv, ...args] };
+  if (profile) configured.env = resolveProviderEnvironment(profile).env;
+  if (launch.kind === "opencode" && args.length > 0) {
+    configured.openCode = {
+      argv: launch.argv,
+      ...(model ? { model } : {}),
+      ...(options.permissionMode === "plan" ? { default_agent: "plan" } : {}),
+    };
+  }
+  return configured;
 }
 
 export function isValidSessionId(id: string): boolean {
@@ -64,7 +135,11 @@ export function isValidSessionId(id: string): boolean {
 }
 
 export function defaultShell(deps: LaunchDeps): string[] | null {
-  if (deps.shell) return [deps.shell];
+  if (deps.shell) {
+    if (typeof deps.shell === "string") return [deps.shell];
+    if (!deps.shell.length) throw new ValidationError("A shell command needs an executable");
+    return [...deps.shell];
+  }
   if (deps.platform === "win32") {
     const pwsh = deps.which("pwsh");
     if (pwsh) return [pwsh, "-NoLogo"];
@@ -115,8 +190,21 @@ export async function resumeLaunch(live: LiveSessionRef, deps: LaunchDeps): Prom
   return { kind: agent.id, argv, cwd: await checkedCwd(live.cwd, deps), resume: true };
 }
 
+/** A fork copies the source history into a new native session; the source is left untouched. */
+export async function forkLaunch(live: LiveSessionRef, deps: LaunchDeps): Promise<Launch> {
+  const agent = agentForSessionBackend(live.agent);
+  if (!agent?.forkArgs)
+    throw new ValidationError(
+      `Fork is not supported for ${live.agent} sessions; fork the conversation in chat instead`,
+    );
+  if (!live.session_id) throw new ValidationError("Session has no agent session id to fork");
+  if (!isValidSessionId(live.session_id)) throw new ValidationError("Malformed session id");
+  const argv = [resolveBinary(agent, deps), ...agent.forkArgs(live.session_id)];
+  return { kind: agent.id, argv, cwd: await checkedCwd(live.cwd, deps), resume: true };
+}
+
 export async function buildLaunch(req: LaunchRequest, deps: LaunchDeps): Promise<Launch> {
-  if (req.live) return resumeLaunch(req.live, deps);
+  if (req.live) return req.fork ? forkLaunch(req.live, deps) : resumeLaunch(req.live, deps);
   const kind = req.kind ?? "shell";
   if (!LAUNCH_KINDS.includes(kind)) throw new ValidationError(`Unknown terminal kind: ${kind}`);
   const cwd = (await checkedCwd(req.cwd, deps)) ?? deps.home;

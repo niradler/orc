@@ -1,19 +1,28 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HumanRequest } from "@orc/core/human-requests";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { expect, test } from "@playwright/test";
 import {
   API_BASE,
   AUTH_HEADERS,
   apiGet,
   apiPost,
+  closeNotificationInbox,
   gotoView,
+  notificationInbox,
   repoRoot,
   reviewAttentionRequest,
   tid,
 } from "./_helpers";
+
+const tempDirs: string[] = [];
+
+test.afterEach(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  tempDirs.length = 0;
+});
 
 test("should show dated unavailable questions and contextual help on desktop and phone", async ({
   page,
@@ -45,7 +54,7 @@ test("should show dated unavailable questions and contextual help on desktop and
       seed.once("error", reject);
     }),
   ).toBe(0);
-  await gotoView(page, "attention");
+  await gotoView(page, "notifications");
   const card = page.getByTestId(`attention-request-${entry.id}`);
   await reviewAttentionRequest(card);
   await card.getByTestId("attention-details-toggle").click();
@@ -64,17 +73,17 @@ test("should show dated unavailable questions and contextual help on desktop and
       "datetime",
       new Date(entry.created_at).toISOString(),
     );
-    await expect(page.getByTestId("view-title")).toHaveText("Attention needed");
-    await page.mouse.move(0, 0);
-    await page.getByTestId("view-help").hover();
-    await expect(page.getByTestId("view-help-content")).toContainText(
-      "Live Codex questions can also appear as session notices.",
-    );
+    await expect(
+      notificationInbox(page).getByRole("heading", { name: "Notifications", exact: true }),
+    ).toBeVisible();
     await page.screenshot({
       path: `../../.claude/docs/attention-${width}-${theme}.png`,
       fullPage: true,
+      animations: "disabled",
     });
-    await page.keyboard.press("Escape");
+    await closeNotificationInbox(page);
+    await expect(notificationInbox(page)).toHaveCount(0);
+    await page.locator('[data-testid="notification-bell"]:visible').first().click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
@@ -93,7 +102,11 @@ test("should show dated unavailable questions and contextual help on desktop and
     }),
   ).toBe(0);
   await page.reload();
-  await expect(card).toHaveCount(0);
+  await page.getByTestId("notifications-show-read").click();
+  const history = page.locator(`[data-source-id="${entry.id}"]`);
+  await expect(history).toBeVisible();
+  await history.getByRole("button", { name: /Review request/ }).click();
+  await expect(card.getByTestId("attention-state")).toContainText("Cancelled");
   const cancelled = await apiGet<HumanRequest>(request, `/human-requests/${entry.id}`);
   expect(cancelled.status).toBe("cancelled");
   expect(cancelled.delivered_at).toBeNull();
@@ -153,7 +166,7 @@ test("should continue a waiting CLI after answering through the reloaded inbox",
   );
   child.stdin.end();
   try {
-    await gotoView(page, "attention");
+    await gotoView(page, "notifications");
     await expect
       .poll(async () => {
         if (child.exitCode !== null) throw new Error(`CLI exited ${child.exitCode}: ${errors}`);
@@ -185,7 +198,7 @@ test("should continue a waiting CLI after answering through the reloaded inbox",
     });
     expect(duplicate.status()).toBe(409);
     await apiPost(request, `/human-requests/${pending.id}/acknowledge`, { version: 2 });
-    await expect(card).toHaveCount(0);
+    await expect(card.getByTestId("attention-state")).toContainText("Delivered");
   } finally {
     if (child.exitCode === null) child.kill();
   }
@@ -201,7 +214,7 @@ test("should show exact approval action, retain denial after reload and allow fr
     origin: { backend: "claude", session_id: tid("approval"), request_id: "approval" },
     action: { tool: "Bash", input: { command: "pwd" }, cwd: "/workspace", host: "demo-host" },
   });
-  await gotoView(page, "attention");
+  await gotoView(page, "notifications");
   const card = page.getByTestId(`attention-request-${approval.id}`);
   await expect(card.getByTestId("attention-review")).toContainText("demo-host");
   await reviewAttentionRequest(card);
@@ -212,6 +225,7 @@ test("should show exact approval action, retain denial after reload and allow fr
   });
   await card.getByTestId("attention-deny").click();
   await page.reload();
+  await page.getByTestId("notifications-show-read").click();
   await reviewAttentionRequest(card);
   await expect(card.getByTestId("attention-response")).toHaveText("Denied");
   const question = await apiPost<HumanRequest>(request, "/human-requests", {
@@ -237,7 +251,7 @@ test("should preserve multiple selections and cancel a pending request", async (
     multi_select: true,
     origin: { backend: "claude", session_id: tid("multi"), request_id: "checks" },
   });
-  await gotoView(page, "attention");
+  await gotoView(page, "notifications");
   const card = page.getByTestId(`attention-request-${question.id}`);
   await reviewAttentionRequest(card);
   await card.getByTestId("attention-choice-Unit").click();
@@ -258,7 +272,7 @@ test("should preserve multiple selections and cancel a pending request", async (
   const cancelledCard = page.getByTestId(`attention-request-${pending.id}`);
   await reviewAttentionRequest(cancelledCard);
   await cancelledCard.getByTestId("attention-cancel").click();
-  await expect(cancelledCard).toHaveCount(0);
+  await expect(cancelledCard.getByTestId("attention-state")).toContainText("Cancelled");
   expect((await apiGet<HumanRequest>(request, `/human-requests/${pending.id}`)).status).toBe(
     "cancelled",
   );
@@ -274,14 +288,14 @@ test("should allow dismissing an answer its agent never collects", async ({ page
     version: entry.version,
     response: { kind: "question", answer: "Yes" },
   });
-  await gotoView(page, "attention");
+  await gotoView(page, "notifications");
   const card = page.getByTestId(`attention-request-${entry.id}`);
   await reviewAttentionRequest(card);
   await expect(card.getByTestId("attention-state")).toHaveText(
     "Answered · agent hasn't picked it up",
   );
   await card.getByTestId("attention-cancel").click();
-  await expect(card).toHaveCount(0);
+  await expect(card.getByTestId("attention-state")).toContainText("Cancelled");
   expect((await apiGet<HumanRequest>(request, `/human-requests/${entry.id}`)).status).toBe(
     "cancelled",
   );
@@ -314,7 +328,7 @@ test("should show whether ORC pushed an answer or the agent read it", async ({ p
       ),
     });
   });
-  await gotoView(page, "attention");
+  await gotoView(page, "notifications");
   const state = (id: string) =>
     page.getByTestId(`attention-request-${id}`).getByTestId("attention-state");
   await expect(state(read.id)).toHaveText("Answered · agent hasn't picked it up");
@@ -333,6 +347,7 @@ test("should preserve Ask user expiry and notification settings when editing its
   request,
 }) => {
   const workspace = mkdtempSync(join(tmpdir(), "orc-ask-rule-browser-"));
+  tempDirs.push(workspace);
   await apiPost(request, "/rules/activate", {
     expected_id: null,
     reason: "Human pause setup",
@@ -366,11 +381,22 @@ test("should preserve Ask user expiry and notification settings when editing its
   await saved.getByTestId("event-rule-edit").click();
   await expect(page.getByTestId("rule-request-expiry")).toHaveValue("1800");
   await expect(page.getByTestId("rule-notify-telegram")).toBeChecked();
+  await expect(page.getByTestId("rule-notify-slack-user")).toBeVisible();
+  await page.getByTestId("rule-notify-slack-user").check();
+  await page.getByTestId("rule-request-choice-add").click();
+  await page.getByTestId("rule-request-choice-0").fill("Blue");
+  await page.getByTestId("rule-request-choice-add").click();
+  await page.getByTestId("rule-request-choice-1").fill("Green");
+  await page.getByTestId("rule-request-choice-remove-1").click();
+  await page.screenshot({ path: "../../.claude/docs/attention-notify-slack-user.png" });
   await page.getByTestId("rule-request-prompt").fill("Updated question prompt");
   await page.getByTestId("event-rule-save").click();
   await page.reload();
   await saved.getByTestId("event-rule-edit").click();
   await expect(page.getByTestId("rule-request-expiry")).toHaveValue("1800");
   await expect(page.getByTestId("rule-notify-telegram")).toBeChecked();
+  await expect(page.getByTestId("rule-notify-slack-user")).toBeChecked();
+  await expect(page.getByTestId("rule-request-choice-0")).toHaveValue("Blue");
+  await expect(page.getByTestId("rule-request-choice-1")).toHaveCount(0);
   await expect(page.getByTestId("rule-request-prompt")).toHaveValue("Updated question prompt");
 });

@@ -1,5 +1,6 @@
-import type { Job, Task } from "@orc/sdk/types";
+import type { Job, Task } from "@orcai/sdk/types";
 import { useQuery } from "@tanstack/react-query";
+import { StickyNote } from "lucide-react";
 import { api, type TaskStatus } from "@/api/client";
 import { PriorityBadge } from "@/components/PriorityBadge";
 import { StateBadge } from "@/components/StateBadge";
@@ -191,15 +192,17 @@ export function JobCard({ id }: { id: string }) {
         <ProjectName id={job.project_id} />
       </Meta>
       <div className="flex flex-wrap gap-2">
-        <Button
-          data-testid="chat-ui-job-run"
-          size="sm"
-          variant="outline"
-          disabled={pending.has(`job.run:${id}`)}
-          onClick={() => run("job.run", { id })}
-        >
-          Run now
-        </Button>
+        {job.trigger_type !== "task" && (
+          <Button
+            data-testid="chat-ui-job-run"
+            size="sm"
+            variant="outline"
+            disabled={pending.has(`job.run:${id}`)}
+            onClick={() => run("job.run", { id })}
+          >
+            Run now
+          </Button>
+        )}
         <Button
           data-testid="chat-ui-job-toggle"
           size="sm"
@@ -242,7 +245,7 @@ export function SessionList({
                   <li key={session.id} className="flex min-w-0 flex-col gap-1 py-2">
                     <div className="flex min-w-0 items-center justify-between gap-3">
                       <UiLink
-                        href={`/sessions?session=${encodeURIComponent(session.id)}`}
+                        href={`/chat?sessionLive=${encodeURIComponent(session.id)}`}
                         className="min-w-0 text-sm no-underline hover:underline"
                       >
                         <span className={expanded ? "break-words" : "truncate"}>
@@ -300,26 +303,37 @@ export function ScratchpadCard({ id }: { id: string }) {
       testId="chat-ui-scratchpad"
       title={pad.title}
       heading={
-        <UiLink href={scratchpadPath(pad.id)} className={cn(titleLink, "break-words")}>
-          {pad.title}
-        </UiLink>
+        <div className="flex min-w-0 items-center gap-2">
+          <UiLink
+            href={scratchpadPath(pad.id)}
+            className={cn(titleLink, "min-w-0 gap-1.5 break-words")}
+          >
+            <StickyNote aria-hidden="true" size={14} className="shrink-0 text-on-surface-variant" />
+            <span className="sr-only">Scratchpad: </span>
+            <span className="min-w-0 break-words">{pad.title}</span>
+          </UiLink>
+          <span className="shrink-0 text-xs font-normal text-on-surface-variant">Scratchpad</span>
+        </div>
       }
       canExpand={pad.kind !== "doc" || hasLongContent(pad.content)}
     >
-      {(expanded) => (
-        <div className="space-y-1.5">
-          <div data-testid="chat-ui-scratchpad-content">
-            <ScratchpadArtifact pad={pad} expanded={expanded} />
+      {(expanded, fullscreen) => {
+        const fill = fullscreen && pad.kind !== "doc";
+        return (
+          <div className={cn("space-y-1.5", fill && "flex min-h-0 flex-1 flex-col")}>
+            <div data-testid="chat-ui-scratchpad-content" className={cn(fill && "min-h-0 flex-1")}>
+              <ScratchpadArtifact pad={pad} expanded={expanded} fullscreen={fullscreen} />
+            </div>
+            <Meta>
+              <span>{label(pad.kind)}</span>
+              {pad.tags.map((tag) => (
+                <span key={tag}>#{tag}</span>
+              ))}
+              <span>Updated {when(pad.updated_at)}</span>
+            </Meta>
           </div>
-          <Meta>
-            <span>{label(pad.kind)}</span>
-            {pad.tags.map((tag) => (
-              <span key={tag}>#{tag}</span>
-            ))}
-            <span>Updated {when(pad.updated_at)}</span>
-          </Meta>
-        </div>
-      )}
+        );
+      }}
     </ExpandablePanel>
   );
 }

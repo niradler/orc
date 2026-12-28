@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { NotFoundError, UnauthorizedError, ValidationError } from "@orc/core/errors";
-import { getSqlite } from "@orc/db/client";
+import { NotFoundError, UnauthorizedError, ValidationError } from "@orcai/core/errors";
+import { getSqlite } from "@orcai/db/client";
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 type Project = { id: string; name: string; git_remote_url: string | null };

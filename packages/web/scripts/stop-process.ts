@@ -8,6 +8,7 @@ export async function stopOwnedProcess(child: OwnedProcess, graceMs = 10000): Pr
       stdout: "ignore",
       stderr: "ignore",
       timeout: graceMs,
+      windowsHide: true,
     });
   } else child.kill("SIGTERM");
   const timer = setTimeout(() => child.kill("SIGKILL"), graceMs);

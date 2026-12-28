@@ -1,7 +1,25 @@
-import type { JobAction } from "@orc/core/job-actions";
-import type { SessionHandoffRequest } from "@orc/core/session-handoff";
+import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
+import { type JobAction, type Routine, upgradeJobAction } from "@orcai/core/job-actions";
+import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
+import type { SessionHandoffRequest } from "@orcai/core/session-handoff";
+import type { WorkspaceEnvironment } from "@orcai/core/workspace-settings";
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  customType,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+import { chatSummary } from "./chat-summary.js";
+
+const jobAction = customType<{ data: JobAction | null; driverData: string | null }>({
+  dataType: () => "text",
+  toDriver: (value) => (value === null ? null : JSON.stringify(value)),
+  fromDriver: (value) => (value === null ? null : upgradeJobAction(JSON.parse(value))),
+});
 
 const timestamps = {
   created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
@@ -16,7 +34,23 @@ export const chat_threads = sqliteTable(
     updated_at: integer("updated_at").notNull(),
     data: text("data").notNull(),
   },
-  (t) => [index("chat_threads_updated_idx").on(t.updated_at)],
+  (t) => [
+    index("chat_threads_updated_idx").on(t.updated_at),
+    index("chat_threads_summary_idx").on(
+      t.updated_at,
+      t.id,
+      ...chatSummary.expressions.map((expression) => sql.raw(expression)),
+    ),
+    index("chat_threads_source_idx")
+      .on(sql`json_extract(${t.data}, '$.sourceId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_runtime_idx")
+      .on(sql`json_extract(${t.data}, '$.runtimeId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_parent_idx")
+      .on(sql`json_extract(${t.data}, '$.spawnedBy.sessionId')`)
+      .where(sql`json_valid(${t.data})`),
+  ],
 );
 
 export const projects = sqliteTable(
@@ -29,62 +63,77 @@ export const projects = sqliteTable(
       .default("active")
       .notNull(),
     scope: text("scope"),
+    host: text("host"),
     git_remote_url: text("git_remote_url"),
+    github_sync: text("github_sync", { mode: "json" }).$type<GithubSyncConfig>(),
+    github_sync_state: text("github_sync_state", { mode: "json" }).$type<GithubSyncState>(),
     tags: text("tags", { mode: "json" }).$type<string[]>(),
     obsidian_path: text("obsidian_path"),
     max_workers: integer("max_workers"),
     upload_directory: text("upload_directory"),
+    workspace: text("workspace", { mode: "json" }).$type<WorkspaceEnvironment>(),
+    /** When the project last moved to archived; null while active or paused. */
+    archived_at: integer("archived_at", { mode: "timestamp" }),
+    /** Scheduled permanent deletion; the maintenance sweep purges it once reached. */
+    delete_after: integer("delete_after", { mode: "timestamp" }),
     ...timestamps,
   },
   (t) => [uniqueIndex("projects_name_idx").on(t.name)],
 );
 
-export const tasks = sqliteTable("tasks", {
-  id: text("id").primaryKey(),
-  project_id: text("project_id").references(() => projects.id),
-  title: text("title").notNull(),
-  body: text("body"),
-  git_repo: text("git_repo"),
-  git_branch: text("git_branch"),
-  git_worktree: text("git_worktree"),
-  github_issue: text("github_issue"),
-  github_pr: text("github_pr"),
-  status: text("status", {
-    enum: [
-      "todo",
-      "queued",
-      "doing",
-      "review",
-      "changes_requested",
-      "blocked",
-      "done",
-      "paused",
-      "cancelled",
-    ],
-  })
-    .default("todo")
-    .notNull(),
-  priority: text("priority", { enum: ["low", "normal", "high", "critical"] })
-    .default("normal")
-    .notNull(),
-  progress: integer("progress").default(0).notNull(),
-  due_at: integer("due_at", { mode: "timestamp" }),
-  tags: text("tags", { mode: "json" }).$type<string[]>(),
-  author: text("author").default("human").notNull(),
-  claimed_by: text("claimed_by"),
-  claim_expires_at: integer("claim_expires_at", { mode: "timestamp" }),
-  skill_name: text("skill_name"),
-  required_review: integer("required_review", { mode: "boolean" }).default(true).notNull(),
-  agent_backend: text("agent_backend"),
-  agent_model: text("agent_model"),
-  max_review_rounds: integer("max_review_rounds").default(3).notNull(),
-  auto_start: integer("auto_start", { mode: "boolean" }).default(true).notNull(),
-  flow_name: text("flow_name"),
-  // An inline graph for this task alone, for work whose shape no named flow
-  // covers. Takes precedence over flow_name.
-  flow_override: text("flow_override", { mode: "json" }).$type<unknown>(),
-  ...timestamps,
-});
+export const tasks = sqliteTable(
+  "tasks",
+  {
+    id: text("id").primaryKey(),
+    project_id: text("project_id").references(() => projects.id),
+    title: text("title").notNull(),
+    body: text("body"),
+    git_repo: text("git_repo"),
+    git_branch: text("git_branch"),
+    git_worktree: text("git_worktree"),
+    github_issue: text("github_issue"),
+    github_issue_id: text("github_issue_id"),
+    github_sync: text("github_sync", { mode: "json" }).$type<GithubTaskSync>(),
+    github_pr: text("github_pr"),
+    status: text("status", {
+      enum: [
+        "todo",
+        "queued",
+        "doing",
+        "review",
+        "changes_requested",
+        "blocked",
+        "done",
+        "paused",
+        "cancelled",
+      ],
+    })
+      .default("todo")
+      .notNull(),
+    priority: text("priority", { enum: ["low", "normal", "high", "critical"] })
+      .default("normal")
+      .notNull(),
+    progress: integer("progress").default(0).notNull(),
+    due_at: integer("due_at", { mode: "timestamp" }),
+    tags: text("tags", { mode: "json" }).$type<string[]>(),
+    author: text("author").default("human").notNull(),
+    claimed_by: text("claimed_by"),
+    claim_expires_at: integer("claim_expires_at", { mode: "timestamp" }),
+    skill_name: text("skill_name"),
+    required_review: integer("required_review", { mode: "boolean" }).default(true).notNull(),
+    agent_backend: text("agent_backend"),
+    agent_model: text("agent_model"),
+    max_review_rounds: integer("max_review_rounds").default(3).notNull(),
+    auto_start: integer("auto_start", { mode: "boolean" }).default(true).notNull(),
+    flow_name: text("flow_name"),
+    // An inline graph for this task alone, for work whose shape no named flow
+    // covers. Takes precedence over flow_name.
+    flow_override: text("flow_override", { mode: "json" }).$type<unknown>(),
+    origin_session_id: text("origin_session_id"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("tasks_github_issue_idx").on(t.project_id, t.github_issue_id)],
+);
 
 export const comments = sqliteTable(
   "comments",
@@ -99,6 +148,19 @@ export const comments = sqliteTable(
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   },
   (t) => [index("comments_resource_idx").on(t.resource_type, t.resource_id)],
+);
+
+export const session_meta = sqliteTable(
+  "session_meta",
+  {
+    session_id: text("session_id").notNull(),
+    kind: text("kind", { enum: ["task", "github_issue", "github_pr"] }).notNull(),
+    target_id: text("target_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.session_id, t.kind, t.target_id] }),
+    index("session_meta_target_idx").on(t.kind, t.target_id),
+  ],
 );
 
 export const task_links = sqliteTable(
@@ -141,12 +203,13 @@ export const jobs = sqliteTable(
     name: text("name").notNull(),
     description: text("description"),
     command: text("command").notNull(),
-    action: text("action", { mode: "json" }).$type<JobAction>(),
+    action: jobAction("action"),
+    system_routine: text("system_routine").$type<Routine>(),
     skill_name: text("skill_name"),
     prompt_vars: text("prompt_vars", { mode: "json" }).$type<Record<string, string>>(),
     inject_context: integer("inject_context", { mode: "boolean" }).default(true).notNull(),
     trigger_type: text("trigger_type", {
-      enum: ["one-shot", "cron", "watch", "webhook", "manual", "bridge-msg"],
+      enum: ["one-shot", "cron", "watch", "webhook", "task", "manual", "bridge-msg"],
     }).notNull(),
     cron_expr: text("cron_expr"),
     watch_path: text("watch_path"),
@@ -156,6 +219,8 @@ export const jobs = sqliteTable(
     overlap: text("overlap", { enum: ["skip", "queue", "kill"] })
       .default("skip")
       .notNull(),
+    settings: text("settings", { mode: "json" }).$type<JobSettings>(),
+    environment: text("environment", { mode: "json" }).$type<JobEnvironment>(),
     env_vars: text("env_vars", { mode: "json" }).$type<Record<string, string>>(),
     working_dir: text("working_dir"),
     notify_on: text("notify_on", { enum: ["never", "failure", "always"] })
@@ -231,7 +296,7 @@ export const bridge_chats = sqliteTable(
   {
     id: text("id").primaryKey(),
     platform: text("platform", {
-      enum: ["telegram", "slack", "discord", "feishu"],
+      enum: ["telegram", "slack", "slack-user", "github", "discord", "feishu"],
     }).notNull(),
     chat_id: text("chat_id").notNull(),
     username: text("username"),
@@ -299,11 +364,19 @@ export const gateway_sessions = sqliteTable(
     backend: text("backend").notNull(),
     mode: text("mode").notNull(),
     runtime_session_id: text("runtime_session_id"),
+    parent_session_id: text("parent_session_id"),
+    native_starter_id: text("native_starter_id"),
+    spawned_from_session_id: text("spawned_from_session_id"),
+    notify: text("notify", { enum: ["auto", "all", "final", "none"] }),
     execution_host: text("execution_host"),
     cwd: text("cwd"),
     acpx_agent: text("acpx_agent"),
     a2a_url: text("a2a_url"),
     title: text("title"),
+    // A human's name wins over the title the agent store reports, which a re-sync rewrites.
+    display_title: text("display_title"),
+    automatic: integer("automatic", { mode: "boolean" }).default(false).notNull(),
+    hidden_at: integer("hidden_at", { mode: "timestamp" }),
     model: text("model"),
     status: text("status", { enum: ["idle", "running", "stopped", "error"] })
       .default("idle")
@@ -313,6 +386,9 @@ export const gateway_sessions = sqliteTable(
     summary: text("summary"),
     transcript_path: text("transcript_path"),
     tokens_used: integer("tokens_used"),
+    tokens_version: integer("tokens_version").notNull().default(0),
+    usage_version: integer("usage_version").notNull().default(0),
+    usage_synced_at: integer("usage_synced_at"),
     task_id: text("task_id").references(() => tasks.id, {
       onDelete: "set null",
     }),
@@ -327,7 +403,46 @@ export const gateway_sessions = sqliteTable(
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
     updated_at: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   },
-  (t) => [index("gateway_sessions_chat_idx").on(t.chat_id, t.updated_at)],
+  (t) => [
+    index("gateway_sessions_chat_idx").on(t.chat_id, t.updated_at),
+    index("gateway_sessions_parent_idx").on(t.backend, t.parent_session_id),
+    index("gateway_sessions_native_starter_idx").on(t.backend, t.native_starter_id),
+    index("gateway_sessions_spawned_from_idx").on(t.backend, t.spawned_from_session_id),
+  ],
+);
+
+export const usage_events = sqliteTable(
+  "usage_events",
+  {
+    id: text("id").primaryKey(),
+    session_id: text("session_id")
+      .notNull()
+      .references(() => gateway_sessions.id, { onDelete: "cascade" }),
+    event_key: text("event_key").notNull(),
+    agent: text("agent").notNull(),
+    model: text("model"),
+    ts: integer("ts").notNull(),
+    input_tokens: integer("input_tokens").notNull().default(0),
+    output_tokens: integer("output_tokens").notNull().default(0),
+    cache_read_tokens: integer("cache_read_tokens").notNull().default(0),
+    cache_write_tokens: integer("cache_write_tokens").notNull().default(0),
+    reasoning_tokens: integer("reasoning_tokens").notNull().default(0),
+    other_tokens: integer("other_tokens").notNull().default(0),
+    total_tokens: integer("total_tokens").notNull().default(0),
+    requests: integer("requests").notNull().default(1),
+    estimated_requests: integer("estimated_requests").notNull().default(0),
+    resolution: text("resolution", { enum: ["request", "rollup"] })
+      .notNull()
+      .default("request"),
+    estimated: integer("estimated", { mode: "boolean" }).notNull().default(false),
+    created_at: integer("created_at").notNull().default(sql`(unixepoch())`),
+  },
+  (t) => [
+    index("usage_events_ts_idx").on(t.ts),
+    index("usage_events_agent_ts_idx").on(t.agent, t.ts),
+    index("usage_events_model_ts_idx").on(t.model, t.ts),
+    index("usage_events_session_idx").on(t.session_id),
+  ],
 );
 
 export const session_handoffs = sqliteTable("session_handoffs", {
@@ -351,8 +466,86 @@ export const session_handoffs = sqliteTable("session_handoffs", {
 });
 
 /**
- * One execution of a flow graph against one task.
- *
+ * A session this installation sent to another ORC installation. Credentials for
+ * the destination travel with the send request only and are never stored here.
+ */
+export const session_sends = sqliteTable(
+  "session_sends",
+  {
+    id: text("id").primaryKey(),
+    live_session_id: text("live_session_id")
+      .notNull()
+      .references(() => gateway_sessions.id, { onDelete: "cascade" }),
+    host_label: text("host_label").notNull(),
+    host_url: text("host_url").notNull(),
+    project: text("project").notNull(),
+    handoff_id: text("handoff_id"),
+    remote_session_id: text("remote_session_id"),
+    branch: text("branch"),
+    commit: text("commit"),
+    left_behind: text("left_behind", { mode: "json" }).$type<string[]>().notNull(),
+    status: text("status", { enum: ["preparing", "ready", "error"] }).notNull(),
+    error: text("error"),
+    ...timestamps,
+  },
+  (t) => [index("session_sends_live_idx").on(t.live_session_id, t.created_at)],
+);
+
+/**
+ * Durable inbox for messages sent to a live or exited agent session. Rows are
+ * delivered at the next hook safe point, or by a bounded resume for idle sessions.
+ */
+export const session_messages = sqliteTable(
+  "session_messages",
+  {
+    id: text("id").primaryKey(),
+    project_id: text("project_id"),
+    target_session_id: text("target_session_id").notNull(),
+    target_native_id: text("target_native_id"),
+    target_backend: text("target_backend").notNull(),
+    sender_kind: text("sender_kind", {
+      enum: ["session", "human", "channel", "system"],
+    }).notNull(),
+    sender_session_id: text("sender_session_id"),
+    sender_native_id: text("sender_native_id"),
+    sender_backend: text("sender_backend"),
+    sender_label: text("sender_label").notNull(),
+    sender_key: text("sender_key").notNull(),
+    body: text("body").notNull(),
+    delivery: text("delivery"),
+    position: integer("position").notNull(),
+    hop: integer("hop").notNull().default(0),
+    state: text("state", {
+      enum: ["queued", "delivering", "delivered", "cancelled", "interrupted", "failed"],
+    }).notNull(),
+    delivered_via: text("delivered_via", { enum: ["hook", "chat", "resume", "steer"] }),
+    delivery_error: text("delivery_error"),
+    request_id: text("request_id"),
+    reply_to: text("reply_to"),
+    created_at: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updated_at: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+    delivered_at: integer("delivered_at", { mode: "timestamp_ms" }),
+  },
+  (t) => [
+    index("session_messages_target_idx").on(t.target_session_id, t.state, t.position),
+    index("session_messages_native_idx").on(t.target_native_id, t.target_backend, t.state),
+  ],
+);
+
+/** One durable result (explicit reply or automatic fallback) per source request. */
+export const session_result_reservations = sqliteTable(
+  "session_result_reservations",
+  {
+    request_id: text("request_id").primaryKey(),
+    message_id: text("message_id").notNull(),
+    kind: text("kind", { enum: ["reply", "fallback"] }).notNull(),
+    superseded_message_id: text("superseded_message_id"),
+    created_at: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("session_result_reservations_message_idx").on(t.message_id)],
+);
+
+/**
  * `definition` is a frozen snapshot of the graph as it was when the run
  * started: editing a flow file (or a user shadowing a builtin) must not change
  * the shape of a run already in flight.
@@ -397,6 +590,32 @@ export const flow_runs = sqliteTable(
 );
 
 /**
+ * A goal (#173): a durable objective whose flow loops worker → check until the
+ * check passes or the budget/stall ladder halts it. Passed/halted status is
+ * derived from the flow run at read time; `status` here records only the
+ * lifecycle override a human applied (stop).
+ */
+export const goals = sqliteTable(
+  "goals",
+  {
+    id: text("id").primaryKey(),
+    task_id: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    flow_run_id: text("flow_run_id").references(() => flow_runs.id, {
+      onDelete: "set null",
+    }),
+    objective: text("objective").notNull(),
+    spec: text("spec", { mode: "json" }).$type<unknown>().notNull(),
+    status: text("status", { enum: ["active", "stopped"] })
+      .default("active")
+      .notNull(),
+    ...timestamps,
+  },
+  (t) => [index("goals_task_idx").on(t.task_id), index("goals_status_idx").on(t.status)],
+);
+
+/**
  * One visit to one node. This is the ledger: a durable, inspectable record of
  * what each node was asked to do and what verdict it came back with, readable
  * by a later node (or a human) without replaying anyone's context.
@@ -413,7 +632,7 @@ export const flow_node_runs = sqliteTable(
       .references(() => tasks.id, { onDelete: "cascade" }),
     node_id: text("node_id").notNull(),
     node_kind: text("node_kind", {
-      enum: ["agent", "gate", "human", "terminal"],
+      enum: ["agent", "command", "gate", "human", "terminal"],
     }).notNull(),
     // The graph visit this row belongs to (the engine's attempt number).
     attempt: integer("attempt").default(1).notNull(),
@@ -434,6 +653,7 @@ export const flow_node_runs = sqliteTable(
       onDelete: "set null",
     }),
     resume_session: integer("resume_session", { mode: "boolean" }).default(false).notNull(),
+    command_owner_pid: integer("command_owner_pid"),
     started_at: integer("started_at", { mode: "timestamp" }),
     ended_at: integer("ended_at", { mode: "timestamp" }),
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
@@ -484,8 +704,31 @@ export const webhook_deliveries = sqliteTable(
   ],
 );
 
+export const project_secrets = sqliteTable(
+  "project_secrets",
+  {
+    id: text("id").primaryKey(),
+    project_id: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    encrypted_value: text("encrypted_value").notNull(),
+    description: text("description"),
+    check_config: text("check_config"),
+    created_at: integer("created_at").notNull(),
+    updated_at: integer("updated_at").notNull(),
+    last_used_at: integer("last_used_at"),
+  },
+  (t) => [
+    uniqueIndex("project_secrets_project_name_idx").on(t.project_id, t.name),
+    index("project_secrets_project_idx").on(t.project_id),
+  ],
+);
+
 export type Project = typeof projects.$inferSelect;
 export type NewProject = typeof projects.$inferInsert;
+export type ProjectSecret = typeof project_secrets.$inferSelect;
+export type NewProjectSecret = typeof project_secrets.$inferInsert;
 export type Task = typeof tasks.$inferSelect;
 export type NewTask = typeof tasks.$inferInsert;
 export type Comment = typeof comments.$inferSelect;

@@ -39,7 +39,7 @@ test("fresh project hands off to workflow task and reopens persisted choices", a
   expect(helpRequests).toEqual([]);
   page.off("request", observeRequest);
   await expect(page.getByTestId("task-title-input")).toHaveValue(title);
-  await expect(page.getByTestId("task-body-input")).toHaveValue(
+  await expect(page.getByTestId("task-body-input-native")).toHaveValue(
     "Acceptance: verify expected artifact behavior.",
   );
   await revealFormField(page, page.getByTestId("new-task-flow"));
@@ -106,6 +106,7 @@ test("create and start retries the saved task and persists human approval", asyn
           {
             name: "claude",
             available: true,
+            tool_allowlist: true,
             requires: "fixture probe",
             kind: "in-process",
             error: null,

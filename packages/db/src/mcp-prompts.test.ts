@@ -3,14 +3,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath, resetConfig } from "@orc/core/config";
-import { DEFAULT_MCP_PROMPTS } from "@orc/core/mcp-prompts";
+import { globalConfigPath, resetConfig } from "@orcai/core/config";
+import { DEFAULT_MCP_PROMPTS } from "@orcai/core/mcp-prompts";
 import { importConfigMcpPrompts, installMcpPrompts, McpPromptStore } from "./mcp-prompts";
 
-const original = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+const original = {
+  HOME: process.env.HOME,
+  USERPROFILE: process.env.USERPROFILE,
+  ORC_HOME: process.env.ORC_HOME,
+};
 const home = mkdtempSync(join(tmpdir(), "orc-prompts-"));
 
-function restore(key: "HOME" | "USERPROFILE") {
+function restore(key: "HOME" | "USERPROFILE" | "ORC_HOME") {
   if (original[key] === undefined) delete process.env[key];
   else process.env[key] = original[key];
 }
@@ -18,6 +22,7 @@ function restore(key: "HOME" | "USERPROFILE") {
 beforeAll(() => {
   process.env.HOME = home;
   process.env.USERPROFILE = home;
+  process.env.ORC_HOME = join(home, ".orc");
   mkdirSync(join(home, ".orc"));
   resetConfig();
 });
@@ -25,8 +30,31 @@ beforeAll(() => {
 afterAll(() => {
   restore("HOME");
   restore("USERPROFILE");
+  restore("ORC_HOME");
   resetConfig();
   rmSync(home, { recursive: true, force: true });
+});
+
+test("upgrade replaces only untouched built-ins", () => {
+  const db = freshDb();
+  const store = new McpPromptStore(db);
+  const prompts = store.list().filter((p) => p.name !== "skill");
+  for (const row of prompts) {
+    if (row.name === "memory")
+      row.content = row.content.replace(
+        "otherwise clarify project scope before sharing and keep private notes private",
+        "otherwise the active project applies",
+      );
+    if (row.name === "kb") row.title = "Custom title";
+  }
+  store.replace(prompts);
+  installMcpPrompts(db);
+  const expected = DEFAULT_MCP_PROMPTS.find((p) => p.name === "memory");
+  if (!expected) throw new Error("Missing memory prompt");
+  expect(store.get("memory")).toEqual(expected);
+  expect(store.get("kb")?.title).toBe("Custom title");
+  expect(store.get("skill")).toBeNull();
+  db.close();
 });
 
 function freshDb() {

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -9,14 +9,24 @@ import { z } from "zod";
 const fixtureHome = process.env.ORC_CODEX_OWNERSHIP_FIXTURE_HOME;
 if (!fixtureHome) {
   const home = mkdtempSync(join(tmpdir(), "orc-codex-ownership-"));
-  const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], {
-    env: { ...process.env, HOME: home, USERPROFILE: home, ORC_CODEX_OWNERSHIP_FIXTURE_HOME: home },
-    stdin: "ignore",
-    stdout: "inherit",
-    stderr: "inherit",
-    timeout: 45000,
-  });
-  process.exit(await child.exited);
+  try {
+    const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], {
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        ORC_CODEX_OWNERSHIP_FIXTURE_HOME: home,
+      },
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+      timeout: 45000,
+    });
+    process.exitCode = await child.exited;
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+  process.exit();
 }
 assert.equal(homedir(), fixtureHome, "Ownership fixtures must start with their isolated home");
 const home = fixtureHome;
@@ -92,7 +102,9 @@ assert(new TextDecoder().decode((await reader.read()).value).includes("locked"))
 reader.releaseLock();
 const { resetConfig } = await import("../../core/src/config.js");
 resetConfig();
-const { createTestDb, closeDb, getDb } = await import("../../db/src/client.js");
+const { createTestDb, closeDb, getDb, getSqlite } = await import("../../db/src/client.js");
+const { SessionMessageStore } = await import("../../db/src/session-messages.js");
+const { deliverIdleSessionMessages } = await import("../src/session-message-delivery.js");
 createTestDb();
 const { createApp } = await import("../src/server.js");
 const { startSessionWatcher, LIVE_CHAT_ID } = await import("../src/session-watcher.js");
@@ -165,8 +177,8 @@ try {
       });
     assert.equal(
       (await resume()).status,
-      409,
-      "A stopped DB record must not override a held native writer lock",
+      200,
+      "A held native writer must not stop the transcript from opening in chat",
     );
     keeper.stdin.write("release\n");
     keeper.stdin.end();
@@ -183,15 +195,31 @@ try {
       backendCalls++;
       throw new Error("A held native writer must never start another agent");
     };
-    const { registerBackend } = await import("@orc/agent-runtime");
+    const { registerBackend } = await import("@orcai/agent-runtime");
     registerBackend("codex-cli", () => ({
       name: "codex-cli",
       preflight: async () => ({ ok: true }),
       stop: async () => {},
       startSession: unexpectedSession,
-      resumeSession: unexpectedSession,
+      resumeSession: async (runtimeSessionId) => {
+        backendCalls++;
+        return {
+          id: runtimeSessionId,
+          send: async () => {},
+          respondPermission: () => {},
+          alive: () => true,
+          close: async () => {},
+          async *events() {
+            yield { type: "text" as const, data: "Reviewed" };
+            yield { type: "result" as const, data: { runtimeSessionId } };
+          },
+        };
+      },
     }));
     const resumed = startWriter();
+    const messages = new SessionMessageStore(getSqlite());
+    const busy = new Map<string, string>();
+    let messageId: string;
     try {
       const reader = resumed.stdout.getReader();
       assert(new TextDecoder().decode((await reader.read()).value).includes("locked"));
@@ -220,11 +248,23 @@ try {
         ),
       );
       assert.equal(backendCalls, 0, "Writer re-acquisition must prevent native agent startup");
+      const pending = messages.create(
+        { session_id: prepared.id, body: "Review when idle", mode: "queue" },
+        { kind: "human", label: "Reviewer" },
+      );
+      messageId = pending.id;
+      await deliverIdleSessionMessages(undefined, busy);
+      assert.equal(messages.get(pending.id)?.state, "queued", "A held writer must defer delivery");
+      assert.equal(backendCalls, 0);
     } finally {
       resumed.stdin.write("release\n");
       resumed.stdin.end();
       assert.equal(await resumed.exited, 0);
     }
+    await deliverIdleSessionMessages(undefined, busy);
+    await deliverIdleSessionMessages(undefined, busy);
+    assert.equal(messages.get(messageId).state, "delivered");
+    assert.equal(backendCalls, 1, "Release must wake the chat exactly once");
     console.log(
       "PASS stopped Codex record rejects a held writer, resumes after release and blocks re-acquisition",
     );
@@ -245,5 +285,6 @@ try {
 } finally {
   stop();
   keeper.kill();
+  await keeper.exited;
   closeDb();
 }

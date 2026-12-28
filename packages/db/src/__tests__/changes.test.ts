@@ -1,12 +1,30 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changes, type ResourceChange } from "@orc/core/changes";
+import { changes, type ResourceChange } from "@orcai/core/changes";
 import { installChangeTracking, stopChangeTracking } from "../changes.js";
 import { HumanRequestStore } from "../human-requests.js";
 import { installKnowledgeBases } from "../kb.js";
+
+const tempDirs: string[] = [];
+afterEach(async () => {
+  // The fs-watch test closes sqlite (and its watcher) right before removal;
+  // Windows lags the handle release. Bun ignores rmSync maxRetries, so retry.
+  Bun.gc(true);
+  for (const dir of tempDirs.splice(0)) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt >= 100) throw error;
+        await Bun.sleep(100);
+      }
+    }
+  }
+}, 15_000);
 
 describe("database change notifications", () => {
   test("should publish human request transitions but ignore waiting-owner heartbeats", async () => {
@@ -26,7 +44,7 @@ describe("database change notifications", () => {
         "owner",
       );
       await Bun.sleep(50);
-      expect(events).toEqual([{ resources: ["human-requests"] }]);
+      expect(events).toEqual([{ resources: ["audit", "human-requests"] }]);
       events.length = 0;
       now += 1000;
       store.heartbeat(request.id, "owner");
@@ -34,7 +52,26 @@ describe("database change notifications", () => {
       expect(events).toEqual([]);
       store.respond(request.id, 1, { kind: "question", answer: "Blue" });
       await Bun.sleep(50);
-      expect(events).toEqual([{ resources: ["human-requests"] }]);
+      expect(events).toEqual([{ resources: ["audit", "human-requests"] }]);
+    } finally {
+      unsubscribe();
+      sqlite.close();
+    }
+  });
+  test("should notify a column added after the triggers were first installed", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.exec("CREATE TABLE skill_usage(skill_name TEXT)");
+    installChangeTracking(sqlite, ":memory:");
+    stopChangeTracking(sqlite);
+    sqlite.exec("ALTER TABLE skill_usage ADD COLUMN read_count INTEGER");
+    sqlite.query("INSERT INTO skill_usage VALUES ('example', 1)").run();
+    installChangeTracking(sqlite, ":memory:");
+    const events: ResourceChange[] = [];
+    const unsubscribe = changes.subscribe((event) => events.push(event));
+    try {
+      sqlite.query("UPDATE skill_usage SET read_count = 2").run();
+      await Bun.sleep(50);
+      expect(events).toEqual([{ resources: ["skill-usage"] }]);
     } finally {
       unsubscribe();
       sqlite.close();
@@ -55,6 +92,71 @@ describe("database change notifications", () => {
       sqlite.close();
     }
   });
+  test("should report session activity apart from listed session changes", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.exec(
+      "CREATE TABLE gateway_sessions(id TEXT PRIMARY KEY, status TEXT, last_activity_at INTEGER, tokens_used INTEGER, updated_at INTEGER)",
+    );
+    sqlite.exec("INSERT INTO gateway_sessions VALUES ('s', 'idle', 1, 0, 1)");
+    sqlite.exec("CREATE TABLE bridge_messages(id TEXT PRIMARY KEY, body TEXT)");
+    installChangeTracking(sqlite, ":memory:");
+    const events: ResourceChange[] = [];
+    const unsubscribe = changes.subscribe((event) => events.push(event));
+    const next = async (): Promise<ResourceChange[]> => {
+      await Bun.sleep(50);
+      return events.splice(0);
+    };
+    try {
+      sqlite
+        .query(
+          "UPDATE gateway_sessions SET status = status, last_activity_at = last_activity_at, tokens_used = tokens_used",
+        )
+        .run();
+      expect(await next()).toEqual([]);
+      sqlite.query("UPDATE gateway_sessions SET last_activity_at = 2, updated_at = 2").run();
+      expect(await next()).toEqual([{ resources: ["session-activity"] }]);
+      sqlite.query("UPDATE gateway_sessions SET tokens_used = 5").run();
+      expect(await next()).toEqual([{ resources: ["sessions", "session-activity"] }]);
+      sqlite.query("UPDATE gateway_sessions SET tokens_used = 9").run();
+      expect(await next()).toEqual([{ resources: ["session-activity"] }]);
+      sqlite.query("UPDATE gateway_sessions SET status = 'running'").run();
+      expect(await next()).toEqual([{ resources: ["sessions"] }]);
+      sqlite.query("INSERT INTO bridge_messages VALUES ('m', 'hi')").run();
+      expect(await next()).toEqual([{ resources: ["session-messages"] }]);
+    } finally {
+      unsubscribe();
+      stopChangeTracking(sqlite);
+      sqlite.close();
+    }
+  });
+  test("should list a new or renamed chat but not every turn it saves", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.exec(
+      "CREATE TABLE chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL)",
+    );
+    installChangeTracking(sqlite, ":memory:");
+    const events: ResourceChange[] = [];
+    const unsubscribe = changes.subscribe((event) => events.push(event));
+    const next = async (): Promise<ResourceChange[]> => {
+      await Bun.sleep(50);
+      return events.splice(0);
+    };
+    try {
+      sqlite.query("INSERT INTO chat_threads VALUES ('t', 'New chat', 1, '{}')").run();
+      expect(await next()).toEqual([{ resources: ["sessions"] }]);
+      sqlite.query("UPDATE chat_threads SET updated_at = 2, data = '{\"a\":1}'").run();
+      expect(await next()).toEqual([]);
+      sqlite.query("UPDATE chat_threads SET title = 'Fix the login flow'").run();
+      expect(await next()).toEqual([{ resources: ["sessions"] }]);
+      sqlite.query("DELETE FROM chat_threads").run();
+      expect(await next()).toEqual([{ resources: ["sessions"] }]);
+    } finally {
+      unsubscribe();
+      stopChangeTracking(sqlite);
+      sqlite.close();
+    }
+  });
+
   test("should notify knowledge base writes but not the usage recorded by reads", async () => {
     const sqlite = new Database(":memory:");
     installKnowledgeBases(sqlite);
@@ -119,7 +221,9 @@ describe("database change notifications", () => {
     }
   });
   test("should observe writes from a separate database connection through filesystem events", async () => {
-    const path = join(mkdtempSync(join(tmpdir(), "orc-change-watch-")), "state.db");
+    const dir = mkdtempSync(join(tmpdir(), "orc-change-watch-"));
+    tempDirs.push(dir);
+    const path = join(dir, "state.db");
     const sqlite = new Database(path);
     sqlite.exec("PRAGMA journal_mode=WAL; CREATE TABLE tasks(id TEXT PRIMARY KEY,title TEXT)");
     installChangeTracking(sqlite, path);
@@ -142,6 +246,7 @@ describe("database change notifications", () => {
       clearTimeout(timeout);
       unsubscribe();
       writer.close();
+      stopChangeTracking(sqlite);
       sqlite.close();
     }
   });

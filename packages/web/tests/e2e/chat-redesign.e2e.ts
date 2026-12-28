@@ -1,19 +1,32 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { DEFAULT_ENABLED_AGENTS } from "@orcai/core/coding-agents";
 import { expect, test } from "@playwright/test";
-import { chooseChatAgent } from "./_chat-ui";
+import { chooseChatAgent, openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
+let previousSettings: { agents?: string[]; chat?: unknown };
+
 test.beforeEach(async ({ request }) => {
-  await request.patch("/api/settings", {
+  const current = await request.get("/api/settings", {
     headers: { Authorization: `Bearer ${API_SECRET}` },
-    data: { chat: ChatSettingsSchema.parse({}) },
   });
+  expect(current.ok()).toBe(true);
+  previousSettings = await current.json();
+  const response = await request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: { agents: ["claude", "codex"], chat: ChatSettingsSchema.parse({}) },
+  });
+  expect(response.ok()).toBe(true);
 });
 test.afterEach(async ({ request }) => {
-  await request.patch("/api/settings", {
+  const response = await request.patch("/api/settings", {
     headers: { Authorization: `Bearer ${API_SECRET}` },
-    data: { chat: ChatSettingsSchema.parse({}) },
+    data: {
+      agents: previousSettings.agents ?? [...DEFAULT_ENABLED_AGENTS],
+      chat: ChatSettingsSchema.parse(previousSettings.chat ?? {}),
+    },
   });
+  expect(response.ok()).toBe(true);
 });
 
 async function saveClaudeDefault(page: import("@playwright/test").Page) {
@@ -88,12 +101,29 @@ test("stopping a chunked response preserves partial text and a new send finishes
     };
   });
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill("Respond after 10000ms with a chunked response");
   await page.getByTestId("chat-send-button").click();
   await expect(page.getByTestId("chat-message-content").last()).toContainText("Partial response ✓");
-  await expect(page.getByTestId("chat-model-button")).toBeDisabled();
-  await expect(page.getByRole("status").filter({ hasText: "codex is responding" })).toBeVisible();
+  await page.getByTestId("chat-agent-model-button").click();
+  await page.getByTestId("chat-picker-tab-agent").click();
+  await expect(page.getByTestId("chat-agent-option-claude")).toBeDisabled();
+  await page.getByTestId("chat-picker-back").click();
+  await page.getByTestId("chat-picker-tab-model").click();
+  await expect(
+    page.getByTestId("chat-model-option-default").filter({ hasText: /^Agent default$/ }),
+  ).toBeEnabled();
+  await expect(page.getByTestId("chat-model-option-custom")).toBeEnabled();
+  await expect(page.getByTestId("chat-effort-option-default")).toBeDisabled();
+  await page.getByTestId("chat-agent-model-help").click();
+  await expect(page.getByTestId("chat-agent-model-note")).toContainText(
+    "Model changes apply to the next response",
+  );
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("chat-activity-status")).toContainText(
+    /Codex\s*Working for \d+:\d{2}/i,
+  );
   await page.screenshot({ path: testInfo.outputPath("chat-loading-partial.png") });
   await page.getByTestId("chat-cancel-button").click();
   await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
@@ -145,9 +175,9 @@ test("clearing a pending chat cannot append stale output and preferences survive
     if (first) finishFirst();
   });
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   const panel = page.getByTestId("chat-panel");
-  await expect(panel.getByTestId("chat-agent-button")).toHaveText("Codex");
+  await expect(panel.getByTestId("chat-agent-model-button")).toHaveAccessibleName(/Codex/);
   await panel.getByTestId("chat-input").fill("First request");
   await panel.getByTestId("chat-send-button").click();
   await expect(panel).toHaveAttribute("data-streaming", "true");
@@ -164,17 +194,18 @@ test("clearing a pending chat cannot append stale output and preferences survive
   await expect(panel).not.toContainText("stale response");
   expect(requestedAgents).toEqual(["codex", "claude"]);
   await page.setViewportSize({ width: 390, height: 844 });
-  const mobile = page.getByTestId("mobile-chat-sheet");
+  const mobile = page.getByTestId("session-home");
   await expect(mobile.getByTestId("chat-message-content").last()).toContainText("fresh response");
-  await mobile.getByLabel("Close chat", { exact: true }).click();
-  await page.getByTestId("chat-open-button").click();
+  // The phone chat page has no close button: Back returns to the page that opened it.
+  await page.goBack();
+  await openChatSurface(page);
   await expect(mobile.getByTestId("chat-message")).toHaveCount(2);
   await saveClaudeDefault(page);
   await page.reload();
   await expect(page.getByTestId("chat-panel")).toBeVisible();
-  await expect(page.getByTestId("mobile-chat-sheet").getByTestId("chat-agent-button")).toHaveText(
-    "Claude Code",
-  );
+  await expect(
+    page.getByTestId("session-home").getByTestId("chat-agent-model-button"),
+  ).toHaveAccessibleName(/Claude Code/);
 });
 
 for (const theme of ["dark", "light"] as const) {
@@ -198,8 +229,10 @@ for (const theme of ["dark", "light"] as const) {
       await page.route("**/api/chat/stream", async (route) => {
         count++;
         if (count === 3) {
+          // The real API answers an unavailable agent with 400; a 5xx would
+          // enter the new-chat recovery window instead of failing the send.
           await route.fulfill({
-            status: 503,
+            status: 400,
             contentType: "application/json",
             body: JSON.stringify({
               error: "Selected agent is unavailable. Check its connection and try again.",
@@ -215,10 +248,10 @@ for (const theme of ["dark", "light"] as const) {
         });
       });
       await page.goto("/tasks");
-      await page.getByTestId("chat-open-button").click();
+      await openChatSurface(page);
       const panel = page.getByTestId("chat-panel");
-      const picker = panel.getByTestId("chat-agent-button");
-      await expect(picker).toHaveText("Codex");
+      const picker = panel.getByTestId("chat-agent-model-button");
+      await expect(panel.getByTestId("chat-agent-model-button")).toHaveAccessibleName(/Codex/);
       expect((await picker.boundingBox())?.y).toBeGreaterThan(
         (await panel.getByTestId("chat-input").boundingBox())?.y ?? 0,
       );
@@ -257,7 +290,9 @@ for (const theme of ["dark", "light"] as const) {
       await saveClaudeDefault(page);
       await page.reload();
       await expect(page.getByTestId("chat-panel")).toBeVisible();
-      await expect(page.getByTestId("chat-agent-button")).toHaveText("Claude Code");
+      await expect(
+        page.getByTestId("chat-agent-model-button").filter({ visible: true }),
+      ).toHaveAccessibleName(/Claude Code/);
     });
   }
 }

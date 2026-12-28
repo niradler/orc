@@ -1,17 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { globalConfigPath, hiddenBuiltinSkills, updateGlobalConfig } from "@orc/core/config";
+import { globalConfigPath, hiddenBuiltinSkills, updateGlobalConfig } from "@orcai/core/config";
 import {
   getUserSkillsDir,
   listSkills,
   readSkill,
   reloadCache,
   type SkillRefContent,
-} from "@orc/core/skill-service";
-import { getSqlite } from "@orc/db/client";
-import { SkillHistory } from "@orc/db/skill-history";
-import { executeTool } from "@orc/mcp/tools";
+} from "@orcai/core/skill-service";
+import { getSqlite } from "@orcai/db/client";
+import { SkillHistory } from "@orcai/db/skill-history";
+import { executeTool } from "@orcai/mcp/tools";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -20,10 +20,10 @@ let originalConfig: string | undefined;
 const userSkillName = `visibility-user-${process.pid}`;
 let createdVisibilitySkill = false;
 beforeAll(() => {
+  app = setupTestApp();
   originalConfig = existsSync(globalConfigPath())
     ? readFileSync(globalConfigPath(), "utf8")
     : undefined;
-  app = setupTestApp();
   reloadCache();
 });
 afterAll(() => {

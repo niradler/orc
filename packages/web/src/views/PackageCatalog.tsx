@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { strToU8, zipSync } from "fflate";
 import { MoreHorizontal, PackagePlus, Search, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   type AgentSetup,
   api,
@@ -11,6 +11,7 @@ import {
   type SkillRefContent,
 } from "@/api/client";
 import { AgentPackageFiles } from "@/components/AgentPackageFiles";
+import { HelpPopover } from "@/components/HelpPopover";
 import {
   confirmPackageDraftClose,
   forgetPackageDraft,
@@ -40,13 +41,6 @@ type Editable = PackageFull & { revision: string; draftFiles: SkillFileInput[] }
 
 function download(filename: string, bytes: Uint8Array) {
   saveFile(new Blob([new Uint8Array(bytes)], { type: "application/zip" }), filename);
-}
-
-export function LegacyAgentsRedirect() {
-  const { agentId } = useParams();
-  return (
-    <Navigate replace to={`/packages/agents${agentId ? `/${encodeURIComponent(agentId)}` : ""}`} />
-  );
 }
 
 export default function PackageCatalog() {
@@ -252,6 +246,12 @@ export default function PackageCatalog() {
         help="Packages combine instructions, skills and tools for reuse. Use a package in chat or a terminal on the host and folder you choose."
         action={
           <div className="flex flex-wrap gap-2">
+            {tools.data && !tools.data.apm && (
+              <HelpPopover label="APM availability" testId="package-apm-help">
+                Catalog editing is available. Installation, Git acquisition and installation exports
+                require APM on this ORC machine.
+              </HelpPopover>
+            )}
             <Button
               variant="ghost"
               data-testid="package-import-button"
@@ -421,12 +421,6 @@ export default function PackageCatalog() {
           {issue.path}: {issue.error}
         </p>
       ))}
-      {tools.data && !tools.data.apm && (
-        <p className="text-xs text-muted-foreground">
-          Catalog editing is available. Installation, Git acquisition and installation exports
-          require APM on this ORC machine.
-        </p>
-      )}
       {selectedId && !action && (
         <AgentPackageFiles
           key={selectedId}

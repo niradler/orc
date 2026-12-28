@@ -3,6 +3,11 @@
 ## Establish the change
 
 Confirm repository root, branch, status and the actual task/PR commit when supplied.
+On start and rework, match the assigned task to its checks and shared constraints
+in the approved plan. If no plan was required, use the original request. Check
+later changes against the human decision before treating them as requirements.
+Preserve the agreed text. Record evidence and deviations in the existing task
+or flow report, keeping proposed scope changes separate from delivery claims.
 Preserve unrelated changes and original artifacts. Trace behavior through callers,
 interfaces, persisted data, configuration and tests before introducing a new layer.
 Choose a solution only after that trace. Check existing behavior/configuration,
@@ -96,11 +101,29 @@ save, close/reload, reopen and verify the result. A passing mock, render or type
 alone cannot prove the whole user flow. Low-impact edits do not need tests that only
 mirror their implementation; nontrivial logic needs meaningful behavioral coverage.
 
+For browser UI validation through ORC, discover the selected installation's
+`preview_*` tools and use the desktop workflow in `orc-platform`'s
+`references/web.md#desktop-preview-and-browser-control` when it fits the task.
+Verify a matching desktop/session and enabled browser control first; a connected
+web client or listed tool alone does not supply that capability. Open the actual
+URL, exercise the changed flow and inspect its result. A queued open is not
+validation. The tools support scoped tabs, compact refs, condition waits and
+guest-only JavaScript evaluation; use their current schemas. After compaction,
+rediscover capabilities, list tabs and take a fresh scoped snapshot instead of
+replaying stale refs or loading large page dumps into context. Browser automation
+and guest screenshots cannot validate the ORC renderer/file editor itself. For
+unsupported operations, use another available authorized interface or disclose
+the missing evidence.
+
 Before delivery check the changed boundaries for missing auth, unvalidated input,
 hardcoded secrets and data leaks. Preserve error handling and accessibility. Use
 isolated fixtures for validation instead of mutating production state. Record exact
 commands/results and disclose pre-existing failures or unavailable checks separately.
 Do not claim unmet or unverified acceptance criteria are complete.
+
+Show the change with compact before/after diagrams. For UI changes, pair
+before and after screenshots of the same state and demo data at desktop and
+phone widths. Link them from the review and identify any missing comparison.
 
 ## Validate completeness separately
 

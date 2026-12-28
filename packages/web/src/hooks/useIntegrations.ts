@@ -1,4 +1,4 @@
-import type { IntegrationConnectionSource } from "@orc/sdk/types";
+import type { IntegrationConnectionSource } from "@orcai/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 

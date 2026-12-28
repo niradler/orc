@@ -1,6 +1,6 @@
 {
-  "name": "@orc/gateway",
-  "version": "0.1.60",
+  "name": "@orcai/gateway",
+  "version": "0.1.90",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
@@ -10,17 +10,15 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/channels": "workspace:*",
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/runner": "workspace:*",
-    "@orc/sdk": "workspace:*",
-    "drizzle-orm": "^0.45.4",
-    "grammy": "^1.46.0"
+    "@orcai/channels": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/runner": "workspace:*",
+    "drizzle-orm": "^0.45.4"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "orc-ai",
-  "version": "0.1.60",
+  "version": "0.1.90",
   "description": "Human + AI Orchestration Hub - persistent memory, task management, session continuity and multi-agent collaboration for Cursor, Claude Code, and Codex",
   "type": "module",
   "bin": {
@@ -14,31 +14,34 @@
     "typecheck": "tsc --noEmit",
     "build:web": "cd ../web && bun run build",
     "build:copy-web": "bun run copy-web.ts",
-    "build": "bun run build:web && bun build src/index.ts --outdir dist --target bun --minify --external '@anthropic-ai/claude-agent-sdk' --external sqlite-vec && bun run build:copy-web && bun run copy-skills.ts",
+    "build:opencode-plugin": "bun run build-opencode-plugin.ts",
+    "build": "bun run build:web && bun run build:opencode-plugin && bun build src/index.ts --outdir dist --target bun --minify --define ORC_NPM_BUNDLE:true --external '@anthropic-ai/claude-agent-sdk' --external sqlite-vec && bun build ../mcp/src/code-worker.ts --outdir dist --target bun --minify && bun run build:copy-web && bun run copy-skills.ts",
     "build:bin": "bun run build.ts",
     "validate:package": "bun run scripts/validate-package.ts",
     "prepublishOnly": "cp ../../README.md . && bun run build && bun run validate:package",
-    "test": "bun test",
+    "test": "bun test --parallel --path-ignore-patterns='src/login-path.test.ts' && bun test src/login-path.test.ts",
     "clean": "rm -rf dist"
   },
   "files": [
     "dist/index.js",
+    "dist/code-worker.js",
+    "dist/emscripten-module-*.wasm",
     "dist/checksums.txt",
     "dist/web",
     "dist/skills",
+    "dist/opencode-plugin",
     "README.md"
   ],
   "devDependencies": {
-    "@orc/agent-runtime": "workspace:*",
-    "@orc/api": "workspace:*",
-    "@orc/core": "workspace:*",
-    "@orc/db": "workspace:*",
-    "@orc/knowledge": "workspace:*",
-    "@orc/gateway": "workspace:*",
-    "@orc/mcp": "workspace:*",
-    "@orc/runner": "workspace:*",
-    "@orc/sdk": "workspace:*",
-    "@orc/web": "workspace:*",
+    "@orcai/agent-runtime": "workspace:*",
+    "@orcai/api": "workspace:*",
+    "@orcai/core": "workspace:*",
+    "@orcai/db": "workspace:*",
+    "@orcai/knowledge": "workspace:*",
+    "@orcai/mcp": "workspace:*",
+    "@orcai/runner": "workspace:*",
+    "@orcai/sdk": "workspace:*",
+    "@orcai/web": "workspace:*",
     "commander": "^15.0.0"
   },
   "dependencies": {
@@ -47,7 +50,7 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "peerDependenciesMeta": {
     "bun": {
@@ -77,7 +80,7 @@
     "url": "https://github.com/niradler/orc/issues"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "publishConfig": {
     "access": "public",
@@ -85,6 +88,6 @@
   },
   "optionalDependencies": {
     "acpx": "^0.21.1",
-    "skills": "1.7.4"
+    "skills": "1.12.1"
   }
 }

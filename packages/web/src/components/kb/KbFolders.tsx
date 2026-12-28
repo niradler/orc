@@ -1,8 +1,10 @@
-import type { KbSource, KbSourceScan, KnowledgeBase } from "@orc/core/kb";
+import type { KbSource, KbSourceScan, KnowledgeBase } from "@orcai/core/kb";
 import { FolderOpen, FolderSync, Plus } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { FolderPickerDialog } from "@/components/FolderPickerDialog";
+import { HelpPopover } from "@/components/HelpPopover";
 import { ErrorLine, Field, useAction } from "@/components/kb/KbDialogs";
 import { ago } from "@/components/kb/KbDigest";
 import { KbSetupRow, StateDot } from "@/components/kb/KbSetupRow";
@@ -50,7 +52,7 @@ function folderName(root: string): string {
  * Folders on disk whose files are copied into this knowledge base and follow the file on each
  * scan until edited in ORC. ORC never writes the folder.
  */
-export function KbFolders({ kb }: { kb: KnowledgeBase }) {
+export function KbFolders({ kb, compact = false }: { kb: KnowledgeBase; compact?: boolean }) {
   const sources = useKbSources(kb.id);
   const invalidate = useInvalidateKb();
   const action = useAction();
@@ -58,9 +60,11 @@ export function KbFolders({ kb }: { kb: KnowledgeBase }) {
   const [root, setRoot] = useState("");
   const [pattern, setPattern] = useState("**/*.md");
   const [result, setResult] = useState<string | null>(null);
+  const [scanning, setScanning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<KbSource | null>(null);
   const [adding, setAdding] = useState(false);
-  const [choosing, setChoosing] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
+  const chooseTrigger = useRef<HTMLButtonElement>(null);
   const list = sources.data ?? [];
   const failing = list.filter((s) => s.last_error).length;
   const documents = list.reduce((n, s) => n + s.document_count, 0);
@@ -75,19 +79,6 @@ export function KbFolders({ kb }: { kb: KnowledgeBase }) {
     action.setError(null);
     // With no folders the form is all the row holds, so closing it collapses the row.
     if (list.length === 0) setExpanded(false);
-  }
-
-  async function chooseFolder() {
-    setChoosing(true);
-    action.setError(null);
-    try {
-      const { path } = await api.terminals.pickFolder(root.trim() || undefined);
-      if (path) setRoot(path);
-    } catch (error) {
-      action.setError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setChoosing(false);
-    }
   }
 
   async function add(e: FormEvent) {
@@ -105,6 +96,7 @@ export function KbFolders({ kb }: { kb: KnowledgeBase }) {
   return (
     <KbSetupRow
       title="Synced folders"
+      compact={compact}
       testId="kb-folders"
       toggleTestId="kb-sources"
       expanded={expanded}
@@ -145,19 +137,21 @@ export function KbFolders({ kb }: { kb: KnowledgeBase }) {
         )
       }
       actions={
-        list.length === 0 && !expanded ? (
-          <Button size="sm" variant="outline" data-testid="kb-folders-add" onClick={openForm}>
-            Add folder
-          </Button>
-        ) : null
+        <>
+          <HelpPopover label="Synced folders" testId="kb-folders-help">
+            Matching files are copied in and kept in sync: ORC rescans every minute while the daemon
+            runs, or when you choose Scan now. A copy you edit here stops following its file. ORC
+            never writes to the folder.
+          </HelpPopover>
+          {list.length === 0 && !expanded ? (
+            <Button size="sm" variant="outline" data-testid="kb-folders-add" onClick={openForm}>
+              Add folder
+            </Button>
+          ) : null}
+        </>
       }
     >
       <div className="min-w-0 space-y-3">
-        <p className="max-w-prose text-outline">
-          Matching files are copied in and kept in sync: ORC rescans every minute while the daemon
-          runs, or when you choose Scan now. A copy you edit here stops following its file. ORC
-          never writes to the folder.
-        </p>
         {list.length > 0 && (
           <ul className="divide-y divide-outline-variant" data-testid="kb-sources-list">
             {list.map((s) => (
@@ -188,13 +182,18 @@ export function KbFolders({ kb }: { kb: KnowledgeBase }) {
                   data-testid="kb-source-scan"
                   disabled={action.pending}
                   onClick={async () => {
-                    const scan = await action.run(() => api.kb.scanSource(s.id));
-                    if (scan) setResult(scanSummary(scan));
-                    await invalidate();
+                    setScanning(s.id);
+                    try {
+                      const scan = await action.run(() => api.kb.scanSource(s.id));
+                      if (scan) setResult(scanSummary(scan));
+                      await invalidate();
+                    } finally {
+                      setScanning(null);
+                    }
                   }}
                 >
                   <FolderSync size={14} />
-                  Scan now
+                  {scanning === s.id ? "Scanning…" : "Scan now"}
                 </Button>
                 <Button
                   variant="ghost"
@@ -216,28 +215,42 @@ export function KbFolders({ kb }: { kb: KnowledgeBase }) {
         )}
         {adding ? (
           <form onSubmit={add} className="min-w-0 space-y-3" data-testid="kb-source-form">
-            <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+            <div
+              className={
+                compact
+                  ? "grid min-w-0 gap-3"
+                  : "grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]"
+              }
+            >
               <Field label="Folder path" hint={pathHint()}>
-                <div className="flex min-w-0 gap-2">
+                <div className="flex min-w-0 flex-wrap gap-2">
                   <Input
                     aria-label="Folder path"
                     data-testid="kb-source-path-input"
                     value={root}
                     onChange={(e) => setRoot(e.target.value)}
-                    className="min-w-0 font-mono text-sm"
+                    className="min-w-0 flex-1 font-mono text-sm"
                     autoFocus
                   />
                   <Button
                     type="button"
                     variant="outline"
+                    ref={chooseTrigger}
                     data-testid="kb-source-choose-folder"
-                    onClick={chooseFolder}
-                    disabled={choosing}
+                    onClick={() => setBrowsing(true)}
                     className="shrink-0"
                   >
                     <FolderOpen size={14} />
-                    {choosing ? "Choosing…" : "Choose folder"}
+                    Choose folder
                   </Button>
+                  <FolderPickerDialog
+                    open={browsing}
+                    onOpenChange={setBrowsing}
+                    host={null}
+                    initial={root.trim()}
+                    onPick={setRoot}
+                    returnFocusRef={chooseTrigger}
+                  />
                 </div>
               </Field>
               <Field label="File pattern" hint="e.g. *.md, **/*.md">
@@ -258,7 +271,7 @@ export function KbFolders({ kb }: { kb: KnowledgeBase }) {
                 data-testid="kb-source-add"
                 disabled={!root.trim() || action.pending}
               >
-                Add folder
+                {action.pending && !scanning && !removing ? "Adding…" : "Add folder"}
               </Button>
               <Button
                 type="button"

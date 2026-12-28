@@ -1,17 +1,22 @@
-import { type ChatSettings, ChatSettingsSchema } from "@orc/core/chat";
+import { type ChatSettings, ChatSettingsSchema, type IdleCompactionPolicy } from "@orcai/core/chat";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";
+import { ChatSendModeSelect } from "@/components/ChatSendModeSelect";
+import { ChatSpawnNotifySelect } from "@/components/ChatSpawnNotifySelect";
+import { HelpPopover } from "@/components/HelpPopover";
+import { IdleCompactionSettings } from "@/components/IdleCompactionSettings";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-export function ChatSettingsForm() {
+export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () => void }) {
   const [config, setConfig] = useState<ChatSettings | null>(null);
+  const [aiTitles, setAiTitles] = useState(true);
   const [models, setModels] = useState("");
   const [feedback, setFeedback] = useState("");
   const [pending, setPending] = useState(false);
+  const [idleCompaction, setIdleCompaction] = useState<IdleCompactionPolicy>({});
   useEffect(() => {
     let disposed = false;
     void api.settings
@@ -20,6 +25,8 @@ export function ChatSettingsForm() {
         if (disposed) return;
         const saved = ChatSettingsSchema.parse(preferences.chat ?? {});
         setConfig(saved);
+        setAiTitles(preferences.ai_session_titles ?? true);
+        setIdleCompaction(preferences.idle_compaction ?? {});
         setModels(saved.models.map((model) => `${model.agent}: ${model.id}`).join("\n"));
       })
       .catch((error) => {
@@ -42,8 +49,15 @@ export function ChatSettingsForm() {
           if (!match) throw new Error("Use agent: model-id on each model line.");
           return { agent: match[1] ?? "", id: match[2] ?? "" };
         });
-      const chat = ChatSettingsSchema.parse({ ...config, models: entries });
-      await api.settings.save({ chat });
+      const latest = ChatSettingsSchema.parse((await api.settings.get()).chat ?? {});
+      const chat = ChatSettingsSchema.parse({
+        ...config,
+        agent: latest.agent,
+        providerId: latest.providerId,
+        model: latest.model,
+        models: entries,
+      });
+      await api.settings.save({ chat, ai_session_titles: aiTitles });
       setConfig(chat);
       window.dispatchEvent(new Event("orc-chat-settings-changed"));
       setFeedback("Chat defaults saved. They apply to new sessions on every device.");
@@ -59,40 +73,31 @@ export function ChatSettingsForm() {
       className="space-y-4"
       data-testid="chat-settings"
     >
-      <div>
+      <div className="flex items-center gap-1">
         <h2 id="chat-settings-title" className="text-base font-medium">
           Chat
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <HelpPopover label="Chat defaults" testId="chat-defaults-help">
           Defaults for new sessions. Existing chats keep their configuration. Credentials stay on
-          the execution host.
-        </p>
+          the execution host or in encrypted provider settings.
+        </HelpPopover>
       </div>
       {config && (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="chat-default-agent">Default agent</Label>
-              <Input
-                id="chat-default-agent"
-                data-testid="chat-default-agent"
-                value={config.agent}
-                onChange={(e) => setConfig({ ...config, agent: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="chat-default-model">Default model</Label>
-              <Input
-                id="chat-default-model"
-                data-testid="chat-default-model"
-                value={config.model}
-                placeholder="Agent default"
-                onChange={(e) => setConfig({ ...config, model: e.target.value })}
-              />
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3">
+            <span className="text-sm">Provider and model defaults</span>
+            <Button variant="outline" onClick={onManageProviders}>
+              Manage providers
+            </Button>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="chat-model-catalog">Model picker choices</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="chat-model-catalog">Model picker choices</Label>
+              <HelpPopover label="Model picker choices" testId="chat-model-catalog-help">
+                One agent: model-id per line. Use model IDs supported by your installed agent and
+                account.
+              </HelpPopover>
+            </div>
             <Textarea
               id="chat-model-catalog"
               data-testid="chat-model-catalog"
@@ -100,13 +105,15 @@ export function ChatSettingsForm() {
               onChange={(e) => setModels(e.target.value)}
               placeholder={"codex: your-model-id\nclaude: your-model-id"}
             />
-            <p className="text-xs text-muted-foreground">
-              One agent: model-id per line. Use model IDs supported by your installed agent and
-              account.
-            </p>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="chat-system-prompt">Instructions</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="chat-system-prompt">Instructions</Label>
+              <HelpPopover label="Chat instructions" testId="chat-system-help">
+                Claude appends these to its coding system prompt. Codex and other agents receive
+                them as turn instructions. Workspace rules remain enforced.
+              </HelpPopover>
+            </div>
             <Textarea
               id="chat-system-prompt"
               data-testid="chat-system-prompt"
@@ -114,13 +121,15 @@ export function ChatSettingsForm() {
               value={config.system}
               onChange={(e) => setConfig({ ...config, system: e.target.value })}
             />
-            <p className="text-xs text-muted-foreground">
-              Claude appends these to its coding system prompt. Codex and other agents receive them
-              as turn instructions. Workspace rules remain enforced.
-            </p>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="chat-mcp">Tools connection</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="chat-mcp">Tools connection</Label>
+              <HelpPopover label="Tools connection" testId="chat-mcp-help">
+                Uses server credentials and serves meta tools that search, describe and invoke ORC
+                tools on demand. Other MCP servers from host config still apply.
+              </HelpPopover>
+            </div>
             <select
               id="chat-mcp"
               data-testid="chat-mcp"
@@ -131,14 +140,27 @@ export function ChatSettingsForm() {
               <option value="orc">Connect ORC MCP</option>
               <option value="native">Use the agent’s host configuration</option>
             </select>
-            <p className="text-xs text-muted-foreground">
-              The ORC connection uses server credentials internally and serves meta tools that
-              search, describe and invoke every ORC tool on demand. Host configuration may include
-              other MCP servers; this setting does not disable them. Protected workspaces may also
-              require ORC tools.
-            </p>
           </div>
           <ChatPermissionSelect config={config} onChange={setConfig} disabled={pending} />
+          <ChatSendModeSelect config={config} onChange={setConfig} disabled={pending} />
+          <ChatSpawnNotifySelect config={config} onChange={setConfig} disabled={pending} />
+          <div className="flex items-center gap-1">
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-foreground"
+                checked={aiTitles}
+                disabled={pending}
+                data-testid="chat-ai-titles"
+                onChange={(event) => setAiTitles(event.target.checked)}
+              />
+              Generate session titles with AI
+            </label>
+            <HelpPopover label="AI session titles" testId="chat-ai-titles-help">
+              New chats can use one extra request to a low-cost model on the same provider. This may
+              count toward usage. Turn it off to keep short local titles.
+            </HelpPopover>
+          </div>
           <Button data-testid="chat-settings-save" disabled={pending} onClick={() => void save()}>
             {pending ? "Saving…" : "Save chat defaults"}
           </Button>
@@ -153,6 +175,7 @@ export function ChatSettingsForm() {
           {feedback}
         </p>
       )}
+      {config && <IdleCompactionSettings initial={idleCompaction} />}
     </section>
   );
 }

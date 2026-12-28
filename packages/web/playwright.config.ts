@@ -7,6 +7,10 @@ import { defineConfig, devices } from "@playwright/test";
 // they read the same values. No freePort() call needed here.
 const PW_API_PORT = process.env.PW_API_PORT ?? "7799";
 const PW_DB = process.env.PW_DB_PATH ?? join(tmpdir(), "orc-pw-fallback.db");
+const suiteTimeout = Number(process.env.PW_SUITE_TIMEOUT_MS ?? 30 * 60_000);
+if (!Number.isSafeInteger(suiteTimeout) || suiteTimeout <= 0) {
+  throw new Error("PW_SUITE_TIMEOUT_MS must be a positive integer");
+}
 
 // Expose to test helpers that call the API directly.
 process.env.ORC_API_PORT = PW_API_PORT;
@@ -15,13 +19,18 @@ process.env.ORC_API_SECRET = "dev";
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: /.*\.e2e\.ts$/,
-  globalTimeout: 20 * 60_000,
+  globalTimeout: suiteTimeout,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
-  retries: 0,
+  // Opt-in only: a full run has ~1-2 load-sensitive flakes per shard set, so a release
+  // gate can allow one retry (PW_RETRIES=1) while everyday runs stay strict.
+  retries: Number(process.env.PW_RETRIES ?? 0),
+  // run-e2e.ts starts one API and database per shard. A second worker in the
+  // same shard would share that database, so each shard stays single-worker.
   workers: 1,
   reporter: [["list"]],
+  outputDir: process.env.PW_OUTPUT_DIR ?? "test-results",
   use: {
     baseURL: `http://127.0.0.1:${PW_API_PORT}`,
     // A controlling service worker makes page.route() miss requests; pwa.e2e.ts opts back in.

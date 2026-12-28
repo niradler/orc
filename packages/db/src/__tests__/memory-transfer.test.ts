@@ -3,9 +3,9 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { parseMarkdownFrontmatter } from "@orc/core/markdown-frontmatter";
+import { parseMarkdownFrontmatter } from "@orcai/core/markdown-frontmatter";
 import { createDb, getSqlite } from "../client.js";
-import { MemoryStore } from "../memories.js";
+import { GLOBAL_MEMORY, MemoryStore } from "../memories.js";
 import {
   exportNativeMemories,
   importNativeMemories,
@@ -304,4 +304,20 @@ describe("native memory export", () => {
     expect(parseMarkdownFrontmatter(text).fields.description).toBe("a: b # c");
     expect(() => planMemoryExport(db, "p1", dir, ["missing"])).toThrow();
   });
+});
+
+test("should import explicitly selected shared facts without copying local or private notes", () => {
+  file("eta-zone", "timezone", testing);
+  file("personal", "private", release);
+  const selection = [{ name: "eta-zone" }];
+  expect(() =>
+    importNativeMemories(db, GLOBAL_MEMORY, dir, selection, { author: "operator" }),
+  ).toThrow("verified writer");
+  const operator = new MemoryStore(db, { principal: { kind: "operator" } });
+  expect(importNativeMemories(db, GLOBAL_MEMORY, dir, selection, {}, operator).imported).toEqual([
+    "eta-zone",
+  ]);
+  expect(store.list(GLOBAL_MEMORY).map((row) => row.name)).toEqual(["eta-zone"]);
+  expect(store.list("p1")).toEqual([]);
+  expect(store.history(GLOBAL_MEMORY, "eta-zone")[0]?.author).toBe("operator");
 });

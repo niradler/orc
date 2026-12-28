@@ -1,8 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { type ExecHost, hostIsDirectory, resolveExecHost } from "@orc/core/exec-host";
+import { loadConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { type ExecHost, hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { getSqlite } from "@orcai/db/client";
+import { deleteWorkspaceEnvironment, listWorkspaceEnvironments } from "@orcai/db/workspaces";
 import { mergedByPull, worktreePulls } from "../git/github.js";
+import { gitBranches } from "../git/panel.js";
 import { knownWorktrees, worktreeDeps } from "../git/registry.js";
 import { listWorktrees, removeWorktree, samePath, trackedWorktrees } from "../git/worktrees.js";
 import { createRouter } from "../lib/router.js";
@@ -54,6 +57,30 @@ const listRoute = createRoute({
   },
 });
 
+const BranchListSchema = z
+  .object({
+    root: z.string().nullable(),
+    current: z.string().nullable(),
+    default_branch: z.string().nullable(),
+    local: z.array(z.string()),
+    remote: z.array(z.string()),
+  })
+  .openapi("GitBranches");
+
+const branchesRoute = createRoute({
+  method: "get",
+  path: "/git/branches",
+  tags: ["Git"],
+  summary: "List local, remote and default branches for a repo",
+  request: { query: z.object({ cwd: z.string().min(1), host: TerminalHostQuerySchema }) },
+  responses: {
+    200: {
+      description: "Branches; root is null when the folder is not in a git repo",
+      content: { "application/json": { schema: BranchListSchema } },
+    },
+  },
+});
+
 const removeRoute = createRoute({
   method: "post",
   path: "/git/worktrees/remove",
@@ -95,11 +122,28 @@ app.openapi(listRoute, async (c) => {
   return c.json(await listWorktrees(cwd, worktreeDeps(host)), 200);
 });
 
+app.openapi(branchesRoute, async (c) => {
+  const config = loadConfig();
+  requireTerminals(config);
+  const query = c.req.valid("query");
+  const host = selectedTerminalHost(config, query.host === "" ? null : query.host);
+  const cwd = await checkedFolder(query.cwd, host);
+  return c.json(await gitBranches(host, cwd), 200);
+});
+
+function forgetWorkspace(path: string, platform: NodeJS.Platform): void {
+  const sqlite = getSqlite();
+  for (const row of listWorkspaceEnvironments(sqlite))
+    if (samePath(row.worktree_path, path, platform))
+      deleteWorkspaceEnvironment(sqlite, row.worktree_path);
+}
+
 app.openapi(removeRoute, async (c) => {
   const config = loadConfig();
   requireTerminals(config);
   const body = c.req.valid("json");
   const host = selectedTerminalHost(config, body.host);
+  const deps = worktreeDeps(host);
   await removeWorktree(
     {
       cwd: await checkedFolder(body.cwd, host),
@@ -107,8 +151,9 @@ app.openapi(removeRoute, async (c) => {
       force: body.force,
       delete_branch: body.delete_branch,
     },
-    worktreeDeps(host),
+    deps,
   );
+  forgetWorkspace(body.path, deps.platform);
   return c.body(null, 204);
 });
 
@@ -216,6 +261,7 @@ app.openapi(
           { ...item, merged_head: prMerged ? (tree.head ?? undefined) : undefined },
           deps,
         );
+        forgetWorkspace(item.path, deps.platform);
         results.push({ path: item.path, removed: true, error: null });
       } catch (error) {
         results.push({

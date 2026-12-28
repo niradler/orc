@@ -45,27 +45,12 @@ for (const theme of ["dark", "light"] as const) {
         description: "Scoped memory",
         content: "Counted on the project dashboard",
       });
-      await gotoView(page, "dashboard");
+      await gotoView(page, "activity");
       await selectProject(page, project.id);
       await expect(page.getByTestId("view-title")).toHaveText("Activity");
-      // Project bootstrap can also create an enabled Learnings digest job.
-      await expect
-        .poll(async () => {
-          const { jobs } = await apiGet<{ jobs: { enabled: boolean }[] }>(
-            request,
-            `/jobs?project_id=${project.id}`,
-          );
-          const displayed = await page
-            .locator('[data-stat-label="Active jobs"] [data-testid="stat-card-value"]')
-            .textContent();
-          return Number(displayed) - jobs.filter((item) => item.enabled).length;
-        })
-        .toBe(0);
-      await expect(
-        page.locator('[data-stat-label="Memories"] [data-testid="stat-card-value"]'),
-      ).toHaveText("1");
       await page.screenshot({ path: testInfo.outputPath("overview.png"), fullPage: true });
-      await page.goto(`/tasks?project=${project.id}`);
+      // Phones default to the compact list; this workflow exercises the board.
+      await page.goto(`/tasks?project=${project.id}&view=board`);
       const title = (await apiGet<{ title: string }>(request, `/tasks/${task.id}`)).title;
       await page.getByLabel("Search tasks", { exact: true }).fill(title);
       await expect(
@@ -87,7 +72,7 @@ for (const theme of ["dark", "light"] as const) {
       const row = page.locator(`[data-testid="job-row"][data-job-id="${job.id}"]`);
       await row.getByTestId("job-edit").click();
       const dialog = page.getByRole("dialog");
-      await dialog.getByLabel("Description", { exact: true }).fill("");
+      await dialog.getByTestId("job-description").fill("");
       await revealFormField(page, dialog.getByLabel("Maximum retries", { exact: true }));
       await dialog.getByLabel("Maximum retries", { exact: true }).fill("0");
       await revealFormField(page, dialog.getByLabel("Command", { exact: true }));
@@ -107,21 +92,27 @@ for (const theme of ["dark", "light"] as const) {
       expect(saved.description).toBe("");
       await page.screenshot({ path: testInfo.outputPath("jobs.png"), fullPage: true });
       await page.getByTestId("sheet-close").click();
-      await page.goto("/sessions");
+      await page.goto("/chat?sessionList=show");
       await selectProject(page, "all");
-      await page.getByTestId("nav-audit").click();
+      // Audit sits in the Activity subnav, which the chat page does not show, and
+      // the sidebar is a drawer on phones: open Audit directly at both widths.
+      await page.goto("/audit?project=all");
       await expect(page).toHaveURL(/\/audit/);
       await page.goBack();
-      await expect(page.getByTestId("nav-sessions")).toHaveAttribute("aria-current", "page");
+      await expect(page.getByTestId("nav-chat")).toHaveAttribute("aria-current", "page");
       await page.goForward();
       await expect(page.getByTestId("nav-audit")).toHaveAttribute("aria-current", "page");
       await page.reload();
+      await expect(page.getByTestId("audit-session-history")).not.toHaveAttribute("open", "");
+      await page.getByTestId("audit-session-history").locator("summary").click();
       await expect(page.getByTestId("logged-sessions")).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("sessions.png"), fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
-      await page.getByTestId("nav-sessions").click();
+      // The sidebar is a drawer on phones; navigate straight to the chat page there.
+      if (width === 390) await page.goto("/chat?sessionList=show");
+      else await page.getByTestId("nav-chat").click();
       await page.route("**/api/sessions/live?*", (route) =>
         route.fulfill({
           status: 503,
@@ -130,24 +121,26 @@ for (const theme of ["dark", "light"] as const) {
         }),
       );
       await page.reload();
-      await expect(page.getByTestId("live-sessions")).toContainText("Session service unavailable");
+      await expect(page.getByTestId("chat-session-error")).toContainText(
+        "Session service unavailable",
+      );
     });
   }
 }
 
 test("an Audit detail URL reopens directly", async ({ page, request }) => {
   const agent = tid("direct-session");
-  const { result } = await apiPost<{ result: string }>(request, "/mcp/tool", {
-    name: "session_log",
-    args: { agent, summary: "Direct session detail" },
+  const { id } = await apiPost<{ id: string }>(request, "/sessions", {
+    agent,
+    summary: "Direct session detail",
   });
   await gotoView(page, "sessions");
-  await page.goto(`/audit/${result.replace("Session logged: ", "").trim()}`);
+  await page.goto(`/audit/${id}`);
   await expect(page.getByTestId("nav-audit")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("dialog")).toContainText(agent);
   await page.getByTestId("sheet-close").click();
-  await page.getByTestId("nav-sessions").click();
-  await expect(page.getByTestId("live-sessions")).toBeVisible();
+  await page.getByTestId("nav-chat").click();
+  await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
 });
 
 test("overview drilldowns preserve shared project scope independently of the saved picker", async ({
@@ -161,20 +154,16 @@ test("overview drilldowns preserve shared project scope independently of the sav
     status: "doing",
     project_id: shared.id,
   });
-  await gotoView(page, "dashboard");
+  await gotoView(page, "activity");
   await selectProject(page, saved.id);
-  await page.goto(`/dashboard?project=${shared.id}`);
-  await expect(
-    page.locator('[data-stat-label="Doing"] [data-testid="stat-card-value"]'),
-  ).toHaveText("1");
-  await page.locator('[data-stat-label="Doing"]').click();
-  await expect(page).toHaveURL(new RegExp(`project=${shared.id}`));
-  await expect(page).toHaveURL(/status=doing/);
-  await page.reload();
-  await expect(page.getByTestId("task-row")).toHaveCount(1);
+  await page.goto(`/activity?project=${shared.id}`);
+  const taskTitle = page.locator(".activity-task-title");
+  await expect(taskTitle).toHaveCount(1);
+  await taskTitle.click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/.+project=${shared.id}`));
 });
 
-for (const view of ["tasks", "jobs", "sessions", "dashboard"] as const) {
+for (const view of ["tasks", "jobs", "sessions", "activity"] as const) {
   test(`${view} distinguishes loading, empty results and request failures`, async ({
     page,
   }, testInfo) => {
@@ -183,8 +172,19 @@ for (const view of ["tasks", "jobs", "sessions", "dashboard"] as const) {
       release = resolve;
     });
     let failing = false;
-    const endpoint = view === "dashboard" ? "tasks" : view === "sessions" ? "sessions/live" : view;
+    const endpoint = view === "activity" ? "tasks" : view === "sessions" ? "sessions/live" : view;
     const pattern = new RegExp(`/api/${endpoint}(?:[?].*)?$`);
+    if (view === "sessions") {
+      // The chat page also lists saved chats and archives; keep this about the live feed.
+      await page.route(/\/api\/chat\/threads(?:\?.*)?$/, (route) =>
+        route.request().method() === "GET"
+          ? route.fulfill({ json: { threads: [] } })
+          : route.fallback(),
+      );
+      await page.route("**/api/sessions/archive?**", (route) =>
+        route.fulfill({ json: { sessions: [], has_more: false } }),
+      );
+    }
     await page.route(pattern, async (route) => {
       await gate;
       await route.fulfill({
@@ -208,17 +208,17 @@ for (const view of ["tasks", "jobs", "sessions", "dashboard"] as const) {
     ).toBeVisible();
     release();
     const emptyText =
-      view === "tasks" || view === "dashboard"
+      view === "tasks" || view === "activity"
         ? "No tasks"
         : view === "jobs"
           ? "No jobs configured"
-          : "No active agent sessions. Enable Show ended to browse previous conversations.";
+          : "No sessions yet.";
     await expect(page.getByText(emptyText, { exact: true }).first()).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`${view}-empty.png`), fullPage: true });
     failing = true;
     await page.reload();
     await expect(
-      page.getByText(`${view} temporarily unavailable`, { exact: view !== "dashboard" }),
+      page.getByText(`${view} temporarily unavailable`, { exact: view !== "activity" }),
     ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`${view}-error.png`), fullPage: true });
     failing = false;
@@ -290,7 +290,7 @@ for (const width of [1440, 390, 320]) {
     await page.screenshot({ path: testInfo.outputPath("project-search.png"), fullPage: true });
   });
 
-  test(`GitHub toolbar disclosure preserves drafts and keeps real failures visible ${width}`, async ({
+  test(`GitHub tab preserves task selections and keeps failures visible in the tab ${width}`, async ({
     page,
     request,
   }, testInfo) => {
@@ -337,56 +337,39 @@ for (const width of [1440, 390, 320]) {
       await route.fulfill({ status: 503, json: { error: "Task link unavailable" } });
     });
     await gotoView(page, "tasks");
-    const toggle = page.getByTestId("github-board-toggle"),
-      panel = page.getByTestId("github-board");
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const githubTab = page.getByTestId("github-board-toggle");
+    const tasksTab = page.getByTestId("tasks-tab");
+    const panel = page.getByTestId("github-board");
+    await expect(tasksTab).toHaveAttribute("aria-current", "page");
     await expect(panel).not.toBeVisible();
     expect(feedCalls).toBe(0);
-    const searchBox = await page.getByLabel("Search tasks", { exact: true }).boundingBox();
-    const toggleBox = await toggle.boundingBox();
-    expect(
-      searchBox &&
-        toggleBox &&
-        Math.abs(searchBox.y + searchBox.height / 2 - toggleBox.y - toggleBox.height / 2) < 2,
-    ).toBe(true);
-    await toggle.click();
+    await githubTab.click();
+    await expect(githubTab).toHaveAttribute("aria-current", "page");
     await expect(page.getByTestId("github-item")).toHaveCount(1);
+    await page.getByTestId("github-task-actions").click();
+    await page.getByTestId("github-show-link-task").click();
     await page.getByTestId("github-link-task").selectOption(task.id);
-    await toggle.click();
+    await tasksTab.click();
     await expect(panel).not.toBeVisible();
-    await toggle.click();
+    await githubTab.click();
     await expect(page.getByTestId("github-link-task")).toHaveValue(task.id);
     await page.getByTestId("github-link-save").click();
     await expect(
-      page.getByRole("alert").filter({ hasText: "Task link unavailable" }),
+      panel.getByRole("alert").filter({ hasText: "Task link unavailable" }),
     ).toBeVisible();
-    await toggle.click();
-    await expect(panel).not.toBeVisible();
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Task link unavailable" }),
-    ).toBeVisible();
-    await toggle.click();
     auth = "none";
     await page.getByTestId("github-refresh").click();
     await expect(page.getByTestId("github-no-auth")).toBeVisible();
-    await toggle.click();
-    await expect(page.getByTestId("github-no-auth")).not.toBeVisible();
-    await toggle.click();
     failFeed = true;
     await page.getByTestId("github-refresh").click();
     await expect(
-      page.getByRole("alert").filter({ hasText: "GitHub feed unavailable" }),
-    ).toBeVisible();
-    await toggle.click();
-    await expect(panel).not.toBeVisible();
-    await expect(
-      page.getByRole("alert").filter({ hasText: "GitHub feed unavailable" }),
+      panel.getByRole("alert").filter({ hasText: "GitHub feed unavailable" }),
     ).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
     await page.screenshot({
-      path: testInfo.outputPath("github-collapsed-failure.png"),
+      path: testInfo.outputPath("github-tab-failure.png"),
       fullPage: true,
     });
   });

@@ -6,13 +6,26 @@ nsis:
 directories:
   output: release
 files:
-  - dist/**
+  - dist/main.js
+  - dist/preload.cjs
+  - dist/preview-guest-preload.cjs
   - build/icon.png
   - package.json
+  - THIRD_PARTY_NOTICES.md
+publish:
+  provider: github
+  owner: niradler
+  repo: orc
 mac:
   category: public.app-category.developer-tools
   identity: "-"
-  target: dmg
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: ORC uses the microphone only while you dictate into the chat composer.
+  target:
+    - dmg
+    - zip
   extraResources:
     - from: ../cli/dist/orc-mac-${arch}
       to: orc

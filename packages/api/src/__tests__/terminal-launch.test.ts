@@ -13,6 +13,7 @@ const BIN: Record<string, string> = {
   "cursor-agent": "/bin/cursor-agent",
   gemini: "/bin/gemini",
   opencode: "/bin/opencode",
+  pi: "/bin/pi",
   pwsh: "C:\\pwsh.exe",
   powershell: "C:\\powershell.exe",
 };
@@ -103,6 +104,33 @@ describe("resume launch", () => {
 
   test("null cwd spawns with no cwd override", async () => {
     expect((await buildLaunch({ live: live({ cwd: null }) }, deps())).cwd).toBeUndefined();
+  });
+
+  test("claude forks with --resume and --fork-session", async () => {
+    const launch = await buildLaunch({ live: live(), fork: true }, deps());
+    expect(launch).toEqual({
+      kind: "claude",
+      argv: ["/bin/claude", "--resume", "abc-123", "--fork-session"],
+      cwd: "/work/app",
+      resume: true,
+    });
+  });
+
+  test("pi forks with --fork and the source id", async () => {
+    const launch = await buildLaunch({ live: live({ agent: "pi" }), fork: true }, deps());
+    expect(launch.argv).toEqual(["/bin/pi", "--fork", "abc-123"]);
+  });
+
+  test("a backend without a native CLI fork is rejected instead of resuming the source", async () => {
+    await expect(
+      buildLaunch({ live: live({ agent: "codex" }), fork: true }, deps()),
+    ).rejects.toThrow(/Fork is not supported/);
+  });
+
+  test("a fork never reaches spawn with a malformed session id", async () => {
+    await expect(
+      buildLaunch({ live: live({ session_id: "x; rm -rf /" }), fork: true }, deps()),
+    ).rejects.toThrow(/Malformed/);
   });
 
   test("agents without a resume command are rejected", async () => {
@@ -203,6 +231,13 @@ describe("fresh launches", () => {
 });
 
 describe("platform shells", () => {
+  test("should preserve configured shell arguments literally without adding or parsing flags", () => {
+    const shell = ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-NoProfile", "a & b", ""];
+    const argv = defaultShell(deps({ platform: "win32", shell }));
+    expect(argv).toEqual(shell);
+    expect(argv).not.toBe(shell);
+    expect(() => defaultShell(deps({ shell: [] }))).toThrow("needs an executable");
+  });
   test("windows prefers pwsh, then powershell, then COMSPEC", async () => {
     const win = { platform: "win32" as const };
     expect(defaultShell(deps(win))).toEqual(["C:\\pwsh.exe", "-NoLogo"]);
@@ -224,7 +259,14 @@ describe("platform shells", () => {
   });
 
   test("only installed launchers are offered", async () => {
-    expect(availableLaunchers(deps())).toEqual(["shell", "claude", "codex", "cursor", "gemini"]);
+    expect(availableLaunchers(deps())).toEqual([
+      "shell",
+      "claude",
+      "codex",
+      "cursor",
+      "gemini",
+      "opencode",
+    ]);
     expect(
       availableLaunchers(deps({ which: (c) => (c === "claude" ? "/bin/claude" : null) })),
     ).toEqual(["shell", "claude"]);
@@ -237,4 +279,11 @@ describe("platform shells", () => {
       "opencode",
     ]);
   });
+});
+
+test("Pi terminal launch uses the native binary when enabled and installed", async () => {
+  const local = deps({ which: (command) => (command === "pi" ? "/bin/pi" : null) });
+  expect(availableLaunchers(local, ["pi"])).toContain("pi");
+  expect(availableLaunchers(local, [])).not.toContain("pi");
+  expect((await buildLaunch({ kind: "pi", cwd: "/work/pi" }, local)).argv).toEqual(["/bin/pi"]);
 });

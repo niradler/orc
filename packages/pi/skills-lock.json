@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "create-adapter": {
+      "commit": "a24266b4c248cfe73c33f9d30aa939e087e54131",
+      "computedHash": "182879349cba75262a457879f58ebf28b77f1b87281164a39a43f10681abd330",
+      "skillPath": "skills/create-adapter/SKILL.md",
+      "source": "harbor-framework/harbor",
+      "sourceType": "github"
+    },
+    "create-task": {
+      "commit": "a24266b4c248cfe73c33f9d30aa939e087e54131",
+      "computedHash": "e80a865b0f17943e5bad6f783a745d32094114392eba75c4b837b6f936acb4e3",
+      "skillPath": "skills/create-task/SKILL.md",
+      "source": "harbor-framework/harbor",
+      "sourceType": "github"
+    },
+    "harbor-exec": {
+      "commit": "a24266b4c248cfe73c33f9d30aa939e087e54131",
+      "computedHash": "e3402316b5f535c94e22b9a9bdef387a80fb59f2bdb1ff9fc31038737023c183",
+      "skillPath": "skills/harbor-exec/SKILL.md",
+      "source": "harbor-framework/harbor",
+      "sourceType": "github"
+    },
+    "rewardkit": {
+      "commit": "a24266b4c248cfe73c33f9d30aa939e087e54131",
+      "computedHash": "d9b9086ab710f4abbd8e563b6204a8d3daa067a6ea660fdcb3960fb7b1d5a040",
+      "skillPath": "skills/rewardkit/SKILL.md",
+      "source": "harbor-framework/harbor",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -1,5 +1,5 @@
-import { ValidationError } from "@orc/core/errors";
-import type { KbDocumentEdit } from "@orc/core/kb";
+import { ValidationError } from "@orcai/core/errors";
+import type { KbDocumentEdit } from "@orcai/core/kb";
 
 type Edit = KbDocumentEdit["edits"][number];
 type Splice = { from: number; to: number; text: string; edit: number };

@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { loadConfig } from "@orc/core/config";
-import { shortId } from "@orc/core/ids";
-import { createOrcClient } from "@orc/sdk/client";
+import { globalConfigPath, loadConfig } from "@orcai/core/config";
+import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orcai/core/github-sync";
+import { shortId } from "@orcai/core/ids";
+import { TaskStatusSchema } from "@orcai/core/types";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
-import { isJson, jsonOut } from "../output.js";
+import { commandError, isJson, jsonOut } from "../output.js";
 
 export async function resolveProject(
   client: ReturnType<typeof createOrcClient>,
@@ -60,7 +60,7 @@ function priorityIcon(priority: string): string {
 }
 
 function configPath(): string {
-  return join(homedir(), ".orc", "config.json");
+  return globalConfigPath();
 }
 
 function readConfigFile(): Record<string, unknown> {
@@ -77,6 +77,82 @@ export function projectCommand() {
   const cmd = new Command("project").description("Manage projects");
 
   cmd
+    .command("github-sync [name]")
+    .description("Configure or run two-way GitHub issue/task status sync")
+    .option("--enable", "Enable sync for the saved GitHub repository")
+    .option("--disable", "Disable sync; keep imported tasks")
+    .option("--status-label <status=label...>", "Map statuses to repository labels")
+    .option("--config-only", "Save or inspect configuration without syncing")
+    .action(async (name: string | undefined, opts) => {
+      const client = createOrcClient();
+      const resolved = await resolveProject(client, { project: name });
+      if (!resolved) return;
+      const { data: project, error } = await client.projects.get(resolved.id);
+      if (error || !project) {
+        console.error("Could not read project");
+        process.exitCode = 1;
+        return;
+      }
+      if (opts.enable && opts.disable) {
+        console.error("Choose --enable or --disable");
+        process.exitCode = 1;
+        return;
+      }
+      if (opts.enable || opts.disable || opts.statusLabel) {
+        const labels = { ...DEFAULT_GITHUB_STATUS_LABELS, ...project.github_sync?.status_labels };
+        for (const mapping of (opts.statusLabel ?? []) as string[]) {
+          const separator = mapping.indexOf("=");
+          const status = TaskStatusSchema.safeParse(mapping.slice(0, separator));
+          if (separator < 1 || !status.success) {
+            console.error(`Invalid status mapping: ${mapping}`);
+            process.exitCode = 1;
+            return;
+          }
+          labels[status.data] = mapping.slice(separator + 1);
+        }
+        const config = GithubSyncConfigSchema.safeParse({
+          enabled: opts.enable
+            ? true
+            : opts.disable
+              ? false
+              : (project.github_sync?.enabled ?? false),
+          status_labels: labels,
+        });
+        if (!config.success) {
+          console.error(config.error.issues.map((issue) => issue.message).join("; "));
+          process.exitCode = 1;
+          return;
+        }
+        const updated = await client.projects.update(project.id, { github_sync: config.data });
+        if (updated.error) {
+          console.error(updated.error.error);
+          process.exitCode = 1;
+          return;
+        }
+      }
+      if (opts.configOnly || opts.disable) {
+        const current = await client.projects.get(project.id);
+        if (isJson()) return jsonOut(current.data);
+        console.log(
+          JSON.stringify(
+            { config: current.data?.github_sync, state: current.data?.github_sync_state },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      const result = await client.projects.syncGithub(project.id);
+      if (result.error || result.data?.error) process.exitCode = 1;
+      if (isJson()) return jsonOut(result.data ?? result.error);
+      console.log(
+        result.error?.error ??
+          result.data?.error ??
+          `GitHub issues synced at ${result.data?.synced_at}`,
+      );
+    });
+
+  cmd
     .command("list")
     .description("List projects")
     .option("--status <s>", "Filter by status")
@@ -91,7 +167,7 @@ export function projectCommand() {
         limit: Number(opts.limit),
         offset: Number(opts.offset),
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       const projects = data?.projects ?? [];
       const nextOffset = data?.next_offset ?? null;
       if (isJson()) return jsonOut({ projects, next_offset: nextOffset });
@@ -122,7 +198,7 @@ export function projectCommand() {
     .option("--tags <csv>", "Comma-separated tags")
     .action(async (name: string, opts) => {
       if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
-        return console.error("Invalid project name: only [a-zA-Z0-9_-] characters allowed.");
+        return commandError("Invalid project name: only [a-zA-Z0-9_-] characters allowed.");
       }
 
       const client = createOrcClient();
@@ -134,7 +210,7 @@ export function projectCommand() {
         git_remote_url: opts.gitRemoteUrl,
         tags,
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
 
       const config = loadConfig();
@@ -154,11 +230,11 @@ export function projectCommand() {
       const client = createOrcClient();
       const projectName = name ?? loadConfig().activeProject;
       if (!projectName) {
-        return console.error("No project set. Use -p <name> or 'orc project use <name>'");
+        return commandError("No project set. Use -p <name> or 'orc project use <name>'");
       }
 
       const { data: project, error } = await client.projects.getByName(projectName);
-      if (error || !project) return console.error(`Project not found: ${projectName}`);
+      if (error || !project) return commandError(`Project not found: ${projectName}`);
 
       const [summaryRes, tasksRes, jobsRes, memoriesRes] = await Promise.all([
         client.projects.summary(project.id),
@@ -234,7 +310,7 @@ export function projectCommand() {
 
       const client = createOrcClient();
       const { data, error } = await client.projects.getByName(name);
-      if (error || !data) return console.error(`Project not found: ${name}`);
+      if (error || !data) return commandError(`Project not found: ${name}`);
 
       cfg.activeProject = name;
       writeConfigFile(cfg);
@@ -257,7 +333,7 @@ export function projectCommand() {
         throw new Error("Use either --git-remote-url or --clear-git-remote-url");
       const client = createOrcClient();
       const { data: project, error: findErr } = await client.projects.getByName(name);
-      if (findErr || !project) return console.error(`Project not found: ${name}`);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
 
       const tags = opts.tags ? opts.tags.split(",").map((t: string) => t.trim()) : undefined;
       const { data, error } = await client.projects.update(project.id, {
@@ -268,7 +344,7 @@ export function projectCommand() {
         git_remote_url: opts.clearGitRemoteUrl ? null : opts.gitRemoteUrl,
         tags,
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
       console.log(`Updated: ${data?.name} [${shortId(data?.id)}]`);
     });
@@ -279,28 +355,47 @@ export function projectCommand() {
     .action(async (name: string) => {
       const client = createOrcClient();
       const { data: project, error: findErr } = await client.projects.getByName(name);
-      if (findErr || !project) return console.error(`Project not found: ${name}`);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
 
       const { data, error } = await client.projects.update(project.id, {
         status: "archived",
       });
-      if (error) return console.error("Error:", error);
+      if (error) return commandError("Error:", error);
       if (isJson()) return jsonOut(data);
       console.log(`Archived: ${data?.name} [${shortId(data?.id)}]`);
     });
 
   cmd
-    .command("delete <name>")
-    .description("Delete a project")
+    .command("restore <name>")
+    .description("Restore an archived project and cancel its scheduled deletion")
     .action(async (name: string) => {
       const client = createOrcClient();
       const { data: project, error: findErr } = await client.projects.getByName(name);
-      if (findErr || !project) return console.error(`Project not found: ${name}`);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
 
-      const { error } = await client.projects.delete(project.id);
-      if (error) return console.error("Error:", error);
-      if (isJson()) return jsonOut({ deleted: project.id, name });
-      console.log(`Deleted project: ${name} [${shortId(project.id)}]`);
+      const { data, error } = await client.projects.restore(project.id);
+      if (error) return commandError("Error:", error);
+      if (isJson()) return jsonOut(data);
+      console.log(`Restored: ${data?.name} [${shortId(data?.id)}]`);
+    });
+
+  cmd
+    .command("delete <name>")
+    .description("Archive a project and schedule its permanent deletion (30 days by default)")
+    .option("--now", "Delete permanently now instead of scheduling it")
+    .action(async (name: string, opts: { now?: boolean }) => {
+      const client = createOrcClient();
+      const { data: project, error: findErr } = await client.projects.getByName(name);
+      if (findErr || !project) return commandError(`Project not found: ${name}`);
+
+      const { data, error } = await client.projects.delete(project.id, opts.now ? 0 : 30);
+      if (error) return commandError("Error:", error);
+      if (isJson()) return jsonOut(opts.now ? { deleted: project.id, name } : data);
+      if (opts.now) return console.log(`Deleted project: ${name} [${shortId(project.id)}]`);
+      console.log(
+        `Scheduled deletion of ${name} [${shortId(project.id)}] in 30 days; ` +
+          `restore with: orc project update ${name} --status active`,
+      );
     });
 
   return cmd;

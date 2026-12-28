@@ -10,9 +10,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runGit } from "@orcai/core/session-dir";
 import { isInside, removeWorktree, trackedWorktrees } from "../git/worktrees.js";
-import { runGit } from "../terminals/session-dir.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const folder = mkdtempSync(join(tmpdir(), "orc-git-integration-"));
 const repo = join(folder, "repo");
@@ -41,7 +41,10 @@ beforeAll(async () => {
   await runGit(["git", "-C", unmerged, "commit", "-am", "wip"]);
   app = setupTestApp();
 });
-afterAll(teardownTestApp);
+afterAll(async () => {
+  teardownTestApp();
+  await removeTempTree(folder);
+}, 20_000);
 
 describe("worktree registry and cleanup", () => {
   test("should detect merged against main even when called from the feature checkout", async () => {
@@ -86,7 +89,8 @@ describe("worktree registry and cleanup", () => {
     expect(existsSync(clean)).toBe(false);
     expect(existsSync(unmerged)).toBe(true);
     expect(await git("branch", "--list", "orc/clean")).toBe("");
-  });
+    // Spawns several Git processes; the 5s default is tight on Windows under suite load.
+  }, 30_000);
   test("should detect gone upstream without treating an unmerged branch as safely merged", async () => {
     await git("remote", "add", "origin", join(folder, "remote.git"));
     await git("config", "branch.orc/wip.remote", "origin");

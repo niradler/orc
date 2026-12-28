@@ -1,11 +1,19 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { devices, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { apiGet, apiPost, gotoView } from "./_helpers";
 import { test } from "./_terminal-fixture";
 
 test.use({ ...devices["Pixel 7"], viewport: { width: 390, height: 844 } });
+
+const tempDirs: string[] = [];
+
+test.afterEach(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  tempDirs.length = 0;
+});
 
 async function touch(page: Page, points: { x: number; y: number }[][], holdMs = 0) {
   if (page.context().browser()?.browserType().name() !== "chromium") {
@@ -191,8 +199,8 @@ test("chat swipes independently and switching back preserves the terminal", asyn
   await gotoView(page, "terminals");
   await page.goto(`/terminals/${terminal.id}?project=all`);
   await expect(page.getByTestId("terminal-surface")).toBeVisible();
-  await page.getByTestId("chat-open-button").tap();
-  const sheet = page.getByTestId("mobile-chat-sheet");
+  await openChatSurface(page);
+  const sheet = page.getByTestId("session-home");
   await sheet.getByTestId("chat-input").fill("Give a long answer");
   await sheet.getByTestId("chat-send-button").tap();
   await expect(sheet.getByTestId("chat-message-content").last()).toContainText(
@@ -243,7 +251,8 @@ test("chat swipes independently and switching back preserves the terminal", asyn
     }
   }
   expect(await viewport.evaluate((element) => getComputedStyle(element).touchAction)).toBe("auto");
-  await sheet.getByTestId("chat-close-button").tap();
+  // The phone chat page has no close button: Back returns to the terminal it was opened from.
+  await page.goBack();
   await expect(page.getByTestId("terminal-surface")).toBeVisible();
   const current = await apiGet<{ pid: number; status: string }>(
     request,
@@ -270,8 +279,8 @@ test("Android chat keeps a long draft and send control above the software keyboa
     route.fulfill({ json: { models: [], warning: null } }),
   );
   await gotoView(page, "tasks");
-  await page.getByTestId("chat-open-button").tap();
-  const sheet = page.getByTestId("mobile-chat-sheet");
+  await openChatSurface(page);
+  const sheet = page.getByTestId("session-home");
   const input = sheet.getByTestId("chat-input");
   await input.fill("A long draft\n".repeat(30));
   await page.evaluate(() =>
@@ -324,9 +333,7 @@ test("Android chat keeps a long draft and send control above the software keyboa
     await messages.evaluate((element) => {
       element.scrollTop = 0;
     });
-    await expect(
-      sheet.getByRole("button", { name: "Scroll to latest response", exact: true }),
-    ).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Jump to latest", exact: true })).toBeVisible();
     await expect
       .poll(async () => {
         const box = await send.boundingBox();
@@ -440,6 +447,8 @@ test("one tap on the terminal opens the keyboard and Android enter submits the l
   await expect(input).toBeFocused();
   await page.waitForTimeout(500);
   await expect(input).toBeFocused();
+  // Shell focus reporting can emit CSI O/I during the blur/tap setup above.
+  sent.length = 0;
   const typed = () => sent.join("");
   const cdp = await page.context().newCDPSession(page);
   // Soft keyboards report Enter and Backspace with an empty code, which ghostty cannot map.
@@ -481,6 +490,46 @@ test("one tap on the terminal opens the keyboard and Android enter submits the l
   } finally {
     await cdp.detach();
   }
+});
+
+test("a short swipe does not raise the keyboard, while a tap still focuses", async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    page.context().browser()?.browserType().name() !== "chromium",
+    "Touch gestures are driven through CDP",
+  );
+  const terminal = await apiPost<{ id: string }>(request, "/terminals", {
+    kind: "shell",
+    host: null,
+  });
+  let output = "";
+  page.on("websocket", (socket) => {
+    if (!socket.url().includes(`/terminals/${terminal.id}/ws`)) return;
+    socket.on("framereceived", ({ payload }) => {
+      output += payload.toString();
+    });
+  });
+  await gotoView(page, "terminals");
+  await page.goto(`/terminals/${terminal.id}?project=all`);
+  const surface = page.getByTestId("terminal-surface").first();
+  await expect(surface.locator("canvas").first()).toBeVisible();
+  await expect.poll(() => output.length).toBeGreaterThan(0);
+  const input = page.locator("textarea[aria-label='Terminal input']").first();
+  await input.evaluate((element) => (element as HTMLElement).blur());
+  await expect(input).not.toBeFocused();
+  const box = await surface.boundingBox();
+  if (!box) throw new Error("Missing terminal surface");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  // A 12px drag is a scroll attempt that does not yet complete a wheel step.
+  // Lifting it must not replay a tap, which would focus the hidden input and
+  // raise the phone keyboard.
+  await touch(page, [[{ x, y }], [{ x, y: y + 12 }], []]);
+  await expect(input).not.toBeFocused();
+  await touch(page, [[{ x, y }], []]);
+  await expect(input).toBeFocused();
 });
 
 test("sticky ctrl from the key bar sends the next typed letter as a control key", async ({
@@ -546,6 +595,7 @@ test("touch swipes scroll full-screen programs and PgUp/PgDn page the terminal",
     "Touch gestures are driven through CDP",
   );
   const dir = mkdtempSync(join(tmpdir(), "orc-screen-"));
+  tempDirs.push(dir);
   const script = join(dir, "screen.js");
   writeFileSync(script, SCREEN_SCRIPT.replaceAll("<ESC>", "\x1b"));
   const terminal = await apiPost<{ id: string }>(request, "/terminals", {
@@ -642,6 +692,7 @@ test("a long press reaches selectable text over the canvas and the text view cop
   );
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const dir = mkdtempSync(join(tmpdir(), "orc-screen-"));
+  tempDirs.push(dir);
   const script = join(dir, "screen.js");
   writeFileSync(script, SCREEN_SCRIPT.replaceAll("<ESC>", "\x1b"));
   const terminal = await apiPost<{ id: string }>(request, "/terminals", {

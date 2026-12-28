@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { apiDelete, apiGet, apiPatch, apiPost, gotoView, tid } from "./_helpers";
+import { selectKnowledgeBase } from "./_knowledge-ui";
 
 for (const viewport of [
   { width: 1440, height: 900 },
@@ -36,11 +37,10 @@ for (const viewport of [
     await expect(preview.locator("h1")).toHaveCSS("font-size", "24px");
     await expect(preview.locator("table")).toBeVisible();
     await expect(preview.locator("svg").first()).toBeVisible();
-    await page.getByTestId("markdown-mode-split").click();
+    await page.getByTestId("markdown-mode-edit").click();
     await expect(page.getByTestId("skill-file-content")).toBeVisible();
     const updated = `${original}\nSaved through the reusable workspace.\n`;
     await page.getByTestId("skill-file-content").fill(updated);
-    await expect(preview).toContainText("Saved through the reusable workspace");
     await expect(page.getByTestId("document-save-status")).toHaveText("Unsaved changes");
     page.once("dialog", (dialog) => dialog.dismiss());
     if (viewport.width < 640) {
@@ -81,6 +81,7 @@ for (const viewport of [
       .locator(`[data-testid="skill-row"][data-skill-name="${name}"]`)
       .getByTestId("skill-open")
       .click();
+    await page.getByTestId("markdown-mode-read").click();
     await expect(page.getByTestId("markdown-preview")).toContainText(
       "Saved through the reusable workspace",
     );
@@ -166,7 +167,7 @@ test("should edit a copy of a registered folder file without writing it and keep
   try {
     await apiPost(request, `/kb/bases/${kb.id}/sources`, { root_path: directory });
     await gotoView(page, "knowledge");
-    await page.locator(`[data-testid="kb-row"][data-kb-name="${kb.name}"]`).click();
+    await selectKnowledgeBase(page, kb.name);
     await page.getByTestId("kb-search-input").fill("knowledgeeditororiginal");
     await page.getByTestId("kb-search-input").press("Enter");
     await page.getByTestId("kb-search-passage").first().click();

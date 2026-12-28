@@ -3,13 +3,24 @@ import { ArrowUpRight, Command, FileText, Folder, Search, TerminalSquare, Zap } 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
+import { FOCUS_NOTIFICATIONS_EVENT, NOTIFICATIONS_SHORTCUT } from "@/components/AgentNotifications";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useProjects } from "@/hooks/useProjects";
-import { commandMatches, searchHitPath } from "@/lib/command-palette";
+import { useSessionJump } from "@/hooks/useSessionJump";
+import {
+  commandMatches,
+  isJumpShortcut,
+  JUMP_SHORTCUT,
+  STATE_FILTER_COMMANDS,
+  searchHitPath,
+} from "@/lib/command-palette";
+import { SCRATCHPADS_PATH } from "@/lib/scratchpad-routes";
+import { applySessionFilter, parseFilter } from "@/lib/session-filter";
+import { SETTINGS_GROUPS } from "@/lib/settings-navigation";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import { TERMINAL_PALETTE_EVENT, type TerminalPaletteRequest } from "@/lib/terminal-palette";
 import { terminalStatus } from "@/lib/terminal-presentation";
@@ -25,6 +36,7 @@ type Entry = {
   tooltip?: string;
   group: string;
   run: () => void;
+  shortcut?: string;
 };
 const FILTERS = [
   "All",
@@ -76,10 +88,13 @@ export function CommandPalette({
   const input = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const selectedTerminal = useRef(false);
+  const focusNotifications = useRef(false);
   const [terminalTarget, setTerminalTarget] = useState<TerminalPaletteRequest | null>(null);
   const recentTerminals = useRef<string[]>([]);
   const scope = scoped && projectId !== "all" ? projectId : undefined;
   const { data: projects } = useProjects({ status: "active" });
+  const sessionJump = useSessionJump({ projectId, onOpenChat });
+  const { jump } = sessionJump;
   const ssh = useQuery({
     queryKey: ["ssh"],
     queryFn: () => api.ssh.get(),
@@ -90,6 +105,7 @@ export function CommandPalette({
     setOpen(value);
     if (value) {
       selectedTerminal.current = false;
+      focusNotifications.current = false;
       returnFocus.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setTerminalTarget(null);
@@ -149,6 +165,24 @@ export function CommandPalette({
     };
   }, [open, changeOpen]);
   useEffect(() => {
+    const onJump = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || !isJumpShortcut(event))
+        return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest('input, textarea, select, [data-testid="terminal-viewport"]'))
+      )
+        return;
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      jump();
+    };
+    window.addEventListener("keydown", onJump);
+    return () => window.removeEventListener("keydown", onJump);
+  }, [jump]);
+  useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query.trim()), 220);
     return () => window.clearTimeout(timer);
   }, [query]);
@@ -185,7 +219,7 @@ export function CommandPalette({
     staleTime: 15_000,
   });
   const go = (path: string, project = projectId) =>
-    navigate(workspaceDestination(path, project, location.search));
+    navigate(workspaceDestination(path, project, location.search, location.pathname));
   const entries: Entry[] = [];
   if (filter === "All" || filter === "Terminals") {
     const recent = recentTerminals.current;
@@ -236,12 +270,13 @@ export function CommandPalette({
     group: string,
     run: () => void,
     keywords = "",
+    shortcut?: string,
   ) => {
     if (
       (filter === "All" || filter === group || (filter === "Actions" && group === "Navigation")) &&
       commandMatches(title, `${detail} ${keywords}`, query)
     )
-      entries.push({ id, title, detail, group, run });
+      entries.push({ id, title, detail, group, run, shortcut });
   };
   add(
     "new-task",
@@ -275,7 +310,7 @@ export function CommandPalette({
     "New scratchpad",
     "Start a doc, diagram or HTML page",
     "Actions",
-    () => go("/scratchpad?new=1"),
+    () => go(`${SCRATCHPADS_PATH}?new=1`),
     "create add pad note markdown excalidraw drawing",
   );
   add(
@@ -285,6 +320,37 @@ export function CommandPalette({
     "Actions",
     onOpenChat,
     "ask assistant",
+  );
+  add(
+    "next-needs-you",
+    "Next session that needs you",
+    sessionJump.needsYou
+      ? `${sessionJump.needsYou} waiting for your answer or approval`
+      : "Nothing needs you right now",
+    "Actions",
+    () => jump(),
+    "jump attention waiting approval question failed",
+    JUMP_SHORTCUT.label,
+  );
+  add(
+    "next-done",
+    "Next done session",
+    sessionJump.done
+      ? `${sessionJump.done} finished and not seen yet`
+      : "No unseen finished sessions",
+    "Actions",
+    () => jump("done"),
+    "jump finished unread unseen",
+  );
+  add(
+    "notifications",
+    "Open notifications",
+    `Open the notification menu (${NOTIFICATIONS_SHORTCUT})`,
+    "Actions",
+    () => {
+      focusNotifications.current = true;
+    },
+    "bell alerts needs you attention",
   );
   add(
     "theme",
@@ -304,12 +370,33 @@ export function CommandPalette({
     },
     "reload sync",
   );
+  for (const command of STATE_FILTER_COMMANDS)
+    add(
+      command.id,
+      command.title,
+      "Filter agent sessions by state",
+      "Sessions",
+      () => {
+        applySessionFilter(parseFilter(command.filter));
+        go(command.path);
+      },
+      "filter state needs you working done",
+    );
   for (const section of WORKSPACE_SECTIONS)
     for (const page of section.pages)
       add(`nav-${page.id}`, `Go to ${page.label}`, section.label, "Navigation", () =>
         go(page.path),
       );
   add("nav-projects", "Manage projects", "Projects", "Navigation", () => go("/projects"));
+  for (const group of SETTINGS_GROUPS)
+    add(
+      `settings-${group.id}`,
+      `${group.label} settings`,
+      group.description,
+      "Navigation",
+      () => go(`/settings?settingsSection=${group.id}`),
+      "settings preferences",
+    );
   for (const project of [
     { id: "all", name: "All projects" },
     { id: "unassigned", name: "Unassigned" },
@@ -364,7 +451,7 @@ export function CommandPalette({
         group: "Sessions",
         run: () =>
           go(
-            `/sessions?session=${encodeURIComponent(session.id)}`,
+            `/chat?sessionLive=${encodeURIComponent(session.id)}`,
             session.project_id ?? "unassigned",
           ),
       });
@@ -404,11 +491,14 @@ export function CommandPalette({
         size="sm"
         aria-label="Search and run commands"
         aria-keyshortcuts="Control+k Meta+k"
+        className="max-lg:border-transparent"
         onClick={() => changeOpen(true)}
       >
         <Search className="size-4" />
-        <span className="hidden lg:inline">Search anything…</span>
-        <kbd className="hidden sm:inline text-xs text-outline">⌘/Ctrl K</kbd>
+        <span className="hidden lg:inline">Search</span>
+        <kbd className="hidden sm:inline pointer-coarse:hidden rounded border border-outline-variant bg-surface-high px-1.5 font-mono text-xs text-outline">
+          ⌘/Ctrl K
+        </kbd>
       </Button>
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogContent
@@ -420,6 +510,10 @@ export function CommandPalette({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
+            if (focusNotifications.current) {
+              window.dispatchEvent(new Event(FOCUS_NOTIFICATIONS_EVENT));
+              return;
+            }
             if (selectedTerminal.current) {
               requestAnimationFrame(() => {
                 const pane = document.querySelector(
@@ -456,7 +550,7 @@ export function CommandPalette({
               placeholder={
                 filter === "Terminals"
                   ? "Find terminal by name, folder, agent or host…"
-                  : "Search anything, or run a command…"
+                  : "Search or run a command…"
               }
               maxLength={200}
               value={query}
@@ -579,6 +673,11 @@ export function CommandPalette({
                     <div className="truncate text-sm text-on-surface">{entry.title}</div>
                     <div className="truncate text-xs text-outline">{entry.detail}</div>
                   </div>
+                  {entry.shortcut && (
+                    <kbd className="hidden shrink-0 text-xs text-outline sm:inline">
+                      {entry.shortcut}
+                    </kbd>
+                  )}
                   {index === selected && (
                     <ArrowUpRight aria-hidden className="size-4 shrink-0 text-outline" />
                   )}

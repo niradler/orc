@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { z } from "zod";
 import { createApp } from "../server.js";
 

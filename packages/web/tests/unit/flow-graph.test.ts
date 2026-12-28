@@ -1,14 +1,14 @@
 // Unit tests for the pure half of the flow UI: reading a definition, deriving
 // routable outcomes, and laying the graph out. No browser needed.
 //
-// `@orc/core` is a dev-only dependency of @orc/web, imported here so these tests
+// `@orcai/core` is a dev-only dependency of @orcai/web, imported here so these tests
 // run against the *real* shipped flow definitions - a builtin that starts using
 // a field the reader drops should fail here rather than render a wrong picture.
 // It must never be imported from `src/`: it is a Node package (fs, sqlite) and
 // the browser bundle cannot take it.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { BUILTIN_FLOW_SOURCES } from "@orc/core/flows/builtin";
+import { BUILTIN_FLOW_SOURCES } from "@orcai/core/flows/builtin";
 import {
   awaitingHumanRun,
   describeCondition,
@@ -88,6 +88,24 @@ describe("toFlowDefinition", () => {
     expect(parsed.nodeById.a?.routing).toBeUndefined();
     // Edges into unreadable or unknown nodes would draw into empty space.
     expect(parsed.edges).toEqual([{ from: "a", to: "b" }]);
+  });
+
+  test("keeps command nodes, which run checks without an agent", () => {
+    const parsed = def({
+      name: "checks",
+      entry: "start",
+      nodes: {
+        start: { kind: "command", command: "bun check.mjs", routing: "all" },
+        lane: { kind: "command", command: "echo ok" },
+        done: { kind: "terminal" },
+      },
+      edges: [
+        { from: "start", to: "lane" },
+        { from: "lane", to: "done" },
+      ],
+    });
+    expect(parsed.nodes.map((n) => n.id)).toEqual(["start", "lane", "done"]);
+    expect(parsed.edges).toHaveLength(2);
   });
 
   test("every built-in flow is readable", () => {
@@ -198,6 +216,34 @@ describe("layoutFlowGraph", () => {
     const back = layout.edges.find((e) => e.kind === "back");
     expect(back?.path.length).toBeGreaterThan(0);
     expect(back?.labelY).toBeGreaterThan(Math.max(...layout.nodes.map((n) => n.y)));
+  });
+
+  test("keeps long routes above the intervening steps and retries below", () => {
+    const layout = layoutFlowGraph(
+      def({
+        name: "ship",
+        entry: "check",
+        nodes: {
+          check: { kind: "job", job_id: "test" },
+          review: { kind: "human" },
+          approve: { kind: "human" },
+          done: { kind: "terminal" },
+        },
+        edges: [
+          { from: "check", to: "review" },
+          { from: "review", to: "approve" },
+          { from: "approve", to: "done" },
+          { from: "check", to: "done" },
+          { from: "review", to: "done" },
+          { from: "approve", to: "check" },
+        ],
+      }),
+    );
+    const top = Math.min(...layout.nodes.map((n) => n.y));
+    expect(layout.edges[3].labelY).toBeLessThan(top);
+    expect(layout.edges[4].labelY).toBeLessThan(top);
+    expect(layout.edges[3].labelY).not.toBe(layout.edges[4].labelY);
+    expect(layout.edges[5].labelY).toBeGreaterThan(top);
   });
 
   test("labels an edge with its own label, falling back to the condition", () => {

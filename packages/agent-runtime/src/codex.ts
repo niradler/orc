@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { codexToolFailed } from "@orcai/core/chat";
+import { ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -7,14 +9,22 @@ import {
   hostExec,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import {
+  providerExecutable,
+  providerForAgent,
+  providerProcessEnvironment,
+  resolveProviderEnvironment,
+} from "@orcai/core/provider-service";
+import { CODEX_CAPABILITIES, CODEX_EXEC_CAPABILITIES } from "./capabilities.js";
 import { CodexAppSession } from "./codex-app.js";
 import { sessionExecHost } from "./execution-host.js";
 import { endStdin, readProcessOutput, writeToStdin } from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { registerBackend } from "./registry.js";
+import { suggestSessionTitle } from "./session-title.js";
 import type {
   AgentBackend,
   AgentEvent,
@@ -41,13 +51,14 @@ export function resolveCodexLaunch(
   return [node, script];
 }
 
-export async function codexCommand(host: ExecHost): Promise<string[]> {
-  const executable = await hostBinary(host, "codex");
+export async function codexCommand(host: ExecHost, override?: string): Promise<string[]> {
+  const executable =
+    host.kind === "local" && override ? Bun.which(override) : await hostBinary(host, "codex");
   if (!executable) throw new Error("Codex CLI not found on PATH");
   return host.kind === "local" ? resolveCodexLaunch(executable) : [executable];
 }
 
-export function buildCodexEnv(): Record<string, string> {
+export function buildCodexEnv(overrides: Record<string, string> = {}): Record<string, string> {
   const allowed = new Set([
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
@@ -77,18 +88,39 @@ export function buildCodexEnv(): Record<string, string> {
       env[k] = v;
     }
   }
-  return env;
+  return { ...env, ...overrides };
 }
 
 export async function hasConfiguredOrcMcp(
   host: ExecHost,
   command: string[],
   cwd: string,
+  options: Pick<SessionOpts, "env" | "chatAgentOptions"> = {},
 ): Promise<boolean> {
-  const result = await hostExec(host, [...command, "mcp", "list", "--json"], {
-    cwd,
-    timeoutMs: 15_000,
-  });
+  return (await configuredMcpNames(host, command, cwd, options)).includes("orc");
+}
+
+export async function configuredMcpNames(
+  host: ExecHost,
+  command: string[],
+  cwd: string,
+  options: Pick<SessionOpts, "env" | "chatAgentOptions"> = {},
+): Promise<string[]> {
+  const supplied = options.chatAgentOptions
+    ? ChatAgentOptionsSchema.parse(options.chatAgentOptions)
+    : undefined;
+  if (supplied && supplied.runtime !== "codex")
+    throw new Error("Codex CLI requires Codex launch options");
+  const result = await hostExec(
+    host,
+    [...command, "mcp", "list", "--json", ...(supplied?.args ?? [])],
+    {
+      cwd,
+      timeoutMs: 15_000,
+      env: buildCodexEnv(options.env),
+      passEnv: Object.keys(options.env ?? {}),
+    },
+  );
   if (result.code !== 0 || result.stdout.length > 1_000_000)
     throw new Error("Codex MCP configuration could not be read.");
   let servers: unknown;
@@ -99,15 +131,16 @@ export async function hasConfiguredOrcMcp(
   }
   if (!Array.isArray(servers))
     throw new Error("Codex returned an invalid MCP configuration listing.");
-  return servers.some(
-    (server: unknown) =>
-      server !== null && typeof server === "object" && "name" in server && server.name === "orc",
-  );
+  return servers.map((server) => {
+    if (typeof server?.name !== "string") throw new Error("Invalid Codex MCP server name.");
+    return server.name;
+  });
 }
 
 type StreamState = { hasReceivedResult: boolean };
 
 export class CodexSession implements AgentSession {
+  readonly capabilities = CODEX_EXEC_CAPABILITIES;
   readonly id = ulid();
 
   private proc: ReturnType<typeof Bun.spawn> | null = null;
@@ -119,6 +152,9 @@ export class CodexSession implements AgentSession {
     hasReceivedResult: false,
   };
   private runtimeSessionId: string | undefined;
+  /** Codex exec has no system slot; the interactive app server does. */
+  readonly systemPromptOnce = true;
+  private systemPromptPending = true;
   private stderrLines: string[] = [];
   private readonly cwd: string;
   private readonly host: ExecHost;
@@ -128,7 +164,8 @@ export class CodexSession implements AgentSession {
   constructor(
     opts: SessionOpts,
     host: ExecHost = resolveExecHost(),
-    private readonly launcher: (host: ExecHost) => Promise<string[]> = codexCommand,
+    private readonly launcher: (host: ExecHost) => Promise<string[]> = (host) =>
+      codexCommand(host, opts.providerExecutable),
   ) {
     this.cwd = opts.cwd;
     this.host = host;
@@ -141,11 +178,22 @@ export class CodexSession implements AgentSession {
     const mcp =
       opts.orcMcp === false
         ? null
-        : buildOrcMcpServer(this.host, false, opts.orcMcpMode, opts.orcMcpProject);
-    const env = buildCodexEnv();
+        : buildOrcMcpServer(
+            this.host,
+            false,
+            opts.orcMcpMode,
+            opts.orcMcpProject,
+            opts.orcPreviewSessionId ?? opts.attentionContext?.chatThreadId,
+          );
+    const env = buildCodexEnv(this.opts.env);
     if (mcp?.headers?.Authorization) env.ORC_CODEX_MCP_TOKEN = mcp.headers.Authorization.slice(7);
     const command = await this.launcher(this.host);
     const args = [...command, "exec"];
+    if (opts.chatAgentOptions) {
+      const options = ChatAgentOptionsSchema.parse(opts.chatAgentOptions);
+      if (options.runtime !== "codex") throw new Error("Codex CLI requires Codex launch options");
+      args.push(...options.args);
+    }
     if (opts.runtimeSessionId) args.push("resume", opts.runtimeSessionId);
     args.push("--json", "--skip-git-repo-check", "-c", 'approval_policy="never"');
     args.push(
@@ -157,11 +205,15 @@ export class CodexSession implements AgentSession {
     const mcpKey = `mcp_servers.orc_runtime_${this.id}`;
     if (mcp) {
       // Disabling a missing entry creates a transport-less server and Codex rejects it.
-      if (await hasConfiguredOrcMcp(this.host, command, this.cwd))
+      if (await hasConfiguredOrcMcp(this.host, command, this.cwd, opts))
         args.push("-c", "mcp_servers.orc.enabled=false");
       args.push("-c", `${mcpKey}.url=${JSON.stringify(mcp.url)}`);
       args.push("-c", `${mcpKey}.required=true`);
       if (opts.autoApprove) args.push("-c", `${mcpKey}.default_tools_approval_mode="approve"`);
+      if (mcp.headers?.["X-ORC-Turn"]) {
+        env.ORC_CODEX_TURN = mcp.headers["X-ORC-Turn"];
+        args.push("-c", `${mcpKey}.env_http_headers={"X-ORC-Turn"="ORC_CODEX_TURN"}`);
+      }
       if (mcp.headers?.Authorization)
         args.push("-c", `${mcpKey}.bearer_token_env_var="ORC_CODEX_MCP_TOKEN"`);
     }
@@ -174,13 +226,19 @@ export class CodexSession implements AgentSession {
       stdout: "pipe",
       stderr: "pipe",
       env,
-      passEnv: ["ORC_CODEX_MCP_TOKEN"],
+      passEnv: ["ORC_CODEX_MCP_TOKEN", "ORC_CODEX_TURN", ...Object.keys(this.opts.env ?? {})],
     });
     this.proc = handle.proc;
     this.killProc = handle.kill;
+    // Codex exec has no system slot: the instructions ride in the first prompt
+    // that reaches the agent. The caller keeps offering them until a turn
+    // confirms delivery, so a failed first turn is offered them again.
+    const append =
+      this.systemPromptPending && !opts.systemPromptDelivered ? opts.systemPromptAppend : undefined;
+    if (append) this.systemPromptPending = false;
     writeToStdin(
       this.proc.stdin,
-      new TextEncoder().encode([opts.systemPromptAppend, prompt].filter(Boolean).join("\n\n")),
+      new TextEncoder().encode([append, prompt].filter(Boolean).join("\n\n")),
     );
     endStdin(this.proc.stdin);
 
@@ -239,9 +297,7 @@ export class CodexSession implements AgentSession {
             data: {
               toolUseId: id,
               content: JSON.stringify(item.result ?? item.aggregated_output ?? item.error),
-              isError:
-                item.status === "failed" ||
-                (typeof item.exit_code === "number" && item.exit_code !== 0),
+              isError: codexToolFailed(item.status, item.exit_code),
             },
           });
         }
@@ -336,14 +392,22 @@ export class CodexSession implements AgentSession {
 function createCodexBackend(): AgentBackend {
   return {
     name: "codex-cli",
+    suggestTitle: (opening, providerId, cwd) =>
+      suggestSessionTitle("codex", opening, providerId, cwd),
+    capabilities: CODEX_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: false },
 
     async preflight(opts = {}) {
       const host = sessionExecHost(opts);
       try {
-        if (await hostBinary(host, "codex")) {
-          const launch = await codexCommand(host);
-          const status = await hostExec(host, [...launch, "login", "status"], { timeoutMs: 15000 });
+        if (opts.providerExecutable || (await hostBinary(host, "codex"))) {
+          const launch = await codexCommand(host, opts.providerExecutable);
+          if (opts.env?.OPENAI_API_KEY) return { ok: true };
+          const status = await hostExec(host, [...launch, "login", "status"], {
+            timeoutMs: 15000,
+            env: providerProcessEnvironment(opts.env),
+            passEnv: Object.keys(opts.env ?? {}),
+          });
           return status.code === 0
             ? { ok: true }
             : {
@@ -369,13 +433,41 @@ function createCodexBackend(): AgentBackend {
 
     async describe(): Promise<BackendDescription> {
       const host = resolveExecHost();
-      const path = await hostBinary(host, "codex").catch(() => null);
+      const profile = providerForAgent("codex", undefined, true);
+      const custom = host.kind === "local" ? providerExecutable(profile) : undefined;
+      const path = custom ? Bun.which(custom) : await hostBinary(host, "codex").catch(() => null);
+      let version: string | null = null;
+      if (path) {
+        try {
+          const environment = resolveProviderEnvironment(profile).env;
+          const command = host.kind === "local" ? resolveCodexLaunch(path) : [path];
+          const result = await hostExec(host, [...command, "--version"], {
+            timeoutMs: 5_000,
+            env: buildCodexEnv(environment),
+            passEnv: Object.keys(environment),
+          });
+          if (result.code === 0 && result.stdout.length < 1000)
+            version =
+              /^codex(?:-cli)?\s+(\d+\.\d+\.\d+(?:[+.-][A-Za-z0-9.-]+)?)$/.exec(
+                result.stdout.trim(),
+              )?.[1] ?? null;
+        } catch {}
+      }
+      let requires = "the codex CLI on PATH";
+      let source = path ? "path" : null;
+      if (host.kind === "ssh") {
+        requires = `the codex CLI on ${host.alias}`;
+        source = path ? "ssh" : null;
+      } else if (custom) {
+        requires = "the configured codex CLI";
+        source = path ? "config" : null;
+      }
       return {
         kind: "cli",
-        requires: host.kind === "ssh" ? `the codex CLI on ${host.alias}` : "the codex CLI on PATH",
+        requires,
         target: path && host.kind === "ssh" ? `${host.alias}:${path}` : (path ?? null),
-        source: path ? (host.kind === "ssh" ? "ssh" : "path") : null,
-        version: null,
+        source,
+        version,
       };
     },
 
@@ -390,6 +482,15 @@ function createCodexBackend(): AgentBackend {
         return new CodexAppSession({ ...opts, runtimeSessionId }, sessionExecHost(opts));
       const session = new CodexSession({ ...opts, runtimeSessionId }, sessionExecHost(opts));
       return session;
+    },
+
+    async forkSession(sourceRuntimeId, opts) {
+      if (!opts.interactive)
+        throw new Error("Codex exec cannot fork a native session; use chat for native forks.");
+      return new CodexAppSession(
+        { ...opts, forkSourceRuntimeId: sourceRuntimeId },
+        sessionExecHost(opts),
+      );
     },
 
     async stop() {},

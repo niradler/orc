@@ -10,10 +10,11 @@ import {
   TerminalSquare,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { openTerminalPalette } from "@/lib/terminal-palette";
 import {
@@ -312,68 +313,77 @@ function WorkspaceTree(props: TreeProps) {
             </ActionHelp>
           )}
         </div>
-        <details
-          className="relative"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") event.currentTarget.removeAttribute("open");
-          }}
-          onClick={(event) => {
-            if ((event.target as HTMLElement).closest("button"))
-              event.currentTarget.removeAttribute("open");
-          }}
-        >
-          <summary
-            data-testid="pane-actions"
-            aria-label="Pane actions"
-            title="Pane actions"
-            className="list-none flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface cursor-pointer"
-          >
-            <Ellipsis size={18} />
-          </summary>
-          <div className="absolute right-0 top-full z-30 w-60 rounded-md border border-outline-variant bg-surface-high p-2 shadow-lg">
-            {terminal && props.renderOptions(terminal)}
-            <div className="pane-menu-layout-actions">
+        <div data-pane-menu className="relative">
+          <Popover>
+            <PopoverTrigger asChild>
               <button
                 type="button"
-                data-testid="pane-action-split-horizontal"
-                disabled={leaves(root).length >= 8}
-                onClick={() => split("row")}
-                className="w-full text-left min-h-11 px-2 rounded hover:bg-surface"
+                data-testid="pane-actions"
+                aria-label="Pane actions"
+                title="Pane actions"
+                className="list-none flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface cursor-pointer"
               >
-                Split side by side
+                <Ellipsis size={18} />
               </button>
-              <button
-                type="button"
-                data-testid="pane-action-split-vertical"
-                disabled={leaves(root).length >= 8}
-                onClick={() => split("column")}
-                className="w-full text-left min-h-11 px-2 rounded hover:bg-surface"
-              >
-                Split top and bottom
-              </button>
-              {leaves(root).length > 1 && (
-                <>
+            </PopoverTrigger>
+            <PopoverContent
+              portalled={false}
+              data-testid="pane-actions-menu"
+              align="end"
+              className="w-60 p-2"
+            >
+              {terminal && <PopoverClose asChild>{props.renderOptions(terminal)}</PopoverClose>}
+              <div className="pane-menu-layout-actions">
+                <PopoverClose asChild>
                   <button
                     type="button"
-                    data-testid="pane-action-focus"
-                    onClick={() => zoom(zoomed ? null : node.id)}
+                    data-testid="pane-action-split-horizontal"
+                    disabled={leaves(root).length >= 8}
+                    onClick={() => split("row")}
                     className="w-full text-left min-h-11 px-2 rounded hover:bg-surface"
                   >
-                    {zoomed ? "Restore split layout" : "Expand pane"}
+                    Split side by side
                   </button>
+                </PopoverClose>
+                <PopoverClose asChild>
                   <button
                     type="button"
-                    data-testid="pane-action-close"
-                    onClick={() => close(node.id)}
+                    data-testid="pane-action-split-vertical"
+                    disabled={leaves(root).length >= 8}
+                    onClick={() => split("column")}
                     className="w-full text-left min-h-11 px-2 rounded hover:bg-surface"
                   >
-                    Close pane
+                    Split top and bottom
                   </button>
-                </>
-              )}
-            </div>
-          </div>
-        </details>
+                </PopoverClose>
+                {leaves(root).length > 1 && (
+                  <>
+                    <PopoverClose asChild>
+                      <button
+                        type="button"
+                        data-testid="pane-action-focus"
+                        onClick={() => zoom(zoomed ? null : node.id)}
+                        className="w-full text-left min-h-11 px-2 rounded hover:bg-surface"
+                      >
+                        {zoomed ? "Restore split layout" : "Expand pane"}
+                      </button>
+                    </PopoverClose>
+                    <PopoverClose asChild>
+                      <button
+                        type="button"
+                        data-testid="pane-action-close"
+                        onClick={() => close(node.id)}
+                        className="w-full text-left min-h-11 px-2 rounded hover:bg-surface"
+                      >
+                        Close pane
+                      </button>
+                    </PopoverClose>
+                  </>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
       </header>
       {!terminal ? (
         <p className="p-4 text-sm text-on-surface-variant">
@@ -400,7 +410,11 @@ function WorkspaceTree(props: TreeProps) {
 export function TerminalWorkspace(props: WorkspaceProps) {
   const desktop = useBreakpoint("lg");
   const [params, setParams] = useSearchParams();
-  const [layout, setLayout] = useState<Layout>(() => {
+  const requestedView = params.get("view");
+  const requestedPane = params.get("pane");
+  const requestedTerminal = params.get("paneTerminal");
+  const requestedFile = params.get("file");
+  const [storedLayout, setLayout] = useState<Layout>(() => {
     try {
       const stored = readLayout(JSON.parse(localStorage.getItem("orc_workspace_layout") ?? "null"));
       if (stored) return stored;
@@ -411,14 +425,31 @@ export function TerminalWorkspace(props: WorkspaceProps) {
       terminalId: props.selected.id,
     };
   });
+  // The URL controls the visible view. Mirroring it in an effect misses a rapid
+  // push/Back pair when the router never renders the intermediate query.
+  const layout = useMemo(() => {
+    const view = requestedView === "files" || requestedView === "git" ? requestedView : "terminal";
+    const panes = leaves(storedLayout);
+    const target = panes.find((pane) => pane.id === requestedPane) ?? panes[0];
+    if (!target) return storedLayout;
+    const terminalId = requestedTerminal ?? props.selected.id;
+    if (
+      view === "terminal" &&
+      panes.some(
+        (pane) =>
+          pane.id !== target.id && pane.kind === "terminal" && pane.terminalId === terminalId,
+      )
+    )
+      return storedLayout;
+    if (target.kind === view && target.terminalId === terminalId) return storedLayout;
+    return updateLayout(storedLayout, target.id, (node) =>
+      "kind" in node ? { ...node, kind: view, terminalId } : node,
+    );
+  }, [storedLayout, requestedView, requestedPane, requestedTerminal, props.selected.id]);
   const [active, setActive] = useState(() => leaves(layout)[0]?.id ?? layout.id);
   const [zoomed, setZoomed] = useState<string | null>(null);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
-  const requestedView = params.get("view");
-  const requestedPane = params.get("pane");
-  const requestedTerminal = params.get("paneTerminal");
-  const requestedFile = params.get("file");
   const filesByPane = useRef(new Map<string, string>());
   useEffect(() => {
     if (requestedView !== "files") return;
@@ -450,15 +481,6 @@ export function TerminalWorkspace(props: WorkspaceProps) {
       return;
     }
     setActive(target.id);
-    setLayout((previous) => {
-      const latest = leaves(previous).find((pane) => pane.id === target.id);
-      if (!latest || (latest.kind === view && latest.terminalId === terminalId)) return previous;
-      const next = updateLayout(previous, target.id, (node) =>
-        "kind" in node ? { ...node, kind: view, terminalId } : node,
-      );
-      layoutRef.current = next;
-      return next;
-    });
   }, [requestedView, requestedPane, requestedTerminal, props.selected.id]);
 
   function publishPane(next: Layout, paneId: string) {
@@ -481,10 +503,13 @@ export function TerminalWorkspace(props: WorkspaceProps) {
     publishPane(layoutRef.current, id);
   }
   useEffect(() => {
+    // Preserve URL-restored panes when focus moves, without replacing a newer local edit.
+    if (layout !== storedLayout)
+      setLayout((current) => (current === storedLayout ? layout : current));
     try {
       localStorage.setItem("orc_workspace_layout", JSON.stringify(layout));
     } catch {}
-  }, [layout]);
+  }, [layout, storedLayout]);
   const panes = leaves(layout);
   const activePane = panes.find((pane) => pane.id === active) ?? panes[0];
   return (

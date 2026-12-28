@@ -1,10 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChatSettingsSchema } from "@orc/core/chat";
-import type { HumanRequest } from "@orc/core/human-requests";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { expect, test } from "@playwright/test";
+import {
+  browseWorkspace,
+  closeWorkspaceFolder,
+  openChatSurface,
+  openWorkspaceFolder,
+  setWorkspaceFolder,
+  setWorkspaceWorktree,
+} from "./_chat-ui";
 import {
   API_SECRET,
   apiGet,
@@ -15,11 +23,20 @@ import {
   tid,
 } from "./_helpers";
 
+// Both dirs are handed to the shard API (command cwd, chat workspace with an
+// API-created worktree), so retire them after the whole file has run.
+const tempDirs: string[] = [];
+
+test.afterAll(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
 test("should edit and run a masked command from Attention after reload", async ({
   page,
   request,
 }) => {
   const cwd = mkdtempSync(join(tmpdir(), "orc-pw-command-"));
+  tempDirs.push(cwd);
   const entry = await apiPost<HumanRequest>(request, "/human-requests", {
     kind: "command",
     prompt: "Check service credentials",
@@ -28,10 +45,10 @@ test("should edit and run a masked command from Attention after reload", async (
       host: null,
       cwd,
       script: 'printf "%s" "$ORC_INPUT_PASSWORD"',
-      arguments: [{ name: "PASSWORD", label: "Service password" }],
+      arguments: [{ name: "PASSWORD", label: "Service password", allow_secret_ref: true }],
     },
   });
-  await gotoView(page, "attention");
+  await gotoView(page, "notifications");
   await page.reload();
   const card = page.getByTestId(`attention-request-${entry.id}`);
   await reviewAttentionRequest(card);
@@ -57,6 +74,7 @@ test("should edit and run a masked command from Attention after reload", async (
   expect(completed.status).toBe("answered");
   expect(JSON.stringify(completed)).not.toContain(secret);
   await page.reload();
+  await page.getByTestId("notifications-show-read").click();
   await reviewAttentionRequest(card);
   await expect(card.getByTestId("attention-command-result")).toContainText("edited:[REDACTED]");
   for (const width of [1440, 390]) {
@@ -98,7 +116,8 @@ test("should share recent folders and last selection between chat and terminal, 
   page,
   request,
 }) => {
-  const cwd = mkdtempSync(join(tmpdir(), "orc-pw-workspace-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "orc-pw-workspace-")));
+  tempDirs.push(cwd);
   mkdirSync(join(cwd, "nested"));
   const git = (args: string[]) => {
     const result = spawnSync("git", ["-C", cwd, ...args], { timeout: 10000, encoding: "utf8" });
@@ -121,28 +140,20 @@ test("should share recent folders and last selection between chat and terminal, 
     API_SECRET,
   );
   await page.goto("/");
-  await page.getByTestId("chat-open-button").click();
-  await page.getByTestId("chat-workspace-host").click();
-  await page.getByTestId("chat-workspace-host-option").filter({ hasText: "Local" }).click();
-  await page.getByTestId("chat-workspace-recent").click();
-  await page.getByTestId("chat-workspace-cwd").fill(cwd);
-  await page.getByTestId("chat-workspace-apply").click();
-  // Exercise the native chooser contract without opening an OS dialog in CI.
-  await page.route("**/api/terminals/pick-folder", (route) => {
-    expect(route.request().postDataJSON()).toEqual({ initial: cwd, host: null });
-    return route.fulfill({ json: { path: cwd } });
-  });
-  await page.getByTestId("chat-workspace-browse").click();
-  await page.getByTestId("chat-workspace-recent").click();
+  await openChatSurface(page);
+  await setWorkspaceFolder(page, cwd);
+  await expect(page.getByTestId("chat-workspace-folder")).toHaveAttribute("title", `Local: ${cwd}`);
+  await browseWorkspace(page);
+  await page.getByTestId("remote-folder-pick").click();
+  await openWorkspaceFolder(page);
   await expect(page.getByTestId("chat-workspace-recent-option")).toContainText([cwd]);
-  await page.keyboard.press("Escape");
+  await closeWorkspaceFolder(page);
   await page.reload();
-  await expect(page.getByTestId("chat-workspace-path")).toHaveAttribute("title", `Local: ${cwd}`);
+  await expect(page.getByTestId("chat-workspace-folder")).toHaveAttribute("title", `Local: ${cwd}`);
   await gotoView(page, "terminals");
   await page.getByTestId("terminal-new").click();
   await page.getByTestId("terminal-host-select").selectOption("");
   await expect(page.getByTestId("terminal-cwd")).toHaveValue(cwd);
-  await page.unroute("**/api/terminals/pick-folder");
   await page.getByTestId("terminal-browse").click();
   await page.getByTestId("remote-folder-name-nested").dblclick();
   await page.getByTestId("remote-folder-pick").click();
@@ -152,12 +163,10 @@ test("should share recent folders and last selection between chat and terminal, 
   await expect(page.getByTestId("terminal-cwd")).toHaveValue(join(cwd, "nested"));
   await page.screenshot({ path: "/tmp/orc-terminal-recent-folders.png", fullPage: true });
   await page.keyboard.press("Escape");
-  const open = page.getByTestId("chat-open-button");
-  if (await open.isVisible()) await open.click();
-  await page.getByTestId("chat-workspace-recent").click();
+  await openChatSurface(page);
+  await openWorkspaceFolder(page);
   await page.getByTestId("chat-workspace-recent-option").filter({ hasText: cwd }).last().click();
-  await page.getByTestId("chat-workspace-worktree").click();
-  await expect(page.getByTestId("chat-workspace-worktree")).toHaveAttribute("aria-pressed", "true");
+  await setWorkspaceWorktree(page, true);
   await page.screenshot({ path: "/tmp/orc-chat-worktree.png", fullPage: true });
   const response = page.waitForResponse(
     (response) =>
@@ -175,10 +184,11 @@ test("should share recent folders and last selection between chat and terminal, 
   expect(thread.cwd.startsWith(join(cwd, ".orc", "worktrees"))).toBe(true);
   expect(thread.host).toBeNull();
   await page.reload();
-  await expect(page.getByTestId("chat-workspace")).toHaveCount(0);
+  // A saved conversation shows its own workspace instead of the draft picker.
+  await expect(page.getByTestId("chat-workspace")).toHaveAttribute("data-session", "true");
 });
 
-test("should collapse consecutive tools while retaining their input, results and separators", async ({
+test("should fold a turn's tools while retaining their input, results and separators", async ({
   page,
 }) => {
   const id = crypto.randomUUID();
@@ -230,16 +240,19 @@ test("should collapse consecutive tools while retaining their input, results and
     API_SECRET,
   );
   await page.goto(`/tasks?chat=open&chatThread=${id}`);
-  const group = page.getByTestId("chat-tool-group");
+  const group = page.getByTestId("chat-turn-fold");
+  const summary = page.getByTestId("chat-turn-fold-summary");
   await expect(group).toHaveCount(1);
   await expect(group).not.toHaveAttribute("open", "");
-  await expect(group.locator("summary").first()).toContainText("2 tool calls");
-  await expect(group.locator("summary").first()).toContainText("1 failed");
-  await group.locator("summary").first().click();
-  await expect(group.getByTestId("chat-tool")).toHaveCount(2);
+  await expect(page.getByTestId("chat-turn-fold-label")).toHaveText("Worked · 3 tools");
+  await expect(summary).toContainText("1 failed");
+  await summary.click();
+  await expect(group.getByTestId("chat-tool")).toHaveCount(3);
+  await expect(group.getByText("Next step")).toBeVisible();
   await group.getByTestId("chat-tool").first().locator("summary").click();
   await expect(group.getByTestId("chat-tool").first()).toContainText("first input");
   await expect(group.getByTestId("chat-tool").first()).toContainText("first result");
+  await expect(group.getByTestId("chat-tool").nth(1)).toContainText("Failed");
   await expect(page.getByTestId("chat-tool").last()).toBeVisible();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });

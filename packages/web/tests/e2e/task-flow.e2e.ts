@@ -1,7 +1,19 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, type Page, test } from "@playwright/test";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
-import { apiDelete, apiGet, apiPatch, apiPost, gotoView, tid } from "./_helpers";
+import {
+  apiDelete,
+  apiGet,
+  apiPatch,
+  apiPost,
+  gotoView,
+  tid,
+  toggleThemeInPlace,
+} from "./_helpers";
 
 interface Task {
   id: string;
@@ -106,6 +118,229 @@ async function openTask(page: Page, taskId: string): Promise<void> {
 async function pickOutcome(page: Page, outcome: string): Promise<void> {
   await page.getByTestId("flow-gate-outcome").click();
   await page.getByRole("option", { name: outcome, exact: true }).click();
+}
+
+const visits = [
+  ["review", 1, 0, "submitted", "Desktop and phone complete."],
+  ["audit", 1, 0, "changes_requested", "Missing phone verification."],
+  ["review", 2, 0, "submitted", "Added the phone check."],
+  ["audit", 2, 0, null, "Browser disconnected."],
+  ["audit", 2, 1, "approved", "Verified checkout at 390 px."],
+] as const;
+const legacyNode = "checkout_verification_for_all_supported_phone_sizes_and_browsers";
+
+async function seedReviewHistory(request: APIRequestContext, taskId: string, legacy = false) {
+  const home = process.env.PW_TERMINAL_ROOT;
+  if (!home || !process.env.PW_DB_PATH) throw new Error("Run with the isolated Playwright API");
+  const gate = gateFlow("checkout");
+  await apiPost(request, `/tasks/${taskId}/flow`, { definition: gate, start: true });
+  const { id } = await apiGet<{ id: string }>(request, `/tasks/${taskId}/flow`);
+  // Keep the real parked gate and seed the preceding visits without starting an agent.
+  const db = new DatabaseSync(process.env.PW_DB_PATH);
+  try {
+    const definition = {
+      ...gate,
+      entry: "review",
+      nodes: {
+        review: { kind: "agent", role: "worker" },
+        audit: { kind: "agent", role: "reviewer" },
+        ...gate.nodes,
+      },
+      edges: [
+        { from: "review", to: "audit" },
+        { from: "audit", to: "review", when: { outcome: "changes_requested" } },
+        { from: "audit", to: "sign_off", when: { outcome: "approved" } },
+        ...gate.edges,
+      ],
+    };
+    db.prepare("UPDATE flow_runs SET definition=?, visits=?, node_executions=6 WHERE id=?").run(
+      JSON.stringify(legacy ? null : definition),
+      JSON.stringify({ review: 2, audit: 2, sign_off: 1 }),
+      id,
+    );
+    const session = db.prepare(`INSERT INTO gateway_sessions
+      (id, chat_id, backend, mode, status, task_id, runtime_session_id, transcript_path)
+      VALUES (?, ?, ?, 'agent:codex', 'stopped', ?, ?, ?)`);
+    const node = db.prepare(`INSERT INTO flow_node_runs
+      (id, flow_run_id, task_id, node_id, node_kind, attempt, retry, status, outcome, summary, gateway_session_id, created_at)
+      VALUES (?, ?, ?, ?, 'agent', ?, ?, ?, ?, ?, ?, unixepoch() - ?)`);
+    visits.forEach(([name, attempt, retry, outcome, summary], index) => {
+      const gateway = `${id}-visit-0${index}`;
+      const path = join(home, `${gateway}.jsonl`);
+      writeFileSync(
+        path,
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "assistant",
+            content: [{ text: `Finding: ${summary}` }],
+          },
+        }),
+      );
+      session.run(gateway, "__task-loop__", "codex-cli", taskId, `native-${gateway}`, null);
+      session.run(`live-${gateway}`, "__live-sessions__", "codex", null, `native-${gateway}`, path);
+      node.run(
+        `${id}-${index}`,
+        id,
+        taskId,
+        legacy && index === 4 ? legacyNode : name,
+        attempt,
+        retry,
+        outcome ? "succeeded" : "failed",
+        outcome,
+        legacy && index === 4 ? `${summary} Evidence: ${"a".repeat(80)}` : summary,
+        legacy && index === 1 ? null : gateway,
+        60 - index,
+      );
+    });
+  } finally {
+    db.close();
+  }
+  return id;
+}
+
+async function captureLedger(page: Page, name: string) {
+  const screens = process.env.ORC_SCREENSHOT_DIR;
+  if (!screens) return;
+  for (const theme of ["dark", "light"]) {
+    await page.screenshot({ path: `${screens}/${name}-${theme}.png`, animations: "disabled" });
+    await toggleThemeInPlace(page);
+  }
+}
+
+test.describe("touch review history", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 } });
+  test("a long legacy visit keeps its session reachable and missing sessions unlinked", async ({
+    page,
+    request,
+  }) => {
+    const task = await createTask(request, tid("legacy-flow"));
+    try {
+      await seedReviewHistory(request, task.id, true);
+      await openTask(page, task.id);
+      const rows = page.getByTestId("flow-ledger-row");
+      await expect(rows).toHaveCount(6);
+      await expect(rows.nth(1).getByTestId("flow-ledger-session-link")).toHaveCount(0);
+      const row = rows.nth(4);
+      const link = row.getByTestId("flow-ledger-session-link");
+      const label = `Open session for ${legacyNode}, visit 2, retry 1`;
+      await expect(link).toHaveAccessibleName(label);
+      await expect(row).not.toContainText("Reviewer");
+      const tablet = await link.boundingBox();
+      if (!tablet) throw new Error("Missing tablet session link");
+      expect(Math.min(tablet.width, tablet.height)).toBeGreaterThanOrEqual(44);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await captureLedger(page, "legacy-390");
+      const box = await link.boundingBox();
+      if (!box) throw new Error("Missing session link");
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      const touch = await page.context().newCDPSession(page);
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 }],
+      });
+      await expect(page.getByTestId("action-help-content")).toHaveText(label);
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await touch.detach();
+      await expect(page.getByTestId("flow-gate-form")).toBeVisible();
+      await link.tap();
+      await expect(page.getByTestId("transcript-turn")).toContainText(
+        "Finding: Verified checkout at 390 px.",
+      );
+    } finally {
+      await apiDelete(request, `/tasks/${task.id}`);
+    }
+  });
+});
+
+for (const width of [1440, 390]) {
+  test(`review history opens the recorded visit without resuming chat at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const task = await createTask(request, "Verify checkout on desktop and phone");
+    try {
+      const id = await seedReviewHistory(request, task.id);
+      const flow = `/tasks/${task.id}/flow`;
+      const before = await apiGet<FlowRunResponse>(request, flow);
+      expect(before.nodes.at(-1)?.status).toBe("awaiting_human");
+      const writes: string[] = [];
+      page.on("request", (req) => {
+        if (req.method() === "POST" && req.url().includes("/api/chat/threads"))
+          writes.push(req.url());
+      });
+      await openTask(page, task.id);
+      const rows = page.getByTestId("flow-ledger-row");
+      await expect(rows).toHaveCount(6);
+      await expect(rows.last().getByTestId("flow-ledger-session-link")).toHaveCount(0);
+      await rows.nth(1).getByTestId("flow-ledger-select").click();
+      if (process.env.ORC_SCREENSHOT_DIR) {
+        await rows.nth(2).evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await page.mouse.move(0, 0);
+        await captureLedger(page, `ledger-${width}`);
+      }
+      const selected = page.locator('[data-testid="flow-ledger-select"][aria-pressed="true"]');
+      await expect(selected).toHaveCount(1);
+      await rows.nth(3).getByTestId("flow-ledger-select").click();
+      await rows.nth(4).getByTestId("flow-ledger-select").press("Enter");
+      await expect(selected).toHaveCount(1);
+      await expect(selected).toContainText("Verified checkout");
+      await page.locator('[data-testid="flow-graph-node"][data-node-id="review"]').click();
+      await expect(selected).toHaveCount(0);
+      await expect(page.getByTestId("flow-node-detail")).toHaveAttribute("data-node-id", "review");
+      for (const [index, [name, attempt, retry, outcome, summary]] of visits.entries()) {
+        const row = rows.nth(index);
+        const select = row.getByTestId("flow-ledger-select");
+        if (retry) await select.press("Space");
+        else await select.click();
+        await expect(select).toHaveAttribute("aria-pressed", "true");
+        await expect(selected).toHaveCount(1);
+        await expect(page.getByTestId("flow-node-detail")).toHaveAttribute("data-node-id", name);
+        await expect(row).toContainText(summary);
+        if (outcome) await expect(row).toContainText(outcome);
+        const link = row.getByTestId("flow-ledger-session-link");
+        const label = `Open session for ${name}, visit ${attempt}${retry ? ", retry 1" : ""}`;
+        await expect(link).toHaveAccessibleName(label);
+        const box = await link.boundingBox();
+        const button = await select.boundingBox();
+        if (!box || !button) throw new Error("Missing visit controls");
+        expect(box.x).toBeGreaterThanOrEqual(button.x + button.width);
+        expect(Math.abs(box.y - button.y)).toBeLessThan(4);
+        if (name === "audit") await expect(select).toContainText("Reviewer");
+        else await expect(select).not.toContainText("Reviewer");
+        if (width === 390) {
+          expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        } else if (retry) {
+          const help = page.getByTestId("action-help-content");
+          await link.hover();
+          await expect(help).toHaveText(label);
+          await page.mouse.move(0, 0, { steps: 12 });
+          await expect(help).toBeHidden();
+          await select.press("Tab");
+          await expect(link).toBeFocused();
+          await expect(help).toHaveText(label);
+        }
+        if (retry) await link.press("Enter");
+        else await link.click();
+        await expect(page.getByTestId("session-view-read-only")).toBeVisible();
+        expect(new URL(page.url()).searchParams.get("sessionView")).toBe(`${id}-visit-0${index}`);
+        await expect(page.getByTestId("transcript-turn")).toContainText(`Finding: ${summary}`);
+        await page.goBack();
+        await expect(page.getByTestId("flow-gate-form")).toBeVisible();
+      }
+      expect(writes).toEqual([]);
+      expect(await apiGet(request, flow)).toEqual(before);
+    } finally {
+      await apiDelete(request, `/tasks/${task.id}`);
+    }
+  });
 }
 
 test.describe("Task flow run panel", () => {
@@ -336,6 +571,108 @@ test.describe("Task flow run panel", () => {
   });
 });
 
+test.describe("Task flow from the new task dialog", () => {
+  test("create and start runs the agent step, parks on approval, and finishes on approve", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const scope = mkdtempSync(join(tmpdir(), "orc-task-flow-e2e-"));
+    const flow = tid("pw-agent-approve");
+    const title = tid("pw-agent-task");
+    let projectId = "";
+    let taskId = "";
+    try {
+      const project = await apiPost<{ id: string; name: string }>(request, "/projects", {
+        name: tid("pw-flow-project"),
+        scope,
+      });
+      projectId = project.id;
+      await apiPost(request, "/flows", {
+        definition: {
+          name: flow,
+          entry: "work",
+          nodes: {
+            work: {
+              kind: "agent",
+              prompt: "Draft the change and report back.",
+              outcomes: ["submitted"],
+            },
+            approve: { kind: "human", prompt: "Approve the draft.", task_status: "review" },
+            shipped: { kind: "terminal", task_status: "done" },
+          },
+          edges: [
+            { from: "work", to: "approve", when: { outcome: "submitted" } },
+            { from: "approve", to: "shipped", when: { outcome: "approved" }, label: "approve" },
+          ],
+        },
+      });
+
+      await gotoView(page, "tasks");
+      await page.getByTestId("new-task-button").click();
+      const dialog = page.getByRole("dialog");
+      await revealFormField(page, dialog.getByTestId("task-title-input"));
+      await dialog.getByTestId("task-title-input").fill(title);
+      await revealFormField(page, dialog.getByTestId("new-task-project"));
+      await dialog.getByTestId("new-task-project").click();
+      await page.getByRole("option", { name: project.name, exact: true }).click();
+      await revealFormField(page, dialog.getByTestId("new-task-backend"));
+      await dialog.getByTestId("new-task-backend").click();
+      await page.getByRole("option", { name: /^goal-fixture/ }).click();
+      await revealFormField(page, dialog.getByTestId("new-task-flow"));
+      await dialog.getByTestId("new-task-flow").click();
+      await page.getByTestId(`flow-option-${flow}`).click();
+      await openFinalFormStep(page);
+      const started = page.waitForResponse(
+        (response) =>
+          /\/api\/tasks\/[^/]+\/flow$/.test(response.url()) &&
+          response.request().method() === "POST",
+      );
+      await page.getByTestId("task-create-start").click();
+      expect((await started).ok()).toBe(true);
+
+      await expect
+        .poll(
+          async () => {
+            const { tasks } = await apiGet<{ tasks: Task[] }>(request, "/tasks?limit=100");
+            taskId = tasks.find((t) => t.title === title)?.id ?? "";
+            return taskId;
+          },
+          { timeout: 10_000 },
+        )
+        .not.toBe("");
+
+      await openTask(page, taskId);
+      const workRow = page.locator('[data-testid="flow-ledger-row"][data-node-id="work"]');
+      await expect(workRow).toHaveAttribute("data-node-status", "succeeded", { timeout: 30_000 });
+      await expect(workRow).toHaveAttribute("data-node-outcome", "submitted");
+      await expect(workRow.getByTestId("flow-ledger-session-link")).toBeVisible();
+      await expect(page.getByTestId("flow-gate-form")).toBeVisible();
+      await expect(
+        page.locator('[data-testid="flow-graph-node"][data-node-id="approve"]'),
+      ).toHaveAttribute("data-node-state", "awaiting_human");
+
+      await page.getByTestId("flow-gate-submit").click();
+
+      await expect(page.getByTestId("flow-run-panel")).toHaveAttribute(
+        "data-flow-status",
+        "completed",
+        { timeout: 15_000 },
+      );
+      await expect(
+        page.locator('[data-testid="flow-ledger-row"][data-node-id="approve"]'),
+      ).toHaveAttribute("data-node-outcome", "approved");
+      await expect
+        .poll(async () => (await apiGet<Task>(request, `/tasks/${taskId}`)).status)
+        .toBe("done");
+    } finally {
+      if (taskId) await apiDelete(request, `/tasks/${taskId}`).catch(() => {});
+      if (projectId) await apiDelete(request, `/projects/${projectId}?ttl_days=0`).catch(() => {});
+      rmSync(scope, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 });
+    }
+  });
+});
+
 test.describe("queued tasks on the board", () => {
   test("a queued task sits in Todo and says it is queued", async ({ page, request }) => {
     const task = await createTask(request, tid("pw-queued"));
@@ -358,32 +695,6 @@ test.describe("queued tasks on the board", () => {
           .locator('[data-testid="kanban-column"][data-column-status="doing"]')
           .locator(`[data-task-id="${task.id}"]`),
       ).toHaveCount(0);
-    } finally {
-      await apiDelete(request, `/tasks/${task.id}`);
-    }
-  });
-
-  test("the dashboard counts a queued task as pending, not in progress", async ({
-    page,
-    request,
-  }) => {
-    const task = await createTask(request, tid("pw-queued-dash"));
-    try {
-      const { tasks } = await apiGet<{ tasks: Task[] }>(request, "/tasks?limit=100");
-      const doing = tasks.filter((t) => t.status === "doing").length;
-      const pending = tasks.filter((t) => t.status === "todo" || t.status === "queued").length;
-
-      await apiPatch<Task>(request, `/tasks/${task.id}`, { status: "queued" });
-      await gotoView(page, "dashboard");
-
-      // Moving todo → queued must not move the Doing tile, and must leave the
-      // Todo tile where it was: both surfaces treat queued as pending.
-      const value = (label: string) =>
-        page
-          .locator(`[data-testid="stat-card"][data-stat-label="${label}"]`)
-          .getByTestId("stat-card-value");
-      await expect(value("Doing")).toHaveText(String(doing));
-      await expect(value("Todo")).toHaveText(String(pending));
     } finally {
       await apiDelete(request, `/tasks/${task.id}`);
     }

@@ -1,25 +1,32 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { changes } from "@orcai/core/changes";
 import {
   ChannelConnectionSchema,
   ChannelMessageSchema,
   ChannelRouteSchema,
-} from "@orc/core/channels";
-import { resetConfig } from "@orc/core/config";
-import { ChannelStore } from "@orc/db/channels";
-import type { ChannelTransport } from "./providers.js";
-import { renderMessage } from "./render.js";
+} from "@orcai/core/channels";
+import { resetConfig } from "@orcai/core/config";
+import { ChannelStore } from "@orcai/db/channels";
+import { type ChannelTransport, ProviderFailure } from "./providers/base.js";
+import { channelProvider } from "./providers/registry.js";
+import { slackUserInbound } from "./providers/slack-user.js";
 import { routeMessage } from "./routing.js";
 import { ChannelService } from "./service.js";
 
-const original = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+const original = {
+  HOME: process.env.HOME,
+  USERPROFILE: process.env.USERPROFILE,
+  ORC_HOME: process.env.ORC_HOME,
+};
 const home = mkdtempSync(join(tmpdir(), "orc-channels-"));
 beforeAll(() => {
   process.env.HOME = home;
   process.env.USERPROFILE = home;
+  process.env.ORC_HOME = join(home, ".orc");
   resetConfig();
 });
 afterAll(() => {
@@ -28,6 +35,7 @@ afterAll(() => {
     else process.env[key] = value;
   }
   resetConfig();
+  rmSync(home, { recursive: true, force: true });
 });
 const inbound = {
   connection: "test",
@@ -66,6 +74,54 @@ test("ordered nested AND/OR/NOT routing is first-match and defaults to no route"
   expect(routeMessage([a], { ...inbound, sender: "blocked" })).toBeUndefined();
   expect(() => route("bad", { all: [] })).toThrow();
   expect(() => route("bad", { field: "text", op: "matches", value: "(a+)+" })).toThrow();
+});
+
+test("a thread continuation still applies the route's condition to the current sender", () => {
+  const block = ChannelRouteSchema.parse({
+    id: "block-bob",
+    name: "block-bob",
+    condition: { field: "sender", op: "is", value: "bob" },
+    action: { type: "ignore" },
+  });
+  const assistant = route("assistant", {
+    all: [
+      { field: "text", op: "starts_with", value: "asst" },
+      { field: "sender", op: "in", value: ["nir", "dana"] },
+    ],
+  });
+  const worker = route("worker", { field: "is_direct", op: "is", value: true });
+  const opener = (r: { id: string }) => (r.id === "assistant" ? "asst hello" : undefined);
+  const reply = { ...inbound, thread: "t1", is_followup: true, text: "no prefix" };
+  expect(routeMessage([assistant, worker], reply, undefined, opener)?.id).toBe("assistant");
+  expect(
+    routeMessage([assistant, worker], { ...reply, sender: "dana" }, undefined, opener)?.id,
+  ).toBe("assistant");
+  expect(
+    routeMessage([assistant, worker], { ...reply, sender: "eve" }, undefined, opener)?.id,
+  ).toBe("worker");
+  expect(
+    routeMessage([block, assistant, worker], { ...reply, sender: "bob" }, undefined, opener)?.id,
+  ).toBe("block-bob");
+  const otherwise = ChannelRouteSchema.parse({
+    id: "otherwise",
+    name: "otherwise",
+    condition: { always: true },
+    action: { type: "ignore" },
+  });
+  expect(routeMessage([assistant, otherwise], reply, undefined, opener)?.id).toBe("assistant");
+  expect(
+    routeMessage([assistant, otherwise], { ...reply, sender: "eve" }, undefined, opener)?.id,
+  ).toBe("otherwise");
+  const dana = route("dana", { field: "sender", op: "is", value: "dana" });
+  expect(
+    routeMessage([dana, assistant, otherwise], { ...reply, sender: "dana" }, undefined, opener)?.id,
+  ).toBe("dana");
+  const open = route("open", { always: true });
+  expect(
+    routeMessage([block, open], { ...reply, sender: "bob" }, undefined, (r) =>
+      r.id === "open" ? "hi" : undefined,
+    )?.id,
+  ).toBe("block-bob");
 });
 
 test("Otherwise is explicit, last, optional and does not shadow earlier enabled rules", () => {
@@ -127,7 +183,13 @@ test("Otherwise never grants an unapproved sender or a forbidden project access"
   expect(calls).toBe(0);
   current.routes[0] = {
     ...route("otherwise", { always: true }),
-    action: { type: "agent", project_id: "allowed", agent: "default" },
+    action: {
+      type: "agent",
+      project_id: "allowed",
+      agent: "default",
+      session: "continue",
+      permissions: "ask",
+    },
   };
   await service.receive({ ...inbound, message_id: "allowed" });
   expect(calls).toBe(1);
@@ -138,18 +200,17 @@ test("Markdown renders natively, escapes HTML and preserves links/code", () => {
   const msg = ChannelMessageSchema.parse({
     text: "**Done** [Open](https://example.com)\n\n`<secret>` <script>",
   });
-  const telegram = renderMessage("telegram", msg).payloads[0];
+  const telegram = channelProvider("telegram").render(msg).payloads[0];
   expect(telegram?.text).toContain("<b>Done</b>");
   expect(telegram?.text).toContain('<a href="https://example.com">Open</a>');
   expect(telegram?.text).toContain("<code>&lt;secret&gt;</code>");
   expect(telegram?.text).not.toContain("<script>");
-  expect(renderMessage("slack", msg).payloads[0]?.text).toContain("*Done*");
+  expect(channelProvider("slack").render(msg).payloads[0]?.text).toContain("*Done*");
 });
 
 test("long text is split without losing content or Unicode", () => {
   const source = "😀<&>".repeat(2000);
-  const rendered = renderMessage(
-    "telegram",
+  const rendered = channelProvider("telegram").render(
     ChannelMessageSchema.parse({ text: source, format: "plain" }),
   );
   expect(rendered.payloads.length).toBeGreaterThan(1);
@@ -164,8 +225,7 @@ test("long Telegram replies use full bounded chunks and preserve line/word bound
     (_, i) =>
       `E2E_LINE_${String(i + 1).padStart(3, "0")} | Native Telegram chat continuity and controls verified.`,
   ).join("\n");
-  const result = renderMessage(
-    "telegram",
+  const result = channelProvider("telegram").render(
     ChannelMessageSchema.parse({ text: source, format: "plain" }),
   );
   const chunks = result.payloads.map((p) => String(p.text));
@@ -174,24 +234,21 @@ test("long Telegram replies use full bounded chunks and preserve line/word bound
   expect(chunks[0]).toEndWith("\n");
   expect(chunks.every((chunk) => chunk.length <= 4000)).toBe(true);
   const words = "Preserve every complete word across Telegram messages. ".repeat(150);
-  const split = renderMessage(
-    "telegram",
-    ChannelMessageSchema.parse({ text: words, format: "plain" }),
-  ).payloads.map((p) => String(p.text));
+  const split = channelProvider("telegram")
+    .render(ChannelMessageSchema.parse({ text: words, format: "plain" }))
+    .payloads.map((p) => String(p.text));
   expect(split.join("")).toBe(words);
   expect(split.slice(0, -1).every((chunk) => chunk.endsWith(" "))).toBe(true);
 });
 test("Slack common rendering preserves quotation marks and task-list state", () => {
-  const result = renderMessage(
-    "slack",
+  const result = channelProvider("slack").render(
     ChannelMessageSchema.parse({ text: 'A "quoted" summary\n\n- [x] Done\n- [ ] Pending' }),
   );
   expect(result.payloads[0]?.text).toContain('A "quoted" summary');
   expect(result.payloads[0]?.text).toContain("☑ Done");
   expect(result.payloads[0]?.text).toContain("☐ Pending");
   const links = [{ label: "Open task", url: "https://example.com/task" }];
-  const long = renderMessage(
-    "slack",
+  const long = channelProvider("slack").render(
     ChannelMessageSchema.parse({ text: "*<&>".repeat(1000), links }),
   );
   expect(long.payloads.length).toBeGreaterThan(1);
@@ -199,16 +256,14 @@ test("Slack common rendering preserves quotation marks and task-list state", () 
   const blocks = long.payloads.at(-1)?.blocks as { text?: { type: string; text: string } }[];
   expect(blocks[0]?.text?.type).toBe("plain_text");
   expect(blocks[0]?.text?.text.length).toBeLessThanOrEqual(3000);
-  const plain = renderMessage(
-    "slack",
+  const plain = channelProvider("slack").render(
     ChannelMessageSchema.parse({ text: "*literal* <tag>", format: "plain", links }),
   );
   expect(
     (plain.payloads[0]?.blocks as { text: { text: string; type: string } }[] | undefined)?.[0]
       ?.text,
   ).toEqual({ type: "plain_text", text: "*literal* <tag>" });
-  const labels = renderMessage(
-    "slack",
+  const labels = channelProvider("slack").render(
     ChannelMessageSchema.parse({
       text: "Task",
       links: [{ label: "a".repeat(100), url: "https://example.com/task" }],
@@ -283,6 +338,147 @@ test("Telegram polling conflicts remain stopped until an explicit configuration 
   db.close();
 });
 
+test("provider failures surface readable messages in the connection list, verify and receipts", async () => {
+  const db = new Database(":memory:");
+  const service = new ChannelService(new ChannelStore(db), () => ({
+    identity: async () => {
+      throw new ProviderFailure("http_401_code_401");
+    },
+    send: async () => {
+      throw new ProviderFailure("http_401_code_401");
+    },
+    edit: async () => {
+      throw new ProviderFailure("http_401_code_401");
+    },
+    start: async () => {},
+    stop: async () => {},
+  }));
+  await service.save({
+    id: "bad-token",
+    name: "Bad token",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "bad" },
+    targets: [{ id: "me", name: "Me", chat_id: "1" }],
+  });
+  expect(service.list()[0]?.error).toBe(
+    "Telegram rejected the bot token. Check the token from @BotFather and save the connection again.",
+  );
+  await expect(service.verify("bad-token")).rejects.toThrow("Telegram rejected the bot token");
+  const receipt = await service.send({
+    connection: "bad-token",
+    target: "me",
+    message: { text: "hello" },
+  });
+  expect(receipt).toMatchObject({
+    status: "failed",
+    error:
+      "Telegram rejected the bot token. Check the token from @BotFather and save the connection again.",
+  });
+  await service.stop();
+  db.close();
+});
+
+test("a transport stuck in error is restarted with backoff and saving restarts only a failing one", async () => {
+  const db = new Database(":memory:");
+  let now = 1_000_000;
+  let starts = 0;
+  let stops = 0;
+  let mode: "fail" | "throw" | "ok" = "fail";
+  let report: (code: string) => void = () => {};
+  const transport: ChannelTransport = {
+    identity: async () => ({ id: "bot", name: "bot" }),
+    send: async () => "1",
+    edit: async () => {},
+    start: async (_receive, fail) => {
+      starts++;
+      report = fail;
+      if (mode === "throw") throw new ProviderFailure("socket_connect_failed");
+      fail(mode === "fail" ? "socket_disconnected" : "");
+    },
+    stop: async () => {
+      stops++;
+    },
+  };
+  const service = new ChannelService(
+    new ChannelStore(db),
+    () => transport,
+    () => now,
+  );
+  const step = async (ms: number) => {
+    now += ms;
+    await service.reconcile();
+    return starts;
+  };
+  await service.save({
+    id: "stuck",
+    name: "stuck",
+    provider: "telegram",
+    enabled: true,
+    credentials: { token: "stuck" },
+  });
+  expect(starts).toBe(1);
+  expect(await step(0)).toBe(1);
+  expect(await step(60_000)).toBe(2);
+  expect(await step(30_000)).toBe(2);
+  mode = "throw";
+  expect(await step(30_000)).toBe(3);
+  expect(await step(120_000)).toBe(4);
+  expect(await step(120_000)).toBe(4);
+  mode = "ok";
+  expect(await step(120_000)).toBe(5);
+  expect(service.list().find((c) => c.id === "stuck")?.status).toBe("ready");
+  expect(await step(3_600_000)).toBe(5);
+  const stopped = stops;
+  await service.save({ ...service.connection("stuck"), credentials: {} });
+  expect([starts, stops]).toEqual([5, stopped]);
+  report("socket_disconnected");
+  await service.save({ ...service.connection("stuck"), credentials: {} });
+  expect([starts, stops]).toEqual([6, stopped + 1]);
+  await service.stop();
+  db.close();
+});
+
+test("pairing offers and connection status changes publish a channels change, unchanged status does not", async () => {
+  const db = new Database(":memory:");
+  const seen: string[][] = [];
+  const unsubscribe = changes.subscribe(({ resources }) => seen.push(resources));
+  let fail: (code: string) => void = () => {};
+  const transport: ChannelTransport = {
+    identity: async () => ({ id: "bot", name: "bot" }),
+    send: async () => "1",
+    edit: async () => {},
+    start: async (_receive, report) => {
+      fail = report;
+    },
+    stop: async () => {},
+  };
+  const store = new ChannelStore(db);
+  const service = new ChannelService(store, () => transport);
+  try {
+    await service.save({
+      id: "status",
+      name: "status",
+      provider: "telegram",
+      enabled: true,
+      credentials: { token: "status" },
+    });
+    expect(seen).toEqual([["channels"]]);
+    await service.reconcile();
+    expect(seen).toHaveLength(1);
+    fail("http_500");
+    expect(seen).toHaveLength(2);
+    const pairing = store.createPairing("status");
+    store.offerPairing("status", pairing.token, { chat_id: "a", user_id: "a", name: "a" });
+    expect(seen).toHaveLength(3);
+    expect(seen.flat().every((resource) => resource === "channels")).toBe(true);
+  } finally {
+    unsubscribe();
+    await service.stop();
+    db.close();
+  }
+});
+
 test("native overrides pass arbitrary provider fields intact; credentials are hidden; sends are idempotent", async () => {
   const db = new Database(":memory:");
   const sent: unknown[] = [];
@@ -351,6 +547,71 @@ test("pairing is expiring and single-use; leases isolate transport owners", () =
   db.close();
 });
 
+test("Slack joins respect recipient and sender rules without triggering a reply", async () => {
+  const db = new Database(":memory:");
+  try {
+    const service = new ChannelService(new ChannelStore(db));
+    const current = ChannelConnectionSchema.parse({
+      id: "test",
+      name: "Slack",
+      provider: "slack-user",
+      enabled: true,
+      targets: [{ id: "me", name: "me", chat_id: "C1", user_ids: ["U_SELF"], inbound: true }],
+      routes: [route("all", { always: true })],
+    });
+    service.connections = () => [current];
+    const calls: string[] = [];
+    service.handler = async (selected) => {
+      calls.push(selected.id);
+    };
+    service.unmatched = async () => {
+      calls.push("unmatched");
+    };
+    service.control = async () => {
+      calls.push("control");
+      return false;
+    };
+    const base = {
+      channel: "C1",
+      user: "U_SELF",
+      ts: "1",
+      text: "<@U_SELF> has joined the channel",
+    };
+    const join = slackUserInbound({ ...base, subtype: "channel_join" }, "test", "U_SELF", "nir", [
+      "@orc",
+    ]);
+    if (!join) throw new Error("The join event was discarded");
+    await service.receive(join);
+    expect(calls).toEqual([]);
+
+    const target = current.targets[0];
+    if (!target) throw new Error("Missing recipient");
+    target.user_ids = ["*"];
+    service.followup = () => true;
+    current.routes = [
+      route("mine", { field: "sender", op: "is", value: "U_SELF" }),
+      route("mentions", { field: "is_mention", op: "is", value: true }),
+      route("followup", { field: "is_followup", op: "is", value: true }),
+    ];
+    await service.receive({ ...join, thread: "1", message_id: "C1:2" });
+    expect(calls).toEqual([]);
+
+    current.routes.push(
+      route("welcome", { field: "sender", op: "is", value: "slack:system:channel_join" }),
+    );
+    await service.receive({ ...join, message_id: "C1:3" });
+    expect(calls).toEqual(["welcome"]);
+    const own = slackUserInbound({ ...base, ts: "4", text: "hello" }, "test", "U_SELF", "nir", [
+      "@orc",
+    ]);
+    if (!own) throw new Error("The user message was discarded");
+    await service.receive(own);
+    expect(calls).toEqual(["welcome", "control", "mine"]);
+  } finally {
+    db.close();
+  }
+});
+
 test("unauthorized inbound and nonmatching event kinds never launch agents", async () => {
   const db = new Database(":memory:");
   const service = new ChannelService(new ChannelStore(db));
@@ -382,22 +643,6 @@ test("unauthorized inbound and nonmatching event kinds never launch agents", asy
   await service.receive({ ...inbound, message_id: "m2" });
   await service.receive({ ...inbound, message_id: "m2" });
   expect(calls).toBe(1);
-  db.close();
-});
-
-test("an unreadable channel credential does not break legacy account selection", () => {
-  const db = new Database(":memory:");
-  const service = new ChannelService(new ChannelStore(db));
-  service.connections = () => [
-    ChannelConnectionSchema.parse({
-      id: "broken",
-      name: "broken",
-      provider: "telegram",
-      enabled: true,
-      credentials: { token: "enc:v1:broken" },
-    }),
-  ];
-  expect(service.managesAccount("telegram", "legacy-token")).toBe(false);
   db.close();
 });
 

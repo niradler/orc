@@ -1,32 +1,80 @@
 /**
- * Local replacement for the GitHub Actions PR gates (ci.yml, e2e.yml).
- * Runs on every commit through .githooks/pre-commit; `--e2e` adds the Playwright suite.
+ * Local replacement for the GitHub Actions gates.
  *
- *   bun run ci          # lint, format, typecheck, tests (pre-commit runs this)
- *   bun run ci:full     # the above plus web e2e
+ *   bun run ci           # lint, format, typecheck, every package's unit tests
+ *   bun run ci:changed   # the same, limited to changed packages and the dependent tests they reach
+ *   bun run ci:pr        # changed packages plus the @sanity browser flows
+ *   bun run ci:full      # every unit test plus the full browser suite
+ *
+ * The pre-push hook runs `ci:pr`, the merge gate. Run `ci:full` only before a release.
  */
 
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import {
+  changedFiles,
+  type DomainSelection,
+  defaultCompareBase,
+  dependentsByPackage,
+  readPackageDomains,
+  selectDomains,
+} from "./ci-domains.js";
+import { packageTestSteps, type Step, typecheckSteps } from "./ci-plan.js";
+import { gateEnv } from "./gate-env.js";
+import { hideConsoleWindows } from "./test-windows-hide";
 
-const steps: Array<[string, string[]]> = [
+// The gate is often run by an agent from a process without a console; without
+// this every shell, daemon and browser child opens its own window.
+hideConsoleWindows();
+
+const args = process.argv.slice(2);
+const changedFlag = args.indexOf("--changed");
+const wantsChangeScope = changedFlag !== -1;
+const nextArg = args[changedFlag + 1];
+const compareBase = wantsChangeScope && nextArg && !nextArg.startsWith("--") ? nextArg : undefined;
+const wantsE2e = args.includes("--e2e");
+const wantsSanity = args.includes("--sanity");
+
+const steps: Step[] = [
   ["Lint", ["bun", "run", "lint"]],
-  ["Format check", ["bun", "x", "biome", "format", "./packages"]],
-  ["Typecheck", ["bun", "run", "typecheck"]],
-  ["Test", ["bun", "run", "--sequential", "--filter", "!@orc/web", "test"]],
+  ["Biome check", ["bun", "x", "biome", "check", "./packages", "./scripts"]],
+  ["Docs screens referenced", ["bun", "scripts/docs-screens.ts"]],
+  ["Docs screens guard tests", ["bun", "test", "scripts/docs-screens.test.ts"]],
+  ["Domain ownership", ["bun", "test", "scripts/ci-domains.test.ts"]],
+  ["Push hook tests", ["bun", "test", "scripts/pre-push.test.ts"]],
   ["Dependency security regressions", ["bun", "test", "scripts/dependency-security.test.ts"]],
-  ["Web unit tests", ["bun", "run", "--filter", "@orc/web", "test:unit"]],
+  ["Gate env isolation", ["bun", "test", "scripts/gate-env.test.ts"]],
+  ["Test home isolation", ["bun", "test", "scripts/test-home-isolation.test.ts"]],
+  ["Docker entrypoint adoption", ["bun", "test", "scripts/docker-entrypoint.test.ts"]],
+  ["Knip dependency hygiene", ["bun", "run", "knip:deps"]],
 ];
-if (process.argv.includes("--e2e"))
-  steps.push(["Web e2e", ["bun", "run", "--filter", "@orc/web", "test"]]);
 
-const root = resolve(import.meta.dir, "..");
-// Git hooks export GIT_DIR, GIT_INDEX_FILE, ... pointing at this repository. Tests that create
-// throwaway repos would inherit them and run git against the real repo, so drop them all.
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
-);
+const repoRoot = resolve(import.meta.dir, "..");
+let selection: DomainSelection | undefined;
+if (wantsChangeScope) {
+  const base = compareBase ?? defaultCompareBase(repoRoot);
+  const domains = readPackageDomains(repoRoot);
+  selection = selectDomains(
+    changedFiles(repoRoot, base),
+    domains,
+    dependentsByPackage(repoRoot, domains),
+  );
+  console.log(`\nChanged since ${base}:`);
+  if (selection.reasons.length === 0) console.log("- nothing");
+  for (const reason of selection.reasons) console.log(`- ${reason}`);
+}
+steps.splice(2, 0, ...typecheckSteps(selection));
+steps.push(...packageTestSteps(repoRoot, selection, { e2e: wantsE2e, sanity: wantsSanity }));
+if (args.includes("--plan")) {
+  for (const [name, command] of steps) console.log(`${name}: ${command.join(" ")}`);
+  process.exit(0);
+}
+
+// Drop git hook exports and inherited ORC runtime overrides (ORC_HOME, ORC_API_SECRET, ...):
+// they would run throwaway-repo tests against the real repo, defeat the test HOME isolation
+// below, or leak live credentials into tests. See gate-env.ts.
+const env = gateEnv(process.env);
 // Preserve the installed browser before test HOME/LOCALAPPDATA are isolated.
 // Otherwise run-e2e resolves Chromium under the empty temporary CI home.
 env.PLAYWRIGHT_BROWSERS_PATH ??= join(
@@ -46,7 +94,8 @@ function cleanupTestHome(path: string): void {
 }
 for (const [name, command] of steps) {
   console.log(`\n=== ${name}: ${command.join(" ")}`);
-  const testStep = name === "Test" || name.includes("tests") || name === "Web e2e";
+  const testStep =
+    name === "Test" || name.startsWith("Test ") || name.includes("tests") || name.includes("e2e");
   const testHome = testStep ? realpathSync(mkdtempSync(join(tmpdir(), "orc-ci-home-"))) : undefined;
   let exitCode: number;
   try {
@@ -61,7 +110,8 @@ for (const [name, command] of steps) {
         }
       : env;
     const result = Bun.spawnSync(command, {
-      cwd: root,
+      timeout: name.includes("e2e") ? 30 * 60_000 : 15 * 60_000,
+      cwd: repoRoot,
       env: childEnv,
       stdout: "inherit",
       stderr: "inherit",

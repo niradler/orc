@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { parseMcpMode, searchTools } from "../meta-tools.js";
+import { previewToolDefinitions } from "../preview-tools.js";
 import { createMcpServer } from "../server.js";
+import { specToolDefinitions } from "../spec-tools.js";
 import { toolDefinitions } from "../tools.js";
 
 const originalActiveProject = process.env.ORC_ACTIVE_PROJECT;
@@ -38,16 +40,26 @@ const textOf = (res: unknown) =>
   ((res as { content: { text: string }[] }).content[0] as { text: string }).text;
 
 describe("meta mode", () => {
-  test("lists only the three meta tools", async () => {
+  test("lists shared discovery, direct invocation and execution", async () => {
     const client = await connect("meta");
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["tool_search", "tool_describe", "tool_invoke"]);
+    expect(tools.map((t) => t.name)).toEqual([
+      "tool_search",
+      "tool_describe",
+      "tool_invoke",
+      "tool_execute",
+    ]);
   });
 
-  test("default mode lists only discovery tools", async () => {
+  test("default mode uses the unified meta surface", async () => {
     const client = await connect();
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["tool_search", "tool_describe", "tool_invoke"]);
+    expect(tools.map((t) => t.name)).toEqual([
+      "tool_search",
+      "tool_describe",
+      "tool_invoke",
+      "tool_execute",
+    ]);
   });
 
   test("tool_search finds memory_list with a one-line description", async () => {
@@ -56,6 +68,20 @@ describe("meta mode", () => {
     const text = textOf(res);
     expect(text).toContain("memory_list:");
     expect(text).toContain("tool_describe");
+  });
+
+  test("reviewer recording search shows how to link the read-only visit", async () => {
+    const client = await connect("meta");
+    const result = await client.callTool({
+      name: "tool_search",
+      arguments: { query: "reviewer recordings" },
+    });
+    const hint = textOf(result)
+      .split("\n")
+      .find((line) => line.startsWith("flow_status:"));
+    expect(hint).toContain("tool_execute");
+    expect(hint).toContain("gateway_session_id");
+    expect(hint).toContain("](/chat?sessionView=");
   });
 
   test("tool_search ranks name matches above description matches and honours limit", async () => {
@@ -75,6 +101,7 @@ describe("meta mode", () => {
     expect(top("task create")).toBe("task_create");
     expect(top("run job")).toBe("job_run");
     expect(top("save a fact")).toBe("memory_create");
+    expect(top("save flow")).toBe("flow_save");
     expect(top("search the kb")).toBe("kb_search");
     expect(top("report flow progress")).toBe("flow_report");
     expect(top("MEMORY_LIST")).toBe("memory_list");
@@ -82,14 +109,21 @@ describe("meta mode", () => {
     expect(searchTools(toolDefinitions, "zzz qqq", 5)).toEqual([]);
   });
 
-  test("tool_search with an empty query returns every tool grouped by toolset", async () => {
+  test("tool_search with an empty query returns available tools and hides unbound preview capabilities", async () => {
     const client = await connect("meta");
     for (const args of [{}, { query: "  " }, { query: "the a" }]) {
       const text = textOf(await client.callTool({ name: "tool_search", arguments: args }));
-      expect(text).toStartWith(`${toolDefinitions.length} tools by toolset:`);
+      const available = [...toolDefinitions, ...specToolDefinitions].filter(
+        (tool) => !["speak", "session_attach", "team_ask"].includes(tool.name),
+      );
+      expect(text).toStartWith(`${available.length} tools by toolset:`);
       expect(text).toMatch(/^memory \(\d+\): .*memory_list/m);
       expect(text).toMatch(/^core \(\d+\): .*\bcontext\b/m);
-      for (const tool of toolDefinitions) expect(text).toContain(tool.name);
+      for (const tool of available) expect(text).toContain(tool.name);
+      for (const tool of previewToolDefinitions) expect(text).not.toContain(tool.name);
+      expect(text).not.toMatch(/\bspeak\b/);
+      expect(text).not.toContain("session_attach");
+      expect(text).not.toContain("team_ask");
     }
   });
 
@@ -104,11 +138,41 @@ describe("meta mode", () => {
     expect(body.inputSchema.type).toBe("object");
   });
 
-  test("tool_describe on an unknown name errors with close names", async () => {
+  test("tool_describe on an unknown name errors with close names from the active catalog only", async () => {
     const client = await connect("meta");
     const res = await client.callTool({ name: "tool_describe", arguments: { name: "memory" } });
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain("memory_list");
+    expect(textOf(res)).not.toContain("tool_execute");
+
+    const bogus = await client.callTool({
+      name: "tool_describe",
+      arguments: { name: "tools.orc.tool_execute" },
+    });
+    expect(bogus.isError).toBe(true);
+    const bogusText = textOf(bogus);
+    expect(bogusText).toContain("Unknown tool: tools.orc.tool_execute.");
+    const suggested =
+      bogusText
+        .split("Close names:")[1]
+        ?.split(",")
+        .map((s) => s.trim()) ?? [];
+    const catalog = new Set<string>(
+      [...toolDefinitions, ...specToolDefinitions]
+        .filter((tool) => tool.name !== "speak")
+        .map((tool) => tool.name),
+    );
+    for (const suggestion of suggested) {
+      expect(catalog.has(suggestion)).toBe(true);
+      expect(suggestion).not.toContain("tool_execute");
+    }
+
+    const hidden = await client.callTool({
+      name: "tool_describe",
+      arguments: { name: "speak" },
+    });
+    expect(hidden.isError).toBe(true);
+    expect(textOf(hidden)).not.toContain("Close names: speak");
   });
 
   test("tool_invoke runs a real tool", async () => {
@@ -166,6 +230,7 @@ describe("parseMcpMode", () => {
     expect(parseMcpMode(undefined)).toBe("meta");
     expect(parseMcpMode("full")).toBe("full");
     expect(parseMcpMode("meta")).toBe("meta");
+    expect(() => parseMcpMode("code")).toThrow("Valid modes: full, meta");
     expect(() => parseMcpMode("bogus")).toThrow("Valid modes: full, meta");
   });
 });

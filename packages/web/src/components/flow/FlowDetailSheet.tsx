@@ -22,12 +22,16 @@ export function FlowDetailSheet({
   flowName,
   open,
   onClose,
+  emptyRunHistory,
+  projectId,
 }: {
   flowName: string | null;
+  projectId?: string | undefined;
   open: boolean;
   onClose: () => void;
+  emptyRunHistory?: boolean;
 }) {
-  const { data: flow, isLoading, error } = useFlow(flowName);
+  const { data: flow, isLoading, error } = useFlow(flowName, projectId);
   const definition = flow ? toFlowDefinition(flow.definition) : null;
 
   return (
@@ -53,6 +57,9 @@ export function FlowDetailSheet({
             </div>
           ) : (
             <div className="space-y-6" data-testid="flow-detail">
+              {emptyRunHistory && (
+                <p className="text-sm text-muted-foreground">No runs in this project.</p>
+              )}
               <FlowGraph definition={definition} />
 
               <div className="grid grid-cols-2 gap-4">
@@ -73,18 +80,18 @@ export function FlowDetailSheet({
                   </code>
                 </DetailField>
                 <DetailField label="Max node executions">
-                  {definition.limits.max_node_executions ?? "—"}
+                  {definition.limits.max_node_executions ?? "-"}
                 </DetailField>
                 <DetailField label="Timeout">
                   {definition.limits.execution_timeout_secs
                     ? `${definition.limits.execution_timeout_secs}s`
-                    : "—"}
+                    : "-"}
                 </DetailField>
                 <DetailField label="Max parallel">
-                  {definition.limits.max_parallel ?? "—"}
+                  {definition.limits.max_parallel ?? "-"}
                 </DetailField>
                 <DetailField label="Halt status">
-                  {definition.limits.halt_task_status ?? "—"}
+                  {definition.limits.halt_task_status ?? "-"}
                 </DetailField>
               </div>
 
@@ -129,7 +136,7 @@ export function FlowDetailSheet({
 
               <div className="space-y-1">
                 <div className="font-label text-xs text-outline">
-                  Edges ({definition.edges.length}) — evaluated in order
+                  Edges ({definition.edges.length}), evaluated in order
                 </div>
                 {/* Keyed by position: an edge has no id, two edges may share
                     from/to and differ only in `when`, and the order is the

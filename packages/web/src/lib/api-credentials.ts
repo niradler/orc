@@ -1,4 +1,12 @@
-import type { ChatSettings } from "@orc/core/chat";
+import type {
+  ChatSettings,
+  ComposerProfile,
+  FavoriteModel,
+  IdleCompactionPolicy,
+} from "@orcai/core/chat";
+import type { ProviderPaths } from "@orcai/core/coding-agents";
+import type { ModelPricingMap } from "@orcai/core/usage";
+import { activeApiHeaders } from "./api-hosts";
 
 export const API_ACCESS_CHANGED = "orc-api-access-changed";
 const LEGACY_SECRET_PREFIX = "orc_api_secret";
@@ -12,10 +20,28 @@ export type BrowserSession = {
 
 export type WorkspacePreferences = {
   attention_retention_hours?: number;
+  notify_external_sessions?: boolean;
+  notification_retention_days?: number;
+  audit_retention_days?: number;
+  job_history_retention_days?: number;
+  monitor_retention_days?: number;
+  monitor_event_limit?: number;
+  monitor_log_limit_mb?: number;
+  request_retention_days?: number;
+  database_size_limit_mb?: number;
+  database_size_action?: "warn" | "prune";
   theme?: "dark" | "light";
   terminal_font?: string;
+  ai_session_titles?: boolean;
   chat?: ChatSettings;
+  idle_compaction?: IdleCompactionPolicy;
+  favorite_models?: FavoriteModel[];
+  composer_profiles?: ComposerProfile[];
+  composer_revision?: string;
   agents?: string[];
+  provider_paths?: ProviderPaths;
+  model_pricing?: ModelPricingMap;
+  setup_dismissed?: boolean;
 };
 
 const endpoint = (apiUrl: string, path: string) => `${apiUrl.replace(/\/$/, "")}${path}`;
@@ -28,6 +54,7 @@ export async function readBrowserSession(
   const response = await fetch(endpoint(apiUrl, "/auth/session"), {
     credentials: "include",
     cache: "no-store",
+    headers: activeApiHeaders(),
     signal: signal ?? AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error("Could not connect to the ORC API. Try again.");
@@ -39,7 +66,7 @@ export async function signIn(apiUrl: string, secret: string, expiresAt?: number)
   const response = await fetch(endpoint(apiUrl, "/auth/session"), {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...activeApiHeaders() },
     body: JSON.stringify({ secret, ...(expiresAt ? { expires_at: expiresAt } : {}) }),
   });
   if (response.status === 401) return false;
@@ -51,7 +78,11 @@ export async function signIn(apiUrl: string, secret: string, expiresAt?: number)
 }
 
 export async function signOut(apiUrl: string): Promise<void> {
-  await fetch(endpoint(apiUrl, "/auth/session"), { method: "DELETE", credentials: "include" });
+  await fetch(endpoint(apiUrl, "/auth/session"), {
+    method: "DELETE",
+    credentials: "include",
+    headers: activeApiHeaders(),
+  });
   window.dispatchEvent(new Event(API_ACCESS_CHANGED));
 }
 
@@ -79,6 +110,7 @@ export async function checkApiAccess(
   const response = await fetch(endpoint(apiUrl, "/settings"), {
     credentials: "include",
     cache: "no-store",
+    headers: activeApiHeaders(),
     signal: signal ?? AbortSignal.timeout(10_000),
   });
   if (response.status === 401) return null;
@@ -113,7 +145,7 @@ export async function createAccessToken(
 ): Promise<{ token: string; expires_at: number }> {
   const response = await fetch(endpoint(apiUrl, "/auth/token"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...activeApiHeaders() },
     body: JSON.stringify({ secret, expires_at: expiresAt }),
   });
   const body = (await response.json().catch(() => null)) as {

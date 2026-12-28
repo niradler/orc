@@ -1,5 +1,13 @@
-import { Plus, Search, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { DEFAULT_GITHUB_STATUS_LABELS } from "@orcai/core/github-sync";
+import { ttlDaysLeft } from "@orcai/core/ttl";
+import {
+  defaultWorkspaceEnvironment,
+  parseWorkspaceEnvironment,
+  type WorkspaceEnvironment,
+  WorkspaceEnvironmentSchema,
+} from "@orcai/core/workspace-settings";
+import { Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Project, ProjectStatus, ProjectSummary, UpdateProjectInput } from "@/api/client";
 import { BulkActionBar } from "@/components/BulkActionBar";
@@ -9,7 +17,12 @@ import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { DetailField } from "@/components/DetailField";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
+import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { FormDialog } from "@/components/FormDialog";
+import { GithubSyncFields } from "@/components/GithubSyncFields";
+import { HelpPopover } from "@/components/HelpPopover";
+import { ProjectLearningsField } from "@/components/ProjectLearningsField";
+import { ProjectSecretsSettings } from "@/components/ProjectSecretsSettings";
 import { ResponsiveFilters } from "@/components/ResponsiveFilters";
 import { TaskDetailSheet } from "@/components/TaskDetailSheet";
 import { Button } from "@/components/ui/button";
@@ -36,6 +49,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { FormStepActions, FormStepPanel, FormSteps, useFormSteps } from "@/components/useFormSteps";
 import { ViewHeader } from "@/components/ViewHeader";
+import { WorkspaceEnvironmentFields } from "@/components/WorkspaceEnvironmentFields";
 import { useDetailRoute } from "@/hooks/useDetailRoute";
 import { useListSelection } from "@/hooks/useListSelection";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
@@ -43,9 +57,11 @@ import {
   useDeleteProject,
   useProjectSummary,
   useProjects,
+  useRestoreProject,
   useSetProjectsStatus,
   useUpdateProject,
 } from "@/hooks/useProjects";
+import { useSsh } from "@/hooks/useSsh";
 import { MEMORIES_PATH } from "@/lib/memory-routes";
 import { PROJECT_STATUSES } from "@/lib/project-statuses";
 import { useViewParam } from "@/lib/view-params";
@@ -78,6 +94,7 @@ export default function Projects() {
     closeDetail: closeEdit,
   } = useDetailRoute("/projects", "projectId");
   const deleteProject = useDeleteProject();
+  const restoreProject = useRestoreProject();
   const editing = editingId ? ((projects ?? []).find((p) => p.id === editingId) ?? null) : null;
 
   const matches = useMemo(() => {
@@ -313,6 +330,11 @@ export default function Projects() {
                         {project.status}
                       </span>
                       {project.max_workers != null && <span>{project.max_workers} workers</span>}
+                      {project.delete_after && (
+                        <span data-testid="project-deletes" className="text-destructive">
+                          deletes in {ttlDaysLeft(new Date(project.delete_after))} days
+                        </span>
+                      )}
                     </div>
                     {project.description && (
                       <p className="mt-2 text-sm leading-relaxed text-muted-foreground wrap-break-word">
@@ -320,6 +342,20 @@ export default function Projects() {
                       </p>
                     )}
                   </div>
+                  {project.delete_after && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      data-testid="project-restore"
+                      aria-label={`Restore project: ${project.name}`}
+                      disabled={restoreProject.isPending}
+                      onClick={() => restoreProject.mutate(project.id)}
+                      className="shrink-0 text-muted-foreground hover:text-primary"
+                    >
+                      <RotateCcw size={14} />
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -411,6 +447,14 @@ export default function Projects() {
                           />
                           {p.status}
                         </span>
+                        {p.delete_after && (
+                          <span
+                            data-testid="project-deletes"
+                            className="mt-0.5 block text-xs text-destructive"
+                          >
+                            deletes in {ttlDaysLeft(new Date(p.delete_after))} days
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
@@ -431,6 +475,21 @@ export default function Projects() {
                         {new Date(p.created_at).toLocaleDateString()}
                       </TableCell>
                       <TableCell>
+                        {p.delete_after && (
+                          <button
+                            type="button"
+                            data-testid="project-restore"
+                            aria-label={`Restore project: ${p.name}`}
+                            disabled={restoreProject.isPending}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              restoreProject.mutate(p.id);
+                            }}
+                            className="text-muted-foreground hover:text-primary transition-colors p-1"
+                          >
+                            <RotateCcw size={12} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           data-testid="project-delete"
@@ -488,18 +547,26 @@ export default function Projects() {
         />
       )}
 
+      {restoreProject.error && (
+        <p role="alert" className="mb-3 text-sm text-error">
+          {restoreProject.error.message}
+        </p>
+      )}
       {deleting && (
         <ConfirmDialog
           open={Boolean(deleting)}
           title="Delete project"
-          description="This deletes the project, its memories and its scratchpads. Its tasks, jobs and sessions are kept without a project. This action cannot be undone."
-          confirmLabel="Delete"
+          description="The project is archived now and permanently deleted after 30 days. Restore it with its status before then. Its memories, scratchpads, comments and secrets are deleted with it; its tasks, jobs and sessions are kept without a project."
+          confirmLabel="Schedule deletion"
           variant="destructive"
           isPending={deleteProject.isPending}
           onConfirm={() => {
-            deleteProject.mutate(deleting.id, {
-              onSuccess: () => setDeleting(null),
-            });
+            deleteProject.mutate(
+              { id: deleting.id },
+              {
+                onSuccess: () => setDeleting(null),
+              },
+            );
           }}
           onCancel={() => setDeleting(null)}
         />
@@ -523,6 +590,8 @@ function EditProjectDialog({
     [
       { id: "details", label: "Details" },
       { id: "configuration", label: "Configuration" },
+      { id: "workspace", label: "Workspace" },
+      { id: "secrets", label: "Secrets" },
     ],
     open,
   );
@@ -531,10 +600,23 @@ function EditProjectDialog({
   const [status, setStatus] = useState<ProjectStatus>(project.status);
   const [tags, setTags] = useState((project.tags ?? []).join(", "));
   const [scope, setScope] = useState(project.scope ?? "");
+  const [host, setHost] = useState(project.host ?? "");
+  const [browsingScope, setBrowsingScope] = useState(false);
+  const scopeFolderTrigger = useRef<HTMLButtonElement>(null);
+  const { data: ssh } = useSsh();
   const [gitRemoteUrl, setGitRemoteUrl] = useState(project.git_remote_url ?? "");
+  const [learnings, setLearnings] = useState(project.learnings_enabled ?? false);
+  const [githubSync, setGithubSync] = useState(
+    project.github_sync ?? { enabled: false, status_labels: DEFAULT_GITHUB_STATUS_LABELS },
+  );
   const [uploadDirectory, setUploadDirectory] = useState(project.upload_directory ?? "");
   const [maxWorkers, setMaxWorkers] = useState(
     project.max_workers != null ? String(project.max_workers) : "",
+  );
+  const [workspace, setWorkspace] = useState<WorkspaceEnvironment>(() =>
+    project.workspace
+      ? parseWorkspaceEnvironment(project.workspace)
+      : defaultWorkspaceEnvironment(),
   );
   const updateProject = useUpdateProject();
   const { data: summary } = useProjectSummary(project.id);
@@ -545,9 +627,13 @@ function EditProjectDialog({
       status,
       tags,
       scope,
+      host,
       gitRemoteUrl,
+      learnings,
+      githubSync,
       maxWorkers,
       uploadDirectory,
+      workspace,
     ]) !==
     JSON.stringify([
       project.name,
@@ -555,14 +641,25 @@ function EditProjectDialog({
       project.status,
       (project.tags ?? []).join(", "),
       project.scope ?? "",
+      project.host ?? "",
       project.git_remote_url ?? "",
+      project.learnings_enabled ?? false,
+      project.github_sync ?? { enabled: false, status_labels: DEFAULT_GITHUB_STATUS_LABELS },
       project.max_workers != null ? String(project.max_workers) : "",
       project.upload_directory ?? "",
+      project.workspace
+        ? parseWorkspaceEnvironment(project.workspace)
+        : defaultWorkspaceEnvironment(),
     ]);
 
   const handleSubmit = (e: React.FormEvent, closeAfterSave: () => void) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const parsedWorkspace = WorkspaceEnvironmentSchema.safeParse(workspace);
+    if (!parsedWorkspace.success) {
+      steps.invalid("workspace", parsedWorkspace.error.issues[0].message);
+      return;
+    }
     const input: UpdateProjectInput & { id: string } = {
       id: project.id,
       name: name.trim(),
@@ -575,9 +672,15 @@ function EditProjectDialog({
             .filter(Boolean)
         : null,
       scope: scope.trim() || null,
+      host: host.trim() || null,
       git_remote_url: gitRemoteUrl.trim() || null,
+      ...(learnings !== (project.learnings_enabled ?? false)
+        ? { learnings_enabled: learnings }
+        : {}),
+      github_sync: githubSync,
       max_workers: maxWorkers ? Number(maxWorkers) : null,
       upload_directory: uploadDirectory.trim() || null,
+      workspace: parsedWorkspace.data,
     };
     updateProject.mutate(input, {
       onSuccess: closeAfterSave,
@@ -685,21 +788,82 @@ function EditProjectDialog({
                 </FormStepPanel>
                 <FormStepPanel steps={steps} id="configuration">
                   <div className="space-y-1.5">
-                    <Label className="font-label text-sm  text-muted-foreground">Scope</Label>
+                    <div className="flex min-h-11 items-center lg:min-h-8">
+                      <Label className="font-label text-sm text-muted-foreground">Scope</Label>
+                    </div>
                     <Input
                       aria-label="Scope"
                       value={scope}
                       onChange={(e) => setScope(e.target.value)}
                       className="bg-background border-control-border text-on-surface font-body text-sm"
                     />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      ref={scopeFolderTrigger}
+                      data-testid="edit-project-pick-folder"
+                      onClick={() => setBrowsingScope(true)}
+                    >
+                      Choose folder
+                    </Button>
+                    <FolderPickerDialog
+                      open={browsingScope}
+                      onOpenChange={setBrowsingScope}
+                      host={host === "local" ? null : host || ssh?.host || null}
+                      initial={scope}
+                      onPick={setScope}
+                      returnFocusRef={scopeFolderTrigger}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex min-h-11 items-center gap-1 lg:min-h-8">
+                      <Label
+                        htmlFor="edit-project-host"
+                        className="font-label text-sm text-muted-foreground"
+                      >
+                        Execution host
+                      </Label>
+                      <HelpPopover label="execution host" testId="edit-project-host-help">
+                        Where sessions for this project run by default. Leave on Settings default to
+                        follow global execution host settings.
+                      </HelpPopover>
+                    </div>
+                    <select
+                      id="edit-project-host"
+                      data-testid="edit-project-host"
+                      className="form-control form-control-single w-full bg-background border-control-border text-on-surface font-body text-sm"
+                      value={host}
+                      onChange={(event) => setHost(event.target.value)}
+                    >
+                      <option value="">
+                        Settings default{ssh?.host ? ` (${ssh.host})` : " (local)"}
+                      </option>
+                      <option value="local">This computer (local)</option>
+                      {Array.from(
+                        new Set([
+                          ...(ssh?.hosts ?? []),
+                          ...(host && host !== "local" ? [host] : []),
+                        ]),
+                      ).map((entry) => (
+                        <option key={entry} value={entry}>
+                          {entry}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="space-y-1.5 md:col-span-2">
-                    <Label
-                      htmlFor="edit-project-git-remote-url"
-                      className="font-label text-sm text-muted-foreground"
-                    >
-                      Git remote URL (optional)
-                    </Label>
+                    <div className="flex items-center gap-1">
+                      <Label
+                        htmlFor="edit-project-git-remote-url"
+                        className="font-label text-sm text-muted-foreground"
+                      >
+                        Git remote URL (optional)
+                      </Label>
+                      <HelpPopover label="git remote URL" testId="edit-project-git-remote-help">
+                        Clear this field to remove the saved address.
+                      </HelpPopover>
+                    </div>
                     <Input
                       id="edit-project-git-remote-url"
                       className="bg-background border-control-border text-on-surface font-body text-sm"
@@ -708,14 +872,21 @@ function EditProjectDialog({
                       onChange={(event) => setGitRemoteUrl(event.target.value)}
                       placeholder="https://github.com/owner/repo.git or git@github.com:owner/repo.git"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      Clear this field to remove the saved address.
-                    </p>
                   </div>
                   <div className="space-y-1.5 md:col-span-2">
-                    <Label htmlFor="edit-project-upload-directory">
-                      Upload directory (optional)
-                    </Label>
+                    <div className="flex items-center gap-1">
+                      <Label htmlFor="edit-project-upload-directory">
+                        Upload directory (optional)
+                      </Label>
+                      <HelpPopover
+                        label="upload directory"
+                        testId="edit-project-upload-directory-help"
+                      >
+                        Relative to the conversation folder, or an absolute path on its execution
+                        host. External folders may require agent read permission. Empty uses
+                        .orc/sessions.
+                      </HelpPopover>
+                    </div>
                     <Input
                       id="edit-project-upload-directory"
                       data-testid="edit-project-upload-directory"
@@ -723,12 +894,17 @@ function EditProjectDialog({
                       onChange={(event) => setUploadDirectory(event.target.value)}
                       placeholder=".orc/sessions"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      Relative to the conversation folder, or an absolute path on its execution
-                      host. External folders may require agent read permission. Empty uses
-                      .orc/sessions.
-                    </p>
                   </div>
+                  <ProjectLearningsField
+                    enabled={learnings}
+                    onChange={setLearnings}
+                    active={status === "active"}
+                  />
+                  <GithubSyncFields
+                    value={githubSync}
+                    onChange={setGithubSync}
+                    state={project.github_sync_state}
+                  />
                   <div className="space-y-1.5">
                     <Label className="font-label text-sm  text-muted-foreground">Max workers</Label>
                     <Input
@@ -741,6 +917,12 @@ function EditProjectDialog({
                       className="bg-background border-control-border text-on-surface font-body text-sm"
                     />
                   </div>
+                </FormStepPanel>
+                <FormStepPanel steps={steps} id="workspace">
+                  <WorkspaceEnvironmentFields value={workspace} onChange={setWorkspace} />
+                </FormStepPanel>
+                <FormStepPanel steps={steps} id="secrets">
+                  <ProjectSecretsSettings projectId={project.id} active={open} embedded />
                 </FormStepPanel>
                 {updateProject.error && (
                   <p role="alert" className="text-sm text-error md:col-span-2">

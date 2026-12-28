@@ -1,3 +1,4 @@
+import { displayPath } from "@orcai/core/display-path";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -12,9 +13,10 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Terminal } from "@/api/client";
+import { CiStatus } from "@/components/GithubPullStatus";
 import { fileChangeState } from "@/lib/git-status";
 import { useTerminals } from "@/lib/terminals";
 import { FileDiffCard } from "./FileDiffCard";
@@ -31,22 +33,85 @@ function sameCheckout(left: string, right: string | null) {
     : normalize(left) === normalize(right ?? "");
 }
 
-export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId: string }) {
+/** Commit draft and view state kept per terminal so hiding the panel or switching
+ *  chats never loses work. Only the preview panel's Changes tab opts in. */
+type GitDraft = {
+  message: string;
+  paths: string[];
+  filter: string;
+  changeFilter: string;
+  collapsed: string[];
+  selectedPath: string | null;
+  sideBySide: boolean;
+  filesHidden: boolean;
+};
+const drafts = new Map<string, GitDraft>();
+
+export function GitPanelBody({
+  terminal,
+  paneId,
+  localOnly = false,
+  help,
+  onOpenFile,
+  copyPath = false,
+  persistDraft = false,
+}: {
+  terminal: Terminal;
+  paneId: string;
+  /** Working-tree view only: hides PR review mode (the desktop preview panel's Changes tab). */
+  localOnly?: boolean;
+  help?: ReactNode;
+  onOpenFile?: (path: string) => void;
+  /** Show the copy-path icon on each changed file (the preview panel's Changes tab). */
+  copyPath?: boolean;
+  /** Keep the commit draft, filters and selection across unmounts, keyed per terminal. */
+  persistDraft?: boolean;
+}) {
   const { create } = useTerminals();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const client = useQueryClient();
+  const draftKey = persistDraft ? `${paneId}:${terminal.id}` : null;
+  const saved = draftKey ? drafts.get(draftKey) : undefined;
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [filesHidden, setFilesHidden] = useState(false);
+  const [filesHidden, setFilesHidden] = useState(saved?.filesHidden ?? false);
   const [mobileFilesOpen, setMobileFilesOpen] = useState(false);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(saved?.selectedPath ?? null);
   const diffRefs = useRef(new Map<string, HTMLDivElement>());
-  const [paths, setPaths] = useState<string[]>([]);
-  const [message, setMessage] = useState("");
-  const [collapsed, setCollapsed] = useState<string[]>([]);
-  const [filter, setFilter] = useState("");
-  const [changeFilter, setChangeFilter] = useState("all");
-  const [sideBySide, setSideBySide] = useState(false);
+  const [paths, setPaths] = useState<string[]>(saved?.paths ?? []);
+  const [message, setMessage] = useState(saved?.message ?? "");
+  const [collapsed, setCollapsed] = useState<string[]>(saved?.collapsed ?? []);
+  const [filter, setFilter] = useState(saved?.filter ?? "");
+  const [changeFilter, setChangeFilter] = useState(saved?.changeFilter ?? "all");
+  const [sideBySide, setSideBySide] = useState(saved?.sideBySide ?? false);
+  useEffect(() => {
+    if (!draftKey) return;
+    drafts.set(draftKey, {
+      message,
+      paths,
+      filter,
+      changeFilter,
+      collapsed,
+      selectedPath,
+      sideBySide,
+      filesHidden,
+    });
+    // Drafts are small, but keep the cache bounded across long-lived sessions.
+    if (drafts.size > 32) {
+      const oldest = drafts.keys().next().value;
+      if (oldest !== undefined) drafts.delete(oldest);
+    }
+  }, [
+    draftKey,
+    message,
+    paths,
+    filter,
+    changeFilter,
+    collapsed,
+    selectedPath,
+    sideBySide,
+    filesHidden,
+  ]);
   const status = useQuery({
     queryKey: ["git", terminal.id, "status"],
     queryFn: () => api.git.status(terminal.id),
@@ -130,7 +195,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
       /^https:\/\/github[.]com\//.test(item.url),
   );
   const mode =
-    pull && params.get("pr") === String(pull.number) && params.get("pane") === paneId
+    !localOnly && pull && params.get("pr") === String(pull.number) && params.get("pane") === paneId
       ? "pr"
       : "changes";
   const setMode = (nextMode: string) =>
@@ -144,7 +209,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
       } else next.delete("pr");
       return next;
     });
-  const reviewAvailable = !!pull && !!github.data && github.data.auth !== "none";
+  const reviewAvailable = !localOnly && !!pull && !!github.data && github.data.auth !== "none";
   const stagedCount = data?.files.filter((file) => fileChangeState(file).staged).length ?? 0;
   const groups = [
     { name: "Conflicts", files: visibleFiles.filter((file) => fileChangeState(file).conflict) },
@@ -218,7 +283,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
               PR #{pull.number}
             </button>
           )}
-          {pull && (
+          {!localOnly && pull && (
             <a
               data-testid="git-pr-browser"
               href={pull.url}
@@ -230,6 +295,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
               <ExternalLink size={13} />
             </a>
           )}
+          {!localOnly && pull?.ci && <CiStatus ci={pull.ci} className="shrink-0 px-1" />}
         </fieldset>
         <div className="git-review-toolbar-end">
           <button
@@ -243,6 +309,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
             {filesHidden ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
           </button>
           {data?.root && <TerminalTaskLink terminal={terminal} />}
+          {help}
           <button
             type="button"
             data-testid="git-refresh"
@@ -317,7 +384,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
                   aria-label="Worktree"
                   value={currentTree?.path ?? data.root}
                   disabled={busy}
-                  title={currentTree?.path ?? data.root}
+                  title={displayPath(currentTree?.path ?? data.root)}
                   className="block min-h-11 rounded-md w-full border border-control-border bg-background p-2 text-on-surface"
                   onChange={(event) => {
                     if (!sameCheckout(event.target.value, data.root))
@@ -326,7 +393,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
                 >
                   {!currentTree && (
                     <option value={data.root}>
-                      {data.branch ?? "detached"} · {data.root} · Current
+                      {data.branch ?? "detached"} · {displayPath(data.root)} · Current
                     </option>
                   )}
                   {worktrees.map((tree) => (
@@ -336,7 +403,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
                       value={tree.path}
                       aria-current={sameCheckout(tree.path, data.root) ? "true" : undefined}
                     >
-                      {tree.branch ?? "detached"} · {tree.path}
+                      {tree.branch ?? "detached"} · {displayPath(tree.path)}
                       {sameCheckout(tree.path, data.root) ? " · Current" : ""}
                       {tree.dirty ? " · dirty" : ""}
                     </option>
@@ -350,7 +417,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
                 onClick={() => action.mutate("worktree")}
                 className="shrink-0 min-h-11 rounded-md px-2 text-sm text-primary hover:bg-surface disabled:opacity-40"
               >
-                New worktree
+                {action.isPending && action.variables === "worktree" ? "Creating…" : "New worktree"}
               </button>
             </div>
             {trees.error && <p role="alert">{trees.error.message}</p>}
@@ -604,7 +671,8 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
                     openFile={
                       fileChangeState(file).label === "Deleted"
                         ? undefined
-                        : (path) =>
+                        : (onOpenFile ??
+                          ((path) =>
                             setParams((current) => {
                               const next = new URLSearchParams(current);
                               next.set("view", "files");
@@ -612,8 +680,9 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
                               next.set("paneTerminal", terminal.id);
                               next.set("file", path);
                               return next;
-                            })
+                            })))
                     }
+                    copyPath={copyPath}
                     open={!collapsed.includes(file.path)}
                     checked={paths.includes(file.path)}
                     select={(checked) => togglePath(file.path, file.original, checked)}
@@ -637,7 +706,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
               onClick={() => action.mutate("stage")}
               className="git-stage-action"
             >
-              Stage selected
+              {action.isPending && action.variables === "stage" ? "Staging…" : "Stage selected"}
               {paths.length > 0
                 ? ` (${visibleFiles.filter((file) => paths.includes(file.path)).length})`
                 : ""}
@@ -657,7 +726,8 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
                 disabled={!message.trim() || conflicts || busy || stagedCount === 0}
                 onClick={() => action.mutate("commit")}
               >
-                Commit{stagedCount > 0 ? ` (${stagedCount})` : ""}
+                {action.isPending && action.variables === "commit" ? "Committing…" : "Commit"}
+                {stagedCount > 0 ? ` (${stagedCount})` : ""}
               </button>
             </div>
           </div>
@@ -668,6 +738,7 @@ export function GitPanelBody({ terminal, paneId }: { terminal: Terminal; paneId:
           key={`${pull.repo}:${pull.number}`}
           terminalId={terminal.id}
           number={pull.number}
+          ci={pull.ci ?? null}
           active={mode === "pr"}
         />
       )}

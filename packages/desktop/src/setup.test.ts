@@ -1,14 +1,20 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureOnPath, ensureOnWindowsUserPath, installCli, setLinuxAutostart } from "./setup.js";
 
 const win = process.platform === "win32";
 
+const homes: string[] = [];
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
 function fixture(content = "binary-v1") {
   const home = mkdtempSync(join(tmpdir(), "orc-setup-"));
+  homes.push(home);
   const bin = join(home, "bundled-orc");
   writeFileSync(bin, content);
   return { home, bin };
@@ -102,17 +108,23 @@ describe.skipIf(!win)("ensureOnWindowsUserPath", () => {
       "base64",
     ).toString("utf16le");
 
-  test("adds the directory to the user PATH once and can be undone", () => {
+  test("adds the directory to the user PATH once and can be undone", async () => {
     const dir = join(tmpdir(), `orc-path-quoted'-שלום-${process.pid}`);
     const original = userPath();
     try {
       const started = Date.now();
-      expect(ensureOnWindowsUserPath(dir)).toBe(true);
+      const installing = ensureOnWindowsUserPath(dir);
+      const first = await Promise.race([
+        installing.then(() => "installer"),
+        new Promise((resolve) => setTimeout(() => resolve("timer"), 0)),
+      ]);
+      expect(await installing).toBe(true);
+      expect(first).toBe("timer");
       expect(Date.now() - started).toBeLessThan(10000);
       const prefix = original.replace(/;+$/, "");
       expect(userPath()).toBe(prefix ? `${prefix};${dir}` : dir);
       expect(userPath().split(";")).toContain(dir);
-      expect(ensureOnWindowsUserPath(dir)).toBe(false);
+      expect(await ensureOnWindowsUserPath(dir)).toBe(false);
     } finally {
       const result = spawnSync(
         "powershell",

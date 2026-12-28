@@ -1,8 +1,13 @@
-import { type ExecHost, hostIsDirectory, hostPlatform, resolveExecHost } from "@orc/core/exec-host";
-import { getDb } from "@orc/db/client";
+import {
+  type ExecHost,
+  hostIsDirectory,
+  hostPlatform,
+  resolveExecHost,
+} from "@orcai/core/exec-host";
+import { gitRunner } from "@orcai/core/session-dir";
+import { getDb } from "@orcai/db/client";
 import { observeCheckout } from "../realtime/sources.js";
 import { getTerminalManager } from "../terminals/service.js";
-import { gitRunner } from "../terminals/session-dir.js";
 import {
   isInside,
   type RemoveWorktreeDeps,

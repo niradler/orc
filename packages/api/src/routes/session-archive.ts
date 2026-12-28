@@ -1,15 +1,17 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { changes } from "@orc/core/changes";
-import { ValidationError } from "@orc/core/errors";
+import { changes } from "@orcai/core/changes";
+import { codingAgent } from "@orcai/core/coding-agents";
+import { ValidationError } from "@orcai/core/errors";
 import {
   ARCHIVE_MAX_BYTES,
   ArchiveIdentitySchema,
   ArchiveSearchSchema,
   ArchiveUploadSchema,
   SessionSyncInputSchema,
-} from "@orc/core/session-archive";
-import { SessionHandoffInputSchema } from "@orc/core/session-handoff";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/core/session-archive";
+import { SessionHandoffInputSchema } from "@orcai/core/session-handoff";
+import { getSqlite } from "@orcai/db/client";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import type { MiddlewareHandler } from "hono";
 import { getHandoffService, handoffDto } from "../handoffs/service.js";
 import { clientOrigin } from "../lib/client-origin.js";
@@ -118,6 +120,8 @@ app.openapi(
   async (c) => {
     const upload = c.req.valid("json");
     authorizeSessionSync(c.req.valid("param").token, upload.project);
+    if (upload.source_id.startsWith("orc-host:"))
+      throw new ValidationError("orc-host sources are indexed by ORC itself");
     const result = await (await getSessionArchive()).ingest(upload);
     if (result.outcome === "conflict")
       return c.json(
@@ -237,7 +241,35 @@ app.openapi(
   }),
   async (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json(await (await getSessionArchive()).search(c.req.valid("query")));
+    const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+    const result = await (await getSessionArchive()).search(c.req.valid("query"));
+    // Local archive hits can outlive the native list page or match only in full-text search.
+    const native = getSqlite().query<
+      { hidden_at: number | null; automatic: number },
+      [string, string, string, string | null]
+    >(
+      `SELECT hidden_at, automatic FROM gateway_sessions
+       WHERE chat_id='__live-sessions__' AND backend=? AND IFNULL(execution_host,'')=?
+         AND runtime_session_id=? AND project_id IS ?`,
+    );
+    const sessions = result.sessions
+      .filter((s) => access.allows(s.project_id))
+      .map((s) => {
+        if (!s.source_id.startsWith("orc-host:")) return s;
+        const host = s.source_id.slice("orc-host:".length);
+        for (const backend of new Set([
+          s.agent,
+          ...(codingAgent(s.agent)?.sessionBackends ?? []),
+        ])) {
+          const row = native.get(backend, host === "local" ? "" : host, s.native_id, s.project_id);
+          if (row) return { ...s, hidden: row.hidden_at != null, automatic: !!row.automatic };
+        }
+        return s;
+      });
+    return c.json({
+      ...result,
+      sessions,
+    });
   },
 );
 
@@ -246,7 +278,7 @@ app.openapi(
     method: "post",
     path: "/sessions/archive/index",
     tags,
-    summary: "Index discovered Claude/Codex sessions assigned to projects",
+    summary: "Index discovered sessions of enabled providers assigned to projects",
     request: json(z.object({ project_id: z.string().max(100).optional() }).strict()),
     responses: ok,
   }),
@@ -300,6 +332,9 @@ app.openapi(
     const svc = await getSessionArchive();
     const { id } = c.req.valid("param");
     const query = c.req.valid("query");
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(
+      svc.get(id).project_id,
+    );
     const bundle = svc.bundle(id, query.revision);
     const main = bundle.bundle.files.find((f) => f.path === "session.jsonl");
     return c.json(
@@ -330,9 +365,12 @@ app.openapi(
   }),
   async (c) => {
     const { revision, ordinal } = c.req.valid("query");
-    return c.json(
-      await (await getSessionArchive()).citation(c.req.valid("param").id, revision, ordinal),
+    const svc = await getSessionArchive();
+    const id = c.req.valid("param").id;
+    new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session")).require(
+      svc.get(id).project_id,
     );
+    return c.json(await svc.citation(id, revision, ordinal));
   },
 );
 

@@ -1,6 +1,50 @@
-# MCP
+# MCP tools for agents
 
-How agents connect to ORC's MCP server, how tool discovery works, and every tool it serves.
+[Connect your client](./connect-agents.md) and check the project before making changes. In **meta** mode, start with these calls.
+
+```js
+tool_invoke({ name: "context", arguments: { project: "shop" } })
+tool_search({ query: "session" })
+tool_describe({ names: ["session_send", "session_wait", "session_answer"] })
+```
+
+[Delegate work](#delegate-work) · [Setup](#transports) · [Tool catalog](#tools) · [Background calls](#tasks-long-running-tool-calls)
+
+## Delegate work
+
+Send a question to Assistant or address a persistent agent as `agent:<id>`. In meta mode, pass each argument object to `tool_invoke`.
+
+```js
+session_send({
+  session_id: "assistant",
+  mode: "queue",
+  prompt: "Which shop tasks need my review?"
+})
+```
+
+Use `message.target_session_id` from the receipt to wait for the reply.
+
+```js
+session_wait({ session_id: "<target-session-id>", until: "message" })
+```
+
+| Result | Next action |
+| --- | --- |
+| Reply | Read the message and follow any task links. |
+| Form or `input_required` | Answer in the client. The wait continues. |
+| `pending_question` | Open `answer_link` or call `session_answer` with the returned IDs. |
+
+For example, if the agent asks which release to review, use the question’s actual ID and an allowed answer.
+
+```js
+session_answer({
+  session_id: "<session-id>",
+  request_id: "<request-id>",
+  answers: { "q-0": "April" }
+})
+```
+
+Use the private form for sensitive input. Keep secrets out of messages and tool arguments.
 
 ## Transports
 
@@ -9,31 +53,19 @@ How agents connect to ORC's MCP server, how tool discovery works, and every tool
 | HTTP (streamable, stateless) | `http://127.0.0.1:7700/mcp` | The agent can reach the ORC API; remote or Docker installs |
 | stdio | `orc mcp` | The agent runs on the same machine as ORC |
 
-The stdio server reads the local ORC database and calls the API for work only the daemon does (job runs, scheduling), so the daemon must be running. It finds the API through `ORC_API_BASE`, falling back to `api.host` / `api.port` from config.
+Keep the daemon running for jobs and scheduling. Set `ORC_API_BASE` if the local client needs a different API address.
 
 ## Auth
 
-The HTTP endpoint uses the same bearer auth as the [REST API](./api.md). When `api.secret` (or `ORC_API_SECRET`) is set, send:
+Use [REST authentication](./api.md#auth). Give external clients expiring tokens. Without a configured secret, HTTP requests can reach ORC without signing in.
 
 ```http
 Authorization: Bearer <secret-or-access-token>
 ```
 
-With no secret configured, requests are accepted unauthenticated. To avoid handing out the secret, mint an expiring access token with `POST /api/auth/token` (see [REST API](./api.md#auth)).
-
-## Query parameters
-
-| Parameter | Example | Effect |
-| --- | --- | --- |
-| `mode` | `/mcp?mode=full` | `meta` or `full`; overrides `mcp.default_mode` |
-| `project` | `/mcp?project=my-app` | Scope the connection to one project |
-| `projects` | `/mcp?projects=my-app,api` | Scope to several projects (max 50) |
-
-Project names are case-insensitive; unknown names are rejected. Use `project` or `projects`, not both. On a scoped connection, tool calls default to the selected project(s); a call naming a project outside the selection fails.
-
-For stdio, `orc mcp --mode full` overrides the mode. `ORC_SESSION_ID` (or `CLAUDE_CODE_SESSION_ID`) attributes tool calls to an agent session.
-
 ## Client config
+
+Generate a snippet in **Settings → Connections → Integrations → MCP server**. Replace the example project with an existing one. Supply credentials through your client’s secret settings.
 
 HTTP:
 
@@ -57,42 +89,119 @@ stdio:
       "command": "orc",
       "args": ["mcp"],
       "env": {
-        "ORC_API_BASE": "http://127.0.0.1:7700",
-        "ORC_SESSION_ID": "cursor"
+        "ORC_API_BASE": "http://127.0.0.1:7700"
       }
     }
   }
 }
 ```
 
-Per-agent setup: [Connect agents](./connect-agents.md).
+## Query parameters
+
+| Parameter | Example | Effect |
+| --- | --- | --- |
+| `mode` | `/mcp?mode=meta` | `meta` or `full`. Overrides `mcp.default_mode`. |
+| `include` | `/mcp?include=task_list,task_get` | Select only these tools from the available catalog. |
+| `exclude` | `/mcp?exclude=task_create` | Omit these tools, even when also included. |
+| `project` | `/mcp?project=my-app` | Default project for tool calls and list views |
+| `projects` | `/mcp?projects=my-app,api` | Default projects, in priority order (max 50) |
+| `session` | `/mcp?session=<id>` | Bind caller session identity (also accepted via `X-ORC-Session` header) |
+| `client` | `/mcp?client=grok-bot` | Name the coordinator for an unbound authenticated connection |
+
+Choose either `project` or `projects`. Supply each filter once with comma-separated tool names. Exclusions win. URL filters control discovery and do not enforce permissions.
+
+### Session identity
+
+- **ORC-managed sessions** already carry their identity.
+- **External HTTP clients** can supply `X-ORC-Session` or `?session=` to bind a conversation.
+- **Local stdio clients** use `ORC_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`.
+- **Authenticated HTTP clients without a binding** get a coordinator. When authentication is disabled, supply an explicit identity for session operations.
+
+### Coordinator limits
+
+| Question | Behavior |
+| --- | --- |
+| Who owns the work? | `session_start` and `session_list` return `coordinator_session_id`. A coordinator can steer or stop its own descendants. |
+| What does the name do? | Each name reuses a persistent root and audit entry. Names are self-declared and provide no isolation. |
+| What if I omit the name? | Unnamed clients share the `mcp` coordinator and its ten starts per hour. |
+| Where does work run? | A single default project supplies its folder. Otherwise ORC uses the default host’s home folder. Override with `project`, `cwd` or `host`. |
+| Which model runs? | Check `defaults` in the start result. New calls use current Settings defaults. |
+| How do I get results? | Poll `session_status` or `session_wait`. Child notifications default to `none`. |
+
+A coordinator alone cannot use `speak` or control a desktop preview. For notification-only messaging, use `mode=restricted` and `session_send` with `mode: "notify"`.
+
+### Team requests
+
+From the private Assistant, use `team_ask` with the configured `peer`, `project` and `agent`. [Connect installations](./assistant.md#team-access) first.
 
 ## Modes
 
 | Mode | `tools/list` returns | Default |
 | --- | --- | --- |
-| `meta` | Three discovery tools | Yes (`mcp.default_mode`) |
+| `meta` | Search, describe, invoke, and sandboxed execution when available | Yes (`mcp.default_mode`) |
 | `full` | Every ORC tool with its schema | |
 
 Meta mode keeps the agent's context small. The agent discovers tools on demand:
 
 | Meta tool | Input | Returns |
 | --- | --- | --- |
-| `tool_search` | `query?`, `limit` (1-50, default 10) | Matching tool names with a one-line summary. No query: every tool grouped by toolset |
-| `tool_describe` | `name` | Full description and JSON input schema |
-| `tool_invoke` | `name`, `arguments?` | Runs the tool; arguments are validated against its schema |
+| `tool_search` | `query?` or `queries?`, `limit`, `scriptable?`, `connection?` | Matching native tools plus external Spec tools labeled `[external: <connection>]`. No query lists the catalog by toolset and the external connections. |
+| `tool_describe` | `name` or `names`, `connection?` | Descriptions, JSON input schemas and script availability; external tools are labeled. |
+| `tool_invoke` | `name`, `arguments?`, `connection?` | Runs the tool (or an external Spec tool with `connection`); arguments are validated against its schema |
+| `tool_execute` | `code`, `timeout_ms?` | Runs a bounded script and returns its result and logs. |
 
-In meta mode a direct call to a real tool name also works, so clients that already know a name skip discovery.
+### Code execution in meta mode
 
-```text
-tool_search({ query: "create task" })
-tool_describe({ name: "task_create" })
-tool_invoke({ name: "task_create", arguments: { title: "Fix login redirect", project: "my-app" } })
+Use `tool_execute` to filter results or batch independent reads. Check each result before acting. A timeout does not undo completed writes.
+
+| Inside the script | What it returns |
+| --- | --- |
+| `await tools.search(query, { limit, offset, connection })` | Find tool names and available connections. |
+| `await tools.describe(name, { connection })` | Description, input JSON Schema, read/write effect, and output guidance where available. External tools are labeled `external: true` with their `connection`. |
+| `await tools.call(name, args, { connection?, timeout_ms? })` | Check `ok` before reading `data` or `error`. |
+| `await tools.allSettled(calls, { connection?, timeout_ms? })` | Run independent calls and inspect each result. |
+| `tools.pick(objOrArray, keys)` | Projects an object or array of objects to only the listed keys before returning. |
+| `await tools.elicit(message, requestedSchema)` | Request a form and check the returned action. |
+
+```js
+const [tasks, jobs, missing] = await tools.allSettled([
+  { name: "task_list", args: { limit: 6 } },
+  { name: "job_list", args: {}, timeout_ms: 2000 },
+  { name: "session_list", args: {} },
+]);
+return {
+  tasks: tasks.ok ? tools.pick(tasks.data.tasks, ["id", "status", "title"]) : tasks.error,
+  jobs: jobs.ok ? tools.pick(jobs.data.jobs, ["id", "name", "enabled"]) : jobs.error,
+  children: missing.ok ? missing.data.sessions : missing.error,
+};
 ```
 
 ## Prompts
 
-The server also lists MCP prompts defined in **Settings → MCP** (API: `GET`/`PATCH /api/settings/mcp`). Each prompt accepts one optional argument, `request`.
+Manage prompts in **Settings → Agents → MCP**. Use `prompts/list` to discover them.
+
+## Skills over MCP (resources)
+
+| Action | Method |
+| --- | --- |
+| Find instructions | `skills/list` or `skills/get` |
+| Read a file | `resources/read` with `skill://<name>/SKILL.md` |
+| List files | `resources/directory/read` with `skill://<name>` |
+
+## Tasks (long-running tool calls)
+
+Clients supporting background calls can request a task handle. Check the result before polling. Ordinary calls return synchronously.
+
+| Client | Request | Finish |
+| --- | --- | --- |
+| SDK task support | Send `params.task` on `tools/call` | Poll `tasks/get`, then fetch `tasks/result`. |
+| Tasks extension | Advertise `io.modelcontextprotocol/tasks` on the call | For `resultType: "task"`, poll `tasks/get` for the result or error. |
+
+Use `tasks/cancel` to request cancellation. Check the final status before retrying.
+
+## Elicitation
+
+For tasks with forms, read the question with `tasks/get` and respond via `tasks/update`. Compatible stdio clients can display a live form. For a paused session, follow the [pending question instructions](#delegate-work).
 
 ## Calling tools over REST
 
@@ -106,9 +215,49 @@ curl -s -X POST http://127.0.0.1:7700/api/mcp/tool \
 
 The response is `{ "result": "<tool text>" }`.
 
+## Saved flow tools
+
+1. Find a starter with `flow_catalog({ templates: true })` or `flow_list`.
+2. Pass a project, `copy_from: "template:wiki-curator"` and `definition: { name: "release-wiki" }` to `flow_preview`.
+3. Reopen with `flow_draft`, check routes with `flow_simulate` and save the reviewed draft with `flow_save`.
+4. Start `flow_run` with a stable key. Use `flow_runs` for history and `flow_inspect` for evidence.
+
+Use `flow_signal` for a matching event or `flow_cancel` to stop. Agents report their `run_id`, `node_run_id` and `outcome` through `flow_report`. Human decisions belong in the dashboard or API.
+
+## Dev-port proxy tools
+
+| Tool | Inputs | Result |
+| --- | --- | --- |
+| `proxy_create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry |
+| `proxy_list` | Optional `session_id` | Session forwards and available operator capabilities |
+| `proxy_stop` | `id`, optional `session_id` | Stop access and active proxy connections without stopping the app |
+
+Start the service on loopback where the daemon can reach it. Check [allowed ports](./configuration.md#temporary-dev-port-proxy) with `proxy_list`. Supply `session_id` on an unbound connection.
+
+## Desktop preview tools
+
+Send your message from ORC Desktop to use its panel and embedded browser. Each turn targets the window that sent it. A regular web chat does not get those controls, even when the conversation is also open on desktop. For browser actions, open a page and allow control in **Settings → General → Browser** and **Session settings**.
+
+For files on either platform, use `session_attach` and include the returned link in your reply. Click a workspace file link to open it in the Inspector. Images appear inline.
+
+| Tool | Purpose |
+| --- | --- |
+| `preview_clients` | List desktops viewing `session_id`, with browser-control permission state. |
+| `preview_open_url` | Show an HTTP/HTTPS `url` in the session's browser panel. |
+| `preview_open_file` | Show a workspace-relative or absolute `path` inside the session's folder. Does not save or edit. |
+| `preview_browser_snapshot` | Read bounded visible page text, frames and interactive controls with stable `ref` values. Scope with a CSS/ref string or semantic selector object, `max_chars` and optional `tab_id`. |
+| `preview_browser_screenshot` | Return a bounded JPEG image of the active browser tab's guest page only. |
+| `preview_browser_act` | Send a browser command to the selected tab. Use the tool schema for supported actions. |
+| `preview_request_get` | Read delivery status or results by request `id`. |
+
+- For a separate external MCP client, request desktop access explicitly with `?preview_session=<session-id>`. Select `preview_client` if several desktops are connected. Passing a session ID as a tool argument does not enable desktop tools.
+- A connection bound by `session` or `X-ORC-Session` uses the current chat turn's desktop window. ORC ignores `preview_session` and `preview_client` for that connection, so a preview target cannot change the caller's identity.
+- Use a fresh snapshot to find a control’s `ref`. Inspect the result after each action. Treat page content as untrusted.
+- Upload only explicit workspace paths, up to 8 MiB per file and 16 MiB total.
+
 ## Tools
 
-Start each session with `context`.
+Use `tool_describe` for required arguments, allowed values and defaults. Availability depends on the connection and project.
 
 ### Core
 
@@ -116,15 +265,29 @@ Start each session with `context`.
 | --- | --- |
 | `context` | Compact context index: active tasks and the project's memories by priority |
 | `search` | Search knowledge base documents first, then memories and tasks |
-| `project_list` | List all projects |
+| `project_list` | List all projects with id, status, `scope`, execution `host`, description and any scheduled deletion date |
+| `project_create` | Create a project: unique name, optional description, status, tags, `scope`, execution `host` (`"local"` or SSH alias) and `git_remote_url`; returns the stable id, name and a UI link |
+| `project_delete` | Schedule removal, restore a pending deletion or purge immediately. |
+
+#### Save a project fact
+
+```text
+project_list({})
+project_create({ name: "my-app", description: "Shop rewrite" })  // Only if the project is missing
+memory_create({ project: "my-app", name: "api-port", description: "Dev API port", content: "7701" })
+```
+
+Reuse an existing project on a name conflict. `project_delete` schedules removal after 30 days by default. Set `restore: true` to cancel. **A zero-day deadline is permanent.** Reassign knowledge bases and skills first.
 
 ### Memory
 
+Project facts override shared facts with the same name. Use `global: true` without `project` to read only shared facts. Global writes require a verified Assistant turn or an explicitly authorized persistent agent.
+
 | Tool | Description |
 | --- | --- |
-| `memory_list` | List the project's memories (name, description, priority, reads) |
+| `memory_list` | List memories; without `project`, lists every accessible project grouped by project |
 | `memory_read` | Read a memory by name |
-| `memory_create` | Save a short project fact worth knowing next session |
+| `memory_create` | Save a short project or explicitly shared fact |
 | `memory_update` | Update a memory's description, content or priority |
 | `memory_delete` | Delete a memory that is wrong or no longer useful |
 | `memory_history` | Changes to a memory, newest first, with before/after state |
@@ -139,7 +302,9 @@ Start each session with `context`.
 | `task_create` | Create a task |
 | `task_update` | Update status, fields or git links, or add a comment |
 | `task_batch_create` | Create several tasks with dependency links atomically |
-| `task_link` | List, add or remove links between tasks (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`) |
+| `task_link` | List, add or remove links between tasks (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`). To attach a pad, pass `{"action":"add","id":"TASK_ID","target":{"kind":"pad","id":"PAD_ID"}}`. Use `remove` with the same target to detach it. The task and pad must share a project. Listing links includes pads and the watched task when available. |
+
+Use `github_sync` with `project` to import [GitHub issues](./task-flows.md#github-issues-as-tasks). Pass `run: false` for configuration only. Check `error` before relying on imported tasks.
 
 ### Flows
 
@@ -152,28 +317,63 @@ See [Task flows](./task-flows.md).
 | `flow_create` | Create a reusable user flow from JSON |
 | `flow_attach` | Attach a named flow or an inline graph to a task |
 | `flow_status` | Active nodes, outcome ledger, visit counts and halt reason of a task's run |
-| `flow_report` | Report your outcome as a flow node |
+| `flow_report` | Report your outcome with the current prompt's `node_run_id` to identify this execution |
 
-### Knowledge bases
+### Goals
+
+See [Task flows → Goals](./task-flows.md#goals).
 
 | Tool | Description |
 | --- | --- |
-| `kb_list` | Knowledge bases visible from the project, with document counts and edit rights |
+| `goal_create` | Start a bounded check loop or create a standing tracking task |
+| `goal_status` | Live status by goal id or task id: iteration, stage, stall, tokens, last check and check history |
+| `goal_stop` | Stop a bounded flow or record a standing goal decision |
+
+For a bounded loop, `goal_create` takes `objective`, `check` (shell command, exit 0 = met), optional
+`metric_pattern`, `agents` (ladder order), `iterations`/`tokens`/`hours` budget,
+`stall_limit`, `skill`, `project`, and `task` to attach to an existing task.
+A default project applies when `project` is omitted; pass any project to work elsewhere.
+
+For a standing goal in private Assistant chat, call `goal_create` with an explicit project and only these fields.
+
+```json
+{"project":"warehouse","objective":"Confirm delivery","standing":{"kind":"follow_up","criteria":"I confirm arrival","next_step":"Ask me to check the receipt","autonomy":"suggest"}}
+```
+
+The tracking task ID is the standing goal ID. Use `goal_status` with `id` or `task` to see the saved criteria, evidence, next review and offer count. Use `goal_stop` with `id` and `decision` set to `pause`, `resume`, `decline`, `reopen`, `complete` or `abandon`. Only the owning agent’s private conversation can manage it.
+
+- `standing.kind` accepts `achieve`, `maintain` and `follow_up`. Supply `criteria` and `next_step`. The objective allows 500 characters.
+- Optional fields include `watch_task` (same project), `autonomy` (`observe`, `suggest` or `execute`), `review_at` (ISO timestamp with offset, default now), `review_hours` (1–8760, default 24) and `max_offers` (1–100, default 5). Execute requires `watch_task`.
+- Use `job_update` on the existing heartbeat job. To change limits, preserve the full agent action and edit `action.heartbeat`. Keep `owner` unchanged. Set `time_zone` to an IANA zone, `start_hour` (0–23), exclusive `end_hour` (1–24), `daily_limit` (0–50) and `cooldown_hours` (1–720). Overnight windows are supported. Keep `permissions` as `read_only`, `mcp` as `none` and `notify_on` as `never`. The heartbeat evaluates saved task evidence directly. It does not run the action prompt.
+
+### Knowledge bases
+
+For `kb_move`, use an active Assistant chat with edit access to both project knowledge bases.
+
+| Tool | Description |
+| --- | --- |
+| `kb_list` | Owning project or global scope, document counts and edit rights |
 | `kb_search` | Search documents (exact title/path, full-text and vectors, fused) |
 | `kb_evidence` | Budgeted evidence pack of cited passages for a question |
 | `kb_read` | Read a document (whole, one section, a line range) or a passage by citation handle |
 | `kb_documents` | List documents in a knowledge base |
+| `kb_move` | Request approval with `source_kb_id`, `destination_kb_id` and `document_ids` |
 | `kb_write` | Create a Markdown document or fully replace one |
-| `kb_document` | Change one document |
-| `kb_manage` | Create, update or delete a knowledge base |
+| `kb_add_url` | Fetch a web page into a KB as a cited source (URL, fetch date, content hash); a known URL is refetched. Failed fetches leave a KB comment |
+| `kb_document` | Edit a document, refresh a URL source with `refetch`, move it to Trash with `delete`, or recover it with `undelete` |
+| `kb_manage` | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest. |
 | `kb_comment` | Comments on a KB or document: requests, corrections, sources to digest |
-| `kb_digest` | Manage the digest agent that keeps a KB current |
+| `kb_digest` | Manage the digest agent. New schedules default to paused unless you pass `enabled: true` |
 | `kb_maintenance` | Upkeep queue: stale derived documents, failed files, broken links |
 | `digest_complete` | Finish an assigned digest run |
 
+- Use `kb_document` with `action: "undelete"` and `document_id` to recover a deleted document.
+- Use `restore` to copy an earlier revision into a new one.
+- Permanent purge requires an authenticated dashboard editor and a 30-day wait. Deleting the entire base also removes its Trash.
+
 ### Skills
 
-See [Skills](./skills.md).
+See [Skills](./skills.md). Spec-compliant clients can also use the standard [Skills over MCP resources](#skills-over-mcp-resources) surface (`skills/list`, `skills/get`, `resources/read`).
 
 | Tool | Description |
 | --- | --- |
@@ -191,7 +391,7 @@ See [Reusable agent packages](./agent-packages.md).
 
 | Tool | Description |
 | --- | --- |
-| `agent_list` | Discover shared APM `.agent.md` profiles |
+| `agent_list` | Discover shared APM `.agent.md` role profiles (not execution harnesses; see `session_start`'s `agent` for harness ids) |
 | `agent_read` | Read a profile: original YAML/Markdown, role, model, tools, handoffs |
 | `agent_create` | Create a shared, validated `.agent.md` definition |
 | `agent_update` | Replace an agent definition |
@@ -206,24 +406,98 @@ See [Reusable agent packages](./agent-packages.md).
 
 | Tool | Description |
 | --- | --- |
-| `job_list` | List jobs with enabled state, trigger, run count and ID |
+| `job_list` | List jobs with the `system` flag, enabled state, trigger, run count and ID |
 | `job_run` | Trigger a job by name |
+| `job_create` | Create a job: `POST /jobs` fields plus `project` |
+| `job_update` | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields |
+| `job_delete` | Delete a user job by `job` (id or name) with its runs. Disable system jobs with `job_update` instead |
 | `job_status` | Run status, exit code and error; `logs: true` adds output |
+
+An agent job runs a prompt on a schedule with its own agent, model and profile:
+
+```json
+{
+  "name": "weekday-brief",
+  "trigger_type": "cron",
+  "cron_expr": "0 9 * * 1-5",
+  "enabled": true,
+  "action": {
+    "type": "agent",
+    "prompt": "Brief me on open tasks",
+    "agent": "claude",
+    "permissions": "read_only"
+  }
+}
+```
+
+The job’s `mcp` setting defaults to no connection. Use `meta`, `full` or `restricted` when it needs ORC tools.
+
+Session-bound command jobs, saved-flow jobs and environment changes require `bypassPermissions`. Use a job ID if several projects share the same job name.
+
+### Session monitors
+
+Use a session-bound connection. Supply `timeout_secs` (1 to 2,592,000) for each `monitor_create` call.
+
+```json
+{"type":"command","command":"bun run build","timeout_secs":1800}
+```
+
+```json
+{"type":"command","command":"bun run dev","timeout_secs":900,"match":["Listening on"],"events":["failed","timeout"],"label":"Local preview"}
+```
+
+```json
+{"type":"github_pr","url":"https://github.com/example/repo/pull/42","events":["checks_failed","review","closed"],"timeout_secs":3600}
+```
+
+```json
+{"type":"job_run","run_id":"build-id","timeout_secs":600}
+```
+
+Attaching a PR with `session_associate` only links it to the chat. When asked to watch CI for the current revision, link the PR if needed, then call `monitor_create` once with `wait_for` instead of `events`.
+
+```json
+{"type":"github_pr","url":"https://github.com/example/repo/pull/42","wait_for":"checks","delivery":"queue","timeout_secs":3600}
+```
+
+ORC checks once at registration. Keep chatting or leave the session idle. Queue delivery resumes the owning chat when idle or delivers at its next safe point. Omit `delivery` for inbox updates only. Persistent agents require `notify`. Repeating the request for the same revision in the same session reuses the active wait. Check the returned delivery mode and deadline. To change either, stop the wait first.
+
+The first failure or request for action produces one summary even while other checks run. ORC reports success only after the same complete set succeeds twice at least 15 seconds apart without a relevant webhook in between. Skipped and neutral checks appear separately. An identical result already waiting in the chat queue is delivered once.
+
+If checks disappear, ORC waits for at least as many checks as it previously saw on that revision. Reruns can replace earlier checks. A permanently smaller set or an incomplete sample (more than 100 contexts) cannot establish success. Cancellation, closure, merge, a new head or expiry ends the wait silently. Use `monitor_status` to see why it ended.
+
+Verified GitHub webhooks in the same project can bring a check forward. Otherwise the interval doubles from `interval_secs` (60 by default) up to five minutes or your longer starting interval. The original revision, deadline and confirmation survive restart. ORC makes at most 32 reads, including confirmation. Check the inbox for exhausted budget or lost access. Stopping a wait cancels an undelivered queue entry.
+
+- Command monitors require unrestricted command permission. Only commands accept `label` and `match`.
+- Link a pull request with `session_associate` before monitoring it. The `checks_failed` event distinguishes failed checks from checks that require action. The `review` event includes threads that resolve or reopen while visible in consecutive samples of the last 100 threads.
+- With `notify` delivery, comments and thread updates are passive. New check failures, checks requiring action, merge conflicts and requests for changes need attention. Successful queue delivery stays in the session.
+- Read the result with `monitor_status({ id })` or stop with `monitor_stop({ id })`.
 
 ### Sessions
 
-See [Session handoff](./session-handoff.md) and [Live sessions](./live-sessions.md).
+[Send a message](#delegate-work) · [Continue a session](./live-sessions.md) · [Move to another host](./session-handoff.md)
 
 | Tool | Description |
 | --- | --- |
-| `session_event` | Record a session event (file edit, decision, error, git op) |
-| `session_snapshot` | Build a ≤2KB XML snapshot of current session state |
-| `session_restore` | Restore session state after compaction or restart |
-| `session_log` | Log a session summary after a unit of work |
 | `session_handoff` | Move a Claude Code or Codex session to ORC |
-| `session_search` | Search archived and indexed session passages |
-| `session_read` | Read a cited archived-session passage or a page of turns |
+| `session_send` | Send a prompt to a session, `assistant` or `agent:<id>`. |
+| `speak` | Say a short line to the user: posted to the chat and spoken when voice mode is on. Needs a conversation-bound connection; auto-approved |
+| `session_start` | Start a child with a prompt. Select an enabled provider and check the returned ID. |
+| `session_status` | Status of an ORC chat or discovered native session: last reply, queue, parent and children |
+| `session_wait` | Block until one or several sessions stop running, wait for a human, or reply |
+| `session_answer` | Answer the question a session waits on (`pending_question` from `session_wait`) |
+| `session_list` | List chats and native sessions. Filter by project, parent, status or host. |
+| `session_update` | Update title, visibility, project, chat settings, or `notify` (effective at the next turn end). An agent can set `permission_mode` only for a child it started directly and only up to its own current permission level. |
+| `session_associate` | Link or unlink a task, GitHub issue or pull request. |
+| `session_attach` | Pass `path` in the calling session’s workspace (up to 800 KB). Images appear inline. For a UTF-8 file, include the returned Markdown link in your reply. The link opens the current file. |
+| `session_delete` | Hide a stopped, failed or finished session you started. |
+| `session_options` | Inspect effective session defaults, configured hosts, provider accounts, composer profiles, and (with `agent` or `include_models`) discovered models, efforts, and capabilities |
+| `session_stop` | Stop a started session's turn and, by default, the sessions it started |
+| `session_search` | Search past conversations by session, date or agent. |
+| `session_read` | Read a cited passage or a page of turns from a past or live conversation. |
 | `session_sync` | Request a one-hour upload capability for local session sync |
+
+Reuse `request_id` only when retrying the same message. Use `reply_to` for a response to an incoming request. A new assignment needs a new request ID.
 
 ### Scratchpads
 
@@ -232,8 +506,16 @@ See [Session handoff](./session-handoff.md) and [Live sessions](./live-sessions.
 | `pad_list` | List scratchpads: Markdown docs, Excalidraw diagrams, HTML pages |
 | `pad_get` | Read a scratchpad's header and raw file |
 | `pad_create` | Create a scratchpad |
-| `pad_update` | Update a scratchpad |
-| `pad_delete` | Delete a scratchpad |
+| `pad_update` | Update a scratchpad or patch top-level fields of a JSON doc tagged `chat-data` |
+| `pad_delete` | Delete a scratchpad; archives first, purges after `ttl_days` (default 30), `restore: true` cancels |
+
+For a [live visual](./desktop-and-web.md#live-chat-visuals), create a `doc` with `tags: ["chat-data"]` and JSON content. Read the current revision before patching.
+
+```js
+pad_update({ id: "<pad-id>", if_revision: 1, patch: { activeStage: "Test" } })
+```
+
+Reread on conflict. A patch replaces each supplied field, including arrays and nested objects. Setting `ttl_days: 0` when deleting a pad permanently removes it.
 
 ### Human requests
 
@@ -241,10 +523,13 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 
 | Tool | Description |
 | --- | --- |
-| `human_request` | Ask the user a question, an approval or a reviewed command |
-| `human_request_get` | Read a request's state and answer |
+| `human_request` | Ask the user a question, approval, reviewed command, or multi-field secret request |
+| `human_request_get` | Read a request's state/answer; claims one-time secret delivery (`secret: true`) |
 | `human_request_acknowledge` | Acknowledge an answer after consuming it |
+| `human_request_snooze` | Snooze a pending request until a future time or duration |
+| `human_request_unsnooze` | Wake a snoozed pending request immediately |
 | `command_request` | Ask the user to run a command |
+| `project_secret_list` | List project secret references (`project/<name>`) and metadata only (never values) |
 
 ### Channels
 
@@ -260,4 +545,8 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 
 | Tool | Description |
 | --- | --- |
-| `audit_list` | Review knowledge audit entries, optionally by `session_id` |
+| `audit_list` | Review audit entries (knowledge, task, job, rule, settings, terminal, auth), optionally by `entity_type` or `session_id` |
+
+### Agent lifecycle
+
+To start a temporary specialist, pass `inventory_agent` to `session_start`. Use `profile` for a composer preset. To reach an existing agent, send to `agent:<id>`.

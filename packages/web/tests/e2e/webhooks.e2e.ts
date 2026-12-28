@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
-import { apiGet, apiPatch, apiPost, gotoView, tid } from "./_helpers";
+import { apiGet, apiPatch, apiPost, gotoView, tid, toggleThemeInPlace } from "./_helpers";
 
 for (const width of [1440, 390]) {
   for (const provider of ["github", "generic"] as const) {
@@ -128,8 +128,7 @@ async function newWebhookJob(
     await page.getByTestId("job-agent-prompt").fill("Review the event and report findings");
   }
   await revealFormField(page, page.getByTestId("job-trigger-type"));
-  await page.getByTestId("job-trigger-type").click();
-  await page.getByTestId("job-trigger-webhook").click();
+  await page.getByTestId("job-trigger-type").selectOption("webhook");
   await revealFormField(page, page.getByTestId("job-webhook-select"));
   await page.getByTestId("job-webhook-select").selectOption(sourceId);
 }
@@ -247,8 +246,7 @@ test("inline source creation retries safely and agent action needs no command", 
   await revealFormField(page, page.getByTestId("job-agent-prompt"));
   await page.getByTestId("job-agent-prompt").fill("Inspect the incoming event");
   await revealFormField(page, page.getByTestId("job-trigger-type"));
-  await page.getByTestId("job-trigger-type").click();
-  await page.getByTestId("job-trigger-webhook").click();
+  await page.getByTestId("job-trigger-type").selectOption("webhook");
   await page.getByTestId("webhook-add").click();
   await page.getByTestId("webhook-name").fill(name);
   await page.route("**/api/webhooks", async (route) => {
@@ -299,7 +297,7 @@ test("mobile navigation opens configured sources and job connections without ove
   await expect(endpoint).toContainText("Connected jobs (1)");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.locator("html")).toHaveClass(/dark/);
-  await page.getByTestId("theme-toggle").click();
+  await toggleThemeInPlace(page);
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await page.evaluate(async () => {
     await Promise.all(
@@ -312,6 +310,7 @@ test("mobile navigation opens configured sources and job connections without ove
     fullPage: true,
   });
   await endpoint.getByTestId("webhook-job-link").click();
+  await page.getByText("Webhook connections (1)", { exact: true }).click();
   await expect(page.getByTestId("job-webhooks")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -346,8 +345,7 @@ test("project-scoped job picker offers shared and matching sources only", async 
   await page.goto(`/jobs?project=${first.id}`);
   await page.getByTestId("new-job-button").click();
   await revealFormField(page, page.getByTestId("job-trigger-type"));
-  await page.getByTestId("job-trigger-type").click();
-  await page.getByTestId("job-trigger-webhook").click();
+  await page.getByTestId("job-trigger-type").selectOption("webhook");
   const picker = page.getByTestId("job-webhook-select");
   await expect(picker.locator(`option[value="${own.id}"]`)).toHaveCount(1);
   await expect(picker.locator(`option[value="${shared.id}"]`)).toHaveCount(1);
@@ -357,8 +355,7 @@ test("project-scoped job picker offers shared and matching sources only", async 
   await page.goto("/jobs?project=all");
   await page.getByTestId("new-job-button").click();
   await revealFormField(page, page.getByTestId("job-trigger-type"));
-  await page.getByTestId("job-trigger-type").click();
-  await page.getByTestId("job-trigger-webhook").click();
+  await page.getByTestId("job-trigger-type").selectOption("webhook");
   await expect(picker.locator(`option[value="${shared.id}"]`)).toHaveCount(1);
   await expect(picker.locator(`option[value="${own.id}"]`)).toHaveCount(0);
 });

@@ -1,4 +1,4 @@
-import { ValidationError } from "@orc/core/errors";
+import { ValidationError } from "@orcai/core/errors";
 
 export interface FolderPickerRequest {
   platform: NodeJS.Platform;

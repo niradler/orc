@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ulid } from "@orc/core/ids";
-import { createTestDb } from "@orc/db/client";
-import { job_runs, jobs } from "@orc/db/schema";
+import { ulid } from "@orcai/core/ids";
+import { createTestDb } from "@orcai/db/client";
+import { job_runs, jobs } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { startWatcher, stopWatchers } from "./watcher.js";
 
@@ -28,7 +28,7 @@ describe("File watcher - end-to-end", () => {
   let jobId: string;
 
   test("sets up watch job in DB", async () => {
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     jobId = ulid();
     const now = new Date();
@@ -57,7 +57,7 @@ describe("File watcher - end-to-end", () => {
 
     await Bun.sleep(2500);
 
-    const { getDb } = await import("@orc/db/client");
+    const { getDb } = await import("@orcai/db/client");
     const db = getDb();
     const runs = await db.query.job_runs.findMany({
       where: eq(job_runs.job_id, jobId),

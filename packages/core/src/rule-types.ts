@@ -12,7 +12,7 @@ export const RuleAskUserSchema = z
     choices: z.array(z.string().trim().min(1).max(1000)).max(20).default([]),
     expires_in_seconds: z.number().int().min(1).max(604800).default(86400),
     notify: z
-      .array(z.enum(["telegram", "slack"]))
+      .array(z.enum(["telegram", "slack", "slack-user"]))
       .max(2)
       .default([]),
   })
@@ -111,6 +111,7 @@ export const RuleScriptSchema = z
     timeout_ms: z.number().int().min(100).max(30000),
   })
   .strict();
+const ruleAgentBackends = ["claude", "cursor", "gemini", "codex", "pi", "opencode"] as const;
 export const EventRuleSchema = z
   .object({
     ...base,
@@ -120,10 +121,7 @@ export const EventRuleSchema = z
       .object({
         agents: z.union([
           z.literal("all"),
-          z
-            .array(z.enum(["claude", "cursor", "gemini", "codex"]))
-            .min(1)
-            .max(4),
+          z.array(z.enum(ruleAgentBackends)).min(1).max(ruleAgentBackends.length),
         ]),
         events: z.array(identity).min(1).max(40),
       })

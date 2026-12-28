@@ -1,17 +1,19 @@
 # Releases
 
 The desktop app is the default installation. Run releases from Windows x64,
-macOS ARM64, or Linux x64/ARM64 with Bun 1.4.4+, Git, GitHub CLI, npm and Docker
+macOS ARM64, or Linux x64/ARM64 with Bun 1.4.5+, Git, GitHub CLI, npm and Docker
 Buildx installed and authenticated. Docker must be running and able to push to
 `niradler/orc`; npm must be able to publish `orc-ai`.
 
 ```sh
 bun run release                 # show the next patch release plan; no changes
-bun run release --check         # lint, typecheck, release tests and full test suite
+bun run release --check         # lint, typecheck, release tests and the full suite, including browser e2e
 bun run release --verify        # verify the existing release; no publish/install
 bun run release --prepare --yes # checks, patch bump and local builds; no publication
 bun run release --yes           # execute the release, then update this desktop
 bun run release --resume --yes  # continue a failed release without another bump
+bun run release --yes --version 0.1.89 # release an explicit newer version instead of the next patch
+bun run release --yes --skip-install "<reason>" # record an install waiver; publish and verify without updating this desktop
 ```
 
 Start with a clean, committed working tree. The command runs checks before changing
@@ -20,10 +22,15 @@ patch bump. It builds all five standalone CLI binaries and packages/smoke-tests
 the host's Electron installer locally. It pushes only the new annotated tag;
 it never pushes a branch.
 
+Fresh release validation uses `ci:full`, with sequential package suites followed
+by the full browser suite, plus release-specific TypeScript and safety checks.
+This keeps release checks aligned with CI and avoids sharing test fixtures across
+concurrent package suites.
+
 The tag triggers `release-desktop.yml`. Its matrix excludes the locally built
 desktop target and builds/smoke-tests the other targets: Windows x64, macOS ARM64,
 Linux x64 and Linux ARM64. The local command waits for those jobs, downloads their
-installers, and publishes nine assets plus SHA256 checksums to GitHub Releases.
+installers, and publishes the CLI binaries, desktop installers, electron-updater metadata (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`), the macOS zip and any blockmaps those metadata files reference, plus SHA256 checksums, to GitHub Releases.
 Only then does it publish npm and the `linux/amd64,linux/arm64` Docker image,
 tagged with the release version and `latest`.
 
@@ -51,7 +58,7 @@ Desktop relaunch ignores development port, API-base, database and web-dist
 environment overrides and uses the installed application's configuration.
 It starts in the installed application's directory so the repository's `.env`
 and project configuration are not reloaded by the standalone executable.
-Linux x64 installers use Electron's `x86_64` artifact suffix.
+Linux x64 installers use Electron's `x86_64` artifact suffix. The macOS zip and metadata are retained for future updater support; the DMG remains the installer. macOS automatic updates are disabled until Developer ID signing and an installed upgrade test are complete.
 
 Progress is checkpointed in ignored `.orc/release-state.json`. Resume from the
 same release commit and host. Failed steps stop immediately; successful publishes
@@ -67,9 +74,19 @@ latest pointers. Docker must contain both architectures, and the installed
 desktop, CLI and daemon must report the release version. A managed verification
 summary is added to the release notes while preserving the authored notes.
 
+`--version` releases an explicit stable version newer than the workspace
+version, allowing a release after an unpublished branch or superseded version.
+`--skip-install "<reason>"` records the reason in the checkpoint's
+`install_waiver`, skips only the local desktop update stage, and still runs
+public verification. Release notes then state that the local desktop update was
+skipped under the waiver instead of claiming an installed-version check. It
+cannot be combined with `--verify`, `--check`, `--prepare` or `--ci-matrix`.
+Resuming an unfinished checkpoint accepts only the same recorded waiver.
+
 `--verify` repeats public-artifact, image runtime and installed-version checks
-for the checkpointed release. It does not publish, bump versions, install or
-change the checkpoint. Keep the prepared npm archive with the checkpoint.
+for the checkpointed release (or public checks when the checkpoint records an
+install waiver). It does not publish, bump versions, install or change the
+checkpoint. Keep the prepared npm archive with the checkpoint.
 
 Credentials come from each tool's normal local configuration and environment;
 npm uses its standard user configuration (normally `~/.npmrc`). The release
@@ -171,10 +188,9 @@ first. The handoff records a particular run; this document is the reusable proce
    recovery material and credentials private. Do not silently republish an immutable
    version. Keep concise verification and failure evidence in the handoff/logs.
 
-8. **Prune old release backups after successful verification.** Default retention
-   is the newest verified backup for each of the two most recent distinct release
-   versions, separately for the PC and each lab installation. This retains the
-   current pre-upgrade recovery point and the preceding release's recovery point.
+8. **Prune old release backups after successful verification.** Retention is one
+   backup: the newest verified pre-upgrade backup, separately for the PC and each lab
+   installation.
    After all installation, auth and data checks pass, remove older release backup
    folders, superseded same-release duplicates and failed-attempt archives. Preserve
    useful failure diagnostics in the existing release log before retiring a failed

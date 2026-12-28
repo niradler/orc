@@ -1,16 +1,18 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import type { RuleRevision } from "@orc/core/rule-types";
-import { getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
+import type { ChatThread } from "@orcai/core/chat";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { userHome } from "@orcai/core/home";
+import type { RuleRevision } from "@orcai/core/rule-types";
+import { getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
 import { z } from "zod";
 import { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
-const root = mkdtempSync(join(tmpdir(), "orc-rules-api-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "orc-rules-api-")));
 let app: ReturnType<typeof createApp>;
 beforeAll(() => {
   app = setupTestApp();
@@ -182,23 +184,169 @@ test("should administer and evaluate policies without a token in open mode", asy
   }
 });
 
-test("protected chat refuses an unverified backend before launching it", async () => {
+test("protected codex chat starts an unverified backend and reports the gap", async () => {
   const store = new RuleStore(getSqlite());
   const revision = store.activate(
-    { ...policy, workspace: process.cwd() },
-    null,
-    "Protect chat process workspace",
+    { ...policy, workspace: userHome() },
+    store.history(userHome()).find((row) => row.current)?.id ?? null,
+    "Protect the default chat workspace",
   );
-  loadConfig({ rules: { enabled: true } });
+  loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
+  const previousMock = process.env.ORC_E2E_CHAT_MOCK;
+  process.env.ORC_E2E_CHAT_MOCK = "1";
   try {
     const response = await req(app, "POST", "/chat/stream", {
       agent: "codex",
-      messages: [{ role: "user", content: "A backend must not start" }],
+      messages: [{ role: "user", content: "Start anyway" }],
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain("no ACP-level pre-tool hook");
+    expect(body).toContain("cannot be enforced");
+    const opened = body
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => JSON.parse(line.slice(5)) as { type: string; thread?: ChatThread })
+      .find((event) => event.type === "thread");
+    if (!opened?.thread) throw new Error("Missing chat thread event");
+    const second = await req(app, "POST", "/chat/stream", {
+      threadId: opened.thread.id,
+      messages: [{ role: "user", content: "Second turn" }],
+    });
+    expect(second.status).toBe(200);
+    // The gap is part of the conversation history after the first turn.
+    expect(await second.text()).not.toContain("no ACP-level pre-tool hook");
+  } finally {
+    if (previousMock === undefined) delete process.env.ORC_E2E_CHAT_MOCK;
+    else process.env.ORC_E2E_CHAT_MOCK = previousMock;
+    store.revert(revision.id, "End isolated chat fixture");
+    getSqlite().query("DELETE FROM rule_heads WHERE workspace=?").run(realpathSync(userHome()));
+    loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
+  }
+});
+
+test("protected opencode chat refuses to start when enforcement cannot run", async () => {
+  const store = new RuleStore(getSqlite());
+  const revision = store.activate(
+    { ...policy, workspace: userHome() },
+    store.history(userHome()).find((row) => row.current)?.id ?? null,
+    "Protect the default opencode workspace",
+  );
+  // An extensionless sh script is not executable on Windows; compile a real
+  // binary there so the version probe reads 2.x instead of falling back to 1.x.
+  const openCodeSource = join(root, "opencode-2.ts");
+  writeFileSync(
+    openCodeSource,
+    '#!/usr/bin/env bun\nif (process.argv.includes("--version")) console.log("2.3.0");\n',
+    { mode: 0o755 },
+  );
+  let openCode = openCodeSource;
+  if (process.platform === "win32") {
+    openCode = join(root, "opencode-2.exe");
+    Bun.spawnSync([process.execPath, "build", openCodeSource, "--compile", "--outfile", openCode], {
+      timeout: 30_000,
+    });
+  }
+  loadConfig({
+    rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 },
+    agent_loop: {
+      ...loadConfig().agent_loop,
+      acp_commands: { opencode: { command: openCode, args: ["acp"] } },
+    },
+  });
+  const previousMock = process.env.ORC_E2E_CHAT_MOCK;
+  process.env.ORC_E2E_CHAT_MOCK = "1";
+  try {
+    const response = await req(app, "POST", "/chat/stream", {
+      agent: "opencode",
+      messages: [{ role: "user", content: "Start anyway" }],
     });
     expect(response.status).toBe(503);
-    expect((await response.json()).error).toContain("no verified ORC rule interception");
+    expect(await response.text()).toContain("in-memory rule database");
   } finally {
-    store.revert(revision.id, "End isolated chat fixture");
-    loadConfig({ rules: { enabled: false } });
+    if (previousMock === undefined) delete process.env.ORC_E2E_CHAT_MOCK;
+    else process.env.ORC_E2E_CHAT_MOCK = previousMock;
+    store.revert(revision.id, "End isolated opencode fixture");
+    getSqlite().query("DELETE FROM rule_heads WHERE workspace=?").run(realpathSync(userHome()));
+    loadConfig({ rules: { enabled: false, retention_days: 30, max_decision_rows: 200_000 } });
   }
+});
+
+test("metrics are served from counters without scanning decision rows", async () => {
+  const workspace = mkdtempSync(join(root, "metrics-"));
+  const store = new RuleStore(getSqlite());
+  store.activate({ ...policy, workspace }, null, "Metrics policy");
+  const event = (id: string, tool: string) => ({
+    id,
+    session_id: "metrics-session",
+    backend: "claude" as const,
+    cwd: workspace,
+    phase: "pre_tool",
+    tool,
+    input: tool === "Bash" ? { command: "echo hi" } : { file_path: join(workspace, "a.txt") },
+  });
+  for (let index = 0; index < 3; index++) store.evaluate(event(`metrics-read-${index}`, "Read"));
+  store.evaluate(event("metrics-bash", "Bash"));
+  const response = await req(
+    app,
+    "GET",
+    `/rules/metrics?workspace=${encodeURIComponent(workspace)}&days=30`,
+  );
+  expect(response.status).toBe(200);
+  const metrics = await response.json<{
+    totals: {
+      events: number;
+      abstains: number;
+      outcomes: number;
+      denials: number;
+      abstain_rate: number;
+    };
+    per_rule: { rule_id: string; outcome: string; count: number }[];
+    per_workspace: { workspace: string; events: number }[];
+  }>();
+  expect(metrics.totals).toEqual({
+    events: 4,
+    abstains: 3,
+    outcomes: 1,
+    denials: 1,
+    abstain_rate: 0.75,
+  });
+  expect(metrics.per_rule).toContainEqual(
+    expect.objectContaining({ rule_id: "guard", outcome: "deny", count: 1 }),
+  );
+  expect(metrics.per_workspace[0]?.events).toBe(4);
+  expect(
+    getSqlite().query("SELECT id FROM rule_decisions WHERE session_id='metrics-session'").all(),
+  ).toHaveLength(1);
+});
+
+test("should scope hook-client history by cwd and flag truncation", async () => {
+  const norm = (p: string) => p.replaceAll("\\", "/").toLowerCase();
+  const before = await req(app, "GET", "/rules");
+  const heads = (await before.json<{ history: RuleRevision[] }>()).history;
+  const head = heads.find((r) => r.current && norm(r.workspace) === norm(root));
+  const activated = await req(app, "POST", "/rules/activate", {
+    policy,
+    expected_id: head?.id ?? null,
+    reason: "Scoped history",
+  });
+  expect(activated.status).toBe(201);
+  const sub = join(root, "sub");
+  mkdirSync(sub, { recursive: true });
+  const scoped = await req(app, "GET", `/rules?cwd=${encodeURIComponent(sub)}`);
+  expect(scoped.status).toBe(200);
+  const body = await scoped.json<{ history: RuleRevision[]; history_truncated: boolean }>();
+  expect(body.history_truncated).toBe(false);
+  expect(body.history).toHaveLength(1);
+  expect(body.history[0]?.current).toBe(true);
+  const other = mkdtempSync(join(tmpdir(), "orc-rules-other-"));
+  try {
+    const elsewhere = await req(app, "GET", `/rules?cwd=${encodeURIComponent(other)}`);
+    expect((await elsewhere.json<{ history: unknown[] }>()).history).toHaveLength(0);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+  expect((await req(app, "GET", "/rules?cwd=relative")).status).toBe(400);
+  const legacy = await req(app, "GET", "/rules");
+  expect((await legacy.json<{ history_truncated: boolean }>()).history_truncated).toBe(false);
 });

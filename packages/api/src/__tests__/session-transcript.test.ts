@@ -2,16 +2,120 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
+import { chatHistory } from "../sessions/chat-history.js";
 import { claudeAdapter } from "../sessions/claude.js";
 import { findRg } from "../sessions/search.js";
-import { readTranscript } from "../sessions/transcript.js";
+import { parseTranscriptContent, readTranscript } from "../sessions/transcript.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof createApp>;
 const root = mkdtempSync(join(tmpdir(), "orc-transcripts-"));
 const jsonl = (lines: object[]) => lines.map((l) => JSON.stringify(l)).join("\n");
+
+test("native edits retain whole inputs across providers while unrelated and oversized tools stay bounded", async () => {
+  const oldString = Array.from({ length: 160 }, (_, i) => `const item${i} = ${i};`).join("\n");
+  const edit = {
+    filePath: "index.ts",
+    oldString,
+    newString: oldString.replace("item3 = 3", "item3 = 4"),
+  };
+  const patch = [
+    "*** Begin Patch",
+    "*** Update File: index.ts",
+    "@@",
+    oldString,
+    "-old",
+    "+new",
+    "*** End Patch",
+  ].join("\n");
+  const native = (tool: string, input: unknown) => ({
+    message: { role: "assistant" },
+    parts: [{ type: "tool", tool, state: { input, status: "completed", output: "ok" } }],
+  });
+  const read = async (agent: string, lines: object[]) => {
+    const turns = await parseTranscriptContent(jsonl(lines), agent, crypto.randomUUID(), "1");
+    return chatHistory(turns, agent).flatMap(
+      (m) => m.activity?.flatMap((a) => (a.type === "tool" ? [a.input] : [])) ?? [],
+    );
+  };
+  const [file, command, mcp, large, dense] = await read("opencode", [
+    native("edit", edit),
+    native("bash", edit),
+    native("mcp__ext__edit", edit),
+    native("write", { filePath: "huge.ts", content: "a".repeat(30000) }),
+    native("edit", {
+      filePath: "dense.txt",
+      oldString: "a\n".repeat(1000),
+      newString: "b\n".repeat(1000),
+    }),
+  ]);
+  expect(file).toBe(JSON.stringify(edit));
+  for (const preview of [command, mcp, large, dense]) expect(preview).toMatch(/more characters\]$/);
+  expect(
+    await read("claude", [
+      {
+        type: "assistant",
+        message: { content: [{ type: "tool_use", name: "Edit", input: edit }] },
+      },
+    ]),
+  ).toEqual([JSON.stringify(edit)]);
+  expect(
+    await read("codex", [
+      {
+        type: "response_item",
+        payload: { type: "custom_tool_call", name: "apply_patch", input: patch },
+      },
+    ]),
+  ).toEqual([patch]);
+});
+
+test("Codex abort applies to the answer before a paired tool result, never to the next turn", async () => {
+  const message = (role: string, text: string) => ({
+    type: "response_item",
+    payload: { type: "message", role, content: [{ text }] },
+  });
+  const content = jsonl(
+    [
+      message("user", "first"),
+      message("assistant", "checking"),
+      { type: "response_item", payload: { type: "function_call", name: "read", call_id: "r" } },
+      {
+        type: "response_item",
+        payload: { type: "function_call_output", call_id: "r", output: "ok" },
+      },
+      { type: "event_msg", payload: { type: "turn_aborted", reason: "interrupted" } },
+      message("user", "second"),
+      message("assistant", "done"),
+    ].map((item, i) => ({ ...item, timestamp: new Date(1000 * i).toISOString() })),
+  );
+  const turns = await parseTranscriptContent(content, "codex", crypto.randomUUID(), "1");
+  expect(chatHistory(turns, "codex").flatMap((m) => (m.turn ? [m.turn.outcome] : []))).toEqual([
+    "interrupted",
+    "completed",
+  ]);
+});
+
+test("Claude transcript keeps the answer when a tool has no input or result content", async () => {
+  const content = jsonl([
+    {
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "incomplete", name: "Read" }] },
+    },
+    {
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "incomplete", is_error: true }] },
+    },
+    { type: "assistant", message: { content: "Recovered" } },
+  ]);
+  const turns = await parseTranscriptContent(content, "claude", crypto.randomUUID(), "1");
+  expect(turns.flatMap((turn) => turn.blocks)).toMatchObject([
+    { type: "tool_use", input: "", result: "" },
+    { type: "text", text: "Recovered" },
+  ]);
+});
 
 const CLAUDE_ID = "22222222-aaaa-bbbb-cccc-000000000001";
 const claudeLines = [
@@ -56,7 +160,9 @@ const claudeLines = [
   {
     type: "user",
     message: {
-      content: [{ type: "tool_result", tool_use_id: "t1", content: "3 pass 1 fail" }],
+      content: [
+        { type: "tool_result", tool_use_id: "t1", is_error: true, content: "3 pass 1 fail" },
+      ],
     },
   },
   {
@@ -149,6 +255,7 @@ describe("transcript readers", () => {
       type: "tool_use",
       name: "Bash",
       result: "3 pass 1 fail",
+      isError: true,
     });
     expect(page.turns[3]?.blocks[0]).toMatchObject({
       type: "tool_result",
@@ -162,6 +269,120 @@ describe("transcript readers", () => {
     const page = await readTranscript(path, "claude", { offset: 2, limit: 2 });
     expect(page).toMatchObject({ total: 5, offset: 2 });
     expect(page.turns.map((t) => t.index)).toEqual([2, 3]);
+  });
+
+  test("codex: native reads replace the exec wrapper once and keep its output", async () => {
+    const path = join(root, "native-read.jsonl");
+    const call = { type: "custom_tool_call", name: "exec", input: "wrapper", call_id: "outer" };
+    const item = {
+      type: "CommandExecution",
+      id: "inner",
+      status: "failed",
+      parsed_cmd: [{ type: "read", path: "src/a.ts", cmd: "cat src/a.ts" }],
+    };
+    const output = { type: "custom_tool_call_output", call_id: "outer", output: "hello" };
+    const event = { type: "event_msg", payload: { type: "item_completed", item } };
+    const first = { type: "response_item", payload: call };
+    const last = { type: "response_item", payload: output };
+    writeFileSync(
+      path,
+      jsonl([
+        first,
+        event,
+        last,
+        { ...first, payload: { ...call, call_id: "mixed" } },
+        event,
+        event,
+        { ...last, payload: { ...output, call_id: "mixed" } },
+      ]),
+    );
+    const page = await readTranscript(path, "codex");
+    const tools = page.turns.flatMap((t) => t.blocks).filter((b) => b.type === "tool_use");
+    expect(tools.map((t) => t.name)).toEqual(["read_file", "exec"]);
+    expect(tools[0]).toMatchObject({ id: "outer", result: "hello", isError: true });
+    expect(tools[0]?.input).toContain("src/a.ts");
+  });
+
+  test("codex: restores separate reads inside a batch without mislabeling a mixed command", async () => {
+    const path = join(root, "batch.jsonl");
+    const call = (id: string) => ({
+      type: "response_item",
+      payload: { type: "custom_tool_call", name: "exec", input: "group", call_id: id },
+    });
+    const done = (id: string) => ({
+      type: "response_item",
+      payload: { type: "custom_tool_call_output", call_id: id, output: "group result" },
+    });
+    const command = (id: string, type = "read") => ({
+      type: "event_msg",
+      payload: {
+        type: "item_completed",
+        item: {
+          type: "CommandExecution",
+          id,
+          parsed_cmd: [{ type, path: id, cmd: "demo" }],
+          aggregated_output: `${id} result`,
+          exit_code: id === "b" ? 1 : 0,
+        },
+      },
+    });
+    writeFileSync(
+      path,
+      jsonl([
+        call("pair"),
+        command("a"),
+        command("b"),
+        done("pair"),
+        call("mixed"),
+        command("c"),
+        command("d", "unknown"),
+        done("mixed"),
+        call("edit"),
+        command("before-edit"),
+        { type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange" } } },
+        done("edit"),
+        call("batch-edit"),
+        command("first-read"),
+        command("second-read"),
+        { type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange" } } },
+        done("batch-edit"),
+        call("single"),
+        command("single-read"),
+        done("single"),
+        command("late"),
+      ]),
+    );
+    const tools = (await readTranscript(path, "codex")).turns
+      .flatMap((t) => t.blocks)
+      .filter((b) => b.type === "tool_use");
+    expect(tools.filter((t) => t.isError).map((t) => t.id)).toEqual(["b"]);
+    expect(tools.map((t) => [t.name, t.result])).toEqual([
+      ["read_file", "a result"],
+      ["read_file", "b result"],
+      ["exec", "group result"],
+      ["read_file", "c result"],
+      ["exec", "group result"],
+      ["read_file", "before-edit result"],
+      ["exec", "group result"],
+      ["read_file", "first-read result"],
+      ["read_file", "second-read result"],
+      ["read_file", "single-read result"],
+      ["read_file", "late result"],
+    ]);
+  });
+
+  test("claude: a compact summary does not create a user prompt between tool calls", async () => {
+    const path = join(root, "compact.jsonl");
+    writeFileSync(
+      path,
+      jsonl([
+        { type: "user", message: { content: "Start" } },
+        { type: "user", isCompactSummary: true, message: { content: "Summary" } },
+        { type: "assistant", message: { content: "Done" } },
+      ]),
+    );
+    const page = await readTranscript(path, "claude");
+    expect(page.turns.map((t) => t.role)).toEqual(["user", "compaction", "assistant"]);
   });
 
   test("codex: skips developer messages, keeps calls, outputs and summaries", async () => {
@@ -272,6 +493,41 @@ describe("transcript readers", () => {
     expect(page.turns.map((t) => t.role)).toEqual(["system", "user"]);
   });
 
+  test("codex: a spawned subagent shows only its own history, not the inherited parent turn", async () => {
+    const path = join(root, "rollout-subagent.jsonl");
+    writeFileSync(
+      path,
+      jsonl([
+        { type: "session_meta", payload: { id: "child", subagent_history_start_ordinal: 4 } },
+        { type: "session_meta", payload: { id: "parent" } },
+        {
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: "spawn a helper" }],
+          },
+        },
+        {
+          type: "response_item",
+          payload: { type: "function_call", name: "spawn_agent", arguments: "{}", call_id: "c1" },
+        },
+        {
+          type: "response_item",
+          payload: { type: "custom_tool_call", name: "exec", input: "cat math.js", call_id: "c2" },
+        },
+        {
+          type: "response_item",
+          payload: { type: "custom_tool_call_output", call_id: "c2", output: "2 exports" },
+        },
+      ]),
+    );
+    const page = await readTranscript(path, "codex");
+    expect(page.turns.flatMap((t) => t.blocks)).toEqual([
+      { type: "tool_use", name: "exec", input: "cat math.js", id: "c2", result: "2 exports" },
+    ]);
+  });
+
   test("cursor: strips the query and timestamp wrappers", async () => {
     const path = join(root, "cursor.jsonl");
     writeFileSync(
@@ -336,6 +592,38 @@ describe("transcript and search routes", () => {
     expect(body.total).toBe(5);
     expect(body.matches).toEqual([1]);
     expect(body.turns[1].blocks[0].text).toContain("needle-abc");
+  });
+
+  test("a job session reads its discovered transcript only on the same host", async () => {
+    const db = getSqlite();
+    db.exec("SAVEPOINT job_session");
+    try {
+      db.run(
+        "INSERT INTO gateway_sessions(id,backend,mode,cwd,title,chat_id,status,role,runtime_session_id) VALUES('jobtwn','claude','job','/tmp','Job run','__task-loop__','stopped','worker',?)",
+        [CLAUDE_ID],
+      );
+      const res = await req(app, "GET", "/sessions/live/jobtwn/transcript");
+      expect(res.status).toBe(200);
+      expect((await res.json()).total).toBe(5);
+      const review = db.prepare(`INSERT INTO gateway_sessions
+        (id,backend,mode,chat_id,status,role,runtime_session_id,execution_host)
+        VALUES (?, 'claude-cli','agent:claude-cli','__task-loop__','stopped','reviewer',?,?)`);
+      review.run("local-review", CLAUDE_ID, null);
+      review.run("remote-review", CLAUDE_ID, "remote");
+      const local = await req(app, "GET", "/sessions/live/local-review/transcript");
+      expect(local.status).toBe(200);
+      expect((await local.json()).turns[1].blocks[0].text).toContain("needle-abc");
+      const remote = await req(app, "GET", "/sessions/live/remote-review/transcript");
+      expect(remote.status).toBe(404);
+      const search = "/sessions/live/search?q=needle-abc";
+      expect((await (await req(app, "GET", search)).json()).hits).toEqual([]);
+      const included = await req(app, "GET", `${search}&include_hidden=true`);
+      expect((await included.json()).hits).toMatchObject([
+        { session_id: CLAUDE_ID, automatic: true, hidden: true },
+      ]);
+    } finally {
+      db.exec("ROLLBACK TO job_session; RELEASE job_session");
+    }
   });
 
   test("a session with no transcript is a 404", async () => {

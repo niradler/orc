@@ -1,30 +1,31 @@
-import { Bell, Menu, MessageSquare } from "lucide-react";
+import { Bot, Menu } from "lucide-react";
 import { type Ref, useEffect, useRef } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { AgentNotificationBell } from "@/components/AgentNotifications";
 import { CommandPalette } from "@/components/CommandPalette";
-import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { useNeedsYouCount, useNeedsYouTitle } from "@/hooks/useNeedsYouCount";
+import { Button } from "@/components/ui/button";
 import { useProjects } from "@/hooks/useProjects";
-import { persistTheme, useTheme } from "@/lib/theme";
+import { useTheme } from "@/lib/theme";
 import { workspaceDestination, workspacePage, workspaceSection } from "@/lib/workspace-navigation";
 
 export function WorkspaceHeader({
   projectId,
   onOpenNav,
-  onOpenChat,
+  onOpenAssistant,
+  assistantOpen = false,
+  assistantPage = false,
   onProjectChange,
   onShowChat,
   navButtonRef,
-  chatButtonRef,
 }: {
   projectId: string;
   onOpenNav: () => void;
-  onOpenChat: () => void;
+  onOpenAssistant: () => void;
+  assistantOpen?: boolean;
+  assistantPage?: boolean;
   onProjectChange: (id: string) => void;
   onShowChat: () => void;
   navButtonRef?: Ref<HTMLButtonElement>;
-  chatButtonRef?: Ref<HTMLButtonElement>;
 }) {
   const { pathname, search } = useLocation();
   const sectionNav = useRef<HTMLElement>(null);
@@ -40,9 +41,9 @@ export function WorkspaceHeader({
     }
   }, [pathname]);
   const { data: projects } = useProjects({ status: "active" });
-  const totalAttention = useNeedsYouCount();
-  useNeedsYouTitle(totalAttention);
-  const { theme, setTheme, error: themeError } = useTheme();
+  // Theme lives in Settings → General → Appearance (and the command palette); the header
+  // only surfaces a failed theme save.
+  const { error: themeError } = useTheme();
   const section = workspaceSection(pathname);
   const name =
     projectId === "all"
@@ -72,47 +73,27 @@ export function WorkspaceHeader({
         <div className="min-w-0 flex-1 truncate text-sm text-outline">
           <span className="text-on-surface">{name}</span>
           <span className="mx-2">/</span>
-          {workspacePage(pathname)?.label ?? "Projects"}
+          {assistantPage
+            ? (new URLSearchParams(search).get("agentInstance") ?? "Assistant")
+            : (workspacePage(pathname)?.label ?? "Projects")}
         </div>
-        <NavLink
-          data-testid="attention-indicator"
-          to={workspaceDestination("/attention", projectId, search)}
-          aria-label={`Attention needed: ${totalAttention} requests`}
-          className={buttonVariants({
-            variant: totalAttention ? "outline" : "ghost",
-            size: "sm",
-          })}
-        >
-          <Bell size={16} />
-          <span className="hidden sm:inline">Attention</span>
-          {totalAttention > 0 && (
-            <span className="rounded bg-surface-highest px-1.5 text-xs">{totalAttention}</span>
-          )}
-        </NavLink>
+        <AgentNotificationBell />
         <CommandPalette
           projectId={projectId}
           onProjectChange={onProjectChange}
           onOpenChat={onShowChat}
         />
-        <AnimatedThemeToggler
-          data-testid="theme-toggle"
-          aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-          theme={theme}
-          onThemeChange={setTheme}
-          onBeforeThemeChange={persistTheme}
-          duration={180}
-          className={buttonVariants({ variant: "ghost", size: "icon" })}
-        />
         <Button
-          ref={chatButtonRef}
-          data-testid="chat-open-button"
+          data-testid="assistant-open-button"
           variant="ghost"
           size="sm"
-          onClick={onOpenChat}
+          aria-pressed={assistantOpen}
+          aria-label="Open Assistant"
+          className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
+          onClick={onOpenAssistant}
         >
-          <MessageSquare />
-          <span className="hidden sm:inline">Chat</span>
-          <span className="sr-only sm:hidden">Open chat</span>
+          <Bot />
+          <span className="hidden sm:inline">Assistant</span>
         </Button>
       </header>
       {section && section.pages.length > 1 && (
@@ -124,7 +105,7 @@ export function WorkspaceHeader({
           {section.pages.map((page) => (
             <NavLink
               key={page.id}
-              to={workspaceDestination(page.path, projectId, search)}
+              to={workspaceDestination(page.path, projectId, search, pathname)}
               end={page.path === "/packages"}
               data-testid={page.id === "knowledge" ? "section-knowledge" : `nav-${page.id}`}
               className={({ isActive }) =>

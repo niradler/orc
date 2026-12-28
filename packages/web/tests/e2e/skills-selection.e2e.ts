@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 import { captureState } from "./_capture-state";
-import { API_BASE, AUTH_HEADERS, apiGet, apiPost, gotoView, selectProject, tid } from "./_helpers";
+import {
+  API_BASE,
+  AUTH_HEADERS,
+  apiGet,
+  apiPost,
+  gotoView,
+  selectProject,
+  tid,
+  toggleThemeInPlace,
+} from "./_helpers";
 
 for (const width of [1440, 390, 320]) {
   test(`skills show scope and enter multiselect explicitly at ${width}px`, async ({
@@ -129,23 +138,17 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("skills-select-displayed").click();
     await captureState(page, { path: info.outputPath("skills-multiselect.png") });
     if (width === 390) {
-      const toggle = page.getByTestId("theme-toggle");
-      const wasDark = (await toggle.getAttribute("aria-label")) === "Switch to light theme";
-      if (!wasDark) {
-        await toggle.click();
-        await expect(toggle).toHaveAttribute("aria-label", "Switch to light theme");
-      }
-      await toggle.click();
-      await expect(toggle).toHaveAttribute("aria-label", "Switch to dark theme");
+      // Theme lives in Settings now; switch it in place for the light screenshot,
+      // then restore the theme this pass started with.
+      const wasDark = (await page.locator("html").getAttribute("data-theme")) === "dark";
+      if (!wasDark) await toggleThemeInPlace(page);
+      await toggleThemeInPlace(page);
       await page.mouse.move(0, 0);
       await captureState(page, {
         path: info.outputPath("skills-multiselect-light.png"),
         animations: "disabled",
       });
-      if (wasDark) {
-        await toggle.click();
-        await expect(toggle).toHaveAttribute("aria-label", "Switch to light theme");
-      }
+      if (wasDark) await toggleThemeInPlace(page);
     }
     await page.getByTestId("skills-bulk-hide").click();
     await expect(page.getByTestId("skills-select-displayed")).toBeDisabled();
@@ -272,3 +275,36 @@ for (const width of [1440, 390]) {
     await captureState(page, { path: info.outputPath("skills-assigned-instructions.png") });
   });
 }
+
+test("the skill sheet changes a skill's scope between global and projects", async ({
+  page,
+  request,
+}) => {
+  const project = await apiPost<{ id: string; name: string }>(request, "/projects", {
+    name: tid("scope-target"),
+  });
+  const name = tid("scope-change");
+  await apiPost(request, "/skills", {
+    name,
+    content: `---\nname: ${name}\ndescription: Scope change\n---\nBody.`,
+  });
+  await gotoView(page, "skills");
+  await selectProject(page, "all");
+  await page.getByTestId("skill-search-input").fill(name);
+  const row = page.locator(`[data-testid="skill-row"][data-skill-name="${name}"]`);
+  await row.getByTestId("skill-open").click();
+  const scope = page.getByTestId("skill-scope");
+  await expect(scope).toContainText("Global");
+  await scope.click();
+  await page.getByTestId(`skill-scope-project-${project.id}`).click();
+  await expect(scope).toContainText(project.name);
+  await expect(page.getByTestId("skill-instruction-project")).toHaveValue(project.id);
+  expect(
+    (await apiGet<{ project_ids: string[] }>(request, `/skills/${name}/projects`)).project_ids,
+  ).toEqual([project.id]);
+  await page.getByTestId("skill-scope-global").click();
+  await expect(scope).toContainText("Global");
+  expect(
+    (await apiGet<{ project_ids: string[] }>(request, `/skills/${name}/projects`)).project_ids,
+  ).toEqual([]);
+});

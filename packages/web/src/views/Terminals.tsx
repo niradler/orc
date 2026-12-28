@@ -11,7 +11,7 @@ import { RenameTerminal } from "@/components/terminals/RenameTerminal";
 import { TerminalCheckout } from "@/components/terminals/TerminalCheckout";
 import { TerminalList } from "@/components/terminals/TerminalList";
 import { TerminalSelect } from "@/components/terminals/TerminalSelect";
-import { TerminalTouchControls } from "@/components/terminals/TerminalTouchControls";
+import { TerminalViewport } from "@/components/terminals/TerminalViewport";
 import { TerminalWorkspace } from "@/components/terminals/TerminalWorkspace";
 import { WorktreeManager } from "@/components/terminals/WorktreeManager";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
+import { useProjects } from "@/hooks/useProjects";
 import { useLiveSessions } from "@/hooks/useSessions";
 import { useSsh } from "@/hooks/useSsh";
 import { runningTerminalForSession, terminalPath } from "@/lib/terminal-links";
@@ -30,38 +31,6 @@ const SIDEBAR_DEFAULT = 256;
 const SIDEBAR_MIN = 160;
 const SIDEBAR_MAX = 480;
 
-function TerminalViewport({ terminalId }: { terminalId: string }) {
-  const { attach, detach, engineError } = useTerminals();
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = ref.current;
-    if (!container) return;
-    void attach(terminalId, container);
-    return () => detach(terminalId);
-  }, [terminalId, attach, detach]);
-
-  return (
-    <div className="flex flex-1 min-h-0 min-w-0 flex-col">
-      <div
-        ref={ref}
-        data-testid="terminal-viewport"
-        className="relative flex-1 min-h-0 min-w-0 bg-black"
-      >
-        {engineError && (
-          <p
-            role="alert"
-            className="absolute inset-0 flex items-center justify-center p-4 bg-surface text-error font-label text-xs text-center"
-          >
-            Terminal renderer failed to load: {engineError}
-          </p>
-        )}
-      </div>
-      <TerminalTouchControls terminalId={terminalId} />
-    </div>
-  );
-}
-
 const LINK_CLASS =
   "shrink-0 inline-flex min-h-11 items-center rounded-md font-label text-sm text-primary hover:text-on-surface";
 
@@ -69,12 +38,12 @@ const LINK_CLASS =
 function SessionLinks({ liveSessionId }: { liveSessionId: string }) {
   const [params] = useSearchParams();
   const project = params.get("project") ?? "all";
-  const { data: sessions } = useLiveSessions(false);
+  const { data: sessions } = useLiveSessions(false, undefined, true);
   const task = sessions?.find((s) => s.id === liveSessionId)?.task;
   return (
     <div className="shrink-0 flex items-center gap-3">
       <Link
-        to={`${workspaceDestination("/sessions", project, params.toString())}&session=${encodeURIComponent(liveSessionId)}`}
+        to={`${workspaceDestination("/chat", project, params.toString())}&sessionLive=${encodeURIComponent(liveSessionId)}`}
         data-testid="terminal-open-session"
         className={LINK_CLASS}
       >
@@ -153,7 +122,15 @@ export default function Terminals() {
   const [optionsTerminalId, setOptionsTerminalId] = useState<string | null>(null);
   const [launchHost, setLaunchHost] = useState<string | null | undefined>();
   const defaultLaunchHost = launchHost === undefined ? (ssh?.host ?? null) : launchHost;
-  const launchDraft = useTerminalLaunchDraft(defaultLaunchHost, menuOpen);
+  const project = useProjects().data?.find(
+    (candidate) => candidate.id === params.get("project") && candidate.status !== "archived",
+  );
+  const projectHost = project?.host === "local" ? null : (project?.host ?? ssh?.host ?? null);
+  const launchDraft = useTerminalLaunchDraft(
+    defaultLaunchHost,
+    menuOpen,
+    project?.scope && projectHost === defaultLaunchHost ? project.scope : undefined,
+  );
   const handleMenuOpenChange = useCallback((open: boolean) => {
     if (open) setLaunchHost(undefined);
     setMenuOpen(open);
@@ -168,6 +145,7 @@ export default function Terminals() {
     navigate({ search: next.toString() }, { replace: true });
   }, [params, navigate]);
   const [creating, setCreating] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [closing, setClosing] = useState<Terminal | null>(null);
   const [renaming, setRenaming] = useState<Terminal | null>(null);
@@ -201,6 +179,7 @@ export default function Terminals() {
   const closeTerminal = useCallback(
     async (terminal: Terminal) => {
       setActionError(null);
+      setRemoving(true);
       try {
         await remove(terminal.id);
         setClosing(null);
@@ -220,6 +199,8 @@ export default function Terminals() {
       } catch (e) {
         setClosing(null);
         setActionError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setRemoving(false);
       }
     },
     [remove, terminalId, terminals, navigate, params],
@@ -235,6 +216,32 @@ export default function Terminals() {
 
   const canDuplicate = (terminal: Terminal): boolean =>
     !!info && (terminal.host ? ssh?.supported === true : info.launchers.includes(terminal.kind));
+  const startDevServer = async (terminal: Terminal): Promise<void> => {
+    if (!terminal.project_id || creating) return;
+    setCreating(true);
+    setActionError(null);
+    try {
+      const dev = await create({
+        kind: "shell",
+        ...(terminal.cwd ? { cwd: terminal.cwd } : {}),
+        ...(terminal.host ? { host: terminal.host } : {}),
+        project_id: terminal.project_id,
+        dev: true,
+      });
+      setOptionsOpen(false);
+      navigate(
+        workspaceDestination(
+          `/terminals/${dev.id}`,
+          params.get("project") ?? "all",
+          params.toString(),
+        ),
+      );
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCreating(false);
+    }
+  };
   const duplicateTerminal = async (terminal: Terminal): Promise<void> => {
     if (!canDuplicate(terminal) || creating) return;
     setCreating(true);
@@ -340,7 +347,9 @@ export default function Terminals() {
       className={label ? "w-full justify-start" : "min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"}
       onClick={(event) => {
         optionsButtonRef.current =
-          event.currentTarget.closest("details")?.querySelector("summary") ?? event.currentTarget;
+          event.currentTarget
+            .closest("[data-pane-menu]")
+            ?.querySelector('[data-testid="pane-actions"]') ?? event.currentTarget;
         setOptionsTerminalId(terminal?.id ?? null);
         setOptionsOpen(true);
       }}
@@ -377,7 +386,9 @@ export default function Terminals() {
           className="relative shrink-0 flex flex-col min-h-0 border-r border-outline-variant bg-background"
         >
           <div className="flex shrink-0 items-center gap-1 px-3 py-1.5">
-            <h2 className="min-w-0 flex-1 text-sm font-medium text-on-surface">Sessions</h2>
+            <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-on-surface">
+              Terminals
+            </h2>
             {worktreeManager}
             {newMenu}
           </div>
@@ -516,6 +527,17 @@ export default function Terminals() {
                   <SessionLinks liveSessionId={optionsTerminal.live_session_id} />
                 )}
                 <TerminalCheckout key={optionsTerminal.id} terminal={optionsTerminal} />
+                {optionsTerminal.preview_url && (
+                  <a
+                    data-testid="terminal-preview"
+                    href={optionsTerminal.preview_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center text-sm text-primary underline"
+                  >
+                    Open preview: {optionsTerminal.preview_url}
+                  </a>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
@@ -538,6 +560,16 @@ export default function Terminals() {
                   >
                     Duplicate tab
                   </Button>
+                  {optionsTerminal.project_id && !optionsTerminal.dev && (
+                    <Button
+                      variant="outline"
+                      data-testid="terminal-start-dev"
+                      disabled={creating}
+                      onClick={() => void startDevServer(optionsTerminal)}
+                    >
+                      {creating ? "Starting…" : "Start dev server"}
+                    </Button>
+                  )}
                 </div>
                 <Button
                   variant="outline"
@@ -565,6 +597,7 @@ export default function Terminals() {
         title="Close terminal"
         description={`"${closing?.name ?? ""}" is still running. Closing it kills the process.`}
         confirmLabel="Close"
+        isPending={removing}
         onConfirm={() => closing && void closeTerminal(closing)}
         onCancel={() => setClosing(null)}
       />

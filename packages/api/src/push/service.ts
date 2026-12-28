@@ -1,9 +1,14 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import { createLogger } from "@orc/core/logger";
-import type { PushMessage, PushTopic } from "@orc/core/push";
-import { getSqlite } from "@orc/db/client";
-import { currentHumanRequest, HumanRequestStore } from "@orc/db/human-requests";
-import { PushStore, type PushTarget } from "@orc/db/push";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { createLogger } from "@orcai/core/logger";
+import type { PushMessage, PushTopic } from "@orcai/core/push";
+import { getSqlite } from "@orcai/db/client";
+import {
+  currentHumanRequest,
+  HumanRequestStore,
+  humanRequestFolder,
+} from "@orcai/db/human-requests";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { PushStore, type PushTarget } from "@orcai/db/push";
 import webpush from "web-push";
 
 const logger = createLogger("push");
@@ -98,7 +103,20 @@ export function truncate(text: string, max: number): string {
   return single.length <= max ? single : `${single.slice(0, max - 1)}…`;
 }
 
-export function attentionMessage(request: HumanRequest): PushMessage {
+export function sessionWaitingMessage(event: {
+  id: string;
+  backend: string;
+  project?: string | null;
+}): PushMessage {
+  return {
+    title: event.project ? `${event.project} · Waiting for you` : "Waiting for you",
+    body: `${event.backend} is waiting for you.`,
+    url: `/sessions?session=${encodeURIComponent(event.id)}&project=all`,
+    tag: `waiting:${event.id}`,
+  };
+}
+
+export function attentionMessage(request: HumanRequest, project?: string | null): PushMessage {
   const verb =
     request.input.kind === "command"
       ? "Command requested"
@@ -106,9 +124,11 @@ export function attentionMessage(request: HumanRequest): PushMessage {
         ? "Approval needed"
         : "Question";
   return {
-    title: `${verb} · ${request.input.origin.backend}`,
+    title: project
+      ? `${project} · ${verb} · ${request.input.origin.backend}`
+      : `${verb} · ${request.input.origin.backend}`,
     body: truncate(request.input.prompt, 180),
-    url: "/attention",
+    url: `/activity?notifications=open&request=${encodeURIComponent(request.id)}`,
     tag: `attention:${request.id}`,
   };
 }
@@ -122,16 +142,64 @@ export async function notifyPendingAttention(
   if (!targets.length) return;
   for (const entry of humanRequests.list()) {
     const request = currentHumanRequest(humanRequests, entry.id);
-    if (request.status !== "pending") continue;
+    if (request.status !== "pending" || humanRequests.isSnoozed(request)) continue;
+    const project = notificationProjectLabel(
+      humanRequests.db,
+      request.input.project_id,
+      humanRequestFolder(humanRequests.db, request.input),
+    );
     for (const target of targets) {
       if (!humanRequests.reserveNotification(request, ATTENTION_CHANNEL, target.id, false))
         continue;
-      const result = await sendPush(null, attentionMessage(request), target.id, deps);
+      const result = await sendPush(null, attentionMessage(request, project), target.id, deps);
       // Expired devices are gone, so mark them done too; transient failures retry after the lease.
       if (result.sent || result.expired)
         humanRequests.notificationSent(request.id, ATTENTION_CHANNEL, target.id);
     }
   }
+}
+
+export function jobPushMessage(event: {
+  id: string;
+  title: string;
+  body: string;
+  path: string;
+}): PushMessage {
+  const base = "https://orc.invalid";
+  const link = new URL(event.path, base);
+  return {
+    title: event.title.slice(0, 200),
+    body: event.body.slice(0, 500),
+    url: link.origin === base ? `${link.pathname}${link.search}${link.hash}` : "/jobs",
+    tag: `job:${event.id}`,
+  };
+}
+
+export async function notifyPendingJobPushes(deps: PushDeps = defaultDeps()): Promise<void> {
+  for (const target of deps.store.targets("jobs")) {
+    const cursor = deps.store.claimJobCursor(target.id);
+    for (const event of deps.store.pendingJobPushes(target.id, cursor)) {
+      if (!deps.store.reserveJobPush(event.id, target.id)) continue;
+      const result = await sendPush("jobs", jobPushMessage(event), target.id, deps);
+      if (result.sent || result.expired) deps.store.finishJobPush(event.id, target.id);
+    }
+  }
+}
+
+export function startJobPush(): () => void {
+  const deps = defaultDeps();
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    notifyPendingJobPushes(deps)
+      .catch((err) => logger.error("Job push scan failed", err))
+      .finally(() => {
+        busy = false;
+      });
+  }, ATTENTION_SCAN_MS);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 export function startAttentionPush(): () => void {

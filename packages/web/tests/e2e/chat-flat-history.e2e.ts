@@ -1,6 +1,12 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { openChatHistory, waitHistoryClosed } from "./_chat-ui";
+import {
+  hideSession,
+  openChatHistory,
+  searchSessions,
+  sessionViewAction,
+  waitHistoryClosed,
+} from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -50,7 +56,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
       route.fulfill({ json: { threads: summaries } }),
     );
     await page.route("**/api/sessions/live?**", (route) =>
@@ -284,8 +290,10 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads } }));
-    await page.route(`**/api/chat/threads/${active.id}`, (route) =>
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: { threads } }),
+    );
+    await page.route(`**/api/chat/threads/${active.id}{,?window=tail}`, (route) =>
       route.fulfill({ json: active }),
     );
     await page.route(`**/api/chat/threads/${active.id}/live`, (route) =>
@@ -344,7 +352,9 @@ for (const width of [1440, 390]) {
       "aria-current",
       "true",
     );
-    await expect(rows.last().getByTestId("chat-tab-close")).toBeVisible();
+    await rows.last().getByTestId("chat-session-actions").click();
+    await expect(page.getByTestId("chat-tab-close")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(rows.last()).toHaveAttribute("data-history-open", "true");
     await expect(rows.last().getByTestId("chat-session-status")).toHaveAttribute(
       "data-state",
@@ -357,6 +367,7 @@ for (const width of [1440, 390]) {
     );
 
     await page.screenshot({ path: testInfo.outputPath(`flat-history-${width}.png`) });
+    await searchSessions(page, "");
     const search = page.getByTestId("chat-session-search");
     for (const [query, title] of [
       ["Newest saved", titles[0]],
@@ -414,10 +425,12 @@ test("loading older history preserves one descending list and does not pin an ol
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({ json: { threads: summaries } }),
   );
-  await page.route(`**/api/chat/threads/${oldest.id}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${oldest.id}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${oldest.id}/live`, (route) =>
     route.fulfill({ status: 204 }),
   );
@@ -447,7 +460,7 @@ test("loading older history preserves one descending list and does not pin an ol
 });
 
 for (const width of [1440, 390]) {
-  test(`a closed session needing input stays visible in the same flat history at ${width}px`, async ({
+  test(`removing a session needing input hides it until hidden sessions are shown at ${width}px`, async ({
     page,
   }, testInfo) => {
     const config = ChatSettingsSchema.parse({ agent: "codex" });
@@ -513,7 +526,9 @@ for (const width of [1440, 390]) {
       "data-state",
       "needs-you",
     );
-    await pending.getByTestId("chat-tab-close").click();
+    await hideSession(page, pending);
+    await expect(pending).toHaveCount(0);
+    await sessionViewAction(page, "chat-session-hidden");
     await expect(pending).toBeVisible();
     await expect(pending).toHaveAttribute("data-history-open", "false");
     await expect(pending.getByTestId("chat-session-status")).toHaveAttribute(

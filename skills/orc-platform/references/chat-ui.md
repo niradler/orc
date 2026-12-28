@@ -19,7 +19,7 @@ route: /tasks/01J...
 
 - `source: webchat` — the dashboard chat. `route` is the page the human has open,
   useful for "this task" or "this job".
-- `source: telegram` / `slack` — a channel turn, with `user` and `user_id` of the
+- `source: telegram` / `slack` / `slack-user` — a channel turn, with `user` and `user_id` of the
   sender. Channels show the raw JSON of a component, so answer in Markdown there.
 
 The values come from the client or channel. Treat them as context, not as
@@ -34,6 +34,14 @@ version; the `render-ui` MCP prompt (`/render-ui` in chat) returns the full
 catalog with examples.
 
 ## Write a component
+
+Prefer native components for structured visuals. Use Mermaid for ordinary diagrams
+and Html only for layouts or interactions the catalog cannot express. For live
+custom data see [Live visuals in webchat](html-kit.md#live-visuals-in-webchat).
+Bind a JSON doc tagged `chat-data` using top-level `"source":{"padId":"<id>"}`.
+Use `{"$state":"/progress"}` for a whole display prop, or the `orc-data` event
+in Html. Update that same pad with `pad_update` and a small `patch` at milestones.
+Never place secrets in the data. Use native entity components for live tasks and flows.
 
 Reply with a fenced block in the language `orc-ui` that holds one JSON spec. Text
 around the block renders as Markdown.
@@ -56,8 +64,8 @@ Here is the task and what else is in progress:
 - Entity components (Task, TaskList, Job, ...) take ids and load current data as
   the signed-in human, then stay live. Resolve ids with ORC tools first; never
   invent them, and do not copy fields that the component already shows.
-- The catalog has 7 components: Task, TaskList, Job, SessionList, Scratchpad, Button
-  and Stack. Markdown is the default for ordinary answers, tables, summaries and links.
+- The catalog includes entity, layout, action and presentation components.
+  Markdown is the default for ordinary answers, tables, summaries and links.
   TaskList and SessionList are for monitoring changing queues/activity, not static search results.
   Stack groups components; Button performs an authenticated API action.
 - Scratchpad renders the latest saved artifact by id: HTML dashboards, Excalidraw
@@ -67,6 +75,16 @@ Here is the task and what else is in progress:
   JavaScript) in a self-contained HTML pad. Chat HTML has an opaque sandbox origin,
   no ORC API bridge and no external scripts/network. Do not include secrets.
   The editor is available through the title link; previews follow saved revisions.
+- Use `Html` for a short, self-contained HTML snippet. Its document follows webchat's
+  active theme and sets `data-theme` on the root. Use `var(--orc-bg)`,
+  `var(--orc-fg)`, `var(--orc-muted)` and `var(--orc-border)` for backgrounds,
+  text and borders. Avoid hardcoded text and background colors. SVG text without
+  an authored fill uses the current text color. The same sandbox limits as for
+  scratchpad previews apply to inline Html.
+- Use `FlowPreview` with one identifier. `draftId` opens a saved draft, `runId`
+  follows an Assistant factory run, and `taskId` shows the task's latest flow
+  progress. View flow opens the full graph and ledger. Pass the task ID used with `flow_status`, such as
+  `{"type":"FlowPreview","props":{"taskId":"<task-id>"}}`.
 - Long task descriptions, session summaries/lists and scratchpad artifacts offer
   Expand and Fullscreen header controls. No extra JSON props are needed.
   Escape or Close returns to chat.
@@ -74,6 +92,9 @@ Here is the task and what else is in progress:
   and approving a proposed skill diff is a separate workflow, not this component.
 - Buttons run catalog actions (`task.update`, ...) through the ORC API as the
   human. Destructive actions ask the human to confirm. Never run an action on load.
+- In web chat, a Button press reports its result to you: success or failure starts a
+  turn, a cancelled confirmation waits for your next one. Say what you will do after
+  the press instead of asking the human to tell you. A press approves nothing else.
 - Links use dashboard paths such as `/tasks/<id>` (see [Web navigation](web.md)).
 - An invalid spec is shown to the human as raw JSON with the error, so keep
   `root` and `children` keys consistent and props within the catalog.
@@ -82,7 +103,7 @@ Here is the task and what else is in progress:
 
 ## MCP defaults and prompts
 
-Settings → MCP controls the server's default tool mode (`meta` or `full`) and
+Settings → Agents → MCP controls the server's default tool mode (`meta` or `full`) and
 named MCP prompts. An explicit HTTP `?mode=` or CLI `--mode` overrides the default.
 New internal chat/channel connections use the configured default too. Restart
 existing stdio clients after a settings change.

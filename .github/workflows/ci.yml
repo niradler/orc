@@ -1,44 +1,52 @@
 name: CI
 
-# PR runs disabled (no Actions credit); the same gates run locally via
-# .githooks/pre-commit -> scripts/ci-local.ts. Run manually from the Actions tab if needed.
 on:
+  # Manual only while the homelab runner is offline. Keep the local pre-push gate.
   workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.triggering_actor }}
+  cancel-in-progress: true
 
 jobs:
-  ci:
-    runs-on: ubuntu-latest
+  changed:
+    if: >-
+      github.repository == 'niradler/orc' &&
+      github.actor == 'niradler' &&
+      github.triggering_actor == 'niradler'
+    runs-on: homelab
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          bun-version: latest
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.23.0
+          package-manager-cache: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Lint
-        run: bun run lint
+      # The runner image bakes Chromium for the pinned Playwright version into a
+      # read-only PLAYWRIGHT_BROWSERS_PATH, so the installer cannot lock that path.
+      - name: Verify the baked Playwright browser is usable
+        working-directory: packages/web
+        run: |
+          binary=$(bun -e "process.stdout.write(require('@playwright/test').chromium.executablePath())")
+          test -x "$binary" || {
+            echo "::error::No Chromium at $binary. Rebuild the runner image for the @playwright/test version in this checkout, then re-dispatch."
+            exit 1
+          }
 
-      - name: Format check
-        run: bunx biome format ./packages
-
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: Test
-        run: bun run --filter '!@orc/web' test
-
-      - name: Dependency security regressions
-        run: bun test scripts/dependency-security.test.ts
-
-      # @orc/web is excluded above because its `test` script drives Playwright,
-      # which needs a browser (see e2e.yml). Its browser-free unit tests still
-      # belong on every PR.
-      - name: Web unit tests
-        run: bun run --filter @orc/web test:unit
+      - name: Changed packages, sanity, type and security gates
+        run: bun run ci:pr

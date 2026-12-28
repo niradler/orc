@@ -1,4 +1,6 @@
+import { TERMINAL_LAUNCH_SUPPORT } from "@orcai/core/chat-options";
 import type { CreateTerminalInput, TerminalKind } from "@/api/client";
+import type { PermissionMode } from "@/lib/composer-chips";
 
 export const CWD_KEY = "orc_terminal_cwd";
 export const WORKTREE_KEY = "orc_terminal_worktree";
@@ -49,4 +51,10 @@ export function launchRequest(
     ...(folder ? { cwd: folder } : {}),
     ...(worktree && kind !== "shell" && folder ? { worktree: true } : {}),
   };
+}
+
+export function terminalModes(agent: string): PermissionMode[] {
+  return (TERMINAL_LAUNCH_SUPPORT[agent]?.modes ?? []).filter(
+    (mode) => mode !== "default" || agent === "codex",
+  );
 }

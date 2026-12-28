@@ -1,11 +1,13 @@
-import { discoverAgentModels, listRegisteredBackends } from "@orc/agent-runtime";
-import type { ChannelConnection } from "@orc/core/channels";
-import { ChannelBuiltinCommands, channelCommand, channelCommands } from "@orc/core/channels";
-import { enabledAgents } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { hostIsDirectory, resolveExecHost } from "@orc/core/exec-host";
-import type { GatewayMode } from "@orc/core/types";
-import { getSqlite } from "@orc/db/client";
+import { discoverAgentModels, listRegisteredBackends } from "@orcai/agent-runtime";
+import type { ChannelConnection } from "@orcai/core/channels";
+import { ChannelBuiltinCommands, channelCommand, channelCommands } from "@orcai/core/channels";
+import { enabledAgents } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { sessionMessageBackend } from "@orcai/core/session-messages";
+import type { GatewayMode } from "@orcai/core/types";
+import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import {
   createGatewaySession,
   getActiveGatewaySession,
@@ -74,10 +76,13 @@ export function channelHelp(connection: ChannelConnection): string {
     "Use the buttons to choose a project, agent, model or session, and restore the agent or model default.",
   ].join("\n");
 }
-export async function ensureChannelSession(input: ChannelConversation) {
+export async function ensureChannelSession(
+  input: ChannelConversation & { fresh?: boolean; permissionMode?: string },
+) {
   const active = await getActiveGatewaySession(input.chatKey);
   const backend = input.mode.replace(/^agent:/, "");
   if (
+    !input.fresh &&
     active &&
     active.status !== "stopped" &&
     active.backend === backend &&
@@ -90,6 +95,9 @@ export async function ensureChannelSession(input: ChannelConversation) {
     cwd: input.cwd,
     mode: input.mode,
     title: `${backend} conversation`,
+    ...(input.permissionMode && input.permissionMode !== "default"
+      ? { permissionMode: input.permissionMode }
+      : {}),
   });
   await updateGatewaySession(session.id, {
     project_id: input.projectId,
@@ -103,7 +111,8 @@ export async function channelDirectCommand(
   const command = channelCommand(input.text);
   if (!command) return null;
   const active = await getActiveGatewaySession(input.chatKey);
-  const current = active?.project_id === input.projectId ? active : null;
+  const current =
+    active?.project_id === input.projectId && active.chat_id === input.chatKey ? active : null;
   const agent = input.mode.replace(/^agent:/, "");
   const pageMatch = command.args.match(/^page (\d{1,6})$/);
   const page = Number(pageMatch?.[1] ?? 0);
@@ -233,6 +242,63 @@ export async function channelDirectCommand(
       buttons: channelControls(),
     };
   }
+  if (command.name === "send") {
+    const allowed = input.allowedProjects;
+    const sessions = getSqlite()
+      .query<
+        {
+          id: string;
+          backend: string;
+          title: string | null;
+          runtime_session_id: string;
+          status: string;
+        },
+        string[]
+      >(
+        `SELECT id, backend, title, runtime_session_id, status FROM gateway_sessions
+         WHERE status <> 'stopped' AND runtime_session_id IS NOT NULL
+         ${allowed.length ? `AND project_id IN (${allowed.map(() => "?").join(",")})` : ""}
+         ORDER BY COALESCE(last_activity_at, 0) DESC LIMIT 40`,
+      )
+      .all(...allowed);
+    const [targetArg = "", ...rest] = command.args.split(/\s+/).filter(Boolean);
+    if (!targetArg || !rest.length)
+      return {
+        text: targetArg
+          ? "Send the note as /send <session id> <message>."
+          : "Choose a live session, then send /send <session id> <message>.",
+        buttons: [
+          ...sessions.slice(page * 8, page * 8 + 8).map((session) => [
+            {
+              label: `${sessionMessageBackend(session.backend)} · ${session.title?.slice(0, 24) ?? session.id.slice(-6)}`,
+              value: `/send ${session.id}`,
+            },
+          ]),
+          [{ label: "Chat controls", value: "/status" }],
+        ],
+      };
+    const target =
+      sessions.find((session) => session.id === targetArg) ??
+      (/^\d+$/.test(targetArg)
+        ? sessions[Number(targetArg) - 1]
+        : sessions.find((session) => session.id.endsWith(targetArg)));
+    if (!target) return { text: "Session is unavailable. Use /send to list live sessions." };
+    try {
+      const queued = new SessionMessageStore(getSqlite()).create(
+        { session_id: target.id, body: rest.join(" ") },
+        { kind: "channel", label: "human relay (channel chat)" },
+      );
+      return {
+        text: `Queued message ${queued.id} for ${sessionMessageBackend(target.backend)} session ${target.id}. ORC delivers it at that session's next safe point.`,
+        buttons: channelControls(),
+      };
+    } catch (error) {
+      return {
+        text: error instanceof Error ? error.message : "Could not queue that message.",
+        buttons: channelControls(),
+      };
+    }
+  }
   if (command.name === "session" || command.name === "sessions") {
     const [operation = "list", argument = ""] =
       command.name === "sessions" ? ["list"] : (command.args || "list").split(/\s+/);
@@ -312,8 +378,10 @@ export function channelPrompt(connection: ChannelConnection, text: string): stri
   const command = channelCommand(text);
   const shortcut =
     command && channelCommands(connection.config).find((c) => c.command === command.name);
-  if (!shortcut)
+  if (!shortcut) {
+    if (connection.provider === "github") return text.replace(/^\/orc\s*/i, "");
     return command ? `/${command.name}${command.args ? ` ${command.args}` : ""}` : text;
+  }
   const prompt = shortcut.prompt.replace(/\$ARGUMENTS/g, () => command.args);
   return shortcut.prompt.includes("$ARGUMENTS") || !command.args
     ? prompt

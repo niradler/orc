@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { AuditLog } from "../audit.js";
 import { createDb, getSqlite } from "../client.js";
-import { installMemories, MemoryStore } from "../memories.js";
+import { GLOBAL_MEMORY, installMemories, MemoryStore } from "../memories.js";
 
 let sqlite: Database;
 let store: MemoryStore;
@@ -204,4 +204,68 @@ describe("installMemories", () => {
     expect(store.get("p1", "kept").content).toBe("Content of kept");
     expect(create("after").name).toBe("after");
   });
+});
+
+test("should share only explicit facts and override before filtering and limiting", () => {
+  const assistant = new MemoryStore(sqlite, {
+    principal: { kind: "agent", instance: "assistant", thread: "turn" },
+  });
+  const fact = {
+    project_id: GLOBAL_MEMORY,
+    name: "timezone",
+    description: "shared",
+    content: "UTC",
+    priority: 100,
+  };
+  expect(() => store.create({ ...fact, author: "assistant", session_id: "turn" })).toThrow(
+    "verified writer",
+  );
+  assistant.create(fact);
+  create("private-note");
+  for (const project of ["p1", "p2"])
+    expect(store.context(project, 1)[0]).toMatchObject({
+      name: "timezone",
+      project_id: GLOBAL_MEMORY,
+    });
+  create("timezone", { priority: 1 });
+  expect(store.effective(["p1"], { q: "shared" })).toEqual([]);
+  expect(store.context("p1", 1)[0]?.project_id).toBe("p1");
+  expect(store.context("p2", 10).map((row) => row.name)).toEqual(["timezone"]);
+  expect(store.list(GLOBAL_MEMORY)).toHaveLength(1);
+  expect(store.list(null)).toHaveLength(2);
+});
+
+test("should check current grants on every global write and preserve verified attribution", () => {
+  sqlite.exec("INSERT INTO assistant_bindings(instance_id,project_id) VALUES('helper','p1')");
+  const human = new MemoryStore(sqlite, { principal: { kind: "operator" } });
+  const agent = new MemoryStore(sqlite, {
+    principal: { kind: "agent", instance: "helper", thread: "live" },
+  });
+  expect(() => agent.setGlobalWriter("helper", true)).toThrow("Operator");
+  human.setGlobalWriter("helper", true);
+  agent.create({
+    project_id: GLOBAL_MEMORY,
+    name: "shared",
+    description: "fact",
+    content: "one",
+    author: "fake",
+  });
+  const change = store.history(GLOBAL_MEMORY, "shared")[0];
+  if (!change) throw new Error("Missing creation history");
+  expect(change).toMatchObject({ author: "agent:helper", session_id: "live" });
+  agent.update(GLOBAL_MEMORY, "shared", { content: "two" }, { reason: "new guidance" });
+  const latest = store.history(GLOBAL_MEMORY, "shared")[0];
+  if (!latest) throw new Error("Missing update history");
+  expect(latest.reason).toBe("new guidance");
+  human.setGlobalWriter("helper", false);
+  expect(() => agent.update(GLOBAL_MEMORY, "shared", { content: "two" })).toThrow(
+    "verified writer",
+  );
+  expect(() => agent.remove(GLOBAL_MEMORY, "shared")).toThrow("verified writer");
+  expect(() =>
+    agent.revert(GLOBAL_MEMORY, "shared", change.id, latest.id, { reason: "undo" }),
+  ).toThrow("verified writer");
+  expect(store.history(GLOBAL_MEMORY, "shared")).toHaveLength(2);
+  human.revert(GLOBAL_MEMORY, "shared", change.id, latest.id, { reason: "undo" });
+  expect(store.list(GLOBAL_MEMORY)).toEqual([]);
 });

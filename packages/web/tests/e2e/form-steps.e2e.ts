@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { openFinalFormStep } from "./_form-ui";
 import { apiGet, gotoView, tid } from "./_helpers";
 
 async function footerFits(page: Page, dialog: Locator, width: number) {
@@ -38,28 +39,28 @@ for (const width of [1440, 390, 320]) {
     await gotoView(page, "jobs");
     await page.getByTestId("new-job-button").click();
     const dialog = page.getByTestId("form-dialog");
-    await expect(dialog.getByRole("tab", { name: "Details", exact: true })).toHaveAttribute(
+    await expect(dialog.getByRole("tab", { name: "Trigger", exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     await expect(page.getByTestId("job-submit")).toHaveCount(0);
     await footerFits(page, dialog, width);
     // Direct tab navigation is allowed, but final validation must reveal the first invalid field.
-    await page.getByTestId("form-step-automation").click();
+    await page.getByTestId("form-step-settings").click();
     await page.getByTestId("job-submit").click();
     await expect(page.getByTestId("job-name-input")).toBeFocused();
     const name = tid("step-job");
     await page.getByTestId("job-name-input").fill(name);
-    await page.getByTestId("form-step-automation").click();
+    await page.getByTestId("form-step-settings").click();
     await page.getByTestId("job-submit").click();
     await expect(page.getByTestId("job-command-input")).toBeFocused();
     await page.getByTestId("job-command-input").fill("echo step-draft");
-    await dialog.getByLabel("Timeout in seconds").fill("0");
     await page.getByTestId("form-step-next").click();
+    await dialog.getByLabel("Timeout (seconds)", { exact: true }).fill("0");
+    await page.getByTestId("job-submit").click();
     expect(writes).toEqual({ posts: 0, patches: 0 });
-    await expect(dialog.getByLabel("Timeout in seconds")).toBeFocused();
-    await dialog.getByLabel("Timeout in seconds").fill("321");
-    await page.getByTestId("form-step-next").click();
+    await expect(dialog.getByLabel("Timeout (seconds)", { exact: true })).toBeFocused();
+    await dialog.getByLabel("Timeout (seconds)", { exact: true }).fill("321");
     expect(writes).toEqual({ posts: 0, patches: 0 });
     await expect(page.getByTestId("job-create-enabled")).not.toBeChecked();
     await page.getByTestId("form-step-back").click();
@@ -68,7 +69,7 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("form-step-back").click();
     expect(writes).toEqual({ posts: 0, patches: 0 });
     await expect(page.getByTestId("job-name-input")).toHaveValue(name);
-    await page.getByTestId("form-step-automation").click();
+    await page.getByTestId("form-step-settings").click();
     await footerFits(page, dialog, width);
     await page.screenshot({ path: info.outputPath("job-automation.png") });
     expect(writes).toEqual({ posts: 0, patches: 0 });
@@ -84,9 +85,9 @@ for (const width of [1440, 390, 320]) {
     expect(saved.timeout_secs).toBe(321);
     const row = page.locator(`[data-testid="job-row"][data-job-id="${saved.id}"]`);
     await row.getByTestId("job-edit").click();
-    await page.getByTestId("form-step-execution").click();
+    await page.getByTestId("form-step-destination").click();
     await page.getByTestId("job-command-input").fill("echo edited-step");
-    await page.getByTestId("form-step-automation").click();
+    await page.getByTestId("form-step-settings").click();
     await page.getByTestId("form-step-back").click();
     expect(writes).toEqual({ posts: 1, patches: 0 });
     await expect(page.getByTestId("job-command-input")).toHaveValue("echo edited-step");
@@ -112,6 +113,7 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("new-project-button").click();
     const dialog = page.getByTestId("form-dialog");
     await page.getByTestId("form-step-configuration").click();
+    await openFinalFormStep(page);
     await page.getByTestId("project-submit").click();
     await expect(page.getByTestId("project-name-input")).toBeFocused();
     const name = tid("step-project");
@@ -121,6 +123,7 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("project-first-task").uncheck();
     await page.getByTestId("project-git-remote-url").fill("https://github.com/acme/steps.git");
     await dialog.getByLabel("Max Workers").fill("0");
+    await openFinalFormStep(page);
     await page.getByTestId("project-submit").click();
     await expect(dialog.getByLabel("Max Workers")).toBeFocused();
     await dialog.getByLabel("Max Workers").fill("2");
@@ -135,6 +138,7 @@ for (const width of [1440, 390, 320]) {
     await footerFits(page, dialog, width);
     await page.screenshot({ path: info.outputPath("project-configuration.png") });
     expect(writes).toEqual({ posts: 0, patches: 0 });
+    await openFinalFormStep(page);
     await page.getByTestId("project-submit").click();
     await expect(dialog).toHaveCount(0);
     expect(writes).toEqual({ posts: 1, patches: 0 });
@@ -158,6 +162,7 @@ for (const width of [1440, 390, 320]) {
     );
     await footerFits(page, edit, width);
     expect(writes).toEqual({ posts: 1, patches: 0 });
+    await openFinalFormStep(page);
     await page.getByTestId("edit-project-submit").click();
     await expect(edit).toHaveCount(0);
     expect(writes).toEqual({ posts: 1, patches: 1 });
@@ -188,8 +193,10 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("task-submit").click();
     await expect(page.getByTestId("task-title-input")).toBeFocused();
     const title = tid("step-task");
+    const body = "Acceptance checks survive step navigation.";
     await page.getByTestId("task-title-input").fill(title);
-    await page.getByTestId("task-body-input").fill("Acceptance checks survive step navigation.");
+    await page.getByTestId("task-body-input").fill(body);
+    await expect(page.getByTestId("task-body-input-native")).toHaveValue(body);
     await page.getByTestId("form-step-next").click();
     expect(writes).toEqual({ posts: 0, patches: 0 });
     await dialog.getByLabel("Skill override", { exact: true }).fill("step-skill");
@@ -203,7 +210,7 @@ for (const width of [1440, 390, 320]) {
     await page.getByTestId("form-step-back").click();
     expect(writes).toEqual({ posts: 0, patches: 0 });
     await expect(page.getByTestId("task-title-input")).toHaveValue(title);
-    await expect(page.getByTestId("task-body-input")).toHaveValue(
+    await expect(page.getByTestId("task-body-input-native")).toHaveValue(
       "Acceptance checks survive step navigation.",
     );
     await page.getByTestId("form-step-advanced").click();

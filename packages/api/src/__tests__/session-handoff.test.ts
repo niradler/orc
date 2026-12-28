@@ -2,17 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { hostRuntime } from "@orc/core/exec-host";
+import { resetConfig } from "@orcai/core/config";
+import { hostRuntime } from "@orcai/core/exec-host";
 import {
   MAX_HANDOFF_BYTES,
   type SessionBundle,
   type SessionHandoffInput,
   SessionHandoffSchema,
-} from "@orc/core/session-handoff";
-import { getDb } from "@orc/db/client";
-import { gateway_sessions, projects, session_handoffs } from "@orc/db/schema";
-import { executeTool } from "@orc/mcp/tools";
+} from "@orcai/core/session-handoff";
+import { getDb } from "@orcai/db/client";
+import { gateway_sessions, projects, session_handoffs } from "@orcai/db/schema";
+import { executeTool } from "@orcai/mcp/tools";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { handoffAdapters } from "../handoffs/adapters.js";
@@ -22,7 +22,7 @@ import { createApp } from "../server.js";
 import { TerminalManager } from "../terminals/manager.js";
 import { setTerminalManager } from "../terminals/service.js";
 import type { PtyHandle, SpawnOptions } from "../terminals/spawn.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "orc-handoff-")));
 const remote = join(root, "remote.git");
@@ -226,7 +226,7 @@ beforeAll(async () => {
   setTerminalManager(manager);
 });
 
-afterAll(() => {
+afterAll(async () => {
   if (originalPath === undefined) delete process.env.PATH;
   else process.env.PATH = originalPath;
   manager.shutdown();
@@ -236,7 +236,8 @@ afterAll(() => {
   else process.env.ORC_API_BASE = originalApiBase;
   delete process.env.ORC_TERMINALS_ENABLED;
   teardownTestApp();
-});
+  await removeTempTree(root);
+}, 20_000);
 
 describe("native session handoff", () => {
   test("should create and inspect a handoff without a bearer token in open mode", async () => {
@@ -367,6 +368,23 @@ describe("native session handoff", () => {
     expect((await service.get(handoff.id)).status).toBe("resumed");
   });
 
+  test("should resume a moved session's terminal with its source permission mode", async () => {
+    const handoff = await create("claude", { permission_mode: "acceptEdits" });
+    const ready = await handoffResponse(await upload(handoff.upload_url, bundle()));
+    expect(ready.status).toBe("ready");
+    const live = await getDb().query.gateway_sessions.findFirst({
+      where: eq(gateway_sessions.id, ready.live_session_id as string),
+    });
+    expect(live?.permission_mode).toBe("acceptEdits");
+    const started = await req(app, "POST", "/terminals", {
+      live_session_id: ready.live_session_id,
+    });
+    expect(started.status).toBe(201);
+    const argv = launches.at(-1)?.argv ?? [];
+    expect(argv).toContain(ready.session_id);
+    expect(argv.slice(-2)).toEqual(["--permission-mode", "acceptEdits"]);
+  });
+
   test("should refuse to launch an imported checkout that changed before its first resume", async () => {
     const handoff = await create();
     const ready = await handoffResponse(await upload(handoff.upload_url, bundle()));
@@ -479,7 +497,7 @@ describe("native session handoff", () => {
         [
           process.execPath,
           "-e",
-          `import { executeTool } from '@orc/mcp/tools'; const result = JSON.parse(await executeTool('session_handoff', ${JSON.stringify(input())})); if (result.status !== 'pending') throw new Error('Unexpected status'); console.log('API_ONLY_OK');`,
+          `import { executeTool } from '@orcai/mcp/tools'; const result = JSON.parse(await executeTool('session_handoff', ${JSON.stringify(input())})); if (result.status !== 'pending') throw new Error('Unexpected status'); console.log('API_ONLY_OK');`,
         ],
         {
           cwd: join(import.meta.dir, "../.."),
@@ -505,7 +523,9 @@ describe("native session handoff", () => {
 
   test("should construct POSIX native destinations for an SSH host without copying message paths", () => {
     const request = { ...input("codex"), remote: "origin", subdirectory: "" };
-    const files = handoffAdapters.codex.installFiles(
+    const install = handoffAdapters.codex.installFiles;
+    if (!install) throw new Error("codex adapter installs files");
+    const files = install(
       bundle("codex"),
       request,
       sourceId,
@@ -575,7 +595,9 @@ describe("native session handoff", () => {
     const handoff = await create();
     const row = await service.get(handoff.id);
     const cwd = join(target, ".orc", "worktrees", row.id);
-    const destination = handoffAdapters.claude.installFiles(
+    const install = handoffAdapters.claude.installFiles;
+    if (!install) throw new Error("claude adapter installs files");
+    const destination = install(
       bundle(),
       row.request,
       row.session_id,
@@ -632,7 +654,9 @@ describe("native session handoff", () => {
     const handoff = await create("claude", { project: "handoff-deleted-project" });
     const ready = await handoffResponse(await upload(handoff.upload_url, bundle()));
     expect(ready.status).toBe("ready");
-    expect((await req(app, "DELETE", "/projects/handoff-deleted-project")).status).toBe(204);
+    expect((await req(app, "DELETE", "/projects/handoff-deleted-project?ttl_days=0")).status).toBe(
+      204,
+    );
     const retained = await service.get(handoff.id);
     expect(retained.project_id).toBeNull();
     expect(retained.live_session_id).toBe(ready.live_session_id);

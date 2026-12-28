@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
-import { updateTaskStatus } from "@orc/task-service";
+import { resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
+import { updateTaskStatus } from "@orcai/task-service";
 import { eq } from "drizzle-orm";
 import {
   cancelFlowRun,
@@ -13,6 +13,7 @@ import {
   getActiveFlowRunForTask,
   getLatestFlowRunForTask,
   onTaskStatusChangedExternally,
+  recoverOrphanedTaskStatuses,
   reportNodeOutcome,
   resumeHumanNode,
   startFlowForTask,
@@ -463,6 +464,253 @@ describe("recovery from infrastructure failure", () => {
     expect(taskStatus(taskId)).toBe("blocked");
   });
 
+  test("an infrastructure retry resumes the native session when one exists", async () => {
+    const taskId = await makeTask();
+    await startFlowForTask(taskId);
+    const build = activeNodeRun(taskId);
+    const { cleanupStaleFlowSessions } = await import("../flow-runner.js");
+
+    const sessionId = ulid();
+    const stale = Math.floor(Date.now() / 1000) - 100_000;
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, runtime_session_id, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, 'native-prev', ?, ?, ?)`,
+      )
+      .run(sessionId, taskId, stale, stale, stale);
+    getSqlite()
+      .query("UPDATE flow_node_runs SET status = 'running', gateway_session_id = ? WHERE id = ?")
+      .run(sessionId, build.id);
+
+    expect(await cleanupStaleFlowSessions()).toBe(1);
+    const retry = activeNodeRun(taskId);
+    expect(retry.retry).toBe(1);
+    const resume = getSqlite()
+      .query("SELECT resume_session FROM flow_node_runs WHERE id = ?")
+      .get(retry.id) as { resume_session: number };
+    // The turn died, not the conversation: the retry loads the native session.
+    expect(resume.resume_session).toBe(1);
+  });
+
+  test("a daemon restart settles orphaned workers, frees the slot and resumes", async () => {
+    const taskId = await makeTask();
+    await startFlowForTask(taskId);
+    const build = activeNodeRun(taskId);
+    const { recoverOrphanedFlowSessions, getActiveWorkerCount } = await import("../flow-runner.js");
+
+    // A fresh running session with a native id: only a restart explains the
+    // missing live handle, so the idle sweep must not be what frees the slot.
+    const sessionId = ulid();
+    const now = Math.floor(Date.now() / 1000);
+    const before = getActiveWorkerCount();
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, runtime_session_id, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, 'native-live', ?, ?, ?)`,
+      )
+      .run(sessionId, taskId, now, now, now);
+    getSqlite()
+      .query("UPDATE flow_node_runs SET status = 'running', gateway_session_id = ? WHERE id = ?")
+      .run(sessionId, build.id);
+    expect(getActiveWorkerCount()).toBe(before + 1);
+
+    expect(await recoverOrphanedFlowSessions()).toBe(1);
+
+    const session = getSqlite()
+      .query("SELECT status, last_error FROM gateway_sessions WHERE id = ?")
+      .get(sessionId) as { status: string; last_error: string };
+    expect(session.status).toBe("error");
+    expect(session.last_error).toBe("daemon restarted");
+    expect(getActiveWorkerCount()).toBe(before);
+    const retry = activeNodeRun(taskId);
+    expect(retry).toMatchObject({ node_id: "build", attempt: 1, retry: 1, status: "pending" });
+    const resume = getSqlite()
+      .query("SELECT resume_session FROM flow_node_runs WHERE id = ?")
+      .get(retry.id) as { resume_session: number };
+    expect(resume.resume_session).toBe(1);
+    expect(taskStatus(taskId)).not.toBe("blocked");
+  });
+
+  test("restart recovery releases a claimed task with no node run", async () => {
+    const taskId = await makeTask({ status: "doing", claimed_by: "worker" });
+    const { recoverOrphanedFlowSessions } = await import("../flow-runner.js");
+    const sessionId = ulid();
+    const now = Math.floor(Date.now() / 1000);
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?)`,
+      )
+      .run(sessionId, taskId, now, now);
+
+    expect(await recoverOrphanedFlowSessions()).toBe(1);
+    expect(taskStatus(taskId)).toBe("todo");
+    const claim = getSqlite().query("SELECT claimed_by FROM tasks WHERE id = ?").get(taskId) as {
+      claimed_by: string | null;
+    };
+    expect(claim.claimed_by).toBeNull();
+  });
+});
+
+describe("goal lifetime exemption", () => {
+  /** A worker past the absolute lifetime cap, optionally owned by a goal. */
+  async function agedSession(opts: {
+    goal?: "active" | "stopped" | "none";
+    idle?: boolean;
+  }): Promise<{ taskId: string; sessionId: string }> {
+    const taskId = await makeTask();
+    await startFlowForTask(taskId);
+    const build = activeNodeRun(taskId);
+    const run = getActiveFlowRunForTask(taskId);
+    const now = Math.floor(Date.now() / 1000);
+    const born = now - 100_000; // well past the 120-minute ceiling
+    const activity = opts.idle ? born : now;
+    const sessionId = ulid();
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?, ?)`,
+      )
+      .run(sessionId, taskId, activity, born, activity);
+    getSqlite()
+      .query("UPDATE flow_node_runs SET status = 'running', gateway_session_id = ? WHERE id = ?")
+      .run(sessionId, build.id);
+    if (opts.goal !== "none") {
+      getSqlite()
+        .query(
+          `INSERT INTO goals (id, task_id, flow_run_id, objective, spec, status, created_at, updated_at)
+           VALUES (?, ?, ?, 'keep going', '{}', ?, unixepoch(), unixepoch())`,
+        )
+        .run(ulid(), taskId, run?.id ?? null, opts.goal ?? "active");
+    }
+    return { taskId, sessionId };
+  }
+
+  test("an active goal's chatty worker survives the lifetime ceiling", async () => {
+    const { sessionId } = await agedSession({ goal: "active" });
+    const { cleanupStaleFlowSessions } = await import("../flow-runner.js");
+    expect(await cleanupStaleFlowSessions()).toBe(0);
+    const session = getSqlite()
+      .query("SELECT status FROM gateway_sessions WHERE id = ?")
+      .get(sessionId) as { status: string };
+    expect(session.status).toBe("running");
+  });
+
+  test("an idle goal worker is still reaped — a hung loop is a failure", async () => {
+    const { sessionId } = await agedSession({ goal: "active", idle: true });
+    const { cleanupStaleFlowSessions } = await import("../flow-runner.js");
+    expect(await cleanupStaleFlowSessions()).toBe(1);
+    const session = getSqlite()
+      .query("SELECT status FROM gateway_sessions WHERE id = ?")
+      .get(sessionId) as { status: string };
+    expect(session.status).toBe("error");
+  });
+
+  test("a stopped goal no longer exempts its worker", async () => {
+    await agedSession({ goal: "stopped" });
+    const { cleanupStaleFlowSessions } = await import("../flow-runner.js");
+    expect(await cleanupStaleFlowSessions()).toBe(1);
+  });
+
+  test("without a goal the lifetime ceiling still applies", async () => {
+    await agedSession({ goal: "none" });
+    const { cleanupStaleFlowSessions } = await import("../flow-runner.js");
+    expect(await cleanupStaleFlowSessions()).toBe(1);
+  });
+});
+
+describe("command nodes (goal checks)", () => {
+  const checkFlow = (command: string, metricPattern?: string) => ({
+    name: "test-goal-check",
+    entry: "work",
+    nodes: {
+      work: { kind: "agent", skill: "orc-coder", outcomes: ["submitted"] },
+      check: {
+        kind: "command",
+        command,
+        ...(metricPattern ? { metric_pattern: metricPattern } : {}),
+      },
+      done: { kind: "terminal", task_status: "done" },
+    },
+    edges: [
+      { from: "work", to: "check", when: { always: true } },
+      { from: "check", to: "done", when: { outcome: "passed" } },
+      { from: "check", to: "work", when: { outcome: "failed" } },
+    ],
+  });
+
+  test("a failed check loops back to the worker; a passing check completes", async () => {
+    const taskId = await makeTask({ flow_override: checkFlow("exit 0") });
+    await startFlowForTask(taskId);
+    await completeNode(taskId, "submitted");
+    await drainPendingNodes();
+
+    expect(taskStatus(taskId)).toBe("done");
+    const run = getLatestFlowRunForTask(taskId);
+    expect(run?.status).toBe("completed");
+    expect(run?.vars.check_exit).toBe(0);
+    expect(run?.nodes.find((n) => n.node_id === "check")?.outcome).toBe("passed");
+  });
+
+  test("check vars carry the exit code, metric and stall count across iterations", async () => {
+    const taskId = await makeTask({
+      flow_override: checkFlow("echo coverage 80; exit 1", "coverage (\\d+)"),
+    });
+    await startFlowForTask(taskId);
+    await completeNode(taskId, "submitted");
+    await drainPendingNodes();
+
+    // The check failed, so the graph looped back to the worker — same visit
+    // coordinate rules as any loopback, and the check left its vars behind.
+    let run = getLatestFlowRunForTask(taskId);
+    expect(run?.visits.work).toBe(2);
+    expect(run?.vars.check_exit).toBe(1);
+    expect(run?.vars.check_metric).toBe(80);
+    expect(run?.vars.check_stall).toBe(0);
+    expect(run?.vars.check_output).toContain("coverage 80");
+    expect(activeNodeRun(taskId).node_id).toBe("work");
+
+    // Same metric again → one stalled iteration, the ladder's trigger.
+    await completeNode(taskId, "submitted");
+    await drainPendingNodes();
+    run = getLatestFlowRunForTask(taskId);
+    expect(run?.vars.check_stall).toBe(1);
+    expect(run?.visits.work).toBe(3);
+  });
+
+  test("a command node runs even when the worker pool is saturated", async () => {
+    // Occupy the single worker slot with a running worker; the check must still
+    // run because command nodes hold no worker slot.
+    const blocker = ulid();
+    const now = Math.floor(Date.now() / 1000);
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?)`,
+      )
+      .run(blocker, now, now);
+    try {
+      const taskId = await makeTask({
+        flow_override: {
+          name: "test-check-only",
+          entry: "check",
+          nodes: {
+            check: { kind: "command", command: "exit 0" },
+            done: { kind: "terminal", task_status: "done" },
+          },
+          edges: [{ from: "check", to: "done", when: { outcome: "passed" } }],
+        },
+      });
+      await startFlowForTask(taskId);
+      await drainPendingNodes();
+      expect(taskStatus(taskId)).toBe("done");
+    } finally {
+      getSqlite().query("DELETE FROM gateway_sessions WHERE id = ?").run(blocker);
+    }
+  });
+});
+
+describe("halting and revisiting retried nodes", () => {
   test("halting a run cancels the live retry, not the row it replaced", async () => {
     // A visit can own several rows once retried. Cancelling by
     // (run, node, attempt) alone picked one arbitrarily — the already-failed
@@ -972,7 +1220,7 @@ describe("cross-run budget accounting", () => {
 
     // A human weighing in resets the budget — otherwise the park is permanent
     // and every cycle appends another "not converging" comment.
-    const { addTaskComment } = await import("@orc/task-service");
+    const { addTaskComment } = await import("@orcai/task-service");
     await addTaskComment(taskId, "Rebased on main, try again", "human");
     await getDb()
       .update(tasks)
@@ -1073,5 +1321,329 @@ describe("task eligibility", () => {
     expect(picked.some((t) => t.id === taskId)).toBe(true);
 
     await getDb().update(tasks).set({ claimed_by: null }).where(eq(tasks.id, taskId));
+  });
+});
+
+describe("flow node liveness reconciliation", () => {
+  test("reaps zombie running nodes with dead pids and frees max_workers slots without reaping live nodes", async () => {
+    const { reconcileFlowNodeLiveness, getActiveWorkerCount } = await import("../flow-runner.js");
+    const zombieTaskId = await makeTask();
+    await startFlowForTask(zombieTaskId);
+    const zombieBuild = activeNodeRun(zombieTaskId);
+
+    const liveTaskId = await makeTask();
+    await startFlowForTask(liveTaskId);
+    const liveBuild = activeNodeRun(liveTaskId);
+
+    const now = Math.floor(Date.now() / 1000);
+    const zombieSessionId = ulid();
+    const liveSessionId = ulid();
+    const deadPid = 999_991;
+    const aliveSiblingPid = 999_992;
+
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, pid, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?, ?, ?)`,
+      )
+      .run(zombieSessionId, zombieTaskId, deadPid, now, now, now);
+    getSqlite()
+      .query(
+        "UPDATE flow_node_runs SET status = 'running', gateway_session_id = ?, started_at = ? WHERE id = ?",
+      )
+      .run(zombieSessionId, now, zombieBuild.id);
+
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, pid, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?, ?, ?)`,
+      )
+      .run(liveSessionId, liveTaskId, aliveSiblingPid, now, now, now);
+    getSqlite()
+      .query(
+        "UPDATE flow_node_runs SET status = 'running', gateway_session_id = ?, started_at = ? WHERE id = ?",
+      )
+      .run(liveSessionId, now, liveBuild.id);
+
+    const before = getActiveWorkerCount();
+    expect(before).toBeGreaterThanOrEqual(2);
+
+    const reconciled = await reconcileFlowNodeLiveness({
+      nowSecs: now,
+      isPidAlive: (pid) => pid === aliveSiblingPid,
+    });
+    expect(reconciled).toBe(1);
+    expect(getActiveWorkerCount()).toBe(before - 1);
+
+    const zombieSession = getSqlite()
+      .query("SELECT status, last_error FROM gateway_sessions WHERE id = ?")
+      .get(zombieSessionId) as { status: string; last_error: string | null };
+    expect(zombieSession.status).toBe("error");
+    expect(zombieSession.last_error).toContain(String(deadPid));
+
+    const zombieRetry = activeNodeRun(zombieTaskId);
+    expect(zombieRetry).toMatchObject({ node_id: "build", status: "pending", retry: 1 });
+
+    const liveSession = getSqlite()
+      .query("SELECT status FROM gateway_sessions WHERE id = ?")
+      .get(liveSessionId) as { status: string };
+    expect(liveSession.status).toBe("running");
+    expect(activeNodeRun(liveTaskId).status).toBe("running");
+
+    const liveRun = getActiveFlowRunForTask(liveTaskId);
+    if (liveRun) await cancelFlowRun(liveRun.id, "test cleanup");
+  });
+
+  test("reaps a running flow node whose backing gateway session already stopped", async () => {
+    const { reconcileFlowNodeLiveness } = await import("../flow-runner.js");
+    const taskId = await makeTask();
+    await startFlowForTask(taskId);
+    const build = activeNodeRun(taskId);
+
+    const now = Math.floor(Date.now() / 1000);
+    const sessionId = ulid();
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, last_error, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'opencode', 'agent:opencode', 'stopped', 'worker', ?, 'process exited', ?, ?)`,
+      )
+      .run(sessionId, taskId, now, now);
+    getSqlite()
+      .query(
+        "UPDATE flow_node_runs SET status = 'running', gateway_session_id = ?, started_at = ? WHERE id = ?",
+      )
+      .run(sessionId, now, build.id);
+
+    expect(await reconcileFlowNodeLiveness({ nowSecs: now })).toBe(1);
+    const retry = activeNodeRun(taskId);
+    expect(retry).toMatchObject({ node_id: "build", status: "pending", retry: 1 });
+  });
+
+  test("never reaps job, kb-digest, remote execution_host, or awaiting_human sessions", async () => {
+    const { reconcileFlowNodeLiveness } = await import("../flow-runner.js");
+    const sqlite = getSqlite();
+    const now = Math.floor(Date.now() / 1000);
+    const aged = now - 600;
+
+    const jobSessionId = ulid();
+    const kbSessionId = ulid();
+    const remoteSessionId = ulid();
+    const humanSessionId = ulid();
+
+    const humanTaskId = await makeTask();
+    await startFlowForTask(humanTaskId);
+    const humanNode = activeNodeRun(humanTaskId);
+
+    const remoteTaskId = await makeTask();
+    await startFlowForTask(remoteTaskId);
+    const remoteNode = activeNodeRun(remoteTaskId);
+
+    sqlite
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, pid, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'job', 'running', 'worker', ?, ?, ?, ?)`,
+      )
+      .run(jobSessionId, process.pid, aged, aged, aged);
+    sqlite
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, pid, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'kb-digest', 'running', 'worker', ?, ?, ?, ?)`,
+      )
+      .run(kbSessionId, process.pid, aged, aged, aged);
+    sqlite
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, execution_host, mode, status, role, task_id, pid, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'devbox-ssh', 'agent:claude', 'running', 'worker', ?, 888123, ?, ?, ?)`,
+      )
+      .run(remoteSessionId, remoteTaskId, aged, aged, aged);
+    sqlite
+      .query(
+        "UPDATE flow_node_runs SET status = 'running', gateway_session_id = ?, started_at = ? WHERE id = ?",
+      )
+      .run(remoteSessionId, aged, remoteNode.id);
+
+    sqlite
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, pid, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?, ?, ?)`,
+      )
+      .run(humanSessionId, humanTaskId, process.pid, aged, aged, aged);
+    sqlite
+      .query(
+        "UPDATE flow_node_runs SET status = 'awaiting_human', gateway_session_id = ?, started_at = ? WHERE id = ?",
+      )
+      .run(humanSessionId, aged, humanNode.id);
+
+    const probedPids: number[] = [];
+    try {
+      const reconciled = await reconcileFlowNodeLiveness({
+        nowSecs: now,
+        isPidAlive: (pid) => {
+          probedPids.push(pid);
+          return false;
+        },
+      });
+      expect(reconciled).toBe(0);
+      expect(probedPids).not.toContain(888123);
+
+      for (const id of [jobSessionId, kbSessionId, remoteSessionId, humanSessionId]) {
+        const row = sqlite.query("SELECT status FROM gateway_sessions WHERE id = ?").get(id) as {
+          status: string;
+        };
+        expect(row.status).toBe("running");
+      }
+      const humanNodeAfter = sqlite
+        .query("SELECT status FROM flow_node_runs WHERE id = ?")
+        .get(humanNode.id) as { status: string };
+      expect(humanNodeAfter.status).toBe("awaiting_human");
+    } finally {
+      for (const taskId of [humanTaskId, remoteTaskId]) {
+        const run = getActiveFlowRunForTask(taskId);
+        if (run) await cancelFlowRun(run.id, "test cleanup");
+      }
+      sqlite
+        .query("DELETE FROM gateway_sessions WHERE id IN (?, ?, ?, ?)")
+        .run(jobSessionId, kbSessionId, remoteSessionId, humanSessionId);
+    }
+  });
+
+  test("concurrent reconcileFlowNodeLiveness calls create at most one retry row for a zombie node", async () => {
+    const { reconcileFlowNodeLiveness } = await import("../flow-runner.js");
+    const taskId = await makeTask();
+    await startFlowForTask(taskId);
+    const build = activeNodeRun(taskId);
+    const now = Math.floor(Date.now() / 1000);
+    const sessionId = ulid();
+    const deadPid = 999_995;
+
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, pid, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?, ?, ?)`,
+      )
+      .run(sessionId, taskId, deadPid, now, now, now);
+    getSqlite()
+      .query(
+        "UPDATE flow_node_runs SET status = 'running', gateway_session_id = ?, started_at = ? WHERE id = ?",
+      )
+      .run(sessionId, now, build.id);
+
+    await Promise.all([
+      reconcileFlowNodeLiveness({ nowSecs: now, isPidAlive: () => false }),
+      reconcileFlowNodeLiveness({ nowSecs: now, isPidAlive: () => false }),
+    ]);
+
+    const retries = nodeRuns(taskId).filter((r) => r.node_id === "build" && r.retry > 0);
+    expect(retries).toHaveLength(1);
+    expect(retries[0]?.retry).toBe(1);
+    expect(retries[0]?.status).toBe("pending");
+  });
+});
+
+describe("recoverOrphanedTaskStatuses", () => {
+  test("returns stale doing and queued tasks to todo but leaves active work alone", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const old = new Date((now - 7200) * 1000);
+    const fresh = new Date(now * 1000);
+    const staleDoing = await makeTask({ status: "doing", updated_at: old });
+    const staleQueued = await makeTask({ status: "queued", updated_at: old });
+    const freshDoing = await makeTask({ status: "doing", updated_at: fresh });
+
+    const activeFlowTask = await makeTask();
+    const flow = await startFlowForTask(activeFlowTask);
+    if (!flow.ok) throw new Error(flow.error);
+    getSqlite()
+      .query("UPDATE tasks SET status = 'doing', updated_at = ? WHERE id = ?")
+      .run(old.getTime() / 1000, activeFlowTask);
+
+    const activeSessionTask = await makeTask({ status: "doing", updated_at: old });
+    const activeSessionId = ulid();
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, task_id, last_activity_at, created_at, updated_at)
+         VALUES (?, '__task-loop__', 'claude', 'agent:claude', 'running', 'worker', ?, ?, ?, ?)`,
+      )
+      .run(
+        activeSessionId,
+        activeSessionTask,
+        old.getTime() / 1000,
+        old.getTime() / 1000,
+        old.getTime() / 1000,
+      );
+
+    const activeFactoryTask = await makeTask({ status: "doing", updated_at: old });
+    const factoryProjectId = ulid();
+    const factoryFlowId = ulid();
+    const factoryRunId = ulid();
+    getSqlite()
+      .query("INSERT INTO projects(id,name) VALUES (?, ?)")
+      .run(factoryProjectId, `factory-${factoryProjectId}`);
+    getSqlite()
+      .query(
+        `INSERT INTO factory_flows(id,project_id,revision,definition,name,updated_at)
+         VALUES (?,?,1,'{}','factory-test',?)`,
+      )
+      .run(factoryFlowId, factoryProjectId, now);
+    getSqlite()
+      .query(
+        `INSERT INTO factory_runs(id,project_id,flow_id,revision,definition,frozen,state,status,
+           task_id,root_id,origin,correlation,cwd,started_at)
+         VALUES (?,?,?,1,'{}','{}','{}','running',?,?,?,?,?,?)`,
+      )
+      .run(
+        factoryRunId,
+        factoryProjectId,
+        factoryFlowId,
+        activeFactoryTask,
+        factoryRunId,
+        `origin-${factoryRunId}`,
+        `correlation-${factoryRunId}`,
+        "/tmp",
+        now,
+      );
+    getSqlite()
+      .query("INSERT INTO factory_links(run_id,task_id) VALUES (?,?)")
+      .run(factoryRunId, activeFactoryTask);
+
+    try {
+      expect(recoverOrphanedTaskStatuses({ nowSecs: now, graceSecs: 3600 })).toBe(2);
+      expect(taskStatus(staleDoing)).toBe("todo");
+      expect(taskStatus(staleQueued)).toBe("todo");
+      expect(
+        getSqlite()
+          .query("SELECT status, claimed_by FROM tasks WHERE id IN (?, ?) ORDER BY id")
+          .all(staleDoing, staleQueued),
+      ).toEqual([
+        { status: "todo", claimed_by: null },
+        { status: "todo", claimed_by: null },
+      ]);
+      expect(taskStatus(freshDoing)).toBe("doing");
+      expect(taskStatus(activeFlowTask)).toBe("doing");
+      expect(taskStatus(activeSessionTask)).toBe("doing");
+      expect(taskStatus(activeFactoryTask)).toBe("doing");
+      const comments = getSqlite()
+        .query("SELECT content FROM comments WHERE resource_id = ?")
+        .all(staleDoing) as { content: string }[];
+      expect(comments.some((c) => c.content.includes("Returned stale doing status to todo"))).toBe(
+        true,
+      );
+      expect(recoverOrphanedTaskStatuses({ nowSecs: now, graceSecs: 3600 })).toBe(0);
+    } finally {
+      await cancelFlowRun(flow.flowRunId, "test cleanup");
+      const sqlite = getSqlite();
+      sqlite.query("DELETE FROM gateway_sessions WHERE id = ?").run(activeSessionId);
+      sqlite.query("DELETE FROM factory_runs WHERE id = ?").run(factoryRunId);
+      sqlite.query("DELETE FROM factory_flows WHERE id = ?").run(factoryFlowId);
+      sqlite.query("DELETE FROM projects WHERE id = ?").run(factoryProjectId);
+      for (const id of [
+        staleDoing,
+        staleQueued,
+        freshDoing,
+        activeFlowTask,
+        activeSessionTask,
+        activeFactoryTask,
+      ])
+        sqlite.query("DELETE FROM tasks WHERE id = ?").run(id);
+    }
   });
 });

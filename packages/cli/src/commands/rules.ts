@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { loadConfig } from "@orc/core/config";
-import { runHumanRuleActions } from "@orc/core/human-request-client";
-import { runRuleBuiltinActions } from "@orc/core/rule-builtin";
-import { copyRuleTemplate, RULE_CATALOG } from "@orc/core/rule-catalog";
-import { RULE_EVENT_ADAPTERS } from "@orc/core/rule-events";
-import { normalizeRuleHook, type RuleHookBackend, ruleHookOutput } from "@orc/core/rule-hooks";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RuleStore } from "@orc/db/rules";
-import { createOrcClient } from "@orc/sdk";
+import { loadConfig } from "@orcai/core/config";
+import { runHumanRuleActions } from "@orcai/core/human-request-client";
+import { recordLiveSessionEvent } from "@orcai/core/live-session";
+import { createRuleAdapter } from "@orcai/core/rule-adapter";
+import { runRuleBuiltinActions } from "@orcai/core/rule-builtin";
+import { copyRuleTemplate, RULE_CATALOG } from "@orcai/core/rule-catalog";
+import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import type { RuleHookBackend } from "@orcai/core/rule-hooks";
+import { sessionMessageContext } from "@orcai/core/session-messages";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RuleStore } from "@orcai/db/rules";
+import { SessionMessageStore } from "@orcai/db/session-messages";
+import { createOrcClient } from "@orcai/sdk";
 import { Command } from "commander";
 
 function output(result: { data: unknown; error: { error: string } | null }): void {
@@ -74,11 +78,18 @@ export function rulesCommand(): Command {
     .description("Native hook stdin/stdout protocol; denied/error exit 2")
     .action(async (backend, event) => {
       try {
-        if (!Object.hasOwn(RULE_EVENT_ADAPTERS, backend))
-          throw new Error("Unsupported hook backend");
+        const adapter = createRuleAdapter(backend as RuleHookBackend);
         const raw = readFileSync(0, "utf8");
         if (Buffer.byteLength(raw) > 1_100_000) throw new Error("Rule hook input too large");
-        const normalized = normalizeRuleHook(backend as RuleHookBackend, event, JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        try {
+          await recordLiveSessionEvent(backend, event, parsed);
+        } catch (error) {
+          console.error(
+            `[orc live-session] ${error instanceof Error ? error.message : "Hook failed"}`,
+          );
+        }
+        const normalized = adapter.normalize(event, parsed);
         if (normalized.phase === "post_tool" || normalized.phase === "post_tool_failure")
           new HumanRequestStore(getSqlite()).acknowledgeToolResults(
             normalized.session_id,
@@ -102,7 +113,29 @@ export function rulesCommand(): Command {
         );
         for (const error of result.action_errors ?? [])
           console.error(`${error.rule_id}: ${error.reason}`);
-        console.log(JSON.stringify(ruleHookOutput(backend as RuleHookBackend, normalized, result)));
+        const messages = new SessionMessageStore(getSqlite());
+        let pending: ReturnType<SessionMessageStore["claim"]> = [];
+        try {
+          if (
+            adapter.capability(`native:${event}`)?.context &&
+            normalized.session_id &&
+            result.decision !== "deny"
+          ) {
+            pending = messages.claim(normalized.backend, normalized.session_id);
+            if (pending.length) result.context.push(sessionMessageContext(pending));
+          }
+          console.log(JSON.stringify(adapter.output(normalized, result)));
+          messages.deliver(
+            pending.map((message) => message.id),
+            "hook",
+          );
+        } catch (error) {
+          messages.interrupted(
+            pending.map((message) => message.id),
+            "The hook could not return the message to the agent",
+          );
+          throw error;
+        }
         if (result.decision === "deny" && normalized.phase !== "permission_request") {
           console.error(
             result.reasons.map((reason) => `${reason.rule_id}: ${reason.reason}`).join("; "),
@@ -144,6 +177,12 @@ export function rulesCommand(): Command {
     )
     .action((backend, opts) => {
       if (!Object.hasOwn(RULE_EVENT_ADAPTERS, backend)) throw new Error("Unsupported hook backend");
+      const packageEnforced: Record<string, string> = {
+        pi: "Pi enforces ORC rules through the @orcai/pi package; no hook install needed",
+        opencode:
+          "OpenCode enforces ORC rules through the @orcai/opencode plugin; no hook install needed",
+      };
+      if (Object.hasOwn(packageEnforced, backend)) throw new Error(packageEnforced[backend]);
       const hookTimeout = Number(opts.timeoutSeconds);
       if (!Number.isInteger(hookTimeout) || hookTimeout < 1 || hookTimeout > 604815)
         throw new Error("Hook timeout must be an integer from 1 to 604815 seconds");
@@ -200,8 +239,8 @@ export function rulesCommand(): Command {
         const previousEntries = hooks[event] ?? [];
         if (!Array.isArray(previousEntries)) throw new Error("Hook entries must be arrays");
         const legacyPaths = opts.legacyHooksDir
-          ? ["session-start.ts", "post-tool-use.ts", "pre-compact.ts"].map((file) =>
-              resolve(opts.legacyHooksDir, file).replaceAll("\\", "/").toLowerCase(),
+          ? ["session-start.ts", "post-tool-use.ts", "pre-compact.ts", "live-session.ts"].map(
+              (file) => resolve(opts.legacyHooksDir, file).replaceAll("\\", "/").toLowerCase(),
             )
           : [];
         const isLegacy = (handler: Record<string, unknown>): boolean => {

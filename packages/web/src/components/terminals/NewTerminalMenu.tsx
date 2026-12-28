@@ -1,7 +1,17 @@
+import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orcai/core/chat-options";
+import { agentLabel } from "@orcai/core/coding-agents";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, GitBranch, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  FolderOpen,
+  GitBranch,
+  LoaderCircle,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import {
   ApiError,
   api,
@@ -12,10 +22,15 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FolderPickerDialog } from "@/components/FolderPickerDialog";
 import { RecentFolders } from "@/components/RecentFolders";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
+import { useProviders } from "@/hooks/useAgents";
 import { useFolderPickerSession } from "@/hooks/useFolderPickerSession";
 import { useRemoveWorktree, useWorktrees } from "@/hooks/useGit";
 import { useSsh } from "@/hooks/useSsh";
+import { agentEffortChoices, type PermissionMode, permissionText } from "@/lib/composer-chips";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import {
   CWD_KEY,
@@ -23,6 +38,7 @@ import {
   needsFolderPick,
   readLaunchPrefs,
   saveLaunchPref,
+  terminalModes,
   WORKTREE_KEY,
 } from "@/lib/terminal-launch";
 import { cn } from "@/lib/utils";
@@ -44,6 +60,115 @@ interface NewTerminalMenuProps {
 
 type Removal = { worktree: Worktree; step: "confirm" | "dirty" };
 
+function LaunchOptions({
+  agent,
+  providerId,
+  host,
+  disabled,
+  onLaunch,
+}: {
+  agent: string;
+  providerId: string | undefined;
+  host: string | null;
+  disabled: boolean;
+  onLaunch: (options: TerminalLaunchOptions) => void;
+}) {
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  const [mode, setMode] = useState("");
+  const id = useId();
+  const capabilities = useAgentCapabilities(agent);
+  const catalog = useQuery({
+    queryKey: ["chat-models", agent, providerId, undefined, host],
+    queryFn: () => api.chat.models(agent, undefined, host, undefined, providerId),
+    ...modelCatalogQuery,
+  });
+  const models = catalog.data?.models ?? [];
+  const efforts = TERMINAL_LAUNCH_SUPPORT[agent]?.effort
+    ? agentEffortChoices(agent, models.find((entry) => entry.id === model)?.efforts)
+    : [];
+  const field =
+    "grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-2 text-xs text-on-surface-variant";
+  return (
+    <div
+      data-testid="terminal-launch-options"
+      className="ml-6 space-y-1.5 border-l border-outline-variant py-1 pl-2"
+    >
+      <label htmlFor={`${id}-model`} className={field}>
+        Model
+        <TerminalSelect
+          id={`${id}-model`}
+          data-testid="terminal-option-model"
+          value={model}
+          onChange={(event) => {
+            setModel(event.target.value);
+            setEffort("");
+          }}
+        >
+          <option value="">Agent default</option>
+          {models.map((entry) => (
+            <option key={entry.id} value={entry.id}>
+              {entry.label}
+            </option>
+          ))}
+        </TerminalSelect>
+      </label>
+      {efforts.length > 0 && (
+        <label htmlFor={`${id}-effort`} className={field}>
+          Effort
+          <TerminalSelect
+            id={`${id}-effort`}
+            data-testid="terminal-option-effort"
+            value={effort}
+            onChange={(event) => setEffort(event.target.value)}
+          >
+            <option value="">Default</option>
+            {efforts.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </TerminalSelect>
+        </label>
+      )}
+      <label htmlFor={`${id}-mode`} className={field}>
+        Mode
+        <TerminalSelect
+          id={`${id}-mode`}
+          data-testid="terminal-option-mode"
+          value={mode}
+          onChange={(event) => setMode(event.target.value)}
+        >
+          <option value="">Agent default</option>
+          {terminalModes(agent).map((option) => (
+            <option key={option} value={option}>
+              {permissionText(option, capabilities).label}
+            </option>
+          ))}
+        </TerminalSelect>
+      </label>
+      {!TERMINAL_LAUNCH_SUPPORT[agent]?.effort && (
+        <p className="text-xs text-on-surface-variant">No effort flag for {agentLabel(agent)}</p>
+      )}
+      <button
+        type="button"
+        data-testid="terminal-option-launch"
+        disabled={disabled}
+        onClick={() =>
+          onLaunch({
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
+            ...(mode ? { permissionMode: mode as PermissionMode } : {}),
+          })
+        }
+        className="min-h-11 w-full rounded-md bg-primary px-3 font-label text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50 sm:min-h-8"
+      >
+        Launch
+      </button>
+    </div>
+  );
+}
+
 const storage = (() => {
   try {
     return typeof window === "undefined" ? undefined : window.localStorage;
@@ -61,7 +186,11 @@ function useDebounced(value: string, ms: number): string {
   return debounced;
 }
 
-export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean) {
+export function useTerminalLaunchDraft(
+  defaultHost: string | null,
+  open: boolean,
+  projectFolder?: string,
+) {
   const [prefs] = useState(() => readLaunchPrefs(storage));
   const [host, setHost] = useState<string | null>(defaultHost);
   const [cwd, setCwd] = useState(
@@ -94,6 +223,9 @@ export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean
     setCwd(folders.current.get(defaultHost) ?? folderHistory(defaultHost).last);
     setRemoteBrowsing(false);
   }, [defaultHost]);
+  useEffect(() => {
+    if (open && projectFolder && host === defaultHost) setCwd(projectFolder);
+  }, [open, host, defaultHost, projectFolder]);
   return {
     host,
     setHost,
@@ -137,6 +269,7 @@ export function NewTerminalMenu({
   } = draft ?? localDraft;
   const [localError, setLocalError] = useState<string | null>(null);
   const [removal, setRemoval] = useState<Removal | null>(null);
+  const [optionsFor, setOptionsFor] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const folderTrigger = useRef<HTMLButtonElement>(null);
   const { data: ssh, error: hostsError } = useSsh();
@@ -153,6 +286,7 @@ export function NewTerminalMenu({
     staleTime: 30_000,
   });
   let launchers: TerminalKind[] = [];
+  const providerSettings = useProviders();
   if (hostInfo?.ready) launchers = hostInfo.launchers;
   else if (!hostInfo && host === defaultHost && !hostError && remoteSupported) {
     launchers = defaultLaunchers;
@@ -167,30 +301,6 @@ export function NewTerminalMenu({
   const removeWorktree = useRemoveWorktree();
   const rows = listing?.root ? listing.worktrees : [];
   const busy = pending || checkingHost || !remoteSupported;
-
-  useEffect(() => {
-    // Portalled child dialogs own outside clicks and Escape until they close.
-    if (!open || removal || remoteBrowsing) return;
-    rootRef.current?.querySelector<HTMLInputElement>("input[data-testid='terminal-cwd']")?.focus();
-    const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) onOpenChange(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onOpenChange(false);
-        rootRef.current
-          ?.querySelector<HTMLButtonElement>("button[data-testid='terminal-new']")
-          ?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, onOpenChange, removal, remoteBrowsing]);
 
   const chooseFolder = (path: string) => {
     setCwd(path);
@@ -213,14 +323,27 @@ export function NewTerminalMenu({
     setRemoteBrowsing(true);
   };
 
-  const launch = async (kind: TerminalKind) => {
+  const launch = async (
+    kind: TerminalKind,
+    providerId?: string,
+    name?: string,
+    options: TerminalLaunchOptions = {},
+  ) => {
     setLocalError(null);
     const folderToUse = cwd.trim();
     if (needsFolderPick(kind, folderToUse)) {
       browse();
       return;
     }
-    if (await onCreate({ ...launchRequest(kind, folderToUse, worktree), host })) {
+    if (
+      await onCreate({
+        ...launchRequest(kind, folderToUse, worktree),
+        host,
+        providerId,
+        name,
+        ...options,
+      })
+    ) {
       rememberFolder(host, folderToUse);
       if (host === null) saveLaunchPref(storage, CWD_KEY, folderToUse);
     }
@@ -271,46 +394,61 @@ export function NewTerminalMenu({
     hostError?.message ??
     hostsError?.message ??
     hostInfo?.reason;
-  const MenuSurface = compact ? DialogPrimitive.Content : "div";
+  const menuRef = useRef<HTMLDivElement>(null);
+  const MenuRoot = compact ? DialogPrimitive.Root : Popover;
+  const MenuTrigger = compact ? Fragment : PopoverTrigger;
+  const MenuSurface = compact ? DialogPrimitive.Content : PopoverContent;
 
   return (
-    <DialogPrimitive.Root
-      open={compact && open}
+    <MenuRoot
+      open={open}
       onOpenChange={(next) => {
-        if (!remoteBrowsing) onOpenChange(next);
+        if (!remoteBrowsing && !removal) onOpenChange(next);
       }}
     >
       <div ref={rootRef} className={cn("relative", className)}>
-        <button
-          type="button"
-          data-testid="terminal-new"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => onOpenChange(!open)}
-          title="New terminal"
-          className={cn(
-            "min-w-11 inline-flex items-center justify-center gap-2 min-h-11 rounded-md font-label text-xs transition-colors",
-            iconOnly
-              ? "w-11 shrink-0 sm:w-8 sm:min-w-8 sm:min-h-8 text-on-surface-variant hover:bg-surface"
-              : "w-full px-3 py-2 bg-primary border border-primary text-primary-foreground hover:bg-primary/90",
-          )}
-        >
-          <Plus size={14} />
-          <span className={compact || iconOnly ? "sr-only" : undefined}>New terminal</span>
-        </button>
+        <MenuTrigger {...(!compact ? { asChild: true } : {})}>
+          <button
+            type="button"
+            data-testid="terminal-new"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={compact ? () => onOpenChange(!open) : undefined}
+            title="New terminal"
+            className={cn(
+              "min-w-11 inline-flex items-center justify-center gap-2 min-h-11 rounded-md font-label text-xs transition-colors",
+              iconOnly
+                ? "w-11 shrink-0 sm:w-8 sm:min-w-8 sm:min-h-8 text-on-surface-variant hover:bg-surface"
+                : "w-full px-3 py-2 bg-primary border border-primary text-primary-foreground hover:bg-primary/90",
+            )}
+          >
+            <Plus size={14} />
+            <span className={compact || iconOnly ? "sr-only" : undefined}>New terminal</span>
+          </button>
+        </MenuTrigger>
         {compact && open && <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/70" />}
         {open && (
           <MenuSurface
-            {...(compact
-              ? {
-                  onCloseAutoFocus: (event: Event) => {
-                    event.preventDefault();
-                    rootRef.current
-                      ?.querySelector<HTMLButtonElement>('[data-testid="terminal-new"]')
-                      ?.focus();
-                  },
-                }
-              : {})}
+            ref={menuRef}
+            {...(!compact ? { align: "start" as const } : {})}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              menuRef.current
+                ?.querySelector<HTMLInputElement>('[data-testid="terminal-cwd"]')
+                ?.focus();
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              rootRef.current
+                ?.querySelector<HTMLButtonElement>('[data-testid="terminal-new"]')
+                ?.focus();
+            }}
+            onInteractOutside={(event) => {
+              if (remoteBrowsing || removal) event.preventDefault();
+            }}
+            onEscapeKeyDown={(event) => {
+              if (remoteBrowsing || removal) event.preventDefault();
+            }}
             role="dialog"
             aria-label="New terminal"
             aria-describedby={undefined}
@@ -319,7 +457,7 @@ export function NewTerminalMenu({
               "terminal-launch-controls bg-surface-high border border-outline-variant rounded-lg shadow-xl p-3 space-y-3 overflow-y-auto overscroll-contain",
               compact
                 ? "fixed inset-x-3 top-[calc(var(--app-top,0px)+env(safe-area-inset-top)+1rem)] z-50 max-h-[calc(var(--app-height,100dvh)-2rem)]"
-                : "absolute left-0 top-full mt-1 z-30 w-88 max-w-[calc(100vw-2rem)] max-h-[70dvh]",
+                : "w-88 max-h-[min(70dvh,var(--radix-popover-content-available-height))]",
             )}
           >
             {compact && (
@@ -428,20 +566,84 @@ export function NewTerminalMenu({
               <span className="font-body text-xs text-on-surface-variant">New git worktree</span>
             </label>
             <div className="space-y-0.5">
-              {launchers.map((kind) => {
+              {(providerSettings.data
+                ? [
+                    ...launchers
+                      .filter((kind) => kind === "shell")
+                      .map((kind) => ({
+                        kind,
+                        id: kind,
+                        name: terminalKind(kind).label,
+                        providerId: undefined as string | undefined,
+                      })),
+                    ...providerSettings.data.providers
+                      .filter(
+                        (profile) =>
+                          profile.enabled &&
+                          (launchers.includes(profile.agent) || (!host && !!profile.executable)),
+                      )
+                      .map((profile) => ({
+                        kind: profile.agent,
+                        id: profile.id,
+                        name: profile.name,
+                        providerId: profile.id,
+                      })),
+                  ]
+                : launchers.map((kind) => ({
+                    kind,
+                    id: kind,
+                    name: terminalKind(kind).label,
+                    providerId: undefined as string | undefined,
+                  }))
+              ).map((entry) => {
+                const kind = entry.kind;
                 const { label, icon: Icon } = terminalKind(kind);
+                const name = entry.providerId ? entry.name : undefined;
                 return (
-                  <button
-                    key={kind}
-                    type="button"
-                    data-testid={`terminal-launch-${kind}`}
-                    disabled={busy}
-                    onClick={() => void launch(kind)}
-                    className="w-full flex items-center gap-2 min-h-11 px-2 py-1.5 rounded-md font-label text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-50"
-                  >
-                    <Icon size={14} />
-                    {label}
-                  </button>
+                  <div key={entry.id}>
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        data-testid={`terminal-launch-${entry.id}`}
+                        disabled={busy || (worktree && kind === "shell")}
+                        title={
+                          worktree && kind === "shell"
+                            ? "Shell can't open in a new worktree"
+                            : undefined
+                        }
+                        onClick={() => void launch(kind, entry.providerId, name)}
+                        className="flex-1 min-w-0 flex items-center gap-2 min-h-11 px-2 py-1.5 rounded-md font-label text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-50"
+                      >
+                        <Icon size={14} />
+                        {entry.name || label}
+                      </button>
+                      {TERMINAL_LAUNCH_SUPPORT[kind] && (
+                        <button
+                          type="button"
+                          data-testid={`terminal-options-${entry.id}`}
+                          aria-expanded={optionsFor === entry.id}
+                          aria-label={`${entry.name || label} model, effort and mode`}
+                          title="Model, effort and mode"
+                          disabled={busy}
+                          onClick={() =>
+                            setOptionsFor((current) => (current === entry.id ? null : entry.id))
+                          }
+                          className="shrink-0 inline-flex items-center justify-center size-11 sm:size-8 rounded-md text-on-surface-variant hover:bg-surface hover:text-on-surface aria-expanded:bg-surface disabled:opacity-50"
+                        >
+                          <SlidersHorizontal size={14} />
+                        </button>
+                      )}
+                    </div>
+                    {optionsFor === entry.id && (
+                      <LaunchOptions
+                        agent={kind}
+                        providerId={entry.providerId}
+                        host={host}
+                        disabled={busy}
+                        onLaunch={(options) => void launch(kind, entry.providerId, name, options)}
+                      />
+                    )}
+                  </div>
                 );
               })}
               {launchers.length === 0 && (
@@ -528,6 +730,16 @@ export function NewTerminalMenu({
                 </ul>
               </div>
             )}
+            {pending && (
+              <p
+                role="status"
+                data-testid="terminal-launch-pending"
+                className="flex items-center gap-2 px-1 font-body text-xs text-on-surface-variant"
+              >
+                <LoaderCircle size={12} aria-hidden className="motion-safe:animate-spin" />
+                Starting terminal…
+              </p>
+            )}
             {shownError && (
               <p role="alert" className="px-1 font-body text-xs text-error wrap-break-word">
                 {shownError}
@@ -549,6 +761,6 @@ export function NewTerminalMenu({
           confirmLabel={removal?.step === "dirty" ? "Discard and remove" : "Remove"}
         />
       </div>
-    </DialogPrimitive.Root>
+    </MenuRoot>
   );
 }

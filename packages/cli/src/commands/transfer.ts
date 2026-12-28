@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import type { NeedsReentry } from "@orc/core/project-bundle";
-import { createOrcClient } from "@orc/sdk/client";
+import type { NeedsReentry } from "@orcai/core/project-bundle";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 

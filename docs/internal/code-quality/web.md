@@ -158,7 +158,7 @@ Expected result: about -550 KB from main, from a few lines changed.
   | assistant-stream | 34.9 KB |
   | @assistant-ui/store | 20.1 KB |
   | @assistant-ui/tap | 20.0 KB |
-  | zod (via `@orc/core` chat schemas) | 95.3 KB, much of it attributable to chat |
+  | zod (via `@orcai/core` chat schemas) | 95.3 KB, much of it attributable to chat |
 
 - `hooks/useChat.ts:560-745`: `ChatProvider` uses `useExternalStoreRuntime` and `AssistantRuntimeProvider` and wraps the whole app.
 - `ChatPanel.tsx` imports the `ThreadPrimitive` family statically. When closed, it renders a hidden div (`~:160`).
@@ -220,6 +220,11 @@ export const useChatState = () => use(ChatStateContext)!;           // ChatPanel
 
 ## W-6: `sessions` SSE events trigger 5,000-row list refetches and transcript re-downloads
 
+**Status:** partly addressed. `invalidateResources` now coalesces a burst of changes into
+one trailing refresh per query root (350 ms), and the always-mounted notification bell uses
+a 50-row summary query instead of the 5,000-row list. Targeted events, server-side
+pagination and the transcript split below remain open.
+
 **Evidence**
 - On the API side, `session-watcher.ts:250-276` publishes a `sessions` change after each transcript file change (100 ms debounce). During an active agent run, that is roughly every few hundred milliseconds to a few seconds.
 - In `lib/resource-events.ts`, `QUERY_ROOTS` maps both `tasks` and `sessions` to the `["sessions", "session", "project-summary"]` roots.
@@ -270,6 +275,10 @@ export const useChatState = () => use(ChatStateContext)!;           // ChatPanel
   ```
 
 ## W-8: double refetch per mutation, and `refetchOnMount: "always"` is redundant with SSE
+
+**Status:** the polling half is addressed. Dashboard queries no longer set a fixed
+`refetchInterval`; a 30-second fallback runs only while the event stream reports
+`disconnected`. Switching `refetchOnMount` to `true` remains a separate change.
 
 **Evidence**
 - `main.tsx` QueryClient defaults:
@@ -594,7 +603,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 ## W-24: minor bundle items
 
-- **Rules chunk is 200 KB, of which 141 KB is `re2js`**, imported through `@orc/core` `rule-filters.ts`. If the UI only needs regex *validation*, consider a light syntax check, or validating server-side on save. Otherwise the cost is acceptable, since it is route-lazy.
+- **Rules chunk is 200 KB, of which 141 KB is `re2js`**, imported through `@orcai/core` `rule-filters.ts`. If the UI only needs regex *validation*, consider a light syntax check, or validating server-side on save. Otherwise the cost is acceptable, since it is route-lazy.
 - **Fonts:** `@fontsource` imports emit 68 files (cyrillic, greek and vietnamese subsets, woff + woff2; 34 `@font-face` rules). Browsers only download subsets whose `unicode-range` matches, so the runtime cost is small. Importing only the `latin` subset CSS (`@fontsource/x/latin-400.css`) trims build output and precache size, which is relevant for the PWA effort.
 - Other lazy chunks are already split correctly:
 

@@ -1,11 +1,16 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type HostRuntime, hostRuntime } from "@orc/core/exec-host";
-import { writeRegistration } from "@orc/core/live-session";
+import { zstdCompressSync } from "node:zlib";
+import { type HostRuntime, hostRuntime } from "@orcai/core/exec-host";
+import { readRegistrations, writeRegistration } from "@orcai/core/live-session";
+import { USAGE_EVENT_VERSION } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
+import webpush from "web-push";
 import { runSync, startSessionWatcher } from "../session-watcher.js";
+import { claudeAdapter } from "../sessions/claude.js";
 import { codexAdapter } from "../sessions/codex.js";
 import { cursorAgentAdapter } from "../sessions/cursor-agent.js";
 import { geminiAdapter } from "../sessions/gemini.js";
@@ -22,6 +27,18 @@ beforeAll(() => {
 });
 afterAll(() => {
   teardownTestApp();
+  Bun.gc(true);
+  // Bun 1.4.4 ignores rmSync maxRetries, and Windows releases sqlite/child
+  // handles lazily under load, so retry explicitly until the home removes.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (attempt >= 40) throw error;
+      Bun.sleepSync(50);
+    }
+  }
 });
 
 describe("native ownership", () => {
@@ -92,7 +109,119 @@ describe("native ownership", () => {
 });
 
 describe("lifecycle parity", () => {
-  test.each(["claude", "codex", "cursor", "cursor-agent", "gemini"])(
+  test("a scoped refresh preserves native state for a provider skipped during its cooldown", async () => {
+    const registry = join(root, "scoped");
+    const record = {
+      backend: "codex",
+      externalId: "scoped-native",
+      pid: process.pid,
+      status: "idle" as const,
+      title: "Registry",
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    writeRegistration(record, registry);
+    const adapter = withLifecycle(
+      {
+        backend: "codex",
+        minIntervalMs: 60_000,
+        async list() {
+          return [
+            {
+              backend: "codex",
+              externalId: record.externalId,
+              title: "Native",
+              status: "running" as const,
+              createdAt: new Date(1000),
+              lastActivityAt: new Date(10000),
+            },
+          ];
+        },
+      },
+      registry,
+    );
+    const stop = startSessionWatcher({
+      adapters: [adapter],
+      registryDir: null,
+      liveRegistryDir: registry,
+    });
+    try {
+      const stored = () =>
+        getSqlite()
+          .query(
+            "SELECT title,status,last_activity_at FROM gateway_sessions WHERE runtime_session_id = ?",
+          )
+          .get(record.externalId);
+      await runSync([adapter], { force: true });
+      const native = { title: "Native", status: "running", last_activity_at: 10 };
+      expect(stored()).toEqual(native);
+      expect(await runSync([adapter], { changedBackends: new Set(["claude"]) })).toEqual([]);
+      expect(stored()).toEqual(native);
+    } finally {
+      stop();
+    }
+  });
+
+  test("a native pass after a failed one restores the fields the registration overwrote", async () => {
+    const registry = join(root, "failed-native");
+    const record = {
+      backend: "codex",
+      externalId: "failed-native",
+      pid: process.pid,
+      status: "idle" as const,
+      title: "Registry",
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    writeRegistration(record, registry);
+    let failing = false;
+    const adapter = withLifecycle(
+      {
+        backend: "codex",
+        minIntervalMs: 60_000,
+        async list() {
+          if (failing) throw new Error("state database busy");
+          return [
+            {
+              backend: "codex",
+              externalId: record.externalId,
+              title: "Native",
+              status: "running" as const,
+              createdAt: new Date(1000),
+              lastActivityAt: new Date(10000),
+            },
+          ];
+        },
+      },
+      registry,
+    );
+    const stop = startSessionWatcher({
+      adapters: [adapter],
+      registryDir: null,
+      liveRegistryDir: registry,
+    });
+    try {
+      const stored = () =>
+        getSqlite()
+          .query("SELECT title,status FROM gateway_sessions WHERE runtime_session_id = ?")
+          .get(record.externalId);
+      await runSync([adapter], { force: true });
+      expect(stored()).toEqual({ title: "Native", status: "running" });
+      failing = true;
+      await runSync([adapter], { force: true });
+      expect(stored()).toEqual({ title: "Registry", status: "idle" });
+      failing = false;
+      await runSync([adapter], {
+        changedBackends: new Set(["codex"]),
+        changedPaths: new Map([["codex", new Set<string>()]]),
+      });
+      expect(stored()).toEqual({ title: "Native", status: "running" });
+    } finally {
+      stop();
+    }
+  });
+
+  test.each(["claude", "codex", "cursor", "cursor-agent", "gemini", "pi"])(
     "should keep %s waiting without activity and stop on exit",
     async (backend) => {
       const registry = join(root, backend);
@@ -128,7 +257,7 @@ describe("lifecycle parity", () => {
       expect(
         (
           await req(app, "PATCH", `/sessions/live/${row.id}`, {
-            task_id: task.id,
+            association: { target: { kind: "task", id: task.id } },
           })
         ).status,
       ).toBe(200);
@@ -192,6 +321,44 @@ describe("lifecycle parity", () => {
         root,
       ),
     ).toThrow();
+  });
+
+  test("a live Claude registration stays idle when the stored session is reported to settle usage", async () => {
+    const registry = join(root, "claude-settle");
+    const claudeHome = join(root, "claude-settle-home");
+    mkdirSync(claudeHome, { recursive: true });
+    const now = Date.now();
+    writeRegistration(
+      {
+        backend: "claude",
+        externalId: "claude-settle",
+        pid: process.pid,
+        title: "Claude settle",
+        status: "idle",
+        createdAt: now,
+        updatedAt: now,
+      },
+      registry,
+    );
+    const adapter = withLifecycle(
+      {
+        ...claudeAdapter({ registry: claudeHome, desktop: null, projects: claudeHome }),
+        minIntervalMs: 0,
+      },
+      registry,
+    );
+    const status = async () =>
+      (
+        (await (await req(app, "GET", "/sessions/live?agent=claude&active=false")).json())
+          .sessions as {
+          session_id: string;
+          status: string;
+        }[]
+      ).find((row) => row.session_id === "claude-settle")?.status;
+    await runSync([adapter], { force: true });
+    expect(await status()).toBe("idle");
+    await runSync([adapter], { force: true });
+    expect(await status()).toBe("idle");
   });
 });
 
@@ -289,6 +456,174 @@ test("remote Codex sessions use writer ownership rather than stale in-progress h
     runtime: { ...runtime, isDirectory: async () => false },
   }).list(new Map());
   expect(legacy.every((row) => row.status === "stopped")).toBe(true);
+});
+
+test("oversized Codex rollouts keep an estimated lifetime total instead of failing the index", async () => {
+  let reads = 0;
+  const runtime: HostRuntime = {
+    ...hostRuntime(),
+    isFile: async () => true,
+    isDirectory: async () => false,
+    stat: async () => ({
+      path: "/rollout.jsonl",
+      size: 64 * 1024 * 1024,
+      mtimeMs: 5000,
+      birthtimeMs: 1000,
+    }),
+    readFile: async () => {
+      reads += 1;
+      throw new Error("File is too large to read");
+    },
+    sqliteQuery: async <T extends object>(): Promise<T[]> =>
+      [
+        {
+          id: "big",
+          title: "Big",
+          name: null,
+          cwd: "/work",
+          preview: "",
+          first_user_message: "",
+          tokens_used: 1234,
+          rollout_path: "/rollout.jsonl",
+          created_at_ms: 1000,
+          created_at: 1,
+          updated_at_ms: 5000,
+          updated_at: 5,
+        },
+      ] as T[],
+  };
+  const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
+  const usage = await record?.usage?.();
+  expect(reads).toBe(0);
+  expect(usage?.tokens).toBe(1234);
+  expect(usage?.events).toEqual([
+    {
+      key: "session",
+      ts: 5000,
+      model: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      otherTokens: 1234,
+      estimated: true,
+    },
+  ]);
+});
+
+test("reads a rotated Codex rollout and keeps its per-request usage", async () => {
+  const lines = [
+    JSON.stringify({
+      type: "session_meta",
+      timestamp: "2026-10-01T00:00:00Z",
+      payload: { model: "gpt-6" },
+    }),
+    JSON.stringify({
+      type: "event_msg",
+      timestamp: "2026-10-01T00:01:00Z",
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 30 },
+        },
+      },
+    }),
+  ].join("\n");
+  const compressed = zstdCompressSync(new TextEncoder().encode(lines));
+  let reads = 0;
+  const runtime: HostRuntime = {
+    ...hostRuntime(),
+    isFile: async () => true,
+    isDirectory: async () => false,
+    stat: async (path) =>
+      path.endsWith(".zst")
+        ? { path, size: compressed.length, mtimeMs: 5000, birthtimeMs: 1000 }
+        : null,
+    readFile: async () => {
+      reads += 1;
+      return compressed;
+    },
+    sqliteQuery: async <T extends object>(path: string): Promise<T[]> =>
+      (path.includes("thread_history")
+        ? []
+        : [
+            {
+              id: "rotated",
+              title: "Rotated",
+              name: null,
+              cwd: "/work",
+              preview: "",
+              first_user_message: "",
+              tokens_used: 130,
+              rollout_path: "/rollout.jsonl",
+              created_at_ms: 1000,
+              created_at: 1,
+              updated_at_ms: 5000,
+              updated_at: 5,
+            },
+          ]) as T[],
+  };
+  const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
+  const usage = await record?.usage?.();
+  expect(reads).toBe(1);
+  expect(usage?.tokens).toBe(130);
+  expect(usage?.model).toBe("gpt-6");
+  expect(usage?.events).toHaveLength(1);
+});
+
+test("a Codex session whose rollout is gone settles with its lifetime total", async () => {
+  let reads = 0;
+  const runtime: HostRuntime = {
+    ...hostRuntime(),
+    isFile: async () => true,
+    isDirectory: async () => false,
+    stat: async () => null,
+    readFile: async () => {
+      reads += 1;
+      throw new Error("rollout is gone");
+    },
+    sqliteQuery: async <T extends object>(path: string): Promise<T[]> =>
+      (path.includes("thread_history")
+        ? []
+        : [
+            {
+              id: "pruned",
+              title: "Pruned",
+              name: null,
+              cwd: "/work",
+              preview: "",
+              first_user_message: "",
+              tokens_used: 777,
+              rollout_path: "/rollout.jsonl",
+              created_at_ms: 1000,
+              created_at: 1,
+              updated_at_ms: 5000,
+              updated_at: 5,
+            },
+          ]) as T[],
+  };
+  const [record] = await codexAdapter(undefined, { runtime }).list(new Map());
+  expect(record?.usageVersion).toBe(USAGE_EVENT_VERSION);
+  const usage = await record?.usage?.();
+  expect(reads).toBe(0);
+  expect(usage?.tokens).toBe(777);
+  expect(usage?.events).toEqual([
+    {
+      key: "session",
+      ts: 5000,
+      model: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      otherTokens: 777,
+      estimated: true,
+    },
+  ]);
 });
 
 test("remote writer inspection fails closed on invalid input or incomplete results", async () => {
@@ -412,6 +747,134 @@ test("session notices appear for a pending question and clear when the session c
     ]),
   );
 });
+
+test.each(["claude", "gemini"])(
+  "opted-in external sessions show hooked %s waits and push once per episode across watcher restarts",
+  async (backend) => {
+    expect((await req(app, "PATCH", "/settings", { notify_external_sessions: true })).status).toBe(
+      200,
+    );
+    const registry = join(root, `${backend}-waiting`);
+    const now = new Date();
+    writeRegistration(
+      {
+        backend,
+        externalId: "claude-wait",
+        pid: process.pid,
+        title: "Hook",
+        status: "idle",
+        waiting: true,
+        createdAt: now.getTime(),
+        updatedAt: now.getTime(),
+      },
+      registry,
+    );
+    const adapter = withLifecycle(
+      {
+        backend,
+        minIntervalMs: 0,
+        async list() {
+          return [
+            {
+              backend,
+              externalId: "claude-wait",
+              title: "Native title",
+              status: "running" as const,
+              createdAt: now,
+              lastActivityAt: now,
+            },
+          ];
+        },
+      },
+      registry,
+    );
+    const calls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(null, { status: 201 });
+    }) as typeof fetch;
+    const browserKeys = webpush.generateVAPIDKeys();
+    const subscribed = await req(app, "POST", "/push/subscriptions", {
+      endpoint: "https://fcm.googleapis.com/fcm/send/waiting-device",
+      keys: {
+        p256dh: browserKeys.publicKey,
+        auth: Buffer.alloc(16, 7).toString("base64url"),
+      },
+      label: "Phone",
+      topics: ["attention"],
+    });
+    expect(subscribed.status).toBe(200);
+    let stop = startSessionWatcher({
+      adapters: [adapter],
+      registryDir: null,
+      liveRegistryDir: registry,
+    });
+    try {
+      await runSync([adapter], { force: true });
+      const listed = async () =>
+        (await (await req(app, "GET", `/sessions/live?agent=${backend}`)).json()).sessions.find(
+          (row: { session_id: string }) => row.session_id === "claude-wait",
+        );
+      expect(await listed()).toMatchObject({
+        status: backend === "claude" ? "running" : "idle",
+        waiting_for_human: true,
+        name: "Native title",
+      });
+      const notes = () =>
+        getSqlite()
+          .query<{ count: number }, [string]>(
+            "SELECT count(*) AS count FROM notifications WHERE type='agent.question' AND requires_action=1 AND body LIKE ?",
+          )
+          .get(`${backend} %`);
+      for (let attempt = 0; attempt < 20 && !notes()?.count; attempt++) await Bun.sleep(100);
+      expect(notes()?.count).toBe(1);
+      expect(calls.filter((url) => url.includes("fcm.googleapis.com"))).toHaveLength(1);
+      stop();
+      stop = startSessionWatcher({
+        adapters: [adapter],
+        registryDir: null,
+        liveRegistryDir: registry,
+      });
+      await runSync([adapter], { force: true });
+      await Bun.sleep(1200);
+      expect(notes()?.count).toBe(1);
+      expect(calls.filter((url) => url.includes("fcm.googleapis.com"))).toHaveLength(1);
+      writeRegistration(
+        {
+          backend,
+          externalId: "claude-wait",
+          pid: process.pid,
+          title: "Hook",
+          status: "idle",
+          waiting: false,
+          createdAt: now.getTime(),
+          updatedAt: Date.now(),
+        },
+        registry,
+      );
+      await runSync([adapter], { force: true });
+      const cleared = await listed();
+      expect(cleared?.waiting_for_human).toBe(false);
+      expect(cleared?.status).toBe(backend === "claude" ? "running" : "idle");
+      await Bun.sleep(1200);
+      expect(notes()?.count).toBe(0);
+      expect(calls.filter((url) => url.includes("fcm.googleapis.com"))).toHaveLength(1);
+      const registration = readRegistrations(registry)[0];
+      if (!registration) throw new Error("Missing waiting registration fixture");
+      writeRegistration({ ...registration, waiting: true, updatedAt: Date.now() }, registry);
+      await runSync([adapter], { force: true });
+      for (let attempt = 0; attempt < 20 && !notes()?.count; attempt++) await Bun.sleep(100);
+      expect(notes()?.count).toBe(1);
+      expect(calls.filter((url) => url.includes("fcm.googleapis.com"))).toHaveLength(2);
+    } finally {
+      globalThis.fetch = originalFetch;
+      stop();
+      await req(app, "PATCH", "/settings", { notify_external_sessions: false });
+    }
+  },
+  15000,
+);
 
 test("should discover Cursor CLI chat metadata", async () => {
   const rootPath = join(root, "cursor-cli", "workspace", "chat-one");

@@ -1,15 +1,29 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { type ChannelService, getChannelService } from "@orc/channels";
-import { channelProviders, slackManifest } from "@orc/channels/providers";
-import { routeMessage } from "@orc/channels/routing";
+import { type ChannelService, getChannelService } from "@orcai/channels";
+import { channelProvider, channelProviderInfo } from "@orcai/channels/providers";
+import { localSlackSession } from "@orcai/channels/providers/slack-user";
+import { routeMessage } from "@orcai/channels/routing";
 import {
   ChannelReceiptSchema,
+  ChannelRetryViewSchema,
   ChannelSaveSchema,
   ChannelSendSchema,
   ChannelUpdateSchema,
   ChannelViewSchema,
-} from "@orc/core/channels";
-import { ValidationError } from "@orc/core/errors";
+  targetAccepts,
+} from "@orcai/core/channels";
+import { ValidationError } from "@orcai/core/errors";
+import {
+  NotificationDeliverySchema,
+  NotificationFilterSchema,
+  NotificationForwardingPolicySchema,
+  NotificationTypeSchema,
+  notificationMatches,
+  notificationSummary,
+} from "@orcai/core/notifications";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 
 export function createChannelsRouter(service: () => ChannelService = getChannelService) {
@@ -28,6 +42,91 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
     confirmed: z.boolean(),
   });
 
+  const forwarding = () => new NotificationDeliveryStore(service().store.db);
+  app.use("/channels/notification-policy", bodyLimit({ maxSize: 4096 }));
+  app.use("/channels/notification-preview", bodyLimit({ maxSize: 16384 }));
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/channels/notification-policy",
+      tags: ["Channels"],
+      summary: "Read automatic notification forwarding policy",
+      responses: { 200: json(NotificationForwardingPolicySchema) },
+    }),
+    (c) => c.json(forwarding().policy(), 200),
+  );
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/channels/notification-policy",
+      tags: ["Channels"],
+      summary: "Enable or pause notification forwarding without disconnecting channels",
+      request: {
+        body: { content: { "application/json": { schema: NotificationForwardingPolicySchema } } },
+      },
+      responses: { 200: json(NotificationForwardingPolicySchema) },
+    }),
+    (c) => {
+      const store = forwarding();
+      store.syncDestinations(service().connections());
+      return c.json(store.savePolicy(c.req.valid("json")), 200);
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/channels/notification-deliveries",
+      tags: ["Channels"],
+      summary: "Inspect recent forwarding status and safe delivery errors",
+      request: { query: z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }) },
+      responses: { 200: json(z.array(NotificationDeliverySchema)) },
+    }),
+    (c) => c.json(forwarding().list(c.req.valid("query").limit), 200),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/channels/notification-preview",
+      tags: ["Channels"],
+      summary: "Preview draft notification filters without sending a message",
+      request: {
+        body: {
+          content: {
+            "application/json": {
+              schema: z
+                .object({
+                  filter: NotificationFilterSchema,
+                  project_ids: z.array(z.string().min(1).max(100)).max(100).default([]),
+                  event: z
+                    .object({
+                      type: NotificationTypeSchema,
+                      level: z.enum(["needs-you", "done"]),
+                      project_id: z.string().min(1).max(100).nullable().default(null),
+                    })
+                    .strict(),
+                })
+                .strict(),
+            },
+          },
+        },
+      },
+      responses: { 200: json(z.object({ matches: z.boolean(), summary: z.string() })) },
+    }),
+    (c) => {
+      const input = c.req.valid("json");
+      return c.json(
+        {
+          matches: notificationMatches(input.event, input.filter, input.project_ids),
+          summary: notificationSummary(
+            input.event,
+            notificationProjectLabel(forwarding().db, input.event.project_id),
+          ),
+        },
+        200,
+      );
+    },
+  );
+
   app.openapi(
     createRoute({
       method: "get",
@@ -40,7 +139,12 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
               id: z.string(),
               name: z.string(),
               credentials: z.array(
-                z.object({ key: z.string(), label: z.string(), env: z.string() }),
+                z.object({
+                  key: z.string(),
+                  label: z.string(),
+                  env: z.string(),
+                  env_set: z.boolean(),
+                }),
               ),
               documentation: z.string(),
               capabilities: z.record(z.string(), z.boolean()),
@@ -52,10 +156,12 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
     }),
     (c) =>
       c.json(
-        channelProviders.map((p) => ({
-          ...p,
-          credentials: [...p.credentials],
-          setup: [...p.setup],
+        channelProviderInfo.map((provider) => ({
+          ...provider,
+          credentials: provider.credentials.map((field) => ({
+            ...field,
+            env_set: !!process.env[field.env],
+          })),
         })),
       ),
   );
@@ -66,7 +172,18 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
       tags: ["Channels"],
       responses: { 200: json(z.record(z.string(), z.unknown())) },
     }),
-    (c) => c.json(slackManifest),
+    (c) => c.json(channelProvider("slack").manifest ?? {}),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/channels/slack-user/session",
+      tags: ["Channels"],
+      summary:
+        "Read the Slack user session from the local desktop app (macOS/Windows) to fill credentials",
+      responses: { 200: json(z.object({ token: z.string(), cookie: z.string() })) },
+    }),
+    (c) => c.json(localSlackSession()),
   );
   app.openapi(
     createRoute({
@@ -94,6 +211,20 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
       if (input.id !== c.req.valid("param").id)
         throw new ValidationError("Connection ID must match the URL");
       return c.json(await service().save(input));
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/channels/{id}",
+      tags: ["Channels"],
+      summary: "Remove a channel connection, its routes and stored credentials",
+      request: { params: id },
+      responses: { 204: { description: "Connection removed" } },
+    }),
+    async (c) => {
+      await service().remove(c.req.valid("param").id);
+      return c.body(null, 204);
     },
   );
   app.openapi(
@@ -196,6 +327,33 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
     async (c) => c.json(await service().edit(c.req.valid("param").id, c.req.valid("json"))),
   );
 
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/channels/{id}/retries",
+      tags: ["Channels"],
+      summary: "List GitHub comments whose agent failed to start",
+      request: { params: id },
+      responses: { 200: json(z.array(ChannelRetryViewSchema)) },
+    }),
+    (c) => c.json(service().githubRetries(c.req.valid("param").id), 200),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/channels/{id}/retries/{retryId}",
+      tags: ["Channels"],
+      summary: "Queue a new attempt for an authorised GitHub comment",
+      request: { params: id.extend({ retryId: z.string().min(1).max(100) }) },
+      responses: { 202: json(z.object({ queued: z.literal(true) })) },
+    }),
+    (c) => {
+      const { id, retryId } = c.req.valid("param");
+      service().retryGitHubComment(id, retryId);
+      return c.json({ queued: true as const }, 202);
+    },
+  );
+
   const probe = z
     .object({
       sender: z.string().max(100),
@@ -204,6 +362,7 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
       text: z.string().max(100000),
       is_direct: z.boolean(),
       is_mention: z.boolean(),
+      is_followup: z.boolean().default(false),
       kind: z.enum(["message", "action"]).default("message"),
     })
     .strict();
@@ -220,6 +379,7 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
             authorized: z.boolean(),
             route_id: z.string().nullable(),
             action: z.unknown().nullable(),
+            blocked_by: z.enum(["destination", "sender", "project"]).nullable(),
           }),
         ),
       },
@@ -227,12 +387,14 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
     (c) => {
       const connection = service().connection(c.req.valid("param").id);
       const input = c.req.valid("json");
-      const target = connection.targets.find(
-        (t) =>
-          t.inbound &&
-          t.chat_id === input.chat &&
-          (!t.thread_id || t.thread_id === input.thread) &&
-          t.user_ids.includes(input.sender),
+      const destinations = connection.targets.filter(
+        (target) =>
+          target.inbound &&
+          (target.chat_id === "*" || target.chat_id === input.chat) &&
+          (!target.thread_id || target.thread_id === input.thread),
+      );
+      const target = destinations.find((t) =>
+        targetAccepts(t, input.chat, input.thread, input.sender),
       );
       const route = target
         ? routeMessage(connection.routes, {
@@ -241,14 +403,21 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
             message_id: "preview",
           })
         : undefined;
+      const projectId = route && service().routeProject(route);
       const allowed =
-        route?.action.type !== "agent" ||
-        !target?.project_ids.length ||
-        target.project_ids.includes(route.action.project_id);
+        !projectId || !target?.project_ids.length || target.project_ids.includes(projectId);
+      const blockedBy: "destination" | "sender" | "project" | null = !destinations.length
+        ? "destination"
+        : !target
+          ? "sender"
+          : !allowed
+            ? "project"
+            : null;
       return c.json({
         authorized: !!target,
         route_id: allowed ? (route?.id ?? null) : null,
         action: allowed ? (route?.action ?? null) : null,
+        blocked_by: blockedBy,
       });
     },
   );

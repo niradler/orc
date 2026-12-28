@@ -1,10 +1,10 @@
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { getDb } from "@orc/db/client";
-import { job_runs, jobs } from "@orc/db/schema";
-import type { KbJobHooks, KnowledgeService } from "@orc/knowledge";
-import { executeJob } from "@orc/runner/executor";
-import { syncJob, unscheduleJob } from "@orc/runner/scheduler";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { getDb } from "@orcai/db/client";
+import { job_runs, jobs } from "@orcai/db/schema";
+import type { KbJobHooks, KnowledgeService } from "@orcai/knowledge";
+import { executeJob } from "@orcai/runner/executor";
+import { syncJob, unscheduleJob } from "@orcai/runner/scheduler";
 import { eq } from "drizzle-orm";
 
 const logger = createLogger("api:kb-jobs");

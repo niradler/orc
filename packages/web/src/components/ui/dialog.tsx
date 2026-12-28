@@ -30,8 +30,11 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { closeDisabled?: boolean }
->(({ className, children, closeDisabled = false, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    closeDisabled?: boolean;
+    showCloseButton?: boolean;
+  }
+>(({ className, children, closeDisabled = false, showCloseButton = true, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -51,15 +54,17 @@ const DialogContent = React.forwardRef<
       }}
     >
       {children}
-      <ActionHelp label="Close" description="Close dialog">
-        <DialogPrimitive.Close
-          disabled={closeDisabled}
-          className="absolute right-2 top-2 flex size-8 items-center justify-center rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-muted data-[state=open]:text-muted-foreground    "
-        >
-          <X className="h-4 w-4" />
-          <span className="sr-only">Close</span>
-        </DialogPrimitive.Close>
-      </ActionHelp>
+      {showCloseButton && (
+        <ActionHelp label="Close" description="Close dialog">
+          <DialogPrimitive.Close
+            disabled={closeDisabled}
+            className="absolute right-2 top-2 flex size-8 items-center justify-center rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-muted data-[state=open]:text-muted-foreground    "
+          >
+            <X className="h-4 w-4" />
+            <span className="sr-only">Close</span>
+          </DialogPrimitive.Close>
+        </ActionHelp>
+      )}
     </DialogPrimitive.Content>
   </DialogPortal>
 ));

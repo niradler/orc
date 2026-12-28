@@ -13,11 +13,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { CODING_AGENTS } from "./coding-agents.js";
-import { configuredApiSecret, loadConfig, type OrcConfig } from "./config.js";
+import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
 import { ConflictError, OrcError, ValidationError } from "./errors.js";
+import { orcHome, userHome } from "./home.js";
 import { ulid } from "./ids.js";
 import { createLogger } from "./logger.js";
 
@@ -43,6 +44,7 @@ export interface ExecResult {
 export interface HostProbe {
   os: string;
   home: string;
+  dataHome: string;
   shell: string;
   binaries: Record<string, string | null>;
 }
@@ -84,6 +86,9 @@ export interface HostSpawnOptions {
 }
 
 export interface HostExecOptions {
+  /** Stop the local process or transport. The remote command may still have effects. */
+  signal?: AbortSignal | undefined;
+  passEnv?: readonly string[] | undefined;
   cwd?: string | undefined;
   env?: Record<string, string> | undefined;
   input?: string | Uint8Array | undefined;
@@ -181,6 +186,22 @@ export function hostAlias(host: ExecHost): string | null {
   return host.kind === "ssh" ? host.alias : null;
 }
 
+export function resolveProjectHost(
+  projectHost: string | null | undefined,
+  config: OrcConfig = loadConfig(),
+): string | null {
+  if (projectHost === "local") return null;
+  if (projectHost) return projectHost;
+  return hostAlias(resolveExecHost(config));
+}
+
+export function projectHostKey(
+  projectHost: string | null | undefined,
+  config: OrcConfig = loadConfig(),
+): string {
+  return resolveProjectHost(projectHost, config) ?? "local";
+}
+
 export function hostPlatform(host: ExecHost): NodeJS.Platform {
   return host.kind === "ssh" ? "linux" : process.platform;
 }
@@ -248,7 +269,7 @@ export function forwardedEnv(
 }
 
 function sshDir(): string {
-  return join(homedir(), ".orc", "ssh");
+  return join(userHome(), ".orc", "ssh");
 }
 
 // Windows OpenSSH has no ControlMaster: orc keeps a plain tunnel process and runs each command
@@ -875,6 +896,7 @@ export async function hostExec(
   argv: readonly string[],
   opts: HostExecOptions = {},
 ): Promise<ExecResult> {
+  opts.signal?.throwIfAborted();
   const input =
     opts.input === undefined
       ? "ignore"
@@ -884,6 +906,7 @@ export async function hostExec(
   if (host.kind === "local") {
     return collect(
       Bun.spawn([...argv], {
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
         env: { ...process.env, ...opts.env },
         stdin: input,
@@ -894,11 +917,31 @@ export async function hostExec(
       }),
     );
   }
+  if (opts.passEnv !== undefined) {
+    const prepared = await prepareSshSpawn(host, opts);
+    try {
+      opts.signal?.throwIfAborted();
+      const proc = Bun.spawn(prepared.argv(argv, opts.cwd), {
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        env: process.env,
+        stdin: input,
+        stdout: "pipe",
+        stderr: "pipe",
+        windowsHide: true,
+        ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
+      });
+      prepared.track(proc.exited);
+      return await collect(proc);
+    } finally {
+      await prepared.stop();
+    }
+  }
   const deadline = opts.timeoutMs ? performance.now() + opts.timeoutMs : undefined;
   await beginHostCommand(host.alias, deadline);
   try {
     for (let attempt = 1; ; attempt++) {
       await commandSetup(host, deadline);
+      opts.signal?.throwIfAborted();
       const generation = masterGenerations.get(host.alias);
       const withEnv = opts.env
         ? ["env", ...Object.entries(opts.env).map(([k, v]) => `${k}=${v}`), ...argv]
@@ -919,6 +962,7 @@ export async function hostExec(
         command.splice(1, 0, "-E", diagnosticsPath);
         result = await collect(
           Bun.spawn(command, {
+            ...(opts.signal ? { signal: opts.signal } : {}),
             env: process.env,
             stdin: input,
             stdout: "pipe",
@@ -927,6 +971,7 @@ export async function hostExec(
             ...(remainingTimeoutMs !== undefined ? { timeout: remainingTimeoutMs } : {}),
           }),
         );
+        opts.signal?.throwIfAborted();
         diagnostics = readFileSync(diagnosticsPath, "utf8");
       } finally {
         unlinkSync(diagnosticsPath);
@@ -1083,7 +1128,7 @@ async function signalRemote(host: SshExecHost, pidFile: string): Promise<void> {
 }
 
 export function parseProbe(stdout: string): HostProbe {
-  const probe: HostProbe = { os: "", home: "", shell: "", binaries: {} };
+  const probe: HostProbe = { os: "", home: "", dataHome: "", shell: "", binaries: {} };
   for (const line of stdout.split("\n")) {
     const at = line.indexOf("=");
     if (at < 0) continue;
@@ -1091,6 +1136,7 @@ export function parseProbe(stdout: string): HostProbe {
     const value = line.slice(at + 1).trim();
     if (key === "os") probe.os = value;
     else if (key === "home") probe.home = value;
+    else if (key === "data_home") probe.dataHome = value;
     else if (key === "shell") probe.shell = value;
     else if (key.startsWith("bin."))
       probe.binaries[key.slice(4)] = value.startsWith("/") ? value : null;
@@ -1102,6 +1148,7 @@ async function runProbe(host: SshExecHost): Promise<HostProbe> {
   const script = [
     'printf "os=%s\\n" "$(uname -s)"',
     'printf "home=%s\\n" "$HOME"',
+    'printf "data_home=%s\\n" "$XDG_DATA_HOME"',
     'printf "shell=%s\\n" "$SHELL"',
     `for b in ${PROBE_BINARIES.join(" ")}; do printf "bin.%s=%s\\n" "$b" "$(command -v "$b" 2>/dev/null)"; done`,
   ].join("; ");
@@ -1129,19 +1176,36 @@ export async function probeHost(host: SshExecHost, fresh = false): Promise<HostP
 }
 
 export async function hostBinary(host: ExecHost, name: string): Promise<string | null> {
-  if (host.kind === "local") return Bun.which(name, { PATH: process.env.PATH ?? "" });
+  if (host.kind === "local") return localAgentBinary(name);
   return (await probeHost(host)).binaries[name] ?? null;
 }
 
 export async function expandHostPath(host: ExecHost, path: string): Promise<string> {
   if (path !== "~" && !path.startsWith("~/")) return path;
-  if (host.kind === "local") return path === "~" ? homedir() : join(homedir(), path.slice(2));
+  if (host.kind === "local") return path === "~" ? userHome() : join(userHome(), path.slice(2));
   const { home } = await probeHost(host);
   return path === "~" ? home : `${home}/${path.slice(2)}`;
 }
 
 export async function hostHome(host: ExecHost): Promise<string> {
-  return host.kind === "local" ? homedir() : (await probeHost(host)).home;
+  return host.kind === "local" ? userHome() : (await probeHost(host)).home;
+}
+
+/**
+ * A working folder that exists on the execution host. ORC's data home is
+ * container-local when ORC runs in Docker, so an SSH host cannot cd into a folder
+ * there (the Assistant's profile scope, or a job/digest pointed at it); such a
+ * folder resolves to the host home instead. The prefix heuristic cannot tell Docker
+ * from a native install, but the blast radius is confined to ORC's own data home.
+ */
+export async function hostWorkingDir(host: ExecHost, cwd: string): Promise<string> {
+  if (host.kind !== "ssh") return cwd;
+  const normalize = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const target = normalize(cwd);
+  const home = normalize(orcHome());
+  const containerLocal =
+    target === home || target.startsWith(`${home}/`) || target.startsWith(`${home}\\`);
+  return containerLocal ? hostHome(host) : cwd;
 }
 
 function pathCheckResult(host: SshExecHost, result: ExecResult): boolean {
@@ -1253,8 +1317,13 @@ const REMOTE_SQLITE_QUERY = `
 import json, os, pathlib, sqlite3, sys
 request = json.load(sys.stdin)
 path = os.path.expanduser(request["path"])
-uri = pathlib.Path(path).resolve().as_uri() + "?mode=ro"
-db = sqlite3.connect(uri, uri=True, timeout=2)
+uri = pathlib.Path(path).resolve().as_uri()
+try:
+  db = sqlite3.connect(uri + "?mode=ro", uri=True, timeout=2)
+  db.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+except sqlite3.OperationalError as error:
+  if "unable to open" not in str(error): raise
+  db = sqlite3.connect(uri + "?immutable=1", uri=True, timeout=2)
 db.row_factory = sqlite3.Row
 try:
   print(json.dumps([dict(row) for row in db.execute(request["sql"]).fetchall()]))
@@ -1286,10 +1355,12 @@ async function remotePythonJson<T>(
   }
 }
 
+export const LIST_FILES_LIMIT = 20_000;
+
 export async function listHostFiles(
   host: ExecHost,
   path: string,
-  maxFiles = 20_000,
+  maxFiles = LIST_FILES_LIMIT,
 ): Promise<HostFileInfo[]> {
   const target = await expandHostPath(host, path);
   if (host.kind === "ssh") {
@@ -1315,13 +1386,18 @@ export async function listHostFiles(
       const full = join(directory, entry.name);
       if (entry.isDirectory()) visit(full);
       else if (entry.isFile()) {
-        const stat = statSync(full);
-        files.push({
-          path: full,
-          size: stat.size,
-          mtimeMs: stat.mtimeMs,
-          birthtimeMs: stat.birthtimeMs || stat.ctimeMs,
-        });
+        try {
+          const stat = statSync(full);
+          files.push({
+            path: full,
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+            birthtimeMs: stat.birthtimeMs || stat.ctimeMs,
+          });
+        } catch {
+          // Agents rotate transcripts mid-scan; a file deleted after readdir is skipped,
+          // not fatal (same as the remote list helper).
+        }
       }
     }
   };
@@ -1374,12 +1450,21 @@ export async function hostSqliteQuery<T extends object>(
       sql,
     });
   }
-  return retryTransientSqlite(() => {
-    const db = new Database(target, { readonly: true });
+  const query = (file: string) => {
+    const db = new Database(file, { readonly: true });
     try {
       return db.query<T, []>(sql).all();
     } finally {
       db.close();
+    }
+  };
+  return retryTransientSqlite(() => {
+    try {
+      return query(target);
+    } catch (error) {
+      if ((error as { code?: string }).code !== "SQLITE_CANTOPEN" || !existsSync(target))
+        throw error;
+      return query(`file:${encodeURI(target).replace(/[?#]/g, encodeURIComponent)}?immutable=1`);
     }
   });
 }
@@ -1468,21 +1553,80 @@ export interface DirectoryListing {
   path: string;
   parent: string | null;
   directories: string[];
+  total: number;
 }
 
-export async function listHostDirectories(host: ExecHost, path: string): Promise<DirectoryListing> {
-  const target = await expandHostPath(host, path || "~");
-  if (!isAbsolute(target)) throw new ValidationError("Choose an absolute folder path");
+export async function listHostDirectories(
+  host: ExecHost,
+  path: string,
+  { offset = 0, filter = "" }: { offset?: number; filter?: string } = {},
+): Promise<DirectoryListing> {
   let canonical: string;
   let directories: string[];
   if (host.kind === "local") {
+    const target = await expandHostPath(host, path || "~");
+    if (!isAbsolute(target)) throw new ValidationError("Choose an absolute folder path");
     canonical = target;
     try {
-      directories = readdirSync(target, { withFileTypes: true })
+      directories = (await readdir(target, { withFileTypes: true }))
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
         .map((entry) => entry.name);
     } catch {
       throw new ValidationError(`Not a readable folder: ${target}`);
+    }
+  } else {
+    const target = path || "~";
+    const home = target === "~" || target.startsWith("~/");
+    if (!home && !posix.isAbsolute(target))
+      throw new ValidationError("Choose an absolute folder path");
+    // Resolve home in the listing command so a cold browse does not need a separate SSH probe.
+    const script = [
+      home ? 'dir="$HOME/$1"' : 'dir="$1"',
+      'cd -P -- "$dir" 2>/dev/null || exit 3',
+      'printf "%s\\0" "$PWD"',
+      `for f in */; do f=\${f%/}; if [ -d "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; fi; done`,
+    ].join("; ");
+    const result = await hostExec(
+      host,
+      ["/bin/sh", "-c", script, "sh", home ? target.slice(2) : target],
+      { login: false },
+    );
+    if (result.code !== 0) throw new ValidationError(`Not a readable folder: ${target}`);
+    const [first, ...rest] = result.stdout.split("\0");
+    if (!first || !posix.isAbsolute(first))
+      throw new ValidationError(`Not a readable folder: ${target}`);
+    canonical = first;
+    directories = rest.filter(Boolean);
+  }
+  const needle = filter.toLowerCase();
+  if (needle) directories = directories.filter((name) => name.toLowerCase().includes(needle));
+  directories.sort((a, b) => a.localeCompare(b) || (a < b ? -1 : a > b ? 1 : 0));
+  const parent = host.kind === "local" ? dirname(canonical) : posix.dirname(canonical);
+  return {
+    path: canonical,
+    parent: parent === canonical ? null : parent,
+    directories: directories.slice(offset, offset + 1000),
+    total: directories.length,
+  };
+}
+
+export async function listHostEntries(
+  host: ExecHost,
+  path: string,
+): Promise<{ name: string; directory: boolean }[]> {
+  let entries: { name: string; directory: boolean }[];
+  if (host.kind === "local") {
+    try {
+      entries = readdirSync(path, { withFileTypes: true }).map((entry) => {
+        let directory = entry.isDirectory();
+        if (entry.isSymbolicLink())
+          try {
+            directory = statSync(join(path, entry.name)).isDirectory();
+          } catch {}
+        return { name: entry.name, directory };
+      });
+    } catch {
+      throw new ValidationError(`Not a readable folder: ${path}`);
     }
   } else {
     const result = await hostExec(
@@ -1490,30 +1634,33 @@ export async function listHostDirectories(host: ExecHost, path: string): Promise
       [
         "/bin/sh",
         "-c",
-        'cd -P -- "$1" 2>/dev/null || exit 3; pwd -P; for f in *; do if [ -d "$f" ] && [ ! -L "$f" ]; then printf "%s\\n" "$f"; fi; done',
+        'cd -P -- "$1" 2>/dev/null || exit 3; for f in * .[!.]* ..?*; do if [ -d "$f" ]; then printf "d%s\\n" "$f"; elif [ -e "$f" ]; then printf "f%s\\n" "$f"; fi; done',
         "sh",
-        target,
+        path,
       ],
       { login: false },
     );
-    if (result.code !== 0) throw new ValidationError(`Not a readable folder: ${target}`);
-    const [first = target, ...rest] = result.stdout.split("\n");
-    canonical = first;
-    directories = rest.filter(Boolean);
+    if (result.code === 255)
+      throw new SshError(
+        describeSshFailure(host.alias, result.stderr),
+        isSshTransportFailure(result.stderr),
+      );
+    if (result.code !== 0) throw new ValidationError(`Not a readable folder: ${path}`);
+    entries = result.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => ({ name: line.slice(1), directory: line.startsWith("d") }));
   }
-  directories.sort((a, b) => a.localeCompare(b));
-  const parent = dirname(canonical);
-  return {
-    path: canonical,
-    parent: parent === canonical ? null : parent,
-    directories: directories.slice(0, 1000),
-  };
+  return entries
+    .filter((entry) => entry.name !== ".git")
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, 5000);
 }
 
 function expandSshPath(path: string): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/")) return join(homedir(), path.slice(2));
-  return isAbsolute(path) ? path : join(homedir(), ".ssh", path);
+  if (path === "~") return userHome();
+  if (path.startsWith("~/")) return join(userHome(), path.slice(2));
+  return isAbsolute(path) ? path : join(userHome(), ".ssh", path);
 }
 
 function includedFiles(pattern: string): string[] {
@@ -1563,7 +1710,7 @@ export function parseSshConfigHosts(
   return [...new Set(hosts)];
 }
 
-export function listSshConfigHosts(path = join(homedir(), ".ssh", "config")): string[] {
+export function listSshConfigHosts(path = join(userHome(), ".ssh", "config")): string[] {
   const seen = new Set<string>();
   const read = (file: string, depth: number): string[] => {
     if (depth > 8 || seen.has(file)) return [];

@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { SessionHandoff, SessionHandoffUpload } from "@orc/core/session-handoff";
+import type { SessionHandoff, SessionHandoffUpload } from "@orcai/core/session-handoff";
 import { expect, test } from "@playwright/test";
 import { API_BASE, AUTH_HEADERS, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
@@ -32,19 +32,14 @@ async function git(...args: string[]): Promise<string> {
 }
 
 for (const agent of ["claude", "codex"] as const) {
-  test(`should upload ${agent} history, show Ready and open a resumed terminal in the pinned worktree`, async ({
+  test(`should upload ${agent} history, show Ready and continue in chat`, async ({
     page,
     request,
   }) => {
-    const availability = await apiGet<{ ready: boolean; launchers: string[] }>(
-      request,
-      "/terminals",
-    );
-    test.skip(
-      !availability.ready || !availability.launchers.includes(agent),
-      `${agent} CLI and PTY support are required`,
-    );
-    const root = mkdtempSync(join(tmpdir(), "orc-browser-handoff-"));
+    // The resume runs in chat, so its agent CLI outlives this spec and holds the
+    // worktree cwd. The run harness owns this home and removes it after the API
+    // and its children exit (same pattern as session-archive's resume home).
+    const root = mkdtempSync(join(homedir(), "orc-browser-handoff-"));
     const source = join(root, "source");
     const target = join(root, "target");
     const remote = join(root, "remote.git");
@@ -158,25 +153,16 @@ for (const agent of ["claude", "codex"] as const) {
     expect(ready.cwd?.replace(/\\/g, "/").endsWith(`/.orc/worktrees/${ready.id}`)).toBe(true);
     await gotoView(page, "sessions");
     const row = page.locator(
-      `[data-testid="live-session-row"][data-session-id="${ready.session_id}"]`,
+      `[data-testid="chat-history-row"][data-history-id="native:${ready.live_session_id}"]`,
     );
     await expect(row).toBeVisible();
-    await expect(row.getByTestId("live-status")).toContainText("Ready");
-    await row.getByTestId("resume-actions-menu").click();
-    await page.getByTestId("resume-actions-dropdown").getByTestId("open-terminal-resume").click();
-    await page.waitForURL(/\/terminals\/[^/]+$/);
-    const terminalId = new URL(page.url()).pathname.split("/").at(-1);
-    const terminal = await apiGet<{
-      cwd: string;
-      kind: string;
-      live_session_id: string;
-      host: string | null;
-    }>(request, `/terminals/${terminalId}`);
-    expect(terminal.cwd).toBe(ready.cwd);
-    expect(terminal.kind).toBe(agent);
-    expect(terminal.live_session_id).toBe(ready.live_session_id);
-    expect((await apiGet<SessionHandoff>(request, `/session-handoffs/${ready.id}`)).status).toBe(
-      "resumed",
-    );
+    await expect(row.getByTestId("handoff-ready")).toHaveText("Ready to resume");
+    await row.getByTestId("chat-resume-live").click();
+    await expect(page.getByTestId("chat-panel").filter({ visible: true })).toBeVisible();
+    await expect
+      .poll(
+        async () => (await apiGet<SessionHandoff>(request, `/session-handoffs/${ready.id}`)).status,
+      )
+      .toBe("resumed");
   });
 }

@@ -3,12 +3,16 @@
  * Add a new provider here — task-loop, agent-runner, and chat all use this.
  */
 
-import type { AgentFull } from "@orc/core/agent-service";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { resolveExecHost } from "@orc/core/exec-host";
-import { createLogger } from "@orc/core/logger";
-import { packageInstructionsForAgent } from "@orc/core/package-service";
-import { createBackend, hasBackend } from "./registry.js";
+import type { AgentFull } from "@orcai/core/agent-service";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { AGENT_COMMAND_PATTERN } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { createLogger } from "@orcai/core/logger";
+import { packageInstructionsForAgent } from "@orcai/core/package-service";
+import { getSqlite } from "@orcai/db/client";
+import { startupMemory } from "@orcai/db/startup-memory";
+import { sessionExecHost } from "./execution-host.js";
+import { backendSupportsToolAllowlist, createBackend, hasBackend } from "./registry.js";
 import type { AgentBackend, AgentBackendName, AgentSession, SessionOpts } from "./types.js";
 
 const logger = createLogger("agent-runtime:session-factory");
@@ -26,17 +30,19 @@ async function resolveBackend(
   name: string,
   opts: SessionOpts,
 ): Promise<{ backend: AgentBackend; resolvedOpts: SessionOpts }> {
+  if (loadConfig().agent_loop.acp_commands?.[name])
+    return { backend: createBackend("acp"), resolvedOpts: { ...opts, acpAgent: name } };
   if (name === "a2a") {
     return { backend: createBackend("a2a"), resolvedOpts: opts };
   }
 
   if (name === "claude") {
     const claudeBackend = createBackend("claude");
-    const preflight = await claudeBackend.preflight();
+    const preflight = await claudeBackend.preflight(opts);
     if (preflight.ok) {
       return { backend: claudeBackend, resolvedOpts: opts };
     }
-    if (resolveExecHost().kind === "ssh") {
+    if (opts.isolation || opts.requireSelectedBackend || sessionExecHost(opts).kind === "ssh") {
       throw new Error(preflight.error ?? "Claude SDK preflight failed");
     }
     logger.warn("Claude SDK preflight failed, falling back to ACPX", {
@@ -58,9 +64,39 @@ async function resolveBackend(
 }
 
 /**
+ * Whether the backend a name will **actually run on** can enforce a tool whitelist, and the
+ * name of that backend.
+ *
+ * `resolveBackend` reroutes: "claude" falls back to acpx when its preflight fails, and an
+ * unknown name runs as acpx's agent. Callers have to judge the resolved backend, because the
+ * requested name hides the fallback it is about to hit — a KB digest asking for "claude" on a
+ * machine without a working Claude install ends up on acpx and runs without the whitelist.
+ *
+ * The preflight this triggers is the same one `openAgentSession` runs a moment later.
+ */
+export async function resolveToolAllowlistSupport(
+  name: string,
+  opts: SessionOpts,
+): Promise<{ allowed: boolean; resolved: string }> {
+  let backend: AgentBackend;
+  try {
+    backend = (await resolveBackend(name, opts)).backend;
+  } catch (err) {
+    // Resolution never got to a backend (e.g. an ssh host refusing the fallback), so judge the
+    // requested name and let openAgentSession surface the real failure.
+    logger.debug(`Backend ${name} could not be resolved for a tool-whitelist check`, { err });
+    return { allowed: backendSupportsToolAllowlist(name), resolved: name };
+  }
+  return {
+    allowed: backend.profileCapabilities?.toolAllowlist === true,
+    resolved: backend.name,
+  };
+}
+
+/**
  * Open (or resume) an agent session.
  *
- * - If runtimeSessionId is provided, attempts resumeSession first, falls back to startSession.
+ * - If runtimeSessionId is provided, resumes it or fails without replacing the identity.
  * - Does NOT call session.send() — caller owns the prompt.
  */
 export async function openAgentSession(
@@ -77,17 +113,53 @@ export async function openAgentSession(
   const { backend, resolvedOpts } = await resolveBackend(backendName, profileOpts);
   validateProfileCapabilities(backend, resolvedOpts, profile);
   const context = profile
-    ? [renderAgentInstructions(profile), packageInstructionsForAgent(profile.path)]
+    ? [
+        renderAgentInstructions(profile),
+        packageInstructionsForAgent(profile.path),
+        profile.fields.startup_memory === true && opts.startupProjectId
+          ? startupMemory(getSqlite(), { projectId: opts.startupProjectId })
+          : "",
+      ]
         .filter(Boolean)
         .join("\n\n")
     : "";
+  // Profile instructions are system instructions: they ride the same delivery as
+  // systemPromptAppend (a system slot re-applied each turn, or the first prompt of
+  // a prompt-riding session) instead of being re-concatenated into every user
+  // prompt and steer, which repeated them for the life of the conversation.
+  const sessionOpts: SessionOpts = context
+    ? {
+        ...resolvedOpts,
+        systemPromptAppend: [resolvedOpts.systemPromptAppend, context].filter(Boolean).join("\n\n"),
+      }
+    : resolvedOpts;
+  // Sessions that consume the append themselves need no prompt wrapping. A session
+  // that ignores it (no system slot, no first-prompt delivery) still receives the
+  // profile in the prompt, but only until a turn confirms delivery — never on steer.
   const wrap = (session: AgentSession): AgentSession => {
-    if (!profile) return session;
+    if (!context || session.systemPromptOnce || session.systemPromptSlot) return session;
+    let pending = !sessionOpts.systemPromptDelivered;
     return {
       id: session.id,
+      systemPromptOnce: session.systemPromptOnce,
+      systemPromptSlot: session.systemPromptSlot,
+      get capabilities() {
+        return session.capabilities;
+      },
+      ...(session.interrupt ? { interrupt: session.interrupt.bind(session) } : {}),
+      ...(session.steer ? { steer: session.steer.bind(session) } : {}),
+      ...(session.setPermissionMode
+        ? { setPermissionMode: session.setPermissionMode.bind(session) }
+        : {}),
       getRuntimeSessionId: () => session.getRuntimeSessionId?.(),
-      send: (prompt, images) => session.send(`${context}\n\n${prompt}`, images),
-      respondPermission: (requestId, result) => session.respondPermission(requestId, result),
+      ...(session.processIds ? { processIds: session.processIds.bind(session) } : {}),
+      send: (prompt, images) => {
+        const prepend = pending && !AGENT_COMMAND_PATTERN.test(prompt.trim());
+        if (prepend) pending = false;
+        return session.send(prepend ? `${context}\n\n${prompt}` : prompt, images);
+      },
+      respondPermission: (requestId, result, feedback) =>
+        session.respondPermission(requestId, result, feedback),
       ...(session.respondQuestion
         ? {
             respondQuestion: (id: string, answers: Record<string, string[]>) =>
@@ -95,6 +167,22 @@ export async function openAgentSession(
           }
         : {}),
       waitingForHuman: () => session.waitingForHuman?.() === true,
+      reusable: session.reusable,
+      ...(session.canStopRuntime
+        ? { canStopRuntime: () => session.canStopRuntime?.() ?? true }
+        : {}),
+      ...(session.setModel
+        ? { setModel: (model: string) => session.setModel?.(model) ?? Promise.resolve() }
+        : {}),
+      ...(session.runningBackgroundTasks
+        ? { runningBackgroundTasks: session.runningBackgroundTasks.bind(session) }
+        : {}),
+      ...(session.onResidentEvent
+        ? { onResidentEvent: session.onResidentEvent.bind(session) }
+        : {}),
+      ...(session.onUnexpectedExit
+        ? { onUnexpectedExit: (listener) => session.onUnexpectedExit?.(listener) ?? (() => {}) }
+        : {}),
       events: () => session.events(),
       alive: () => session.alive(),
       close: () => session.close(),
@@ -104,17 +192,20 @@ export async function openAgentSession(
   if (runtimeSessionId) {
     try {
       const session = await backend.resumeSession(runtimeSessionId, {
-        ...resolvedOpts,
+        ...sessionOpts,
         runtimeSessionId,
       });
       logger.info(`Resumed session ${runtimeSessionId} via ${backendName}`);
       return wrap(session);
     } catch (err) {
-      logger.warn(`Resume failed for ${backendName}, starting fresh`, { err });
+      throw new Error(
+        `Could not resume ${backendName} session; the original identity was preserved.`,
+        { cause: err },
+      );
     }
   }
 
-  const session = await backend.startSession(resolvedOpts);
+  const session = await backend.startSession(sessionOpts);
   logger.info(`Started new session via ${backendName}`);
   return wrap(session);
 }
@@ -129,10 +220,14 @@ export function applyAgentProfile(opts: SessionOpts, profile: AgentFull | null):
     toolAllowlist = Object.entries(tools)
       .filter(([, allowed]) => allowed)
       .map(([name]) => name);
+  const allowed =
+    toolAllowlist !== undefined && opts.toolAllowlist !== undefined
+      ? toolAllowlist.filter((tool) => opts.toolAllowlist?.includes(tool))
+      : (toolAllowlist ?? opts.toolAllowlist);
   return {
     ...opts,
     model: opts.model ?? profile.fields.model,
-    ...(toolAllowlist !== undefined ? { toolAllowlist } : {}),
+    ...(allowed !== undefined ? { toolAllowlist: allowed } : {}),
   };
 }
 
@@ -143,7 +238,11 @@ export function validateProfileCapabilities(
 ): void {
   if (profile?.fields.model && !backend.profileCapabilities?.model)
     throw new Error(`Backend ${backend.name} cannot honor profile model ${profile.fields.model}`);
-  if (opts.toolAllowlist !== undefined && !backend.profileCapabilities?.toolAllowlist)
+  if (
+    opts.toolAllowlist !== undefined &&
+    !backend.profileCapabilities?.toolAllowlist &&
+    !opts.toolAllowlistOptional
+  )
     throw new Error(
       `Backend ${backend.name} cannot enforce this session's tool whitelist; refusing to run unrestricted`,
     );

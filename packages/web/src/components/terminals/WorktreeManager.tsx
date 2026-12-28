@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, GitBranch, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, GitBranch, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
   ApiError,
@@ -10,14 +10,9 @@ import {
   type Worktree,
 } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useRemoveWorktree } from "@/hooks/useGit";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import { launchRequest } from "@/lib/terminal-launch";
@@ -80,6 +75,7 @@ export function WorktreeManager({
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
   const client = useQueryClient();
   const registry = useQuery({
     queryKey: ["worktrees", "registry"],
@@ -145,7 +141,12 @@ export function WorktreeManager({
 
   const openHere = async (kind: TerminalKind, tree: Worktree) => {
     setError(null);
-    if (await onCreate({ ...launchRequest(kind, tree.path, false), host })) setOpen(false);
+    setOpening(`${tree.path}:${kind}`);
+    try {
+      if (await onCreate({ ...launchRequest(kind, tree.path, false), host })) setOpen(false);
+    } finally {
+      setOpening(null);
+    }
   };
 
   const toggle = (cwd: string, path: string, on: boolean) =>
@@ -166,19 +167,32 @@ export function WorktreeManager({
         className={cn("min-h-11 sm:min-h-8 gap-1.5", className)}
       >
         <GitBranch size={14} />
-        Worktrees
+        <span className="pointer-coarse:sr-only">Worktrees</span>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
+          aria-describedby={undefined}
           data-testid="worktree-manager"
+          tabIndex={-1}
+          onOpenAutoFocus={(event) => {
+            // Do not focus a help trigger: the dialog would open with its tooltip
+            // covering the filter row, blocking clicks and swallowing the Escape.
+            event.preventDefault();
+            const content = event.currentTarget as HTMLElement | null;
+            content?.focus();
+          }}
           className="max-w-3xl gap-3 bg-surface p-4 sm:p-6 border-surface-highest"
         >
           <DialogHeader className="pr-8 text-left">
-            <DialogTitle className="font-headline text-base text-on-surface">Worktrees</DialogTitle>
-            <DialogDescription className="font-body text-xs text-on-surface-variant">
-              Checkouts of every repository ORC knows about: project folders, sessions and recent
-              terminals. Merged, squash-merged and missing worktrees can be cleaned up.
-            </DialogDescription>
+            <div className="flex items-center gap-1">
+              <DialogTitle className="font-headline text-base text-on-surface">
+                Worktrees
+              </DialogTitle>
+              <HelpPopover label="Worktrees" testId="worktree-help">
+                Checkouts of every repository ORC knows about: project folders, sessions and recent
+                terminals. Merged, squash-merged and missing worktrees can be cleaned up.
+              </HelpPopover>
+            </div>
           </DialogHeader>
           <div className="flex flex-wrap items-center gap-2">
             <div role="radiogroup" aria-label="Show" className="flex gap-1">
@@ -208,6 +222,11 @@ export function WorktreeManager({
                 </button>
               ))}
             </div>
+            {pulls.data?.auth === "none" && (
+              <HelpPopover label="Pull request matching" testId="worktree-auth-help">
+                Sign in with gh or set a GitHub token to match pull requests to branches.
+              </HelpPopover>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -352,12 +371,21 @@ export function WorktreeManager({
                                     key={kind}
                                     type="button"
                                     data-testid={`worktree-open-${kind}`}
+                                    disabled={opening !== null}
                                     onClick={() => void openHere(kind, tree)}
                                     title={`Open ${label} here`}
                                     aria-label={`Open ${label} in ${tree.path}`}
-                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-high hover:text-on-surface sm:min-h-8 sm:min-w-8"
+                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-high hover:text-on-surface disabled:opacity-50 sm:min-h-8 sm:min-w-8"
                                   >
-                                    <Icon size={14} />
+                                    {opening === `${tree.path}:${kind}` ? (
+                                      <LoaderCircle
+                                        size={14}
+                                        aria-hidden
+                                        className="motion-safe:animate-spin"
+                                      />
+                                    ) : (
+                                      <Icon size={14} />
+                                    )}
                                   </button>
                                 );
                               })}

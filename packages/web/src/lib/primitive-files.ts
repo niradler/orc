@@ -1,4 +1,4 @@
-import type { SkillFileInput } from "@orc/sdk/types";
+import type { SkillFileInput } from "@orcai/sdk/types";
 
 export async function readPrimitiveFolder(uploaded: FileList): Promise<SkillFileInput[]> {
   if (uploaded.length > 513) throw new Error("A bundle can include up to 512 supporting files");

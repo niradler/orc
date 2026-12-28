@@ -1,4 +1,4 @@
-import type { PushTopic } from "@orc/core/push";
+import type { PushTopic } from "@orcai/core/push";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api } from "@/api/client";

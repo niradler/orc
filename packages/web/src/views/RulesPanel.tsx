@@ -1,19 +1,12 @@
-import { copyRuleTemplate, RULE_CATALOG } from "@orc/core/rule-catalog";
-import { type EventRule, EventRuleSchema, type RulePolicy } from "@orc/core/rule-types";
+import { copyRuleTemplate, RULE_CATALOG } from "@orcai/core/rule-catalog";
+import { type EventRule, EventRuleSchema, type RulePolicy } from "@orcai/core/rule-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useProjects } from "@/hooks/useProjects";
 import { useViewParam } from "@/lib/view-params";
@@ -22,7 +15,8 @@ import { EventRuleEditor } from "./EventRuleEditor";
 type Revision = Awaited<ReturnType<typeof api.rules.list>>["history"][number];
 type Rule = RulePolicy["rules"][number];
 const selectClass = "w-full rounded-md border border-control-border bg-background p-2 text-sm";
-const agents = ["claude", "codex", "cursor", "gemini"] as const;
+const agents = ["claude", "codex", "cursor", "gemini", "pi", "opencode"] as const;
+const hookAgents = agents.filter((agent) => agent !== "pi" && agent !== "opencode");
 
 function workspaceKey(value: string): string {
   const path = value.trim().split("\\").join("/");
@@ -41,6 +35,11 @@ export function RulesPanel() {
   const projects = useProjects();
   const [tab, setTab] = useViewParam<string>("tab", "applied", ["applied", "settings"]);
   const [workspace, setWorkspaceState] = useViewParam<string>("workspace", "");
+  const metrics = useQuery({
+    queryKey: ["rules", "metrics", workspace],
+    queryFn: () => api.rules.metrics(workspace || undefined),
+    retry: false,
+  });
   const [projectId, setProjectId] = useState("");
   const [reason, setReason] = useState("");
   const [message, setMessage] = useState("");
@@ -120,7 +119,8 @@ export function RulesPanel() {
         reason.trim() || (editing ? "Updated " : "Added ") + rule.id,
       );
     },
-    onSuccess: () => {
+    onSuccess: (revision) => {
+      selectWorkspace(revision.workspace, true);
       setEditorOpen(false);
       setEditing(undefined);
       setTemplateRule(undefined);
@@ -137,7 +137,10 @@ export function RulesPanel() {
         reason.trim() || "Updated rule settings",
       );
     },
-    onSuccess: () => refresh("Settings saved."),
+    onSuccess: (revision) => {
+      selectWorkspace(revision.workspace, true);
+      refresh("Settings saved.");
+    },
   });
 
   const toggle = useMutation({
@@ -285,6 +288,18 @@ export function RulesPanel() {
               </span>
             )}
           </div>
+          {metrics.data && metrics.data.totals.events > 0 && (
+            <div
+              data-testid="rules-metrics"
+              className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
+            >
+              <span>
+                {metrics.data.totals.events} evaluations / {metrics.data.days}d
+              </span>
+              <span>{Math.round(metrics.data.totals.abstain_rate * 100)}% abstain</span>
+              <span>{metrics.data.totals.denials} denials</span>
+            </div>
+          )}
           <section
             aria-label="Applied rules table"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll the wide rules table.
@@ -489,10 +504,11 @@ export function RulesPanel() {
               >
                 <summary className="cursor-pointer font-medium">Agent connections</summary>
                 <p className="text-xs text-muted-foreground">
-                  Claude SDK sessions connect when rule enforcement is enabled. Native agents need
-                  installed, trusted hooks and a supported host.
+                  Claude SDK sessions connect when rule enforcement is on. Native agents need
+                  installed, trusted hooks and a supported host. Pi uses @orcai/pi; OpenCode uses
+                  the OpenCode plugin.
                 </p>
-                {agents.map((agent) => (
+                {hookAgents.map((agent) => (
                   <p key={agent} className="text-xs break-all">
                     <code>
                       orc rules install-hook {agent} --target "
@@ -564,7 +580,7 @@ export function RulesPanel() {
           defaultWidth={640}
           resizeKey="rules"
           data-testid="rule-editor-panel"
-          aria-describedby="rule-editor-description"
+          aria-describedby={undefined}
           onOpenAutoFocus={(event) => {
             if (editorOpen) {
               event.preventDefault();
@@ -578,9 +594,6 @@ export function RulesPanel() {
         >
           <SheetHeader>
             <SheetTitle>{editing ? `Edit ${editing.id}` : "Add rule"}</SheetTitle>
-            <SheetDescription id="rule-editor-description">
-              Select a template to fill the form, or define a rule from scratch.
-            </SheetDescription>
           </SheetHeader>
           <SheetBody className="space-y-4" data-testid="rule-editor-region">
             {!editing && (

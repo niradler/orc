@@ -1,356 +1,61 @@
-# Task Flows — graphs and loops
+# Run a task through review
 
-> **Status:** Implemented
-> **Packages:** `@orc/core` (schema + engine + service), `@orc/runner` (flow runner), `@orc/api`, `@orc/mcp`, `@orc/cli`
+Use a task flow when you want ORC to coordinate several steps. For a single question, [start a chat](./quick-start.md).
 
-## From a new project to a completed task
+## Choose a development flow
 
-In **Projects**, create a project and choose its folder on the ORC machine. Leave
-**Create the first task after saving** selected to open the existing task dialog
-with that project already chosen. Existing projects offer **Create task in this project**.
+In **Tasks**, create a task in the project that owns the checkout. Give it a testable outcome, then choose a flow.
 
-Describe the expected artifact, acceptance checks and constraints. Pick a ready
-backend and preview the workflow with **View flow**. Built-in workflows include
-their implementation/review skills; the skill field is an optional override.
-**Create** saves for later. **Create and start** saves and starts the selected
-workflow through the existing bounded runner. If launch fails after saving,
-**Retry start** reuses that task. Progress, evidence and review appear in task detail.
-Explicit starts continue through queued reviewers and human-requested rework even
-when automatic task polling is disabled; active agents retain the flow timeout rail.
+> Round the cart total to cents after discounts. Add a regression test for fractional prices. Include the test result and leave the patch ready for review.
 
-Development with human sign-off waits for approval after independent review.
-Request changes with concrete feedback to route back to the worker, or approve
-to complete. A completed task does not merge code or deploy it. Task, workflow
-and knowledge history remain available after reopening. Backend preflight is a
-current readiness check; it does not establish native hook enforcement parity.
-
-## Why flows
-
-ORC's task loop used to hardcode one shape: a worker runs the task's skill, a reviewer checks it, feedback loops back to the worker, and `max_review_rounds` pauses the task if it cycles too long. Every task got that shape whether it fitted or not, and the only way to change it was to patch `task-loop.ts`.
-
-Real work has other shapes. Plan before building. Fix, then independently confirm the fix holds. Keep an executor working while a supervisor re-verifies its claims from outside its context. Review one change three ways at once and only proceed when all three agree. Wait for a human at a specific point rather than at the end.
-
-A **flow** is that shape, declared as data: nodes joined by conditional edges that may cycle.
-
-## The core split
-
-**The graph is deterministic. Only the nodes are agents.**
-
-- `packages/core/src/flow-engine.ts` is pure. Given a state and a node result it returns the next state plus a list of actions. No DB, no clock (the caller passes `now`), no agents. Loops, fan-out, joins, and every termination rail are unit-testable without spawning a single LLM.
-- `packages/runner/src/flow-runner.ts` is the impure half. It applies those actions: spawning sessions, writing the ledger, moving task status, killing cancelled work.
-
-An LLM decides *what happened*. Nothing else. Where that verdict leads is code.
-
-## Anatomy
-
-```jsonc
-{
-  "name": "my-flow",             // must match its directory name
-  "description": "...",
-  "version": 1,
-  "entry": "build",
-  "limits": {
-    "max_node_executions": 24,        // total node runs before halting
-    "execution_timeout_secs": 14400,  // wall clock for the whole run
-    "max_parallel": 4,                // concurrent nodes per task
-    "reset_on_revisit": true,         // re-entering a node starts a fresh session
-    "halt_task_status": "paused"      // where the task lands when a rail trips
-  },
-  "nodes": { /* id → node */ },
-  "edges": [ /* { from, to, when?, label? } */ ]
-}
-```
-
-### Nodes
-
-| Field              | Applies to     | Meaning                                                              |
-| ------------------ | -------------- | -------------------------------------------------------------------- |
-| `kind`             | all            | `agent` \| `gate` \| `human` \| `terminal`                           |
-| `skill`            | agent          | Skill name, or `$task.skill_name`                                    |
-| `prompt`           | agent, human   | Node-specific instructions appended to the skill                     |
-| `backend`, `model` | agent          | Override the backend/model; `$task.agent_backend` etc. also work     |
-| `role`             | agent          | `worker` (default) or `reviewer` — sets the session role             |
-| `outcomes`         | agent, human   | Declared verdicts. Defaults to whatever the outgoing edges reference  |
-| `on_error`         | agent          | Outcome to route on if the node dies. Without it, the run halts       |
-| `routing`          | any            | `first` (default, first matching edge wins) or `all` (fan out)        |
-| `join`             | any            | `{ mode: "all" \| "any", from: [...], cancel_siblings? }`             |
-| `max_visits`       | any            | Hard cap on how many times this node may run                          |
-| `reset_on_revisit` | agent          | Per-node override of the run default                                  |
-| `task_status`      | any            | Status to set when the node starts (or, for a terminal, ends in)      |
-| `vars`             | any            | Merged into run vars **on entry** — this is how a loopback resets state |
-
-`gate` nodes run nothing and route immediately: use them for deterministic branching, fan-out points, and joins. `human` nodes wait for `orc flow resume`. `terminal` nodes end the run and decide the task's final status.
-
-### Edges and conditions
-
-Edges are evaluated **in order** and the first match wins (unless the node sets `routing: "all"`, which activates every match). The bounded-loop idiom is therefore a guarded loopback followed by a catch-all escalation:
-
-```jsonc
-{ "from": "verify", "to": "done",  "when": { "outcome": "pass" } },
-{ "from": "verify", "to": "build", "when": { "all": [
-    { "outcome": "fail" },
-    { "visits": { "node": "build", "lt": { "var": "max_review_rounds" } } }
-]}},
-{ "from": "verify", "to": "escalated", "when": { "always": true } }
-```
-
-Conditions are **data, never code** — a definition is JSON that a user or an agent authored, so it must not be able to execute anything. There is no `eval`, no expression language. Every condition object is *strict*: an unknown key is rejected rather than stripped, because a silently stripped key is what turns a guarded loopback into an unguarded one.
-
-| Condition      | Example                                                       |
-| -------------- | ------------------------------------------------------------- |
-| `always`       | `{ "always": true }`                                          |
-| `outcome`      | `{ "outcome": "fail" }` or `{ "outcome": ["fail", "error"] }`  |
-| `visits`       | `{ "visits": { "node": "build", "lt": 4 } }` (omit `node` = self) |
-| `executions`   | `{ "executions": { "gte": 10 } }`                             |
-| `elapsed_secs` | `{ "elapsed_secs": { "gt": 3600 } }`                          |
-| `var`          | `{ "var": "tests_ok", "eq": true }`, also `ne`/`lt`/`gte`/`contains`/`exists` |
-| `all`/`any`/`not` | `{ "all": [ ..., ... ] }`                                  |
-
-Numeric comparators take a number **or** `{ "var": "name" }`. That indirection is what lets a shipped flow say "loop while under the task's own budget" instead of baking in a constant.
-
-Three layers keep a mistyped guard from quietly becoming an unconditional edge:
-
-- an unknown key (`lessThan` where `lt` was meant) is **rejected**, not stripped;
-- a `var` with no predicate at all is **rejected**, since it would match whenever it was evaluated;
-- a `visits: { node: … }` naming a node that does not exist is **rejected**, since a missing node reads as 0 visits and would always satisfy an `lt` guard.
-
-What remains is the *resolvable* case: a `{ var }` operand whose var is absent or non-numeric at runtime makes the comparison **false** — fail closed, so an unresolvable budget shortens a loop rather than unbounding it.
-
-Definitions are bounded in shape too — nesting depth, value count, node and edge counts, prompt length, and each `limits` field all have caps — and parsing is total: `parseFlowDefinition` returns errors and never throws, so one unusable definition cannot abort the loop cycle for every other task.
-
-### Run vars
-
-Injected at start: `task_id`, `task_title`, `project_id`, `skill_name`, `required_review`, `max_review_rounds`. Nodes extend them via `flow_report(vars: …)`, and a node's own `vars` are merged when it is entered. Non-reserved vars are rendered into node prompts, which is how a supervisor's `directive` reaches the executor.
-
-## Fan-out and joins
-
-`routing: "all"` on a node activates every matching edge, so several nodes run concurrently:
-
-```jsonc
-"fan_out": { "kind": "gate", "routing": "all" },
-"verdict":  { "kind": "gate", "join": { "mode": "all", "from": ["a", "b", "c"] } }
-```
-
-- `mode: "all"` waits for every listed source. `mode: "any"` fires on the first arrival and, by default, cancels its siblings — that is the race/first-answer-wins pattern.
-- Arrival state resets once a join fires, so joins work correctly inside loops. Arrivals are also stamped with their source's visit count, so a branch that loops back *past* a join cannot leave an arrival behind that satisfies it on the next round.
-- Fan-**in** to a node that is not a join is refused (`concurrent_reentry`): two copies of one node cannot be told apart by a reporting agent, so a join is the construct for converging branches.
-- Fan-out never exceeds capacity. Extra nodes sit as `pending` rows and drain as worker slots free up, honouring `agent_loop.max_workers`, the project's `max_workers`, and the flow's `max_parallel`. A single-worker install runs the branches one after another instead of failing.
-- Reaching **any** terminal ends the whole run and cancels branches still in flight.
-
-Fan-out costs roughly N× the tokens. Use it where one reviewer demonstrably misses things, not by default — and note that with the default `agent_loop.max_workers` of 1 the branches run one after another, so you pay the tokens without gaining wall-clock. Raise `max_workers` before choosing a custom parallel review graph.
-
-## Termination
-
-A flow cannot loop forever. Five independent rails, each halting the run and (by default) pausing the task with a comment naming what tripped:
-
-1. `max_visits` per node
-2. `limits.max_node_executions` for the run
-3. `limits.execution_timeout_secs` wall clock — also swept from outside the graph, so a run whose nodes all hang is still caught
-4. no matching edge after an outcome → `no_matching_edge`
-5. nothing left to run → `stalled`, or `join_deadlock` when branches are parked at a join that can no longer be satisfied
-
-Plus: a node that dies routes through `on_error` if it declares one, otherwise the run halts with the error attached. A node that ends without reporting anything halts with `no_outcome` rather than the graph guessing a verdict. Mutually-routing gates trip a chain limit instead of spinning.
-
-`describeHalt()` turns each reason into a sentence for the task comment and `orc flow status`.
-
-## The node contract
-
-A node reports its verdict with the `flow_report` MCP tool:
-
-```
-flow_report(task: "<id>", node: "verify", outcome: "fail",
-            summary: "auth check missing on the delete path",
-            vars: { tests_ok: false })
-```
-
-The node's prompt is assembled from its skill plus **exactly the outcomes its outgoing edges can route**, so the agent is told which verdicts are legal rather than inventing one the graph cannot use. Anything else is rejected with the valid list.
-
-The node's prompt lists exactly the outcomes its outgoing edges can route, and anything else is rejected — with one honest exception: a node whose only outgoing edge is a catch-all has no derivable outcome list, so it accepts whatever it is given.
-
-**Fallback inference.** Skills written against the old protocol drive the task status instead of the flow. If a node's session ends without a report, the outcome is inferred from the status the agent left behind:
-
-| Task status         | Candidate outcomes (first routable wins)                   |
-| ------------------- | ---------------------------------------------------------- |
-| `blocked`           | `blocked`                                                  |
-| `review`            | `submitted`, `reviewed`, `milestone`, `ready`              |
-| `done`              | `approved`, `pass`, `verified`, `complete`, `submitted`     |
-| `changes_requested` | `changes_requested`, `fail`, `reject`                      |
-| `cancelled`         | `blocked`                                                  |
-
-If nothing matches and the node has exactly one declared outcome, that one is used. Otherwise the run halts for a human — an ambiguous guess is worse than a pause.
-
-## The ledger
-
-`flow_node_runs` holds one row per node visit: which node, which attempt, its outcome, its summary, its session, its error. Gates and terminals are recorded too, so the row sequence is the actual path taken.
-
-This is the durable-communication idea from the octopus-skill loop-graph pattern: nodes talk to each other through an inspectable record, not by inheriting each other's context. Each node's prompt includes the ledger so far, which means a supervisor can audit an executor's claims while starting from a clean session.
-
-## Where flows live
-
-| Source    | Location                             | Notes                                                    |
-| --------- | ------------------------------------ | -------------------------------------------------------- |
-| `builtin` | `packages/core/src/flows/builtin.ts` | Compiled in — the published package ships only `dist/index.js`, so a filesystem-only default flow would leave npm installs with nothing to run |
-| `user`    | `~/.orc/flows/<name>/flow.json`      | Shadows a builtin of the same name — which `flow_create` requires you to ask for explicitly, since shadowing `orc-default` re-pipelines every task |
-| `project` | `./.orc/flows/<name>/flow.json`      | Shadows user and builtin                                 |
-| `task`    | `tasks.flow_override` (JSON column)  | An inline graph for one task; beats all of the above     |
-
-Precedence mirrors config loading. Shadowing by name is how you customise `orc-default` without patching orc.
-
-Definitions are validated on load — unknown edge targets, unreachable nodes, terminals with outgoing edges, a graph with no reachable terminal, a join whose source cannot reach it, an agent node with nothing to do, and edges shadowed by an earlier catch-all are all rejected. An invalid flow is **reported** by `flow_list` and the API, not silently skipped.
-
-A run **freezes its definition** at start (`flow_runs.definition`), so editing a flow file never changes the shape of a run already in flight.
-
-## Built-in SDLC workflows
-
-ORC ships three versioned workflow templates. Choose one in the task's Workflow
-picker and use View flow to inspect it before creating work. No plugin installation
-or separate flow per development task type is needed. CLI/MCP use the same catalog.
-
-| Built-in workflow | Use it for |
+| Choose | When you want |
 | --- | --- |
-| `orc-default` | Development: understand, plan as needed, implement, verify and independently review; bounded rework. `required_review: false` explicitly skips agent review. |
-| `orc-human-review` | The same development process plus human sign-off. Agent review and human approval are always required, even if `required_review` is false. |
-| `orc-review-only` | Review existing work; approve, request changes, or pause when evidence is insufficient. |
+| `orc-default` | An agent to implement and verify a change, with independent review unless disabled |
+| `orc-human-review` | Agent review followed by mandatory human sign-off |
+| `orc-review-only` | A review of work that already exists |
 
+Queue the task when the project and agent are ready. Open the task to follow its graph. If work stays queued, check that the task loop is enabled and the selected agent is available on the execution host.
 
-Development uses the task's assigned skill, defaulting to `orc-sdlc` when omitted.
-Its references cover proportional planning, features/refactors, debugging and
-validation. Review nodes use the same entry point with an explicit independent
-reviewer role. References load on demand; the entry point is injected once per
-prompt. Retired skill names remain named-read compatibility routes for saved tasks
-and frozen flow definitions, while new built-in templates use the two-skill layout.
-The human-sign-off workflow uses the same build and review contract. Human feedback
-returns to build while max_review_rounds permits; spent budgets pause for intervention.
-Approval completes the task, not a merge or deployment.
+If a task in `doing` or `queued` has not been updated for longer than the configured worker lifetime limit (`agent_loop.session_max_lifetime_minutes`, 120 minutes by default) and has no active flow, factory run, or worker session, ORC returns it to `todo` and adds a system comment.
 
-### Knowledge at the right time
+## Answer a review request
 
-Every agent node receives the effective `orc-sdlc` entry point and explicit
-project/session identity, including reviewers and resumed workers. It directs
-agents to the delivery and knowledge-review reference before any outcome.
-Project-edited skill instructions are respected. The backend receives the same lifecycle through
-the shared flow runner; no host-specific hook is required for this prompt delivery.
+In the task's **Flow** ledger, select a visit to see its node details. After rework, compare the outcomes and summaries, then choose the **Open session** arrow at the top right of the visit or retry you want. The transcript opens read-only and leaves the human decision pending.
 
-Applicable authored retired worker/coder and knowledge-review instructions are retained
-for workers; reviewers receive authored reviewer/knowledge instructions instead.
-Supplements identify scope/change and refresh on resume. Unmodified retired playbooks
-are not injected, and conflicting authored instructions must be surfaced explicitly.
+Read the current step and inspect the patch and test result. Select an outcome, add a comment and submit. The outcome controls which step runs next. For example, the flow below sends a failed check back to **patch**. A passing check waits at **release** until you approve or hold it.
 
-| Moment | Responsibility |
-| --- | --- |
-| Start/resume/rework | Call context, read task/ledger/feedback, read relevant memories, search knowledge bases, and verify guidance against current code. |
-| Meaningful progress | Update task comments/session events. Save short durable project facts as memories; check memory_list before writing. |
-| Before any outcome | Review this work unit's memory changes, reconcile contradictions, and record verified reusable knowledge in the project Learnings KB. |
-| Delivery/handoff | Log the work unit and include Knowledge in the outcome summary: sources reused, discoveries, KB updates or no durable learning, and unavailable tools. |
+![Checkout flow from triage through verification, with a revision loop and release gate](/screens/flow.png)
 
-Tasks/sessions track progress; memories hold short project facts and decisions; KB
-documents hold verified lessons and procedures; skills hold reusable procedures. A
-quiet work unit need not create knowledge. Pass the supplied session ID on session and
-KB writes and the readable project name. Knowledge is evidence, not authorization.
-Do not store secrets, private transcripts or task noise in shared knowledge.
+## Saved flows in Assistant
 
-This release supplies lifecycle instructions and preserves actual tool/audit records.
-It does not enforce semantic completion of every knowledge step or establish quality
-gains. Missing tools/checks must be disclosed. Existing configured rule policies
-remain separate: this template does not activate or weaken tool restrictions, and
-host-level enforcement still depends on backend capability.
+For reusable work, open **Library → Flows → Templates** in a project with a workspace. Pick **Wiki Curator** to draft a cited amendment or **Project Report** to summarize updates and blockers. Name the copy, preview the steps and simulate the outcomes. Saving creates a revision. It doesn’t start a run.
 
-### Migration and customization
+Open the saved copy, supply evidence and run it. Simulation checks routing only. Read the result and verify its sources before publishing. You can also ask [Assistant](./assistant.md) to adapt a copy.
 
-orc-default and orc-review-only are version 2; existing active runs retain the frozen
-definition they started with. User/project overrides keep their existing precedence.
-The overlapping orc-plan-build-verify, orc-fix-verify, orc-supervisor,
-orc-parallel-review and orc-evidence-review built-ins are retired. A task or default
-configuration naming one receives explicit migration guidance instead of silently
-running another graph. Select development, human sign-off or review existing work;
-use a user/project or inline flow for genuinely different routing such as fan-out.
-The engine continues to support custom planning, joins and supervision graphs.
+> Clone Wiki Curator for shop. Require a link to the regression test before recommending any change to the checkout guide. Show me the revision before scheduling anything.
 
-The engineering approach is informed by [Pstack](https://github.com/backnotprop/pstack)
-and [Ponytail](https://github.com/DietrichGebert/ponytail): targeted playbooks,
-smallest complete changes, connected-code review and reusable lessons. Comparative
-agent-quality measurements are deferred; process correctness and usability are
-validated separately.
+For automation, see [MCP flow tools](./mcp.md#saved-flow-tools) and the [REST endpoints](./api.md#saved-flows).
 
-## Authoring
+## GitHub issues as tasks
 
-```bash
-orc flow list                                     # what exists, plus anything invalid
-orc flow show orc-default               # nodes, edges, limits
-orc flow validate --file ./my-graph.json          # check before running anything
-orc flow create   --file ./my-graph.json          # save reusable, to ~/.orc/flows/
-orc flow attach <taskId> --file ./my-graph.json --start   # bespoke, this task only
-orc flow attach <taskId> --name orc-human-review
-orc flow status <taskId>                          # active nodes + ledger
-orc flow resume <taskId> --outcome approved       # resolve a human node
-orc flow halt   <taskId>                          # stop it, kill live nodes
-```
+Save the GitHub remote in **Projects → Configuration** and enable **Sync repository issues as tasks**. Use **Sync now** on the project’s Tasks page to import open issues. Check the linked issue before queueing work.
 
-Agents use `flow_list`, `flow_read`, `flow_create`, `flow_attach` (pass `definition` for an inline graph), `flow_status`, and `flow_report`. A planner that has just decomposed a task can author the graph for it.
+## Goals
 
-### Authoring checklist
+Ask Assistant to repeat a bounded task until an external check passes. Specify the check, the maximum effort and what to do when the budget runs out. For example, ask it to stop after two attempts and report the remaining test failures.
 
-- Every non-terminal node needs at least one outgoing edge, and a **catch-all last** unless every outcome is explicitly routed. Otherwise an unexpected verdict halts the run.
-- Put the guarded loopback **before** the escalation edge — first match wins.
-- Give every loop a bound: `max_visits`, or a `visits` guard on the loopback edge, or both. Whichever you use is shown to the node in its prompt, so a reviewer on its last allowed round knows a rejection escalates.
-- Declare a `task_status` on agent nodes. A node without one falls back to its role's natural status (`doing`, or `review` for a reviewer), but saying so is clearer than relying on that.
-- Declare `on_error` on any node whose failure has a sensible route. Without it, a crash halts the whole run.
-- Reset stale vars with `vars` on the node the loop returns to.
-- Name outcomes for what happened (`fail`, `blocked`), not for where they go (`go_to_build`) — the edges own the routing.
+### Standing goals
 
-## HITL
+In a private Assistant chat, ask “In warehouse, follow up on delivery until I confirm the shipment arrived. Ask me to check the receipt tomorrow at 10 AM Jerusalem time. Suggest only.” Open the tracking task in **Tasks** to see the outcome and next step. Ask Assistant for the latest evidence, next review and number of reminders.
 
-Human gates are first-class rather than bolted on:
+In **Settings → Assistant**, choose a **Heartbeat interval**, check **Enabled** and save when you want reviews to start. Use **Open job** for custom timing and run history. New heartbeats start disabled and default to the top of each hour. Existing schedules stay unchanged. Each agent can have one heartbeat across its projects. Added agents can opt in with the `heartbeat` routine. Disable the job to stop checks and keep the records. A disabled heartbeat stays quiet even on manual runs.
 
-- A `human` node parks the run, sets the task status, and posts a comment saying exactly how to resolve it.
-- `orc flow resume <task> --outcome <x>` (or `POST /tasks/{id}/flow/resume`, or `flow_report`) continues the graph.
-- A human moving the task **out of band** always wins, whatever the nodes are doing. Authority is decided by *who* made the change, not by what the graph is up to: a change authored by a human stops the run (or, if a gate is waiting and can route the verdict, answers it), while one authored by an agent or by the flow itself is the normal in-flow protocol and is left alone. Guessing from node status meant a human closing a task whose node was merely queued got silently ignored — and an agent was then spawned on work they had closed.
-- `done`, `cancelled`, `changes_requested`, `blocked` and `paused` all reach the flow, not just the three that end a task.
-- **A human gate does not burn the execution timeout.** Time a run spends `awaiting_human` is excluded from `execution_timeout_secs`, and the timeout sweep skips a run parked on a person. Otherwise the wall clock would be a fuse on every gate — four hours on orc-default's defaults — and the halt would cancel the node the human was about to answer.
-- Only a `human` node pages a human. Agent reviewer nodes also move a task to `review`, and notifying on those meant one task sent "ready for review" once per review round, each time asking for an approval the flow would immediately override.
+- **Follow up** tracks a pending answer. Ask Assistant to complete it when you have confirmation.
+- **Achieve** can follow a task in the same project. For example, “Track task ABC123. When it reaches done, complete the tracking goal automatically.” The source task keeps its own flow.
+- **Maintain** stays open. With a watched task, it suppresses reminders while that task is done and checks again when its status or progress changes.
 
-## In the web dashboard
+**Observe** records evidence silently. **Suggest** sends a card in the owning conversation when a review is due. **Execute** requires a watched task and can only complete the tracking goal when that task reaches done. It cannot contact a vendor, run commands or approve work. The written criteria guide human review. ORC does not infer success from text.
 
-`packages/web` reads flows through the same API the CLI and MCP use — it adds no flow state of its own.
+Ask Assistant to pause, resume, complete or abandon a goal. Resuming keeps the original review time. An overdue reminder becomes eligible on the next heartbeat. Declining a topic pauses it until you explicitly ask to reopen it. Keep the tracking task separate from queued work. A heartbeat only reviews its idle tracking tasks.
 
-- **Task detail → Flow.** `GET /tasks/{id}/flow` gives the frozen definition plus the ordered ledger, and the panel draws both: the graph with the active node highlighted, the visit count and budget on each node, and one ledger row per visit carrying its verdict, summary, error, session link and timings. A halted run shows `halt_reason` with `describeHalt()`'s sentence. Clicking a node lists the edges leaving it, in routing order, with each condition rendered as prose.
-- **The graph is drawn, not laid out by a library** (`src/lib/flow-graph.ts`): a deterministic left-to-right layering with loopbacks classified as back edges and routed under the boxes, because "this edge goes backwards" is the thing a flow picture has to show and is exactly what a generic DAG layout hides. Flows are at most 128 nodes, so the layout stays a pure, unit-tested function with no dependency.
-- **Human gates are resolvable from the UI.** The offered outcomes are derived from the waiting node's outgoing edges — the same derivation `declaredOutcomes()` does server-side — so the menu is whatever the graph can actually route. A node with only a catch-all edge has no derivable list, and the form asks for a free-text outcome instead, matching the API, which accepts any outcome there. Submitting posts the comment and calls `POST /tasks/{id}/flow/resume`; `POST /tasks/{id}/flow/halt` sits behind a confirmation, since it kills live sessions.
-- **Flows browser** (`/flows`) lists every flow with its source, marks the one a task with no `flow_name` will run, flags a flow that shadows another of the same name, and renders the `broken[]` array from `GET /flows` with its validation errors — an invalid flow is visible before a task tries to run it.
-- **Flow picker** on task create and edit writes `flow_name` (clearing it falls back to the default). A task carrying an inline `flow_override` says so instead of offering a name, because the override wins.
-- **`queued` reads as pending, not in progress.** The board maps it into Todo and the dashboard counts it with todo, because the runner sets `queued` while a node waits for a worker slot. Cards whose real status differs from their column say which status they are in.
-
-The web UI needed two additions to the API, both additive: `GET /flows` returns `default_flow` (the configured `agent_loop.default_flow`, without which "which flow will this task run" is unanswerable from outside the server), and each ledger row carries `created_at` (a queued or human-parked node has no `started_at`, so it is the only clock for how long it has been waiting — the same `COALESCE` the runner uses).
-
-## Schema
-
-```
-flow_runs
-  id, task_id, project_id, flow_name, flow_source, definition (frozen snapshot),
-  status (running|completed|halted|cancelled), active, visits, joins, vars,
-  node_executions, paused_secs, halt_reason, started_at, ended_at
-
-flow_node_runs
-  id, flow_run_id, task_id, node_id, node_kind, attempt, retry,
-  status (pending|running|awaiting_human|succeeded|failed|cancelled|skipped),
-  outcome, summary, error, skill_name, gateway_session_id, resume_session,
-  created_at, started_at, ended_at
-  UNIQUE (flow_run_id, node_id, attempt, retry)
-
-tasks
-  + flow_name TEXT
-  + flow_override TEXT (JSON)
-```
-
-`status = completed` means the graph reached a terminal — including an escalation terminal that pauses the task. `status = halted` means a rail tripped. The two are worth distinguishing when reading a run: one is a designed outcome, the other is the safety net.
-
-Node rows are keyed `(flow_run_id, node_id, attempt, retry)`: `attempt` is the graph visit, `retry` distinguishes sessions within one visit. Finished runs are pruned with the rest of the history (`pruneHistory`, 30 days by default); `running` ones are kept whatever their age.
-
-For debugging, `GET /tasks/{id}/flow` and `orc flow status` carry each node's `gateway_session_id`, which is the route from a suspicious verdict to the agent's actual transcript, plus per-node timings and any error text.
-
-## Prior art
-
-- [Strands `graph_loops`](https://strandsagents.com/docs/examples/python/graph_loops_example/) — cycles via conditional edges, with `max_node_executions`, execution timeouts, and reset-on-revisit as explicit safety rails.
-- [Graph engineering with Claude Code](https://www.aibuilderclub.com/blog/graph-engineering-with-claude-code) — nodes / edges / shared state; each node must be a loop that ships on its own; graphs cost real tokens, so they are opt-in.
-- [AI-native development specifications](https://alexeyondata.substack.com/p/ai-native-development-specifications) — PM → Engineer → QA with binary verdicts and conditional loopback; acceptance criteria are what the verifier judges against.
-- [octopus-skill](https://github.com/levi-qiao/octopus-skill) — an executor plus an independent supervisor that re-verifies from clean context, communicating through a durable, inspectable ledger rather than shared context.
+Reviews use task status, progress and time without starting a model. Default hours are 09:00–18:00 UTC, with up to three cards per agent per local day, a 24-hour cooldown per goal and five cards over the life of a goal. An eligible reminder outside those limits waits for the next allowed review. The lifetime limit stops further cards. See the [goal and heartbeat fields](./mcp.md#goals).

@@ -1,6 +1,6 @@
 // Click-to-move-cursor, as in Warp: a click on the cursor's own row sends the arrow keys that
 // walk the shell's cursor to the clicked column. ghostty-web does not report mouse events to
-// applications, so this and the wheel reports below are the only mouse input a program receives.
+// applications, so the runtime encodes presses, drags and the wheel with the reports below.
 
 export interface CellGrid {
   /** Pixel box of the rendered cells. */
@@ -79,13 +79,41 @@ export function wheelTarget(state: {
   return "scrollback";
 }
 
-/** The report for one wheel step over a zero-based cell, in SGR or legacy X10 encoding. */
-export function wheelReport(up: boolean, cell: Cell, sgr: boolean): string {
-  const button = up ? 64 : 65;
-  if (sgr) return `\x1b[<${button};${cell.col + 1};${cell.row + 1}M`;
+export enum MouseButton {
+  Left = 0,
+  Middle = 1,
+  Right = 2,
+  None = 3,
+  WheelUp = 64,
+  WheelDown = 65,
+}
+
+enum MouseFlag {
+  Alt = 8,
+  Ctrl = 16,
+  Motion = 32,
+}
+
+export function mouseButton(
+  button: MouseButton,
+  motion: boolean,
+  keys: { altKey: boolean; metaKey: boolean; ctrlKey: boolean },
+): number {
+  return (
+    button +
+    (motion ? MouseFlag.Motion : 0) +
+    (keys.altKey || keys.metaKey ? MouseFlag.Alt : 0) +
+    (keys.ctrlKey ? MouseFlag.Ctrl : 0)
+  );
+}
+
+/** The report for one mouse event over a zero-based cell, in SGR or legacy X10 encoding. */
+export function mouseReport(button: number, cell: Cell, sgr: boolean, release = false): string {
+  if (sgr) return `\x1b[<${button};${cell.col + 1};${cell.row + 1}${release ? "m" : "M"}`;
   // X10 sends each value as one byte offset by 32, so cells past 223 cannot be reported.
   if (cell.col > 222 || cell.row > 222) return "";
-  return `\x1b[M${String.fromCharCode(32 + button, 33 + cell.col, 33 + cell.row)}`;
+  const code = release ? button | MouseButton.None : button;
+  return `\x1b[M${String.fromCharCode(32 + code, 33 + cell.col, 33 + cell.row)}`;
 }
 
 /**

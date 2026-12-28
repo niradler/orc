@@ -17,12 +17,16 @@ export type CodeEditorProps = {
   hidePreview?: boolean;
   defaultWrap?: boolean;
   header?: ReactNode;
+  actions?: ReactNode;
   mode?: MarkdownEditorProps["mode"];
   onModeChange?: MarkdownEditorProps["onModeChange"];
   layout?: MarkdownEditorProps["layout"];
   hideFrontmatter?: boolean;
   pageTitle?: string;
   compact?: boolean;
+  line?: number;
+  initialMode?: MarkdownEditorProps["initialMode"];
+  previewLinks?: boolean;
 };
 
 export function CodeEditor(props: CodeEditorProps) {

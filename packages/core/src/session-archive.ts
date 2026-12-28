@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CodingAgentIdSchema } from "./coding-agents.js";
 import { SessionBundleSchema } from "./session-handoff.js";
 
 export const ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
@@ -40,8 +41,8 @@ export const ArchiveIdentitySchema = z
   .object({
     project: z.string().trim().min(1).max(200),
     source_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
-    agent: z.enum(["claude", "codex"]),
-    session_id: z.uuid(),
+    agent: CodingAgentIdSchema,
+    session_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
   })
   .strict();
 export const ArchiveUploadSchema = ArchiveIdentitySchema.extend({
@@ -66,7 +67,10 @@ export const ArchiveSearchSchema = z
         return ids.length <= 50 && ids.every((id) => id.length > 0 && id.length <= 100);
       }, "Use 1-50 comma-separated project IDs of 1-100 characters")
       .optional(),
-    agent: z.enum(["claude", "codex"]).optional(),
+    session: z.string().trim().min(1).max(200).optional(),
+    after: z.iso.datetime({ offset: true }).optional(),
+    before: z.iso.datetime({ offset: true }).optional(),
+    agent: CodingAgentIdSchema.optional(),
     mode: z.enum(["auto", "lexical", "semantic", "hybrid"]).default("auto"),
     limit: z.coerce.number().int().min(1).max(100).default(20),
     offset: z.coerce.number().int().min(0).max(100000).default(0),
@@ -74,10 +78,12 @@ export const ArchiveSearchSchema = z
   .strict();
 export type ArchiveSearch = z.output<typeof ArchiveSearchSchema>;
 export type ArchiveSession = {
+  hidden?: boolean;
+  automatic?: boolean;
   id: string;
   project_id: string | null;
   source_id: string;
-  agent: "claude" | "codex";
+  agent: string;
   native_id: string;
   title: string;
   metadata: ArchiveMetadata;

@@ -1,4 +1,4 @@
-import type { ScopeQuery, SkillMeta } from "@orc/sdk/types";
+import type { ScopeQuery, SkillMeta } from "@orcai/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { diffLines } from "diff";
 import { useState } from "react";
@@ -77,7 +77,9 @@ export function SkillHistoryPanel({
             disabled={!reason.trim() || revert.isPending}
             onClick={() => revert.mutate(change.id)}
           >
-            Restore instructions before this change
+            {revert.isPending && revert.variables === change.id
+              ? "Restoring…"
+              : "Restore instructions before this change"}
           </Button>
         </details>
       ))}

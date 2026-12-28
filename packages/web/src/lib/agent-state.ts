@@ -3,6 +3,7 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  CircleHelp,
   CircleX,
   LoaderCircle,
   type LucideIcon,
@@ -16,12 +17,13 @@ export const AGENT_STATE_ORDER = [
   "working",
   "idle",
   "ended",
+  "unknown",
 ] as const;
 export type AgentState = (typeof AGENT_STATE_ORDER)[number];
 
 export const AGENT_STATES: Record<
   AgentState,
-  { label: string; help: string; Icon: LucideIcon; tone: string }
+  { label: string; help: string; Icon: LucideIcon; tone: string; spin?: boolean }
 > = {
   "needs-you": {
     label: "Needs you",
@@ -41,6 +43,7 @@ export const AGENT_STATES: Record<
     help: "The agent is working",
     Icon: LoaderCircle,
     tone: "text-progress",
+    spin: true,
   },
   idle: {
     label: "Idle",
@@ -52,6 +55,12 @@ export const AGENT_STATES: Record<
     label: "Ended",
     help: "The session has ended",
     Icon: CircleDashed,
+    tone: "text-muted-foreground",
+  },
+  unknown: {
+    label: "Unknown",
+    help: "No agent activity is available to determine its state",
+    Icon: CircleHelp,
     tone: "text-muted-foreground",
   },
 };
@@ -66,7 +75,7 @@ export function moreUrgent(a: AgentState, b: AgentState): AgentState {
 export function rollupState(states: Iterable<AgentState | null | undefined>): AgentState | null {
   let result: AgentState | null = null;
   for (const state of states) if (state) result = result ? moreUrgent(result, state) : state;
-  return result === "idle" || result === "ended" ? null : result;
+  return result === "idle" || result === "ended" || result === "unknown" ? null : result;
 }
 
 const LIVE_STATES: Record<LiveSession["status"], AgentState> = {
@@ -77,11 +86,33 @@ const LIVE_STATES: Record<LiveSession["status"], AgentState> = {
 };
 
 export function liveSessionState(
-  session: Pick<LiveSession, "status" | "waiting_for_human">,
+  session: Pick<
+    LiveSession,
+    "status" | "waiting_for_human" | "working_children" | "waiting_children"
+  >,
 ): AgentState {
-  return session.waiting_for_human ? "needs-you" : LIVE_STATES[session.status];
+  // A child parked on a question or approval needs the human through its parent too.
+  if (session.waiting_for_human || (session.waiting_children ?? 0) > 0) return "needs-you";
+  const base = LIVE_STATES[session.status] ?? "unknown";
+  // An idle parent whose children still hold turns is working, not idle.
+  if (base === "idle" && (session.working_children ?? 0) > 0) return "working";
+  return base;
 }
 
-export function titleWithNeedsYou(base: string, count: number): string {
-  return count > 0 ? `(${count}) ${base}` : base;
+type Waiting = NonNullable<LiveSession["waiting_for"]>;
+
+const shortTool = (tool: string) => tool.split("__").pop() || tool;
+
+export function waitingLabel(waiting: Waiting): string {
+  return waiting.tool ? `${waiting.reason} · ${shortTool(waiting.tool)}` : waiting.reason;
+}
+
+export function pendingLabel(waiting: Waiting): string {
+  const waitingText =
+    waiting.reason === "permission"
+      ? "Waiting for permission"
+      : waiting.reason === "question"
+        ? "Waiting for answer"
+        : `Waiting for ${waiting.reason}`;
+  return `${waitingText}${waiting.tool ? ` · ${shortTool(waiting.tool)}` : ""} · messages queue`;
 }

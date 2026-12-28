@@ -2,10 +2,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
+import { resetConfig } from "@orcai/core/config";
+import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
 import { closeSessionArchive } from "../sessions/archive.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 const saved = {
   HOME: process.env.HOME,
@@ -14,11 +14,12 @@ const saved = {
 };
 let app: ReturnType<typeof setupTestApp>;
 let provider: ReturnType<typeof Bun.serve>;
+let root: string;
 let unavailable = false;
 const requests: string[][] = [];
 
 beforeAll(() => {
-  const root = mkdtempSync(join(tmpdir(), "orc-vector-http-"));
+  root = mkdtempSync(join(tmpdir(), "orc-vector-http-"));
   process.env.HOME = root;
   process.env.USERPROFILE = root;
   process.env.ORC_KNOWLEDGE_ROOT = join(root, "knowledge");
@@ -52,7 +53,8 @@ afterAll(async () => {
     else process.env[key] = value;
   }
   resetConfig();
-});
+  await removeTempTree(root);
+}, 20_000);
 
 test("HTTP lifecycle: authenticated settings, parser upload, vectors, scoped evidence, revisions, failure recovery and deletion", async () => {
   expect(
@@ -98,7 +100,15 @@ test("HTTP lifecycle: authenticated settings, parser upload, vectors, scoped evi
   const doc = (await uploaded.json()) as { id: string };
   const service = await getKnowledgeService();
   await service.jobs.idle();
-  expect(service.engine.catalog.doc(doc.id)?.index_state).toBe("semantic_ready");
+  expect({
+    state: service.engine.catalog.doc(doc.id)?.index_state,
+    jobs: service.engine.db
+      .query(
+        "SELECT kind, status, attempts, error FROM kb_jobs WHERE document_id = ? AND status != 'done'",
+      )
+      .all(doc.id),
+    requests: requests.length,
+  }).toMatchObject({ state: "semantic_ready", jobs: [] });
   const result = await (
     await req(app, "POST", "/kb/search", { query: "phoenix", mode: "hybrid", kb_ids: [kb.id] })
   ).json();
@@ -180,4 +190,4 @@ test("HTTP lifecycle: authenticated settings, parser upload, vectors, scoped evi
   expect(afterDelete.hits.some((hit: { document_id: string }) => hit.document_id === doc.id)).toBe(
     false,
   );
-});
+}, 30_000);

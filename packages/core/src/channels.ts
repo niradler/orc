@@ -1,6 +1,18 @@
 import { z } from "zod";
+import { AgentRunSchema, optionsExceedPermissions } from "./agent-run.js";
+import { AgentInstanceIdSchema } from "./chat.js";
+import { agentEffortValues } from "./chat-options.js";
+import { NotificationFilterSchema } from "./notifications.js";
 
-export const ChannelProviderSchema = z.enum(["telegram", "slack"]);
+export const ChannelProviderSchema = z.enum(["telegram", "slack", "slack-user", "github"]);
+export const GitHubChannelTransportSchema = z.enum(["webhook", "relay"]);
+export const GitHubChannelRepositorySchema = z
+  .string()
+  .trim()
+  .max(140)
+  .regex(/^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i, "Use owner/repository")
+  .refine((value) => !/\/\.{1,2}$/.test(value), "Use owner/repository")
+  .transform((value) => value.toLowerCase());
 export const ChannelBuiltinCommands = [
   { command: "help", description: "Chat controls and custom shortcuts" },
   { command: "status", description: "Current project, agent, model and session" },
@@ -11,6 +23,7 @@ export const ChannelBuiltinCommands = [
   { command: "session", description: "New, list, switch or stop a conversation" },
   { command: "session_new", description: "Start a new conversation" },
   { command: "session_list", description: "Choose a conversation" },
+  { command: "send", description: "Send a message to another live session" },
   { command: "stop", description: "Stop the current turn and queued messages" },
 ] as const;
 export const ChannelCommandsSchema = z
@@ -54,12 +67,22 @@ export function channelCommand(text: string): { name: string; args: string } | n
     return { name: "session", args: name === "session_new" ? "new" : "list" };
   return { name, args };
 }
+export type ChannelProviderId = z.infer<typeof ChannelProviderSchema>;
+export const ChannelCapabilities = [
+  "markdown",
+  "links",
+  "buttons",
+  "edit",
+  "threads",
+  "files",
+  "native_overrides",
+] as const;
 export type ChannelProviderInfo = {
-  id: "telegram" | "slack";
+  id: ChannelProviderId;
   name: string;
-  credentials: { key: string; label: string; env: string }[];
+  credentials: { key: string; label: string; env: string; env_set?: boolean }[];
   documentation: string;
-  capabilities: Record<string, boolean>;
+  capabilities: Record<(typeof ChannelCapabilities)[number], boolean>;
   setup: string[];
 };
 export type ChannelPairingView = {
@@ -103,9 +126,12 @@ export const ChannelFields = [
   "command",
   "is_direct",
   "is_mention",
+  "is_followup",
   "kind",
 ] as const;
-export const ChannelOperators = ["is", "in", "contains", "starts_with"] as const;
+export const ChannelOperators = ["is", "in", "contains", "contains_any", "starts_with"] as const;
+export type ChannelTimeWindow = { days?: number[]; from: string; to: string; tz?: string };
+export const ChannelSessionPolicies = ["continue", "thread", "message"] as const;
 export type ChannelCondition =
   | { always: true }
   | {
@@ -113,6 +139,7 @@ export type ChannelCondition =
       op: (typeof ChannelOperators)[number];
       value: string | boolean | string[];
     }
+  | { time: ChannelTimeWindow }
   | { all: ChannelCondition[] }
   | { any: ChannelCondition[] }
   | { not: ChannelCondition };
@@ -128,6 +155,31 @@ export function isChannelCatchAll(input: unknown): input is { always: true } {
   );
 }
 
+const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
+function validTimeWindow(input: unknown): input is ChannelTimeWindow {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const w = input as Record<string, unknown>;
+  if (Object.keys(w).some((k) => !["days", "from", "to", "tz"].includes(k))) return false;
+  if (typeof w.from !== "string" || typeof w.to !== "string") return false;
+  if (!clock.test(w.from) || !clock.test(w.to) || w.from === w.to) return false;
+  if (
+    w.days !== undefined &&
+    !(
+      Array.isArray(w.days) &&
+      w.days.length > 0 &&
+      w.days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    )
+  )
+    return false;
+  if (w.tz === undefined) return true;
+  if (typeof w.tz !== "string") return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: w.tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 export function validChannelCondition(
   input: unknown,
   depth = 0,
@@ -146,6 +198,7 @@ export function validChannelCondition(
   if (keys.length === 1) {
     if ("always" in item) return depth === 0 && item.always === true;
     if ("not" in item) return validChannelCondition(item.not, depth + 1, budget);
+    if ("time" in item) return validTimeWindow(item.time);
     const children = item.all ?? item.any;
     return (
       ("all" in item || "any" in item) &&
@@ -160,7 +213,7 @@ export function validChannelCondition(
     !(ChannelOperators as readonly unknown[]).includes(item.op)
   )
     return false;
-  if (item.op === "in")
+  if (item.op === "in" || item.op === "contains_any")
     return (
       Array.isArray(item.value) &&
       item.value.length > 0 &&
@@ -183,33 +236,54 @@ export const ChannelRouteSchema = z
       .unknown()
       .refine(
         (value): boolean => validChannelCondition(value),
-        "Use field/op/value, nonempty all/any/not groups (maximum depth 5 and 100 conditions), or a top-level always:true fallback",
+        "Use field/op/value, a time window, nonempty all/any/not groups (maximum depth 5 and 100 conditions), or a top-level always:true fallback",
       ),
     action: z.discriminatedUnion("type", [
       z.object({ type: z.literal("ignore") }).strict(),
       z
         .object({
           type: z.literal("agent"),
-          agent: z
-            .string()
-            .trim()
-            .min(1)
-            .max(100)
-            .regex(/^[a-z][a-z0-9_-]*$/),
-          profile: z.string().min(1).max(100).optional(),
-          model: z
-            .string()
-            .trim()
-            .min(1)
-            .max(200)
-            .regex(/^[a-z0-9][a-z0-9._:/@+-]*$/i)
-            .optional(),
+          ...AgentRunSchema.shape,
+          instance_id: AgentInstanceIdSchema.optional(),
           project_id: z.string().min(1).max(100),
+          session: z.enum(ChannelSessionPolicies).default("continue"),
         })
-        .strict(),
+        .strict()
+        .refine((action) => !optionsExceedPermissions(action.options, action.permissions), {
+          path: ["options"],
+          message: "Launch options approve more than the chosen permissions allow",
+        })
+        .refine(
+          (action) => {
+            if (!action.effort || action.agent === "default") return true;
+            const efforts = agentEffortValues(
+              action.agent === "codex-cli" ? "codex" : action.agent,
+            );
+            return !efforts || efforts.includes(action.effort);
+          },
+          {
+            path: ["effort"],
+            message: "This agent does not support that reasoning effort.",
+          },
+        ),
+      z.object({ type: z.literal("job"), job_id: z.string().min(1).max(100) }).strict(),
     ]),
   })
   .strict();
+
+export const CHANNEL_ANY = "*";
+export function targetAccepts(
+  target: Pick<ChannelTarget, "chat_id" | "thread_id" | "user_ids">,
+  chat: string,
+  thread: string | undefined,
+  sender: string,
+): boolean {
+  return (
+    (target.chat_id === CHANNEL_ANY || target.chat_id === chat) &&
+    (!target.thread_id || target.thread_id === thread) &&
+    (target.user_ids.includes(CHANNEL_ANY) || target.user_ids.includes(sender))
+  );
+}
 
 export const ChannelTargetSchema = z
   .object({
@@ -222,6 +296,7 @@ export const ChannelTargetSchema = z
     inbound: z.boolean().default(false),
     outbound: z.boolean().default(true),
     attention: z.boolean().default(false),
+    notifications: NotificationFilterSchema.optional(),
   })
   .strict();
 
@@ -239,6 +314,50 @@ export const ChannelConnectionSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.provider === "github") {
+      if (
+        v.config.transport !== undefined &&
+        !GitHubChannelTransportSchema.safeParse(v.config.transport).success
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["config", "transport"],
+          message: "Choose signed webhook or development relay",
+        });
+      const repository = GitHubChannelRepositorySchema.safeParse(v.config.repository);
+      if ((v.enabled || v.config.repository || v.targets.length) && !repository.success)
+        ctx.addIssue({
+          code: "custom",
+          path: ["config", "repository"],
+          message: "Use owner/repository",
+        });
+      for (const [index, target] of v.targets.entries()) {
+        if (repository.success && target.chat_id !== repository.data)
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index, "chat_id"],
+            message: "Use the connected GitHub repository as the recipient",
+          });
+        if (target.thread_id && !/^[1-9][0-9]{0,15}$/.test(target.thread_id))
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index, "thread_id"],
+            message: "Use a GitHub issue or PR number",
+          });
+        if (target.notifications?.enabled && !target.thread_id)
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index, "notifications"],
+            message: "Notifications need a GitHub issue or PR number",
+          });
+        if (target.attention)
+          ctx.addIssue({
+            code: "custom",
+            path: ["targets", index],
+            message: "GitHub comments cannot receive approvals or questions",
+          });
+      }
+    }
     const commands = ChannelCommandsSchema.safeParse(v.config.commands ?? []);
     if (!commands.success)
       ctx.addIssue({
@@ -246,6 +365,24 @@ export const ChannelConnectionSchema = z
         message: commands.error.message,
         path: ["config", "commands"],
       });
+    for (const [index, target] of v.targets.entries()) {
+      if (target.attention && target.user_ids.includes(CHANNEL_ANY))
+        ctx.addIssue({
+          code: "custom",
+          message: "Approvals and questions need named senders, not any sender",
+          path: ["targets", index],
+        });
+      if (
+        target.chat_id === CHANNEL_ANY &&
+        (target.attention || target.notifications?.enabled || target.thread_id)
+      )
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "A destination for any chat receives replies only; notifications and threads need a fixed chat",
+          path: ["targets", index],
+        });
+    }
     for (const field of ["targets", "routes"] as const) {
       if (new Set(v[field].map((x) => x.id)).size !== v[field].length)
         ctx.addIssue({ code: "custom", message: `Duplicate ${field} IDs`, path: [field] });
@@ -289,6 +426,7 @@ export const ChannelSendSchema = z
       ),
     project_id: z.string().min(1).max(100).nullable().optional(),
     idempotency_key: z.string().min(1).max(200).optional(),
+    chat_id: z.string().trim().min(1).max(200).optional(),
     thread_id: z.string().min(1).max(200).optional(),
   })
   .strict();
@@ -296,6 +434,7 @@ export const ChannelUpdateSchema = ChannelSendSchema.omit({
   connection: true,
   target: true,
   idempotency_key: true,
+  chat_id: true,
 });
 export const ChannelViewSchema = z.object({
   id: key,
@@ -332,7 +471,17 @@ export type ChannelRoute = z.infer<typeof ChannelRouteSchema>;
 export type ChannelMessage = z.infer<typeof ChannelMessageSchema>;
 export type ChannelSend = z.infer<typeof ChannelSendSchema>;
 export type ChannelReceipt = z.infer<typeof ChannelReceiptSchema>;
+export const ChannelRetryViewSchema = z.object({
+  id: z.string(),
+  comment_url: z.url(),
+  preview: z.string(),
+  created_at: z.number(),
+});
+export type ChannelRetryView = z.infer<typeof ChannelRetryViewSchema>;
+
 export type ChannelInbound = {
+  origin?: { url: string };
+  retry?: { route_id: string; target_id: string; project_id: string; revision: number };
   attachments?: {
     fileId: string;
     name: string;
@@ -342,16 +491,25 @@ export type ChannelInbound = {
     customEmojiId?: string;
   }[];
   context?: string;
-  event?: "reaction" | "edit";
+  initial_context?: string;
+  reply_context?: string;
+  slack?: {
+    workspace?: string | undefined;
+    channelType?: string | undefined;
+    name?: string | undefined;
+  };
+  event?: "reaction" | "edit" | "system";
   connection: string;
   sender: string;
   /** Provider display name, for agent context only; `sender` stays the identity. */
   sender_name?: string | undefined;
   chat: string;
   thread?: string | undefined;
+  root?: string | undefined;
   text: string;
   message_id: string;
   kind: "message" | "action";
   is_direct: boolean;
   is_mention: boolean;
+  is_followup?: boolean;
 };

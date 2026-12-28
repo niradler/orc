@@ -1,5 +1,5 @@
-import type { ImportResult } from "@orc/core/project-bundle";
-import type { createOrcClient } from "@orc/sdk/client";
+import type { ImportResult } from "@orcai/core/project-bundle";
+import type { createOrcClient } from "@orcai/sdk/client";
 
 type Client = ReturnType<typeof createOrcClient>;
 

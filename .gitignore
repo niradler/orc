@@ -16,10 +16,16 @@ bun.lockb
 .worktrees/
 .examples
 .claude
+.qwen
 .agents/*
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/orc-release/
+!.agents/skills/orc-build/
+!.agents/skills/orc-ui/
+!.agents/skills/orc-code-review/
+!.agents/skills/orc-maintenance/
+!.agents/skills/orc-design/
 .cursor
 .vscode
 .demo
@@ -56,3 +62,10 @@ output/playwright/
 docs/.vitepress/cache
 .playwright-mcp/
 .DS_Store
+
+# VitePress intermediate build output
+docs/.vitepress/.temp/
+*.bun-build
+
+# Private release installation inventory and credential references
+/.agents/skills/orc-release/LOCAL.md

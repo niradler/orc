@@ -1,4 +1,4 @@
-import { type Scratchpad, scratchpadFilename } from "@orc/core/scratchpad";
+import { type Scratchpad, scratchpadFilename } from "@orcai/core/scratchpad";
 import { lazy, Suspense, useRef } from "react";
 import { api } from "@/api/client";
 import { DocumentWorkspace } from "@/components/DocumentWorkspace";

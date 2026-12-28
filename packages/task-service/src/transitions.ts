@@ -1,9 +1,10 @@
-import { shortId, ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import { TASK_STATUS_TRANSITIONS, type TaskStatus } from "@orc/core/types";
-import { getDb, getSqlite } from "@orc/db/client";
-import { comments, tasks } from "@orc/db/schema";
-import { eq } from "drizzle-orm";
+import { shortId, ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { TASK_STATUS_TRANSITIONS, type TaskStatus } from "@orcai/core/types";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { comments, tasks } from "@orcai/db/schema";
+import { withTaskAudit } from "@orcai/db/task-audit";
+import { and, eq } from "drizzle-orm";
 import { notifyReview } from "./notifications.js";
 
 const logger = createLogger("task-service:transitions");
@@ -11,6 +12,7 @@ const logger = createLogger("task-service:transitions");
 export type TransitionOpts = {
   taskId: string;
   status: TaskStatus;
+  expectedStatus?: TaskStatus | undefined;
   comment?: string | undefined;
   author?: string | undefined;
   claimedBy?: string | undefined;
@@ -46,25 +48,47 @@ export async function addTaskComment(
   content: string,
   author = "agent",
 ): Promise<string> {
+  return writeTaskComment(taskId, content, author);
+}
+
+export function writeTaskComment(taskId: string, content: string, author = "agent"): string {
   const db = getDb();
   const id = ulid();
-  await db.insert(comments).values({
-    id,
-    resource_type: "task",
-    resource_id: taskId,
-    content,
-    author,
-    created_at: new Date(),
-  });
+  db.insert(comments)
+    .values({
+      id,
+      resource_type: "task",
+      resource_id: taskId,
+      content,
+      author,
+      created_at: new Date(),
+    })
+    .run();
   return id;
 }
 
-export async function updateTaskStatus(opts: TransitionOpts): Promise<TransitionResult> {
+// A flow checkpoint must commit its task writes and ledger together. Queue
+// external effects until the caller has successfully committed the transaction.
+export function writeFlowTaskStatus(
+  opts: TransitionOpts & { source: "flow" },
+  afterCommit: Array<() => void>,
+): TransitionResult {
+  return persistTaskTransition(opts, afterCommit);
+}
+
+function persistTaskTransition(
+  opts: TransitionOpts,
+  afterCommit: Array<() => void>,
+  routeStatus?: () => boolean,
+): TransitionResult {
   const db = getDb();
-  const task = await db.query.tasks.findFirst({
-    where: eq(tasks.id, opts.taskId),
-  });
+  const task = db.select().from(tasks).where(eq(tasks.id, opts.taskId)).get();
   if (!task) return { ok: false, error: `Task not found: ${opts.taskId}` };
+  if (opts.expectedStatus !== undefined && task.status !== opts.expectedStatus)
+    return {
+      ok: false,
+      error: "Task status changed while reconciling; retry with the latest task",
+    };
 
   const currentStatus = task.status as TaskStatus;
   const allowed = TASK_STATUS_TRANSITIONS[currentStatus];
@@ -73,6 +97,13 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
       ok: false,
       error: `Cannot transition from ${currentStatus} to ${opts.status}`,
     };
+  }
+
+  // A human can use "done" to answer a gate before verification. Only the
+  // graph's resulting status may release dependencies or retire worktrees.
+  if (routeStatus?.()) {
+    if (opts.comment) writeTaskComment(opts.taskId, opts.comment, opts.author ?? "human");
+    return { ok: true };
   }
 
   if (opts.status === "doing") {
@@ -108,22 +139,40 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
     updates.claimed_by = null;
   }
 
-  await db.update(tasks).set(updates).where(eq(tasks.id, opts.taskId));
+  const changed = withTaskAudit(
+    getSqlite(),
+    [opts.taskId],
+    () =>
+      db
+        .update(tasks)
+        .set(updates)
+        .where(
+          and(
+            eq(tasks.id, opts.taskId),
+            opts.expectedStatus === undefined ? undefined : eq(tasks.status, opts.expectedStatus),
+          ),
+        )
+        .returning({ id: tasks.id })
+        .get(),
+    { actor: opts.author },
+  );
+  if (!changed)
+    return {
+      ok: false,
+      error: "Task status changed while reconciling; retry with the latest task",
+    };
 
   if (opts.comment) {
-    await addTaskComment(opts.taskId, opts.comment, opts.author ?? "agent");
+    writeTaskComment(opts.taskId, opts.comment, opts.author ?? "agent");
   }
 
   const shouldNotifyReview = opts.source !== "flow" || opts.notifyHuman === true;
-  if (opts.status === "review" && shouldNotifyReview) {
-    const refreshed = await db.query.tasks.findFirst({
-      where: eq(tasks.id, opts.taskId),
-    });
-    if (refreshed?.required_review) {
+  if (opts.status === "review" && shouldNotifyReview && task.required_review) {
+    afterCommit.push(() => {
       notifyReview(opts.taskId, task.title).catch((err) => {
-        console.error(`notifyReview failed for task ${opts.taskId}: ${String(err)}`);
+        logger.warn("Review notification failed", { err });
       });
-    }
+    });
   }
 
   if (["done", "cancelled"].includes(opts.status)) {
@@ -151,9 +200,11 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
           status: string;
         } | null;
         if (depTask?.status === "blocked") {
-          sqlite
-            .query("UPDATE tasks SET status = 'todo', updated_at = unixepoch() WHERE id = ?")
-            .run(dep.id);
+          withTaskAudit(sqlite, [dep.id], () => {
+            sqlite
+              .query("UPDATE tasks SET status = 'todo', updated_at = unixepoch() WHERE id = ?")
+              .run(dep.id);
+          });
         }
       }
     }
@@ -179,12 +230,14 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
             .query("SELECT status FROM tasks WHERE id = ?")
             .get(parentLink.to_task_id) as { status: string } | null;
           if (parent && !["done", "cancelled", "review"].includes(parent.status)) {
-            sqlite
-              .query(
-                "UPDATE tasks SET status = 'review', claimed_by = NULL, updated_at = unixepoch() WHERE id = ?",
-              )
-              .run(parentLink.to_task_id);
-            await addTaskComment(
+            withTaskAudit(sqlite, [parentLink.to_task_id], () => {
+              sqlite
+                .query(
+                  "UPDATE tasks SET status = 'review', claimed_by = NULL, updated_at = unixepoch() WHERE id = ?",
+                )
+                .run(parentLink.to_task_id);
+            });
+            writeTaskComment(
               parentLink.to_task_id,
               "All subtasks complete - auto-promoted to review",
               "system",
@@ -212,11 +265,13 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
         .query("UPDATE gateway_sessions SET review_rounds = ? WHERE id = ?")
         .run(newRounds, session.id);
       if (newRounds >= maxRounds) {
-        await db
-          .update(tasks)
-          .set({ status: "paused", claimed_by: null, updated_at: now })
-          .where(eq(tasks.id, opts.taskId));
-        await addTaskComment(
+        withTaskAudit(sqlite, [opts.taskId], () => {
+          db.update(tasks)
+            .set({ status: "paused", claimed_by: null, updated_at: now })
+            .where(eq(tasks.id, opts.taskId))
+            .run();
+        });
+        writeTaskComment(
           opts.taskId,
           `Task exceeded max review rounds (${maxRounds}). Paused for manual attention.`,
           "system",
@@ -225,29 +280,45 @@ export async function updateTaskStatus(opts: TransitionOpts): Promise<Transition
     }
   }
 
-  // Any status a human might set to take a task off the agents has to reach the
-  // flow, not just the three that end it.
-  if (["done", "cancelled", "changes_requested", "blocked", "paused"].includes(opts.status)) {
-    if (opts.source !== "flow") {
-      // Awaited, not fire-and-forget: the caller must not see this return while
-      // the run is still live, or a drain in that window spawns a node for work
-      // the human just closed.
-      try {
-        const flowRunner = await import("@orc/runner/flow-runner");
-        await flowRunner.onTaskStatusChangedExternally(opts.taskId, opts.status, opts.author);
-      } catch (err) {
-        logger.warn("flow notification failed", { err });
-      }
-    }
-  }
-  if (["done", "cancelled", "changes_requested"].includes(opts.status)) {
-    import("@orc/runner/task-loop")
-      .then((m) => m.triggerTaskCheck())
-      .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
-  }
+  afterCommit.push(() => scheduleFollowup(opts));
+  return { ok: true };
+}
 
+export async function updateTaskStatus(opts: TransitionOpts): Promise<TransitionResult> {
+  let result: TransitionResult;
+  if (
+    opts.source !== "flow" &&
+    ["done", "cancelled", "changes_requested", "blocked", "paused"].includes(opts.status)
+  ) {
+    // A failed gate or cancellation must leave the human's task update unapplied.
+    const { onTaskStatusChangedExternally } = await import("@orcai/runner/flow-runner");
+    result = await onTaskStatusChangedExternally(
+      opts.taskId,
+      opts.status,
+      opts.author,
+      (effects, routeStatus) => persistTaskTransition(opts, effects, routeStatus),
+    );
+  } else {
+    const afterCommit: Array<() => void> = [];
+    result = persistTaskTransition(opts, afterCommit);
+    if (result.ok) for (const effect of afterCommit) effect();
+  }
+  if (!result.ok) return result;
+  const db = getDb();
   const updated = await db.query.tasks.findFirst({
     where: eq(tasks.id, opts.taskId),
   });
   return { ok: true, task: updated ?? undefined };
+}
+
+function scheduleFollowup(opts: TransitionOpts): void {
+  if (["done", "cancelled"].includes(opts.status))
+    import("@orcai/runner/flow-runner")
+      .then((m) => m.retireFlowWorktrees(opts.taskId))
+      .catch((err) => logger.warn("flow worktree cleanup failed", { err }));
+  if (["done", "cancelled", "changes_requested"].includes(opts.status)) {
+    import("@orcai/runner/flow-pickup")
+      .then((m) => m.triggerTaskCheck())
+      .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
+  }
 }

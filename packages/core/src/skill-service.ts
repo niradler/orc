@@ -7,10 +7,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { skillVisibility, updateGlobalConfig } from "./config.js";
 import { NotFoundError, ValidationError } from "./errors.js";
+import { orcHome } from "./home.js";
 import { parseMarkdownFrontmatter } from "./markdown-frontmatter.js";
 import { getPackagesDir } from "./package-paths.js";
 import { parsePluginManifest } from "./plugin-service.js";
@@ -61,7 +61,8 @@ export type SkillIssue = { path: string; error: string };
 export type SkillWarning = { path: string; message: string };
 
 export type SkillCache = {
-  version: 6;
+  version: 7;
+  builtinRoot: string;
   builtAt: string;
   skills: SkillMeta[];
   broken: SkillIssue[];
@@ -244,8 +245,8 @@ const BUILTIN_SKILLS_DIR =
     (directory) => existsSync(join(directory, "orc-sdlc", "SKILL.md")),
   ) ??
   resolve(import.meta.dirname, "../../../skills");
-const USER_SKILLS_DIR = join(homedir(), ".orc", "skills");
-const CACHE_PATH = join(homedir(), ".orc", "skills-cache.json");
+const USER_SKILLS_DIR = join(orcHome(), "skills");
+const CACHE_PATH = join(orcHome(), "skills-cache.json");
 
 export function getBuiltinSkillsDir(): string {
   return BUILTIN_SKILLS_DIR;
@@ -403,7 +404,7 @@ function loadCache(): SkillCache | null {
   try {
     const raw = readFileSync(CACHE_PATH, "utf-8");
     const cache = JSON.parse(raw) as SkillCache;
-    return cache.version === 6 ? cache : null;
+    return cache.version === 7 && cache.builtinRoot === BUILTIN_SKILLS_DIR ? cache : null;
   } catch {
     return null;
   }
@@ -420,7 +421,8 @@ export function reloadCache(): SkillCache {
   const warnings: SkillCache["warnings"] = [];
   const skills = scanSkills(broken, warnings);
   const cache: SkillCache = {
-    version: 6,
+    version: 7,
+    builtinRoot: BUILTIN_SKILLS_DIR,
     builtAt: new Date().toISOString(),
     skills,
     broken,

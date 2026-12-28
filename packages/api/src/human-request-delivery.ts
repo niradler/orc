@@ -1,19 +1,27 @@
-import { type AgentBackend, type AgentEvent, createBackend } from "@orc/agent-runtime";
-import { changes } from "@orc/core/changes";
-import { nativeChatAgent } from "@orc/core/chat";
-import { chatRuntimeFor } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { execHostFor, hostRuntime } from "@orc/core/exec-host";
-import type { HumanRequest } from "@orc/core/human-requests";
-import { createLogger } from "@orc/core/logger";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { gateway_sessions } from "@orc/db/schema";
+import { type AgentBackend, type AgentEvent, createBackend } from "@orcai/agent-runtime";
+import { changes } from "@orcai/core/changes";
+import { nativeChatAgent } from "@orcai/core/chat";
+import { chatRuntimeFor } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { createLogger } from "@orcai/core/logger";
+import type { SessionDelivery } from "@orcai/core/session-messages";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { getHandoffService } from "./handoffs/service.js";
 import { LIVE_CHAT_ID } from "./session-watcher.js";
 import { codexWriterOwned } from "./sessions/ownership.js";
-import { activeTurns, runChatTurn, turnKey } from "./sessions/turns.js";
+import {
+  activeTurns,
+  type ChatTarget,
+  type ChatTurnOptions,
+  chatControl,
+  runChatTurn,
+  turnKey,
+} from "./sessions/turns.js";
 
 const logger = createLogger("human-request-delivery");
 export const PUSH_GRACE_MS = 15000;
@@ -28,6 +36,7 @@ export type PushTarget = {
   cwd: string;
   model: string | null;
   fingerprint: string;
+  threadId?: string;
 };
 
 export type DeliveryDeps = {
@@ -36,7 +45,7 @@ export type DeliveryDeps = {
   idle(target: PushTarget): Promise<boolean>;
   resumed(target: PushTarget): Promise<void>;
   backend(name: string): AgentBackend;
-  chatTurn(target: PushTarget, prompt: string): Promise<void> | null;
+  chatTurn(target: PushTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;
 };
 
 function nativeBackend(name: string): string {
@@ -86,7 +95,32 @@ async function findTarget(request: HumanRequest): Promise<PushTarget | null> {
   };
 }
 
-async function sessionIdle(target: PushTarget): Promise<boolean> {
+export async function pushTargetForSession(sourceId: string): Promise<PushTarget | null> {
+  const row = await getDb().query.gateway_sessions.findFirst({
+    where: eq(gateway_sessions.id, sourceId),
+  });
+  const agent = row && nativeChatAgent(row.backend);
+  if (
+    !row ||
+    !agent ||
+    !row.cwd ||
+    !row.runtime_session_id ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(row.runtime_session_id)
+  )
+    return null;
+  return {
+    sourceId: row.id,
+    agent,
+    backend: chatRuntimeFor(agent),
+    runtimeId: row.runtime_session_id,
+    host: row.execution_host ?? null,
+    cwd: row.cwd,
+    model: row.model ?? null,
+    fingerprint: `${row.status}:${row.pid ?? ""}:${row.updated_at?.getTime() ?? ""}`,
+  };
+}
+
+export async function sessionIdle(target: PushTarget): Promise<boolean> {
   await getHandoffService().verifyResume(target.sourceId);
   const runtime = hostRuntime(execHostFor(target.host));
   if (target.agent === "codex") {
@@ -130,13 +164,17 @@ function mockBackend(): AgentBackend {
   };
 }
 
+export function defaultDeliveryBackend(): (name: string) => AgentBackend {
+  return process.env.ORC_E2E_CHAT_MOCK === "1" ? mockBackend : createBackend;
+}
+
 function defaultDeps(): DeliveryDeps {
   return {
     store: new HumanRequestStore(getSqlite()),
     target: findTarget,
     idle: sessionIdle,
     resumed: (target) => getHandoffService().markResumed(target.sourceId),
-    backend: process.env.ORC_E2E_CHAT_MOCK === "1" ? mockBackend : createBackend,
+    backend: defaultDeliveryBackend(),
     chatTurn: (target, prompt) => runChatTurn(target, prompt),
   };
 }
@@ -166,16 +204,31 @@ export function deliveryMessage(requests: HumanRequest[]): string {
       if (response.stdout) lines.push("stdout:", fence(response.stdout));
       if (response.stderr) lines.push("stderr:", fence(response.stderr));
       if (response.truncated) lines.push("Output was truncated.");
+    } else if (response?.kind === "secret") {
+      if (response.stored && response.references) {
+        const refs = Object.entries(response.references)
+          .map(([key, ref]) => `${key}=${ref}`)
+          .join(", ");
+        lines.push(`Saved as project secret references (values hidden): ${refs}`);
+      } else {
+        lines.push(
+          `Secret fields provided (${response.delivered_fields.join(", ") || "hidden"}); values are hidden.`,
+        );
+      }
     }
     return lines.join("\n");
   });
   return [
-    "ORC is delivering the human response to your pending request while this session was idle. ORC marks it delivered; do not poll or acknowledge it. Continue the task with this result.",
+    "ORC is delivering the human response to your pending request. ORC marks it delivered; do not poll or acknowledge it. Continue the task with this result.",
     ...parts,
   ].join("\n\n");
 }
 
-async function runTurn(deps: DeliveryDeps, target: PushTarget, prompt: string): Promise<void> {
+export async function runTurn(
+  deps: Pick<DeliveryDeps, "backend">,
+  target: PushTarget,
+  prompt: string,
+): Promise<void> {
   const backend = deps.backend(target.backend);
   const check = await backend.preflight({ executionHost: target.host });
   if (!check.ok) throw new Error(check.error ?? "The agent is unavailable.");
@@ -185,6 +238,7 @@ async function runTurn(deps: DeliveryDeps, target: PushTarget, prompt: string): 
     interactive: false,
     model: target.model ?? undefined,
     orcMcp: true,
+    orcPreviewSessionId: target.threadId ?? target.sourceId,
     orcMcpMode: loadConfig().mcp.default_mode,
     acpxAgent: target.agent,
     acpxNativeSessionId: target.backend === "acpx" ? target.runtimeId : undefined,
@@ -214,7 +268,15 @@ export async function deliverIdleAnswers(
   busy = new Map<string, string>(),
 ): Promise<void> {
   const groups = new Map<string, { target: PushTarget; requests: HumanRequest[] }>();
+  const steered = new Map<string, { target: ChatTarget; requests: HumanRequest[] }>();
   for (const request of deps.store.pushCandidates(PUSH_GRACE_MS)) {
+    const threadId = request.input.origin.chat_thread_id;
+    if (threadId && chatControl().canSteer({ threadId })) {
+      const group = steered.get(threadId) ?? { target: { threadId }, requests: [] };
+      group.requests.push(request);
+      steered.set(threadId, group);
+      continue;
+    }
     const target = await deps.target(request).catch(() => null);
     if (!target) continue;
     const key = turnKey(target.host, target.backend, target.runtimeId);
@@ -222,6 +284,12 @@ export async function deliverIdleAnswers(
     group.requests.push(request);
     groups.set(key, group);
   }
+  for (const [key, group] of groups)
+    if (activeTurns.has(key) && chatControl().canSteer(group.target))
+      steered.set(key, { target: group.target, requests: group.requests });
+  await Promise.all(
+    [...steered.values()].map(({ target, requests }) => steer(deps, target, requests)),
+  );
   // A held session is rechecked only once the watcher records a change to it.
   await Promise.all(
     [...groups]
@@ -230,44 +298,99 @@ export async function deliverIdleAnswers(
   );
 }
 
-async function deliver(
-  deps: DeliveryDeps,
+async function steer(
+  deps: Pick<DeliveryDeps, "store">,
+  target: ChatTarget,
+  requests: HumanRequest[],
+): Promise<void> {
+  const claimed = deps.store.claimPush(requests.map((request) => request.id).reverse());
+  if (!claimed.length) return;
+  changes.publish("human-requests");
+  try {
+    if (await chatControl().steer(target, deliveryMessage(claimed)))
+      for (const request of claimed) deps.store.pushed(request.id);
+    else for (const request of claimed) deps.store.releasePush(request.id);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    for (const request of claimed) deps.store.pushFailed(request.id, message);
+  } finally {
+    changes.publish("human-requests");
+  }
+}
+
+export type DeliveryBatch<T> = {
+  claim(): T[];
+  prompt(items: T[]): string;
+  deliveries?(items: T[]): SessionDelivery[];
+  /** Extra turn options (origin) for deliveries that start a new turn. */
+  turnOptions?(items: T[]): Omit<ChatTurnOptions, "deliveries"> | undefined;
+  delivered(items: T[], via: "chat" | "resume"): void;
+  failed(items: T[], error: string): void;
+  changed(): void;
+  label: string;
+};
+
+export async function deliverWhenIdle<T>(
+  deps: Pick<DeliveryDeps, "idle" | "resumed" | "backend" | "chatTurn">,
   key: string,
   target: PushTarget,
-  requests: HumanRequest[],
   busy: Map<string, string>,
+  batch: DeliveryBatch<T>,
 ): Promise<void> {
   if (activeTurns.has(key)) return;
   activeTurns.add(key);
-  let claimed: HumanRequest[] = [];
+  let claimed: T[] = [];
   try {
     if (!(await deps.idle(target).catch(() => false))) {
       busy.set(key, target.fingerprint);
       return;
     }
     busy.delete(key);
-    claimed = deps.store.claimPush(requests.map((request) => request.id).reverse());
+    claimed = batch.claim();
     if (!claimed.length) return;
-    changes.publish("human-requests");
-    const prompt = deliveryMessage(claimed);
-    const inChat = deps.chatTurn(target, prompt);
+    batch.changed();
+    const prompt = batch.prompt(claimed);
+    const deliveries = batch.deliveries?.(claimed);
+    const options: ChatTurnOptions = {
+      ...(deliveries?.length ? { deliveries } : {}),
+      ...(batch.turnOptions?.(claimed) ?? {}),
+    };
+    const inChat = deps.chatTurn(target, prompt, Object.keys(options).length ? options : undefined);
     if (inChat) await inChat;
     else {
       await runTurn(deps, target, prompt);
       await deps.resumed(target);
     }
-    for (const request of claimed) deps.store.pushed(request.id);
+    batch.delivered(claimed, inChat ? "chat" : "resume");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    logger.warn("Could not push human answers into idle session", {
-      session: target.sourceId,
-      error: message,
-    });
-    for (const request of claimed) deps.store.pushFailed(request.id, message);
+    logger.warn(`Could not deliver ${batch.label}`, { session: target.sourceId, error: message });
+    batch.failed(claimed, message);
   } finally {
     activeTurns.delete(key);
-    if (claimed.length) changes.publish("human-requests");
+    if (claimed.length) batch.changed();
   }
+}
+
+function deliver(
+  deps: DeliveryDeps,
+  key: string,
+  target: PushTarget,
+  requests: HumanRequest[],
+  busy: Map<string, string>,
+): Promise<void> {
+  return deliverWhenIdle(deps, key, target, busy, {
+    label: "human answers into an idle session",
+    claim: () => deps.store.claimPush(requests.map((request) => request.id).reverse()),
+    prompt: deliveryMessage,
+    delivered: (claimed) => {
+      for (const request of claimed) deps.store.pushed(request.id);
+    },
+    failed: (claimed, message) => {
+      for (const request of claimed) deps.store.pushFailed(request.id, message);
+    },
+    changed: () => changes.publish("human-requests"),
+  });
 }
 
 export async function queuedAnswers(

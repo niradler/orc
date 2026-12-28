@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -9,8 +9,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { userHome } from "@orcai/core/home";
 
 export function installCli(opts: {
   bin: string;
@@ -18,7 +19,7 @@ export function installCli(opts: {
   home?: string;
   platform?: NodeJS.Platform;
 }): { cli: string; binDir: string } {
-  const home = opts.home ?? homedir();
+  const home = opts.home ?? userHome();
   const win = (opts.platform ?? process.platform) === "win32";
   const binDir = join(home, ".orc", "bin");
   const cli = join(binDir, win ? "orc.exe" : "orc");
@@ -60,7 +61,7 @@ export function ensureOnPath(opts: {
   platform?: NodeJS.Platform;
   shell?: string;
 }): string[] {
-  const home = opts.home ?? homedir();
+  const home = opts.home ?? userHome();
   const platform = opts.platform ?? process.platform;
   if (platform === "win32") return [];
   const shell = opts.shell ?? loginShell();
@@ -95,7 +96,7 @@ export function ensureOnPath(opts: {
   return changed;
 }
 
-export function ensureOnWindowsUserPath(binDir: string): boolean {
+export function ensureOnWindowsUserPath(binDir: string): Promise<boolean> {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     `$dir = '${binDir.replaceAll("'", "''")}'`,
@@ -121,16 +122,19 @@ public static class OrcEnvironmentNotification {
     "$result = [UIntPtr]::Zero",
     "[void][OrcEnvironmentNotification]::SendMessageTimeoutW([IntPtr]0xffff, 0x001a, [UIntPtr]::Zero, 'Environment', 0x22, 100, [ref]$result)",
   ].join("\n");
-  const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    stdio: "ignore",
-    windowsHide: true,
-    timeout: 15000,
+  // Windows can take seconds to start PowerShell. Keep the first window responsive.
+  return new Promise((resolve) => {
+    execFile(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 15000 },
+      (error) => resolve(!error),
+    );
   });
-  return result.status === 0;
 }
 
 export function setLinuxAutostart(opts: { enabled: boolean; exec: string; home?: string }): void {
-  const file = join(opts.home ?? homedir(), ".config", "autostart", "orc.desktop");
+  const file = join(opts.home ?? userHome(), ".config", "autostart", "orc.desktop");
   if (!opts.enabled) {
     rmSync(file, { force: true });
     return;

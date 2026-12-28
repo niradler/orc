@@ -1,3 +1,4 @@
+import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -30,7 +31,7 @@ export function ConfirmDialog({
   isPending,
 }: ConfirmDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onCancel()}>
+    <Dialog open={open} onOpenChange={(v) => !v && !isPending && onCancel()}>
       <DialogContent className="bg-surface border-surface-highest max-w-sm">
         <DialogHeader>
           <DialogTitle className="font-headline text-sm text-on-surface">{title}</DialogTitle>
@@ -45,6 +46,7 @@ export function ConfirmDialog({
             variant="ghost"
             size="sm"
             onClick={onCancel}
+            disabled={isPending}
             className="font-label text-xs text-outline"
           >
             Cancel
@@ -62,7 +64,8 @@ export function ConfirmDialog({
                 : "font-label text-xs bg-tertiary/15 text-tertiary border border-tertiary/30 hover:bg-tertiary/25"
             }
           >
-            {isPending ? "..." : confirmLabel}
+            {isPending && <LoaderCircle aria-hidden className="motion-safe:animate-spin" />}
+            {confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

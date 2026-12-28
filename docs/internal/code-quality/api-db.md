@@ -60,7 +60,7 @@ Quick wins are marked **[QW]**.
 
 **Why it matters:** partial writes on failure (a job without its webhooks; a half-deleted project). Concurrent requests also interleave between statements, so the webhook run reservation can double-reserve. The job-delete case directly feeds the FK errors in A-4.
 
-**Recommendation:** one shared helper in `@orc/db`, sync-only by type, and a lint rule/grep gate against `transaction(async`.
+**Recommendation:** one shared helper in `@orcai/db`, sync-only by type, and a lint rule/grep gate against `transaction(async`.
 
 ```ts
 // packages/db/src/tx.ts
@@ -161,7 +161,7 @@ Run `ANALYZE` once after creation. Confirm with `EXPLAIN QUERY PLAN` on the quer
 
 **Recommendation**
 - Make the runtime schema express intent, so referrers are handled by SQLite rather than by three copies of app code. Use `ON DELETE SET NULL` for `sessions.job_run_id`, `bridge_messages.{job_run_id,gateway_session_id}` and `bridge_permissions.*`; use `SET NULL` or `CASCADE` (decide per table) for `chat_id`, `project_id` and `kb_digests.job_id`. SQLite needs a table rebuild for that; the repo already has the `*_legacy_*` rebuild pattern (`webhooks_legacy_single_job`). This is a data migration, so it needs explicit approval before it runs on a real DB.
-- Until then: one `deleteJob(jobId)` in `@orc/db` (promote `deleteJobRow`) used by the route, the scheduler and kb-digest, which collects run ids **inside** an `IMMEDIATE` transaction.
+- Until then: one `deleteJob(jobId)` in `@orcai/db` (promote `deleteJobRow`) used by the route, the scheduler and kb-digest, which collects run ids **inside** an `IMMEDIATE` transaction.
 - In the executor, check that the run exists inside the same sync tx as the insert (`INSERT … SELECT … WHERE EXISTS (SELECT 1 FROM job_runs WHERE id=?)`), instead of string-matching the error.
 
 ## A-5 Task status transitions: TOCTOU, no transaction, N+1 unblock (High, M)
@@ -261,17 +261,17 @@ This removes roughly 150-250 lines and makes error responses typed in the SDK.
 ## A-12 Layering and the `$client` cast (Med, M)
 
 **Evidence**
-- Some routes contain the domain logic and SQL directly: `tasks.ts` (6 raw SQL + 17 Drizzle calls), `jobs.ts` (14), `projects.ts` (6 raw + 18), `sessions.ts`, `webhooks.ts`, `task-links.ts`. In contrast, `knowledge`, `memories`, `rules` and `skills` delegate to services in `@orc/db` or other packages.
-- `(db as unknown as { $client: Database }).$client` is re-implemented 7 times (`projects.ts`, `sessions.ts`, …), and `tags.ts` (~line 46) has its own `getSqlite` even though `@orc/db/client` exports `getSqlite()`.
+- Some routes contain the domain logic and SQL directly: `tasks.ts` (6 raw SQL + 17 Drizzle calls), `jobs.ts` (14), `projects.ts` (6 raw + 18), `sessions.ts`, `webhooks.ts`, `task-links.ts`. In contrast, `knowledge`, `memories`, `rules` and `skills` delegate to services in `@orcai/db` or other packages.
+- `(db as unknown as { $client: Database }).$client` is re-implemented 7 times (`projects.ts`, `sessions.ts`, …), and `tags.ts` (~line 46) has its own `getSqlite` even though `@orcai/db/client` exports `getSqlite()`.
 
-**Recommendation:** replace the casts with `getSqlite()` **[QW]**. Move task, job and project write paths into service modules (`task-service` already exists for tasks; add `jobs` functions next to `deleteJobRow` in `@orc/db`), and keep routes to parse, call the service, then map the DTO. This also lets the CLI/MCP tools share the logic instead of going through HTTP or duplicating it.
+**Recommendation:** replace the casts with `getSqlite()` **[QW]**. Move task, job and project write paths into service modules (`task-service` already exists for tasks; add `jobs` functions next to `deleteJobRow` in `@orcai/db`), and keep routes to parse, call the service, then map the DTO. This also lets the CLI/MCP tools share the logic instead of going through HTTP or duplicating it.
 
 ## A-13 Circular dependency task-service <-> runner (Med, M)
 
 **Evidence**
-- `packages/task-service/package.json` depends on `@orc/runner`; `transitions.ts:236` and `:244` dynamically import `@orc/runner/flow-runner` and `@orc/runner/task-loop`.
-- `packages/runner` imports `@orc/task-service` (`flow-runner.ts`, `orc-task-provider.ts`).
-- The api uses dynamic `import("@orc/runner")` 9 times.
+- `packages/task-service/package.json` depends on `@orcai/runner`; `transitions.ts:236` and `:244` dynamically import `@orcai/runner/flow-runner` and `@orcai/runner/task-loop`.
+- `packages/runner` imports `@orcai/task-service` (`flow-runner.ts`, `orc-task-provider.ts`).
+- The api uses dynamic `import("@orcai/runner")` 9 times.
 
 **Why it matters:** dynamic imports hide the cycle from tooling, defer load errors to runtime, and make the order of module initialization fragile.
 
@@ -282,7 +282,7 @@ type TaskHooks = { onExternalStatusChange?(id: string, s: TaskStatus, author?: s
 export const taskHooks: TaskHooks = {};
 export function registerTaskHooks(h: TaskHooks) { Object.assign(taskHooks, h); }
 ```
-The runner registers the hooks at startup, and task-service drops its `@orc/runner` dependency.
+The runner registers the hooks at startup, and task-service drops its `@orcai/runner` dependency.
 
 ## A-14 SDK: mostly hand-typed, drifted, barrel exports (Med, M)
 

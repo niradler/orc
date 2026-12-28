@@ -2,11 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getUserFlowsDir, reloadFlows } from "@orc/core/flow-service";
-import { decryptSecret } from "@orc/core/secrets";
-import { ChannelStore } from "@orc/db/channels";
-import { getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
+import { getUserFlowsDir, reloadFlows } from "@orcai/core/flow-service";
+import { decryptSecret } from "@orcai/core/secrets";
+import { ChannelStore } from "@orcai/db/channels";
+import { getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

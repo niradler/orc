@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerBackend, type SessionOpts } from "@orc/agent-runtime";
-import { resetConfig } from "@orc/core/config";
-import { ulid } from "@orc/core/ids";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { projects, tasks } from "@orc/db/schema";
+import { registerBackend, type SessionOpts } from "@orcai/agent-runtime";
+import { resetConfig } from "@orcai/core/config";
+import { ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { projects, tasks } from "@orcai/db/schema";
 import { drainPendingNodes, reportNodeOutcome, startFlowForTask } from "../flow-runner.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "orc-task-worktree-"));
@@ -81,7 +81,19 @@ afterAll(() => {
   delete process.env.ORC_DB_PATH;
   delete process.env.ORC_SSH_HOST;
   resetConfig();
-});
+  Bun.gc(true);
+  // Bun 1.4.4 ignores rmSync maxRetries; Windows releases sqlite/git handles
+  // lazily under load, so retry explicitly until the fixture removes.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(fixture, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (attempt >= 50) throw error;
+      Bun.sleepSync(100);
+    }
+  }
+}, 20_000);
 
 async function runTask(folder: string | null, repository: string = repo): Promise<string> {
   const id = ulid();
@@ -146,8 +158,8 @@ describe("task worktree launch", () => {
     });
   });
 
-  test("should retain project scope when the task has no worktree", async () => {
-    await runTask(null);
-    expect(starts.at(-1)?.cwd).toBe(repo);
+  test("should run the built-in flow in its own worktree of the project when the task has none", async () => {
+    const id = await runTask(null);
+    expect(starts.at(-1)?.cwd).toBe(join(realpathSync(repo), ".orc", "worktrees", `${id}-build`));
   });
 });

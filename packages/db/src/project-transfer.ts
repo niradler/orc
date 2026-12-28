@@ -2,23 +2,23 @@ import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ChannelConnection } from "@orc/core/channels";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { FLOW_NAME_RE, parseFlowDefinition } from "@orc/core/flow";
-import { createFlow, readFlow, reloadFlows } from "@orc/core/flow-service";
-import { BUILTIN_FLOW_SOURCES } from "@orc/core/flows/builtin";
-import { ulid } from "@orc/core/ids";
-import type { JobAction } from "@orc/core/job-actions";
-import { JobActionSchema } from "@orc/core/job-actions";
+import type { ChannelConnection } from "@orcai/core/channels";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { FLOW_NAME_RE, parseFlowDefinition } from "@orcai/core/flow";
+import { createFlow, readFlow, reloadFlows } from "@orcai/core/flow-service";
+import { BUILTIN_FLOW_SOURCES } from "@orcai/core/flows/builtin";
+import { ulid } from "@orcai/core/ids";
+import type { JobAction } from "@orcai/core/job-actions";
+import { JobActionSchema } from "@orcai/core/job-actions";
 import {
   type ImportResult,
   type NeedsReentry,
   type ProjectBundle,
   ProjectBundleSchema,
-} from "@orc/core/project-bundle";
-import type { RulePolicy } from "@orc/core/rule-types";
-import { RulePolicySchema } from "@orc/core/rule-types";
-import { encryptSecret } from "@orc/core/secrets";
+} from "@orcai/core/project-bundle";
+import type { RulePolicy } from "@orcai/core/rule-types";
+import { RulePolicySchema } from "@orcai/core/rule-types";
+import { encryptSecret } from "@orcai/core/secrets";
 import { ChannelStore } from "./channels.js";
 import { MemoryStore } from "./memories.js";
 import { RuleStore } from "./rules.js";

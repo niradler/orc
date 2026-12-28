@@ -1,270 +1,462 @@
-import { ChatModelSchema } from "@orc/core/chat";
-import { agentLabel } from "@orc/core/coding-agents";
-import type { ArchiveSession } from "@orc/core/session-archive";
-import { useQuery } from "@tanstack/react-query";
-import { History, PanelLeftClose, Plus, X } from "lucide-react";
+import {
+  ChevronRight,
+  EyeOff,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  History,
+  Inbox,
+  MessageSquare,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  SquarePen,
+  SquareTerminal,
+} from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
-import claudeIcon from "@/assets/providers/claude.svg?no-inline";
-import codexIcon from "@/assets/providers/codex.svg?no-inline";
-import copilotIcon from "@/assets/providers/copilot.svg?no-inline";
-import cursorIcon from "@/assets/providers/cursor.svg?no-inline";
 import { ActionHelp } from "@/components/ActionHelp";
-import { ChatAgentOptionsEditor } from "@/components/ChatAgentOptionsEditor";
-import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";
+import { AgentIcon, agentDisplayName } from "@/components/AgentIcon";
+import { CreateProjectDialog } from "@/components/CreateProjectDialog";
+import { Highlight } from "@/components/Highlight";
+import { SessionActions } from "@/components/SessionActions";
+import { SessionDetailsHint, SessionHistoryDetails } from "@/components/SessionHistoryDetails";
+import { SessionListControls, SessionListStatus } from "@/components/SessionListControls";
+import {
+  AutomaticSessionIcon,
+  SessionRowContent,
+  SessionRunChip,
+  SubagentChip,
+  sessionRowButtonClass,
+  sessionRowClass,
+} from "@/components/SessionRowContent";
 import { StateBadge } from "@/components/StateBadge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { useEnabledAgents } from "@/hooks/useAgents";
-import { useChat } from "@/hooks/useChat";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
-import { useSsh } from "@/hooks/useSsh";
-import { AGENT_STATES, type AgentState, liveSessionState, moreUrgent } from "@/lib/agent-state";
-import { type ChatHistoryEntry, chatHistoryList } from "@/lib/chat-history-list";
-
-const providerIcons: Record<string, string> = {
-  claude: claudeIcon,
-  codex: codexIcon,
-  copilot: copilotIcon,
-  cursor: cursorIcon,
-};
-
-const DEFAULT_MODEL = "__default__";
-const CUSTOM_MODEL = "__custom__";
+import { type SessionHistory, useSessionHistory } from "@/hooks/useSessionHistory";
+import type { SessionHomeNav } from "@/hooks/useSessionHome";
+import { AGENT_STATES, type AgentState } from "@/lib/agent-state";
+import { type ChatHistoryEntry, entryAgent, nestedLabel } from "@/lib/chat-history-list";
+import { formatRelative } from "@/lib/relative-time";
+import { filterCounts } from "@/lib/session-filter";
+import { cn } from "@/lib/utils";
 
 export function ChatSessionPicker({
+  enabled = true,
   docked = false,
-  onCollapse,
-  onExpand,
+  rail = false,
+  wide = false,
+  hideTrigger = false,
+  home,
 }: {
+  enabled?: boolean;
   docked?: boolean;
-  onCollapse?: () => void;
-  onExpand?: () => void;
+  rail?: boolean;
+  wide?: boolean;
+  hideTrigger?: boolean;
+  home?: SessionHomeNav;
 }) {
-  const chat = useChat();
-  const projectScope = chat.projectScope;
-  const [dialogOpen, setOpen] = useState(false);
-  const open = docked || dialogOpen;
-  const [search, setSearch] = useState("");
-  const [visibleCount, setVisibleCount] = useState(50);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-
-  const [selectedArchive, setSelectedArchive] = useState<ArchiveSession | null>(null);
-  const [repository, setRepository] = useState("");
-  const [branch, setBranch] = useState("");
-  const [commit, setCommit] = useState("");
-  const [subdirectory, setSubdirectory] = useState("");
-  const threads = useQuery({
-    queryKey: ["chat-threads", open],
-    queryFn: api.chat.list,
-    enabled: open,
-    staleTime: 0,
-  });
-  const live = useQuery({
-    queryKey: ["chat-resume-sessions", open, projectScope],
-    queryFn: () =>
-      api.sessions.live({
-        active: false,
-        limit: 5000,
-        ...(projectScope === "all" ? {} : { project_id: projectScope }),
-      }),
-    enabled: open,
-    staleTime: 0,
-  });
-  const archive = useQuery({
-    queryKey: ["chat-resume-archive", search, projectScope],
-    queryFn: () =>
-      api.sessions.archive({
-        q: search,
-        limit: 30,
-        ...(projectScope === "all" ? {} : { project_id: projectScope }),
-      }),
-    enabled: open,
-  });
-  async function select(load: () => ReturnType<typeof api.chat.get>, projectId?: string | null) {
-    setPending(true);
-    setError("");
-    try {
-      chat.openThread(await load(), { projectId });
-      setOpen(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Session could not be opened.");
-    } finally {
-      setPending(false);
-    }
-  }
-  const entries = chatHistoryList(
-    chat.tabs,
-    threads.data?.threads ?? [],
-    live.data?.sessions ?? [],
-    archive.data?.sessions ?? [],
-    search,
-    projectScope,
-  );
-  const loading = threads.isLoading || live.isLoading || archive.isLoading;
+  const history = useSessionHistory({ enabled, docked, rail, home });
+  const { newSession, open, setOpen, pending, stateOf, isSelected, shown, selectEntry } = history;
+  if (rail)
+    return (
+      <aside
+        data-testid="session-rail"
+        aria-label="Sessions"
+        className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-border py-3"
+      >
+        <ActionHelp label="Show session list">
+          <Button
+            variant="ghost"
+            size="icon"
+            data-testid="session-list-expand"
+            aria-label="Show session list"
+            onClick={() => home?.go({ listHidden: false })}
+          >
+            <PanelLeftOpen size={16} />
+          </Button>
+        </ActionHelp>
+        <ActionHelp label="New session">
+          <Button
+            variant="ghost"
+            size="icon"
+            data-testid="chat-clear-button"
+            aria-label="New session"
+            disabled={pending}
+            onClick={newSession}
+          >
+            <SquarePen size={16} />
+          </Button>
+        </ActionHelp>
+        <div className="mt-2 flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto">
+          {shown.map((entry) => {
+            const state = stateOf(entry);
+            const agent = entryAgent(entry);
+            const selected = isSelected(entry);
+            return (
+              <ActionHelp
+                key={entry.id}
+                label={entry.title}
+                description={`${agent || "Unknown provider"} · ${AGENT_STATES[state].label}`}
+              >
+                <button
+                  type="button"
+                  data-testid="session-rail-item"
+                  data-history-id={entry.id}
+                  data-state={state}
+                  aria-label={`${entry.title} · ${AGENT_STATES[state].label}`}
+                  aria-current={selected ? "true" : undefined}
+                  disabled={pending}
+                  onClick={() => selectEntry(entry)}
+                  className={`relative flex size-10 shrink-0 items-center justify-center rounded-md ${selected ? "bg-surface-highest" : "hover:bg-surface"}`}
+                >
+                  <ProviderMark agent={agent} />
+                  <span className="absolute right-0.5 bottom-0.5">
+                    <StateBadge state={state} compact context={agent || undefined} />
+                  </span>
+                </button>
+              </ActionHelp>
+            );
+          })}
+        </div>
+      </aside>
+    );
   return (
     <SessionHistoryFrame
       docked={docked}
-      open={dialogOpen}
+      wide={wide}
+      hideTrigger={hideTrigger}
+      open={open}
       onOpenChange={setOpen}
-      onCollapse={onCollapse}
-      onExpand={onExpand}
-      newDisabled={pending}
+      onCollapse={home ? () => home.go({ listHidden: true }) : undefined}
+      history={history}
     >
+      <SessionListBody history={history} />
+    </SessionHistoryFrame>
+  );
+}
+
+export function SessionListBody({ history }: { history: SessionHistory }) {
+  const {
+    search,
+    loadMore,
+    hasMore,
+    pending,
+    listError,
+    section,
+    groupExpanded,
+    toggleProject,
+    refreshingSessions,
+    refreshSessions,
+    filter,
+    stateOf,
+    isSelected,
+    shown,
+    visibleGroups,
+    hiddenCount,
+    hiddenAttention,
+    compactGroups,
+    projectFromFolder,
+    adoptFolder,
+    closeAdopt,
+    expandProject,
+    loading,
+    selectEntry,
+    removeEntry,
+    newProjectSession,
+    selectedArchive,
+    sort,
+    agentGroups,
+  } = history;
+  const multiple = section === "recents" && new Set(shown.map((row) => row.projectId)).size > 1;
+  const renderRow = (entry: ChatHistoryEntry, parent?: ChatHistoryEntry): ReactNode => (
+    <HistoryRow
+      key={entry.id}
+      entry={entry}
+      state={stateOf(entry)}
+      pending={pending}
+      selected={isSelected(entry)}
+      terminal={!!(history.home || entry.kind === "terminal") && !!entry.terminalId}
+      project={
+        multiple && entry.projectId ? history.projectById.get(entry.projectId)?.name : undefined
+      }
+      query={search}
+      agentFilter={history.agentFilter}
+      parentTitle={
+        parent && entry.projectId !== undefined && entry.projectId === parent.projectId
+          ? parent.title
+          : undefined
+      }
+      onSelect={() => selectEntry(entry)}
+      onRemove={() => removeEntry(entry)}
+      nested={entry.children?.map((child) => renderRow(child, entry))}
+    />
+  );
+  return (
+    <>
       {selectedArchive ? (
-        <section className="min-w-0 space-y-3">
-          <Button variant="ghost" disabled={pending} onClick={() => setSelectedArchive(null)}>
-            Back to sessions
-          </Button>
-          <h3 className="font-medium wrap-break-word">{selectedArchive.title}</h3>
-          <p className="text-sm text-muted-foreground">
-            Resume from a pushed repository, branch and exact commit. ORC verifies the checkout and
-            imports the native history before opening chat.
-          </p>
-          {(
-            [
-              ["repository", "Repository", repository, setRepository],
-              ["branch", "Branch", branch, setBranch],
-              ["commit", "Pushed commit", commit, setCommit],
-              ["subdirectory", "Repository subdirectory", subdirectory, setSubdirectory],
-            ] as const
-          ).map(([key, title, value, change]) => (
-            <label key={key} htmlFor={`chat-archive-${key}`} className="block space-y-2 text-sm">
-              {title}
-              <Input
-                id={`chat-archive-${key}`}
-                data-testid={`chat-archive-${key}`}
-                value={value}
-                onChange={(event) => change(event.target.value)}
-                disabled={pending}
-              />
-            </label>
-          ))}
-          <Button
-            data-testid="chat-archive-prepare"
-            disabled={pending || !repository || !branch || !/^[a-f0-9]{40}$/i.test(commit)}
-            onClick={() =>
-              void select(async () => {
-                const handoff = await api.sessions.archiveResume(selectedArchive.id, {
-                  revision: selectedArchive.revision,
-                  repository,
-                  branch,
-                  commit,
-                  subdirectory,
-                });
-                if (handoff.status !== "ready" || !handoff.live_session_id)
-                  throw new Error(handoff.error || "The imported session is not ready to resume.");
-                return api.chat.resume(handoff.live_session_id);
-              }, selectedArchive.project_id)
-            }
-          >
-            {pending ? "Preparing…" : "Resume"}
-          </Button>
-        </section>
+        <ArchiveResumeForm history={history} />
       ) : (
-        <>
-          <Input
-            data-testid="chat-session-search"
-            aria-label="Search sessions"
-            placeholder="Search sessions…"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setVisibleCount(50);
-            }}
-          />
-          <div data-testid="chat-session-list" className="min-w-0 space-y-1">
-            {entries.slice(0, visibleCount).map((entry) => (
-              <HistoryRow
-                key={entry.id}
-                entry={entry}
-                pending={pending}
-                onLocalSelect={() => setOpen(false)}
-                onSavedSelect={(id, projectId) => void select(() => api.chat.get(id), projectId)}
-                onNativeSelect={(id, projectId) =>
-                  void select(() => api.chat.resume(id), projectId)
-                }
-                onArchiveSelect={(session) => {
-                  setSelectedArchive(session);
-                  setRepository(session.metadata.repository ?? "");
-                  setBranch(session.metadata.branch ?? "");
-                  setCommit(session.metadata.commit ?? "");
-                  setSubdirectory(session.metadata.subdirectory ?? "");
-                  setError("");
-                }}
-              />
-            ))}
+        <div className="min-w-0 space-y-2" {...history.stable.listProps}>
+          <SessionListStatus history={history} />
+          <div className="min-w-0 space-y-2">
+            {section === "projects" && (
+              <section
+                {...history.groupProps}
+                id="session-panel-projects"
+                aria-label="Projects"
+                data-testid="session-project-list"
+                className="space-y-1"
+              >
+                {visibleGroups.map(({ key, project, label, cwd, rows }) => {
+                  const expanded = groupExpanded(key);
+                  const limit = history.rowLimit(key);
+                  const Icon = project ? Folder : cwd ? FolderOpen : Inbox;
+                  return (
+                    <ProjectGroup
+                      key={key}
+                      testId={
+                        project
+                          ? `session-project-${project.id}`
+                          : cwd
+                            ? "session-folder-group"
+                            : "session-project-unassigned"
+                      }
+                      name={label}
+                      title={cwd ?? undefined}
+                      icon={<Icon size={14} className="shrink-0" aria-hidden />}
+                      rows={rows}
+                      stateOf={stateOf}
+                      expanded={expanded}
+                      onToggle={() => toggleProject(key)}
+                      onNew={project ? () => newProjectSession(project) : undefined}
+                      onAdopt={cwd ? () => projectFromFolder(cwd) : undefined}
+                    >
+                      {expanded && rows.slice(0, limit).map((entry) => renderRow(entry))}
+                      {expanded && rows.length > limit && (
+                        <Button
+                          variant="ghost"
+                          data-testid="session-group-more"
+                          onClick={() => history.moreRows(key)}
+                        >
+                          Load older sessions
+                        </Button>
+                      )}
+                      {!rows.length && !loading && (
+                        <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                          No sessions in this project yet.
+                        </p>
+                      )}
+                    </ProjectGroup>
+                  );
+                })}
+                {hiddenCount > 0 && (
+                  <Button
+                    variant="ghost"
+                    data-testid="session-groups-more"
+                    className="h-auto min-h-11 w-full flex-wrap text-xs"
+                    onClick={history.showMoreGroups}
+                  >
+                    Show more ({hiddenCount})
+                    {hiddenAttention > 0 && (
+                      <span className="text-warning">
+                        {hiddenAttention} {hiddenAttention === 1 ? "needs" : "need"} you
+                      </span>
+                    )}
+                  </Button>
+                )}
+                {compactGroups && (
+                  <Button
+                    variant="ghost"
+                    className="min-h-11 w-full text-xs"
+                    data-testid="session-groups-less"
+                    onClick={compactGroups}
+                  >
+                    Show fewer
+                  </Button>
+                )}
+                {!loading && !visibleGroups.length && (
+                  <p className="px-2 text-sm text-muted-foreground">
+                    {search || filter !== "all" || history.agentFilter
+                      ? "No matching sessions."
+                      : "No projects yet. Create a project to group its sessions here."}
+                  </p>
+                )}
+              </section>
+            )}
+            {section === "recents" && (
+              <div
+                id="session-panel-recents"
+                data-testid="chat-session-list"
+                className="min-w-0 space-y-1"
+              >
+                {sort === "agent"
+                  ? agentGroups.map((group) => (
+                      <div
+                        key={group.agent}
+                        data-testid={`chat-session-agent-group-${group.agent}`}
+                        className="min-w-0"
+                      >
+                        <p className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-2 text-xs font-medium text-outline">
+                          <ActionHelp label={`${agentDisplayName(group.agent)} sessions`}>
+                            <AgentIcon agent={group.agent} className="size-3.5" />
+                          </ActionHelp>
+                          <span className="min-w-0 truncate">{agentDisplayName(group.agent)}</span>
+                          <span className="tabular-nums">{group.rows.length}</span>
+                        </p>
+                        {group.rows.map((entry) => renderRow(entry))}
+                      </div>
+                    ))
+                  : shown.map((entry) => renderRow(entry))}
+              </div>
+            )}
           </div>
           {loading && (
             <p role="status" className="px-2 text-xs text-muted-foreground">
               Loading sessions…
             </p>
           )}
-          {!loading && !entries.length && (
+          {!loading && section === "recents" && !shown.length && (
             <p className="px-2 text-sm text-muted-foreground">
-              {search ? "No sessions match." : "No sessions yet."}
+              {search || filter !== "all" ? "No sessions match." : "No sessions yet."}
             </p>
           )}
-          {entries.length > visibleCount && (
-            <Button
-              variant="ghost"
-              data-testid="chat-history-more"
-              onClick={() => setVisibleCount((count) => count + 50)}
-            >
+          {hasMore && (
+            <Button variant="ghost" data-testid="chat-history-more" onClick={loadMore}>
               Load older sessions
             </Button>
           )}
-        </>
+        </div>
       )}
-      {(error || threads.error || live.error || archive.error) && (
-        <p role="alert" className="text-sm text-error wrap-break-word">
-          {error || threads.error?.message || live.error?.message || archive.error?.message}
-        </p>
+      {listError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p
+            role="alert"
+            data-testid="chat-session-error"
+            className="text-sm text-error wrap-break-word"
+          >
+            {listError}
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void refreshSessions()}
+            disabled={refreshingSessions}
+          >
+            Retry
+          </Button>
+        </div>
       )}
-    </SessionHistoryFrame>
+      {adoptFolder && (
+        <CreateProjectDialog
+          open
+          initialName={adoptFolder.name}
+          initialScope={adoptFolder.cwd}
+          allowFirstTask={false}
+          onClose={closeAdopt}
+          onCreated={expandProject}
+          onFirstTask={expandProject}
+        />
+      )}
+    </>
+  );
+}
+
+function ArchiveResumeForm({ history }: { history: SessionHistory }) {
+  const {
+    pending,
+    select,
+    selectedArchive,
+    setSelectedArchive,
+    repository,
+    setRepository,
+    branch,
+    setBranch,
+    commit,
+    setCommit,
+    subdirectory,
+    setSubdirectory,
+  } = history;
+  if (!selectedArchive) return null;
+  return (
+    <section className="min-w-0 space-y-3">
+      <Button variant="ghost" disabled={pending} onClick={() => setSelectedArchive(null)}>
+        Back to sessions
+      </Button>
+      <h3 className="font-medium wrap-break-word">{selectedArchive.title}</h3>
+      <p className="text-sm text-muted-foreground">
+        Resume from a pushed repository, branch and exact commit. ORC verifies the checkout and
+        imports the native history before opening chat.
+      </p>
+      {(
+        [
+          ["repository", "Repository", repository, setRepository],
+          ["branch", "Branch", branch, setBranch],
+          ["commit", "Pushed commit", commit, setCommit],
+          ["subdirectory", "Repository subdirectory", subdirectory, setSubdirectory],
+        ] as const
+      ).map(([key, title, value, change]) => (
+        <label key={key} htmlFor={`chat-archive-${key}`} className="block space-y-2 text-sm">
+          {title}
+          <Input
+            id={`chat-archive-${key}`}
+            data-testid={`chat-archive-${key}`}
+            value={value}
+            onChange={(event) => change(event.target.value)}
+            disabled={pending}
+          />
+        </label>
+      ))}
+      <Button
+        data-testid="chat-archive-prepare"
+        disabled={pending || !repository || !branch || !/^[a-f0-9]{40}$/i.test(commit)}
+        onClick={() =>
+          void select(async () => {
+            const handoff = await api.sessions.archiveResume(selectedArchive.id, {
+              revision: selectedArchive.revision,
+              repository,
+              branch,
+              commit,
+              subdirectory,
+            });
+            if (handoff.status !== "ready" || !handoff.live_session_id)
+              throw new Error(handoff.error || "The imported session is not ready to resume.");
+            return api.chat.resume(handoff.live_session_id);
+          }, selectedArchive.project_id)
+        }
+      >
+        {pending ? "Preparing…" : "Resume"}
+      </Button>
+    </section>
   );
 }
 
 function SessionHistoryFrame({
   docked,
+  wide,
+  hideTrigger = false,
   open,
   onOpenChange,
   onCollapse,
-  onExpand,
+  history,
   children,
-  newDisabled,
 }: {
-  newDisabled: boolean;
+  history: SessionHistory;
   docked: boolean;
+  wide: boolean;
+  hideTrigger?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCollapse?: () => void;
-  onExpand?: () => void;
   children: ReactNode;
 }) {
-  const chat = useChat();
-  const pending = chat.tabs.filter(
-    (tab) =>
-      tab.key !== chat.activeKey &&
-      (tab.permissions.length || tab.questions.length || tab.attention || tab.error),
-  ).length;
-  const content = useRef<HTMLDivElement>(null);
+  const { newSession: onNew, pending: newDisabled, attention: pending, compactTrigger } = history;
+  const content = history.scrollerRef;
   const sidebar = useRef<HTMLElement>(null);
   const [sidebarMax, setSidebarMax] = useState(640);
   useEffect(() => {
@@ -278,39 +470,33 @@ function SessionHistoryFrame({
   }, [docked]);
   const sidebarWidth = usePanelWidth({
     storageKey: "orc_chat_history_width",
-    initial: 256,
+    initial: 280,
     min: 208,
     max: sidebarMax,
   });
-  const newSession = (
-    <Button
-      variant="ghost"
-      size="icon"
-      data-testid="chat-history-new"
-      aria-label="New session"
-      disabled={newDisabled}
-      onClick={() => {
-        chat.newTab();
-        onOpenChange(false);
-      }}
-    >
-      <span data-testid={docked ? "chat-clear-button" : undefined} className="inline-flex">
-        <Plus size={16} />
-      </span>
-    </Button>
-  );
   const trigger = (
     <button
       type="button"
       data-testid="chat-sessions-button"
       aria-label={pending ? `Sessions, ${pending} need attention` : "Sessions, session history"}
       title="Session history"
-      className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-surface"
-      onClick={onExpand}
+      className={cn(
+        "relative inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-surface",
+        compactTrigger && "pointer-coarse:size-11",
+      )}
     >
       <History size={16} />
-      <span>Sessions</span>
-      {pending > 0 && <span className="rounded bg-surface px-1 text-warning">{pending}</span>}
+      <span className={compactTrigger ? "sr-only" : undefined}>Sessions</span>
+      {pending > 0 && (
+        <span
+          className={cn(
+            "rounded bg-surface px-1 text-warning",
+            compactTrigger && "absolute -right-1 -top-1",
+          )}
+        >
+          {pending}
+        </span>
+      )}
     </button>
   );
   if (docked)
@@ -335,48 +521,67 @@ function SessionHistoryFrame({
           className="absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none hover:bg-surface-highest focus-visible:bg-focus"
           {...sidebarWidth.handleProps}
         />
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="px-2 text-sm font-medium flex-1">Sessions</h2>
-          {newSession}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Collapse session history"
-            onClick={onCollapse}
-          >
-            <PanelLeftClose size={16} />
-          </Button>
+
+        <div className="mb-2 flex">
+          <SessionListControls history={history} docked>
+            {onCollapse && (
+              <Button
+                variant="ghost"
+                size="icon"
+                data-testid="session-list-collapse"
+                aria-label="Collapse session list"
+                onClick={onCollapse}
+              >
+                <PanelLeftClose size={16} />
+              </Button>
+            )}
+          </SessionListControls>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto space-y-4">{children}</div>
+        <div ref={content} className="min-h-0 flex-1 overflow-y-auto space-y-4">
+          {children}
+        </div>
       </aside>
     );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <div className="absolute left-2 top-1 z-10 flex items-center gap-1">
-        {onExpand ? trigger : <DialogTrigger asChild>{trigger}</DialogTrigger>}
-        <Button
-          variant="ghost"
-          size="icon"
-          data-testid="chat-clear-button"
-          aria-label="New session"
-          disabled={newDisabled}
-          onClick={() => chat.newTab()}
+      {/* Phones render the Sessions trigger inline in the chat header instead. */}
+      {!hideTrigger && (
+        <div
+          className={cn(
+            "absolute left-2 z-10 flex items-center gap-1",
+            compactTrigger ? "top-0 h-12 max-lg:h-13 pointer-coarse:h-13" : "top-1",
+          )}
         >
-          <Plus size={16} />
-        </Button>
-      </div>
+          <DialogTrigger asChild>{trigger}</DialogTrigger>
+          <Button
+            variant="ghost"
+            size="icon"
+            data-testid="chat-clear-button"
+            aria-label="New session"
+            className={compactTrigger ? "pointer-coarse:size-11" : undefined}
+            disabled={newDisabled}
+            onClick={onNew}
+          >
+            <SquarePen size={16} />
+          </Button>
+        </div>
+      )}
       <DialogContent
         ref={content}
         data-testid="chat-sessions-dialog"
-        className="chat-history-drawer left-0 top-[var(--app-top,0px)] flex h-[var(--app-height,100dvh)] w-[min(340px,calc(100vw-24px))] max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-4 rounded-none p-4"
+        data-session-list-wide={wide || undefined}
+        className={cn(
+          "chat-history-drawer left-0 top-[var(--app-top,0px)] flex h-[var(--app-height,100dvh)] max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-4 rounded-none p-4",
+          wide ? "w-screen" : "w-[min(340px,calc(100vw-24px))] max-sm:w-screen",
+        )}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           content.current?.focus();
         }}
       >
         <div className="flex items-center gap-2 pr-8">
-          <DialogTitle className="flex-1">Sessions</DialogTitle>
-          {newSession}
+          <DialogTitle className="sr-only">Sessions</DialogTitle>
+          <SessionListControls history={history} />
         </div>
         {children}
       </DialogContent>
@@ -384,61 +589,149 @@ function SessionHistoryFrame({
   );
 }
 
-function HistoryRow({
+function ProviderMark({ agent }: { agent: string }) {
+  return (
+    <ActionHelp label={`${agentDisplayName(agent)} session`}>
+      <AgentIcon
+        agent={agent}
+        data-testid="chat-session-provider"
+        data-provider={agent || "unknown"}
+        className="size-5 text-muted-foreground"
+      />
+    </ActionHelp>
+  );
+}
+
+function ProjectGroup({
+  name,
+  icon,
+  rows,
+  stateOf,
+  expanded,
+  onToggle,
+  onNew,
+  onAdopt,
+  title,
+  testId,
+  children,
+}: {
+  name: string;
+  icon: ReactNode;
+  rows: ChatHistoryEntry[];
+  stateOf: SessionHistory["stateOf"];
+  expanded: boolean;
+  onToggle: () => void;
+  onNew?: () => void;
+  onAdopt?: () => void;
+  title?: string;
+  testId: string;
+  children: ReactNode;
+}) {
+  const counts = filterCounts(rows.map(stateOf));
+  return (
+    <div className="group" data-testid={testId}>
+      <div className="flex min-w-0 items-center gap-1">
+        <Button
+          variant="ghost"
+          className="min-w-0 flex-1 justify-start gap-1 px-1 [&_svg]:size-3.5"
+          aria-expanded={expanded}
+          data-testid="session-project-toggle"
+          title={title}
+          onClick={onToggle}
+        >
+          <ChevronRight
+            size={13}
+            aria-hidden
+            className={cn("shrink-0 motion-safe:transition-transform", expanded && "rotate-90")}
+          />
+          {icon}
+          <span className="min-w-0 truncate">{name}</span>
+          <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
+            {rows.length}
+          </span>
+          {(["needs-you", "working"] as const).map((state) => {
+            const Icon = AGENT_STATES[state].Icon;
+            return (
+              counts[state] > 0 && (
+                <span
+                  key={state}
+                  className={cn("inline-flex items-center gap-1 text-xs", AGENT_STATES[state].tone)}
+                >
+                  <Icon aria-hidden />
+                  <span className="sr-only">{AGENT_STATES[state].label}</span>
+                  {counts[state]}
+                </span>
+              )
+            );
+          })}
+        </Button>
+        {onNew && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`New session in ${name}`}
+            data-testid="session-project-new"
+            className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100 pointer-coarse:opacity-100"
+            onClick={onNew}
+          >
+            <Plus size={15} />
+          </Button>
+        )}
+        {onAdopt && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Make project from ${name}`}
+            title={`Make project from ${name}`}
+            data-testid="session-folder-adopt"
+            className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100 pointer-coarse:opacity-100"
+            onClick={onAdopt}
+          >
+            <FolderPlus size={15} />
+          </Button>
+        )}
+      </div>
+      {expanded && <div className="space-y-1 pl-2">{children}</div>}
+    </div>
+  );
+}
+
+export function HistoryRow({
   entry,
+  state,
   pending,
-  onLocalSelect,
-  onSavedSelect,
-  onNativeSelect,
-  onArchiveSelect,
+  selected,
+  terminal,
+  project,
+  query = "",
+  agentFilter = "",
+  parentTitle,
+  onSelect,
+  onRemove,
+  nested,
 }: {
   entry: ChatHistoryEntry;
+  state: AgentState;
   pending: boolean;
-  onLocalSelect: () => void;
-  onSavedSelect: (id: string, projectId?: string | null) => void;
-  onNativeSelect: (id: string, projectId?: string | null) => void;
-  onArchiveSelect: (session: ArchiveSession) => void;
+  selected: boolean;
+  terminal: boolean;
+  project?: string;
+  query?: string;
+  agentFilter?: string;
+  parentTitle?: string;
+  onSelect: () => void;
+  onRemove: () => Promise<void>;
+  nested?: ReactNode[] | undefined;
 }) {
-  const chat = useChat();
   const tab = entry.kind === "local" ? entry.tab : null;
-  const selected = tab?.key === chat.activeKey;
   const open = !!tab && !tab.hidden;
-  const localState: AgentState = tab
-    ? tab.permissions.length || tab.questions.length
-      ? "needs-you"
-      : tab.error
-        ? "failed"
-        : tab.streaming
-          ? "working"
-          : tab.attention
-            ? "done"
-            : "idle"
-    : entry.kind === "saved"
-      ? entry.thread.running
-        ? "working"
-        : "idle"
-      : entry.kind === "native"
-        ? liveSessionState(entry.session)
-        : "ended";
-  const state = entry.observedState ? moreUrgent(localState, entry.observedState) : localState;
-  const agent =
-    tab?.config.agent ||
-    (entry.kind === "saved"
-      ? entry.thread.agent || entry.provider
-      : entry.kind === "native" || entry.kind === "archive"
-        ? entry.session.agent
-        : "");
-  const status = AGENT_STATES[state].label;
-  const selectRow = () => {
-    if (entry.kind === "local") {
-      chat.selectTab(entry.tab.key);
-      onLocalSelect();
-    } else if (entry.kind === "saved") onSavedSelect(entry.thread.id, entry.projectId);
-    else if (entry.kind === "native") onNativeSelect(entry.session.id, entry.projectId);
-    else onArchiveSelect(entry.session);
-  };
-  const testId =
-    entry.kind === "local"
+  const [menu, setMenu] = useState(false);
+  const agent = entryAgent(entry);
+  const live = entry.kind === "native" ? entry.session : null;
+
+  const testId = terminal
+    ? "chat-open-terminal"
+    : entry.kind === "local"
       ? "chat-session-select"
       : entry.kind === "saved"
         ? "chat-resume-thread"
@@ -454,53 +747,82 @@ function HistoryRow({
       data-history-open={open ? "true" : "false"}
       data-active={selected ? "true" : "false"}
       data-state={state}
-      className={`group flex min-w-0 items-center rounded-md ${selected ? "bg-surface-highest" : "hover:bg-surface"}`}
+      className={cn(
+        "group min-w-0 rounded-md",
+        selected ? "bg-surface-highest" : "hover:bg-surface",
+      )}
     >
-      <ActionHelp label={`${agent || "Unknown provider"} · ${status}`} description={entry.title}>
+      <div className={sessionRowClass}>
+        <SessionDetailsHint entry={entry} state={state} />
+
         <button
           type="button"
           data-testid={testId}
           aria-current={selected ? "true" : undefined}
           disabled={pending}
-          onClick={selectRow}
-          className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left disabled:opacity-60"
+          onClick={onSelect}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setMenu(true);
+          }}
+          className={sessionRowButtonClass}
         >
-          <span
-            role="img"
-            aria-label={agent || "Unknown provider"}
-            title={agent || "Unknown provider"}
-            className="inline-flex size-5 shrink-0 items-center justify-center text-[10px] font-semibold text-muted-foreground"
-          >
-            {agent && providerIcons[agent] ? (
-              <span
-                aria-hidden="true"
-                data-testid="chat-session-provider"
-                data-provider={agent}
-                className="size-4 bg-current"
-                style={{
-                  mask: `url(${providerIcons[agent]}) center / contain no-repeat`,
-                  WebkitMask: `url(${providerIcons[agent]}) center / contain no-repeat`,
-                }}
-              />
-            ) : (
-              <span
-                aria-hidden="true"
-                data-testid="chat-session-provider"
-                data-provider={agent || "unknown"}
-              >
-                {agent ? agent.slice(0, 2).toUpperCase() : "?"}
-              </span>
-            )}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-[13px]">{entry.title}</span>
-          <StateBadge
+          <SessionRowContent
+            agent={agent}
+            title={
+              query.trim().length >= 2 ? (
+                <Highlight text={entry.title} query={query} />
+              ) : (
+                entry.title
+              )
+            }
             state={state}
-            compact
-            context={agent || undefined}
-            testId="chat-session-status"
+            stateTestId="chat-session-status"
+            mode={entry.kind === "native" ? entry.session.permission_mode : null}
+            project={project}
+            badge={
+              entry.subagents || live?.waiting_for || live?.background_work ? (
+                <>
+                  <SessionRunChip session={live} />
+                  <SubagentChip count={entry.subagents} />
+                </>
+              ) : undefined
+            }
+            marker={
+              <>
+                {entry.kind === "native" && entry.session.handoff?.status === "ready" && (
+                  <span data-testid="handoff-ready" className="shrink-0 text-xs text-primary">
+                    Ready to resume
+                  </span>
+                )}
+                {entry.kind === "native" &&
+                  entry.session.send &&
+                  entry.session.send.status !== "error" && (
+                    <ActionHelp label={`Continue this session on ${entry.session.send.host_label}`}>
+                      <span data-testid="session-sent" className="shrink-0 text-xs text-outline">
+                        Sent to {entry.session.send.host_label}
+                      </span>
+                    </ActionHelp>
+                  )}
+                {(entry.spawned || entry.automatic) && (
+                  <AutomaticSessionIcon spawned={entry.spawned} parentTitle={parentTitle} />
+                )}
+                {terminal && (
+                  <ActionHelp label="Terminal open">
+                    <span
+                      data-testid="chat-session-terminal"
+                      className="inline-flex shrink-0 text-muted-foreground"
+                    >
+                      <SquareTerminal size={13} aria-hidden="true" />
+                    </span>
+                  </ActionHelp>
+                )}
+              </>
+            }
           />
           <span className="sr-only">
             {agent ? ` · ${agent}` : ""}
+            {terminal ? " · Terminal" : ""}
             {tab?.draft ? " · Draft" : ""}
             {entry.kind === "archive" ? " · Import and resume" : ""}
           </span>
@@ -510,247 +832,116 @@ function HistoryRow({
             </span>
           )}
         </button>
-      </ActionHelp>
-      {open && tab && (
-        <ActionHelp
-          label={`Close ${entry.title} from open sessions`}
-          description="Close from open sessions; history and background work are kept"
-        >
-          <button
-            type="button"
-            data-testid="chat-tab-close"
-            aria-label={`Close ${entry.title} from open sessions`}
-            onClick={() => chat.closeTab(tab.key)}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100"
+        <Popover open={menu} onOpenChange={setMenu}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={`Actions for ${entry.title}`}
+              data-testid="chat-session-actions"
+              className="inline-flex size-8 max-lg:size-11 pointer-coarse:size-11 shrink-0 items-center justify-center rounded text-xs text-outline hover:bg-surface-highest hover:text-on-surface"
+            >
+              <span className="lg:pointer-fine:group-hover/row:hidden lg:pointer-fine:group-focus-within/row:hidden">
+                {formatRelative(entry.updatedAt)}
+              </span>
+              <MoreHorizontal
+                size={16}
+                className="hidden lg:pointer-fine:group-hover/row:block lg:pointer-fine:group-focus-within/row:block"
+              />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-72 space-y-1 wrap-anywhere"
+            aria-label="Session actions"
           >
-            <X size={13} />
-          </button>
-        </ActionHelp>
+            <SessionHistoryDetails entry={entry} state={state} />
+            <div className="mt-2 border-t border-border pt-1 [&_button]:flex [&_button]:w-full [&_button]:min-h-9 [&_button]:justify-start [&_button]:gap-2 [&_button]:rounded-md [&_button]:border-0 [&_button]:px-2 [&_button]:text-[13px] [&_button]:font-normal [&_button]:text-on-surface [&_button:hover]:bg-surface-highest [&_svg]:size-4">
+              <Button
+                variant="ghost"
+                className="w-full justify-start"
+                disabled={pending}
+                onClick={() => {
+                  setMenu(false);
+                  onSelect();
+                }}
+              >
+                {terminal ? <SquareTerminal /> : <MessageSquare />}
+                {terminal ? "Open terminal" : "Open session"}
+              </Button>
+              {live && <SessionActions session={live} showArtifacts={false} />}
+              {open && tab && (
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start"
+                  data-testid="chat-tab-close"
+                  disabled={pending}
+                  onClick={() => {
+                    setMenu(false);
+                    void onRemove();
+                  }}
+                >
+                  <EyeOff />
+                  Hide from sessions
+                </Button>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+      {entry.snippets?.[0] && (
+        <p
+          data-testid="chat-session-snippet"
+          className="truncate pl-8 pr-2 pb-1 text-xs text-muted-foreground"
+          title={entry.snippets[0]}
+        >
+          <Highlight text={entry.snippets[0]} query={query} />
+        </p>
       )}
+      {nested?.length && entry.children ? (
+        <SubagentList
+          key={agentFilter}
+          defaultOpen={!!agentFilter}
+          label={nestedLabel(entry.children)}
+        >
+          {nested}
+        </SubagentList>
+      ) : null}
     </div>
   );
 }
 
-export function ChatAgentPicker() {
-  const chat = useChat();
-  const agents = Array.from(new Set([...useEnabledAgents(), chat.config.agent]));
-  return (
-    <Select
-      value={chat.config.agent}
-      disabled={!chat.ready}
-      onValueChange={(agent) => {
-        if (chat.thread || chat.streaming) chat.startAgentConversation(agent);
-        else chat.setConfig({ ...chat.config, agent, model: "" });
-      }}
-    >
-      <SelectTrigger
-        data-testid="chat-agent-button"
-        aria-label="Chat agent"
-        title={
-          chat.thread
-            ? "Changing agents starts a new session; this session stays in history"
-            : "Choose agent"
-        }
-        className="w-auto min-w-0 max-w-36"
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent data-testid="chat-agent-select" side="top" align="start">
-        {agents.map((agent) => (
-          <SelectItem key={agent} value={agent} data-testid={`chat-agent-option-${agent}`}>
-            {agentLabel(agent)}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-export function ChatModelPicker() {
-  const { config, setConfig, streaming, thread, ready } = useChat();
-  const { data: ssh } = useSsh();
-  const [custom, setCustom] = useState(false);
-  const [model, setModel] = useState("");
-  const [error, setError] = useState("");
-  const catalog = useQuery({
-    queryKey: ["chat-models", config.agent, thread?.id, thread ? thread.host : ssh?.host],
-    queryFn: () => api.chat.models(config.agent, thread?.id),
-    enabled: ready,
-    staleTime: 120_000,
-    retry: false,
-  });
-  const choices = new Map((catalog.data?.models ?? []).map((model) => [model.id, model.label]));
-  for (const model of config.models.filter((model) => model.agent === config.agent))
-    if (!choices.has(model.id)) choices.set(model.id, model.id);
-  if (config.model && !choices.has(config.model)) choices.set(config.model, config.model);
-  const warning = catalog.isError
-    ? "Models could not be loaded. Saved and custom models are available."
-    : catalog.data?.warning;
-  const current = choices.get(config.model) || config.model || "Agent default";
-  return (
-    <Popover
-      open={custom}
-      onOpenChange={(open) => {
-        setCustom(open);
-        if (!open) setError("");
-      }}
-    >
-      <Select
-        value={config.model || DEFAULT_MODEL}
-        disabled={streaming || !ready}
-        onValueChange={(value) => {
-          setError("");
-          if (value === CUSTOM_MODEL) {
-            setModel(config.model);
-            setCustom(true);
-          } else setConfig({ ...config, model: value === DEFAULT_MODEL ? "" : value });
-        }}
-      >
-        <PopoverAnchor asChild>
-          <SelectTrigger
-            data-testid="chat-model-button"
-            aria-label={`Choose model, current ${current}`}
-            title={streaming ? "Available after the current response" : "Choose model"}
-            className="w-auto min-w-0 max-w-48"
-          >
-            <SelectValue>{current}</SelectValue>
-          </SelectTrigger>
-        </PopoverAnchor>
-        <SelectContent
-          data-testid="chat-model-select"
-          side="top"
-          align="start"
-          onCloseAutoFocus={(event) => {
-            if (custom) event.preventDefault();
-          }}
-        >
-          <SelectItem value={DEFAULT_MODEL} data-testid="chat-model-option-default">
-            Agent default
-          </SelectItem>
-          {[...choices].map(([id, label]) => (
-            <SelectItem key={id} value={id} data-testid={`chat-model-option-${id}`}>
-              {label}
-            </SelectItem>
-          ))}
-          <SelectItem value={CUSTOM_MODEL} data-testid="chat-model-option-custom">
-            Custom model…
-          </SelectItem>
-          {catalog.isFetching && (
-            <p className="px-2 py-1.5 text-xs text-muted-foreground">Loading models…</p>
-          )}
-          {warning && (
-            <p
-              data-testid="chat-model-warning"
-              role="status"
-              className="max-w-72 px-2 py-1.5 text-xs text-muted-foreground wrap-break-word"
-            >
-              {warning}
-            </p>
-          )}
-        </SelectContent>
-      </Select>
-      <PopoverContent
-        aria-label="Custom model"
-        side="top"
-        align="start"
-        className="w-80 max-w-[calc(100vw-2rem)]"
-      >
-        <form
-          className="flex min-w-0 gap-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const parsed = ChatModelSchema.safeParse(model);
-            if (!parsed.success) {
-              setError("Enter a valid model ID (up to 200 characters).");
-              return;
-            }
-            setConfig({ ...config, model: parsed.data });
-            setCustom(false);
-          }}
-        >
-          <Input
-            data-testid="chat-custom-model"
-            aria-label="Custom model ID"
-            value={model}
-            disabled={streaming}
-            onChange={(event) => setModel(event.target.value)}
-            className="min-w-0"
-          />
-          <Button
-            type="submit"
-            data-testid="chat-custom-model-apply"
-            disabled={streaming}
-            className="min-h-8 px-2"
-          >
-            Use
-          </Button>
-        </form>
-        {error && (
-          <p role="alert" className="mt-2 text-xs text-error wrap-break-word">
-            {error}
-          </p>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-export function ChatConversationInfo({
-  open,
-  onOpenChange,
+export function SubagentList({
+  label,
+  children,
+  testId = "chat-session-subagents",
+  defaultOpen = false,
+  className,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  label: string;
+  children: ReactNode;
+  testId?: string;
+  defaultOpen?: boolean;
+  className?: string;
 }) {
-  const { config, changePermissions, thread } = useChat();
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="chat-config-dialog" className="w-[calc(100%-1rem)]">
-        <DialogTitle>Session settings</DialogTitle>
-        <DialogDescription>
-          Loosening permissions applies right away, including to a pending approval. Stricter
-          permissions apply to your next message. Change new-chat defaults in Settings.
-        </DialogDescription>
-        <dl className="space-y-3 text-sm wrap-break-word">
-          <div>
-            <dt className="text-muted-foreground">Agent and working folder</dt>
-            <dd>
-              {config.agent} · {thread?.host || "Selected execution host"}
-              {thread?.cwd && <span className="block font-mono text-xs">{thread.cwd}</span>}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Tools</dt>
-            <dd>
-              {config.mcp === "orc"
-                ? "ORC MCP connection plus agent host configuration"
-                : "Agent host configuration"}
-            </dd>
-          </div>
-          <div>
-            <dd>
-              <ChatPermissionSelect
-                config={config}
-                onChange={(next) => void changePermissions(next)}
-              />
-            </dd>
-          </div>
-        </dl>
-        <ChatAgentOptionsEditor key={`${config.agent}:${thread?.id ?? "new"}`} />
-        <details className="text-sm">
-          <summary className="min-h-11 cursor-pointer py-3">Session instructions</summary>
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap wrap-break-word text-xs">
-            {config.system || "No additional instructions"}
-          </pre>
-          <p className="mt-2 text-xs text-muted-foreground">
-            {config.agent === "claude"
-              ? "Appended to Claude’s coding system prompt."
-              : "Sent as turn instructions to the agent."}{" "}
-            Agent and workspace instructions may also apply.
-          </p>
-        </details>
-      </DialogContent>
-    </Dialog>
+    <div data-testid={testId} className={cn("pb-1 pl-6", className)}>
+      <button
+        type="button"
+        data-testid={`${testId}-toggle`}
+        aria-expanded={open}
+        aria-label={`${open ? "Hide" : "Show"} ${label}`}
+        onClick={() => setOpen(!open)}
+        className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-surface-highest hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
+      >
+        <ChevronRight
+          size={12}
+          aria-hidden
+          className={cn("shrink-0 motion-safe:transition-transform", open && "rotate-90")}
+        />
+        {label}
+      </button>
+      {open && <div className="space-y-0.5 border-l border-border pl-1.5">{children}</div>}
+    </div>
   );
 }

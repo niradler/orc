@@ -1,33 +1,125 @@
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, OrcConfigSchema, resetConfig, resolveApiBase } from "./config.js";
+import {
+  globalConfigPath,
+  loadConfig,
+  OrcConfigSchema,
+  resetConfig,
+  resolveApiBase,
+} from "./config.js";
 
-test("an explicitly empty environment secret overrides a stored secret", () => {
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+test("should accept literal shell argv while preserving executable string overrides", () => {
+  expect(OrcConfigSchema.parse({ terminals: { shell: "pwsh" } }).terminals.shell).toBe("pwsh");
+  const shell: [string, ...string[]] = [
+    "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    "-NoProfile",
+    "",
+    "a & b",
+  ];
+  expect(OrcConfigSchema.parse({ terminals: { shell } }).terminals.shell).toEqual(shell);
+  for (const invalid of [
+    [],
+    [""],
+    ["pwsh", 7],
+    ["pwsh\0"],
+    ["pwsh", "bad\0arg"],
+    Array(65).fill("pwsh"),
+  ])
+    expect(OrcConfigSchema.safeParse({ terminals: { shell: invalid } }).success).toBe(false);
+});
+
+test("API connection settings come from user configuration and explicit overrides", () => {
   const previousDirectory = process.cwd();
-  const previousSecret = process.env.ORC_API_SECRET;
+  const apiEnv = ["ORC_API_HOST", "ORC_API_PORT", "ORC_API_SECRET"] as const;
+  const previous = Object.fromEntries(
+    ["ORC_HOME", ...apiEnv].map((key) => [key, process.env[key]]),
+  );
   const directory = mkdtempSync(join(tmpdir(), "orc-empty-secret-"));
+  tempDirs.push(directory);
+  const home = join(directory, "user-config");
+  mkdirSync(home);
+  writeFileSync(
+    join(home, "config.json"),
+    JSON.stringify({ api: { host: "127.0.0.1", port: 7701, secret: "stored-test-secret" } }),
+  );
   mkdirSync(join(directory, ".orc"));
   writeFileSync(
     join(directory, ".orc", "config.json"),
-    JSON.stringify({ api: { secret: "stored-test-secret" } }),
+    JSON.stringify({
+      api: { host: "workspace.invalid", port: 9000, secret: "workspace-test-secret" },
+      preferences: { theme: "light" },
+    }),
   );
   try {
     process.chdir(directory);
-    delete process.env.ORC_API_SECRET;
+    process.env.ORC_HOME = home;
+    for (const key of apiEnv) delete process.env[key];
     resetConfig();
-    expect(loadConfig().api.secret).toBe("stored-test-secret");
+    expect(loadConfig().api).toMatchObject({
+      host: "127.0.0.1",
+      port: 7701,
+      secret: "stored-test-secret",
+    });
+    expect(loadConfig().preferences.theme).toBe("light");
+    process.env.ORC_API_HOST = "::1";
+    process.env.ORC_API_PORT = "7702";
     process.env.ORC_API_SECRET = "";
     resetConfig();
-    expect(loadConfig().api.secret).toBe("");
+    expect(loadConfig().api).toMatchObject({ host: "::1", port: 7702, secret: "" });
     process.env.ORC_API_SECRET = "environment-test-secret";
     resetConfig();
     expect(loadConfig().api.secret).toBe("environment-test-secret");
   } finally {
     process.chdir(previousDirectory);
-    if (previousSecret === undefined) delete process.env.ORC_API_SECRET;
-    else process.env.ORC_API_SECRET = previousSecret;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetConfig();
+  }
+});
+
+test("ORC_HOME is the data root for config and the database", () => {
+  const previous = {
+    orcHome: process.env.ORC_HOME,
+    dbPath: process.env.ORC_DB_PATH,
+    directory: process.cwd(),
+  };
+  const root = mkdtempSync(join(tmpdir(), "orc-home-"));
+  tempDirs.push(root);
+  const data = join(root, "data");
+  const cwd = mkdtempSync(join(tmpdir(), "orc-cwd-"));
+  tempDirs.push(cwd);
+  try {
+    process.chdir(cwd);
+    process.env.ORC_HOME = data;
+    delete process.env.ORC_DB_PATH;
+    resetConfig();
+    expect(globalConfigPath()).toBe(join(data, "config.json"));
+    expect(loadConfig().db.path).toBe(join(data, "orc.db"));
+    expect(loadConfig().knowledge.root).toBe(join(data, "knowledge"));
+
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "config.json"), JSON.stringify({ preferences: { theme: "light" } }));
+    resetConfig();
+    expect(loadConfig().preferences.theme).toBe("light");
+
+    process.env.ORC_DB_PATH = join(root, "explicit.db");
+    resetConfig();
+    expect(loadConfig().db.path).toBe(join(root, "explicit.db"));
+  } finally {
+    process.chdir(previous.directory);
+    if (previous.orcHome === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = previous.orcHome;
+    if (previous.dbPath === undefined) delete process.env.ORC_DB_PATH;
+    else process.env.ORC_DB_PATH = previous.dbPath;
     resetConfig();
   }
 });
@@ -81,4 +173,10 @@ describe("resolveApiBase", () => {
       else process.env.ORC_API_BASE = previous;
     }
   });
+});
+
+test("rules are on by default and stay off when a config turns them off", () => {
+  expect(OrcConfigSchema.parse({}).rules.enabled).toBe(true);
+  expect(OrcConfigSchema.parse({ rules: {} }).rules.enabled).toBe(true);
+  expect(OrcConfigSchema.parse({ rules: { enabled: false } }).rules.enabled).toBe(false);
 });

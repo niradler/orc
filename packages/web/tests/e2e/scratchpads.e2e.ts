@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { LIVE_REGISTRY_DIR, writeRegistration } from "../../../core/src/live-session";
@@ -12,6 +12,12 @@ import {
   gotoView,
   tid,
 } from "./_helpers";
+import {
+  checkHtmlKit,
+  checkHtmlKitElements,
+  HTML_KIT_COMPONENT_EXAMPLE,
+  HTML_KIT_EXAMPLE,
+} from "./_html-kit";
 
 interface Scratchpad {
   id: string;
@@ -22,6 +28,14 @@ interface Scratchpad {
   author: string;
   session_id: string | null;
   tags: string[];
+  delete_after?: number | null;
+  expires_at?: number | null;
+  ttl_seconds?: number | null;
+  pinned?: boolean;
+  keep_alive?: boolean;
+  expiry_skipped_reason?: string | null;
+  /** Create/update input only. */
+  ttl?: string;
 }
 
 const DIAGRAM = JSON.stringify({
@@ -111,12 +125,52 @@ async function createPad(
 async function openPad(page: Page, id: string, search = ""): Promise<void> {
   // gotoView installs the API secret before the first load.
   await gotoView(page, "scratchpads");
-  await page.goto(`/scratchpad/${id}${search}`);
+  await page.goto(`/knowledge/scratchpads/${id}${search}`);
   await expect(page.getByTestId("scratchpad-page")).toBeVisible();
 }
 
 function preview(page: Page) {
   return page.frameLocator('[data-testid="scratchpad-html-preview"]');
+}
+
+for (const width of [1280, 390]) {
+  test(`HTML kit component tags work in the editor at ${width}px`, async ({
+    page,
+    request,
+  }, info) => {
+    const pad = await createPad(request, { kind: "html", content: HTML_KIT_COMPONENT_EXAMPLE });
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await openPad(page, pad.id);
+      await checkHtmlKitElements(page, "scratchpad-html-preview", info);
+      await page.reload();
+      await expect(preview(page).getByRole("tab", { name: "Now", exact: true })).toBeVisible();
+      expect((await apiGet<Scratchpad>(request, `/scratchpads/${pad.id}`)).content).toBe(
+        HTML_KIT_COMPONENT_EXAMPLE,
+      );
+    } finally {
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
+    }
+  });
+
+  test(`HTML kit editor tabs and theme follow the dashboard at ${width}px`, async ({
+    page,
+    request,
+  }, info) => {
+    const pad = await createPad(request, { kind: "html", content: HTML_KIT_EXAMPLE });
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await openPad(page, pad.id);
+      await checkHtmlKit(page, "scratchpad-html-preview", info);
+      await page.reload();
+      await expect(preview(page).getByTestId("kit-panel-now")).toBeVisible();
+      expect((await apiGet<Scratchpad>(request, `/scratchpads/${pad.id}`)).content).toBe(
+        HTML_KIT_EXAMPLE,
+      );
+    } finally {
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
+    }
+  });
 }
 
 test.describe("Scratchpads", () => {
@@ -134,13 +188,14 @@ test.describe("Scratchpads", () => {
       await expect(form).toHaveCount(0);
 
       // Creating opens the pad at its deep link.
-      await expect(page).toHaveURL(/\/scratchpad\/[^/?]+/);
+      await expect(page).toHaveURL(/\/knowledge\/scratchpads\/[^/?]+/);
       id = new URL(page.url()).pathname.split("/").pop();
       await expect(page.getByTestId("scratchpad-title")).toHaveText(title);
       await expect(page.getByTestId("scratchpad-author")).toHaveText("human");
 
-      await page.getByTestId("markdown-mode-split").click();
+      await page.getByTestId("markdown-mode-edit").click();
       await page.getByTestId("scratchpad-doc").fill("# Plan\n\nShip the scratchpad.\n");
+      await page.getByTestId("markdown-mode-read").click();
       await expect(page.getByTestId("markdown-preview")).toContainText("Ship the scratchpad.");
       await page.getByTestId("document-save").click();
       await expect(page.getByTestId("document-save-status")).toHaveText("Saved");
@@ -163,12 +218,75 @@ test.describe("Scratchpads", () => {
 
       await page.getByTestId("scratchpad-delete").click();
       await page.getByTestId("confirm-dialog-confirm").click();
-      await expect(page).toHaveURL(/\/scratchpad(\?|$)/);
-      const gone = await request.get(`${API_BASE}/scratchpads/${id}`, { headers: AUTH_HEADERS });
-      expect(gone.status()).toBe(404);
+      await expect(page).toHaveURL(/\/knowledge\/scratchpads(\?|$)/);
+      // Deleting schedules a purge; the pad stays available with its deadline.
+      const scheduled = await request.get(`${API_BASE}/scratchpads/${id}`, {
+        headers: AUTH_HEADERS,
+      });
+      expect(scheduled.status()).toBe(200);
+      expect((await scheduled.json()).delete_after).toBeGreaterThan(0);
+
+      const scheduledRow = page.locator(
+        `[data-testid="scratchpad-row"][data-scratchpad-id="${id}"]`,
+      );
+      await expect(scheduledRow).toBeVisible();
+      await scheduledRow.click();
+      await expect(page.getByTestId("scratchpad-deletes")).toBeVisible();
+      await page.getByTestId("scratchpad-restore").click();
+      await expect(page.getByTestId("scratchpad-delete")).toBeVisible();
+      expect((await apiGet<Scratchpad>(request, `/scratchpads/${id}`)).delete_after).toBeNull();
+
+      await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
       id = undefined;
     } finally {
-      if (id) await apiDelete(request, `/scratchpads/${id}`);
+      if (id) await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
+    }
+  });
+
+  test("pad expiry is visible, filterable, pinnable and clearable", async ({ page, request }) => {
+    const expiring = await createPad(request, { kind: "doc", ttl: "1h" });
+    const pinned = await createPad(request, { kind: "doc", ttl: "1h", pinned: true });
+    const row = (id: string) =>
+      page.locator(`[data-testid="scratchpad-row"][data-scratchpad-id="${id}"]`);
+    try {
+      await gotoView(page, "scratchpads");
+      await expect(row(expiring.id)).toContainText("expires in 1d");
+      await expect(row(pinned.id)).toContainText("pinned");
+
+      await page.getByTestId("scratchpad-expiry-filter").click();
+      await page.getByRole("option", { name: "Expiring soon" }).click();
+      await expect(row(expiring.id)).toBeVisible();
+
+      await page.goto(`/knowledge/scratchpads/${expiring.id}`);
+      await expect(page.getByTestId("scratchpad-expires")).toContainText("expires in");
+      await page.getByTestId("scratchpad-pin").click();
+      await expect(page.getByTestId("scratchpad-pinned")).toHaveText("pinned");
+
+      await page.getByTestId("scratchpad-properties").click();
+      await page.getByTestId("scratchpad-form-expiry").click();
+      await page.getByRole("option", { name: "Never" }).click();
+      await page.getByTestId("scratchpad-form-submit").click();
+      await expect(page.getByTestId("scratchpad-expires")).toHaveCount(0);
+      expect(
+        (await apiGet<Scratchpad>(request, `/scratchpads/${expiring.id}`)).expires_at,
+      ).toBeNull();
+
+      await page.getByTestId("scratchpad-properties").click();
+      await page.getByTestId("scratchpad-form-expiry").click();
+      await page.getByRole("option", { name: "After 1 day" }).click();
+      await page.getByTestId("scratchpad-form-submit").click();
+      await expect(page.getByTestId("scratchpad-expires")).toContainText("expires in 1 days");
+
+      // Archived pads are reachable from the same filter.
+      await page.getByTestId("scratchpad-delete").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await gotoView(page, "scratchpads");
+      await page.getByTestId("scratchpad-expiry-filter").click();
+      await page.getByRole("option", { name: "Archived" }).click();
+      await expect(row(expiring.id)).toBeVisible();
+    } finally {
+      await apiDelete(request, `/scratchpads/${expiring.id}?ttl_days=0`);
+      await apiDelete(request, `/scratchpads/${pinned.id}?ttl_days=0`);
     }
   });
 
@@ -199,7 +317,7 @@ test.describe("Scratchpads", () => {
       expect(saved.revision).toBe(pad.revision + 1);
       expect(saved.author).toBe("human");
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
     }
   });
 
@@ -251,7 +369,7 @@ test.describe("Scratchpads", () => {
       await expect(frame).not.toHaveAttribute("data-trusted");
       await expect(preview(page).locator("h1")).toHaveText("no access");
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
     }
   });
 
@@ -291,7 +409,7 @@ test.describe("Scratchpads", () => {
       );
       expect(runs).toMatchObject([{ status: "success", trigger_by: "api" }]);
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
       await apiDelete(request, `/jobs/${job.id}`);
     }
   });
@@ -331,7 +449,7 @@ test.describe("Scratchpads", () => {
       await expect(preview(page).locator("h1")).toHaveText("theirs");
       await expect(frame).not.toHaveAttribute("data-trusted");
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
     }
   });
 
@@ -392,7 +510,7 @@ test.describe("Scratchpads", () => {
         "<p>keep me</p>",
       );
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
     }
   });
 
@@ -428,7 +546,10 @@ test.describe("Scratchpads", () => {
       };
       await draw();
       await expect(status).toHaveText("Unsaved changes");
-      await page.keyboard.press("Control+z");
+      const undo = await page.evaluate(() =>
+        /Mac|iPod|iPhone|iPad/.test(navigator.platform) ? "Meta+z" : "Control+z",
+      );
+      await page.keyboard.press(undo);
       await expect(status).toHaveText("Saved");
       await draw();
       await expect(status).toHaveText("Unsaved changes");
@@ -451,7 +572,50 @@ test.describe("Scratchpads", () => {
       for (const font of fonts) expect(new URL(font).origin).toBe(new URL(page.url()).origin);
       expect(requests.some((url) => url.includes("esm.sh"))).toBe(false);
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
+    }
+  });
+
+  test("the download menu saves the original file, a PNG and a PDF", async ({ page, request }) => {
+    const pad = await createPad(request, {
+      kind: "doc",
+      content: `# Plan\n\n${"Ship the scratchpad.\n\n".repeat(40)}`,
+    });
+    try {
+      await openPad(page, pad.id);
+      const trigger = page.getByTestId("scratchpad-download");
+      const save = async (testId: string, extension: RegExp) => {
+        await trigger.click();
+        await expect(page.getByTestId("scratchpad-download-menu")).toBeVisible();
+        const download = page.waitForEvent("download");
+        await page.getByTestId(testId).click();
+        const file = await download;
+        expect(file.suggestedFilename()).toMatch(extension);
+        return file;
+      };
+
+      await save("scratchpad-download-original", /\.md$/);
+      await save("scratchpad-download-png", /\.png$/);
+      const pdf = await save("scratchpad-download-pdf", /\.pdf$/);
+      const pdfContent = readFileSync(await pdf.path(), "latin1");
+      const pages = Array.from(pdfContent.matchAll(/\/Type \/Page\b/g)).length;
+      expect(pages).toBeGreaterThan(1);
+      expect(pdfContent.match(/ re\nW\nn\n/g)).toHaveLength(pages);
+      await expect(page.getByTestId("scratchpad-download-error")).toHaveCount(0);
+
+      // The dark theme must reach the export: the reader flips to dark and the export frame
+      // gets the kit's .dark hook without scripts, so the render is themed, not print-white.
+      await apiPatch(request, "/settings", { theme: "dark" });
+      await openPad(page, pad.id);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      const png = page.waitForEvent("download");
+      await page.getByTestId("scratchpad-download").click();
+      await page.getByTestId("scratchpad-download-png").click();
+      expect((await png).suggestedFilename()).toMatch(/\.png$/);
+      await expect(page.getByTestId("scratchpad-download-error")).toHaveCount(0);
+    } finally {
+      await apiPatch(request, "/settings", { theme: "light" });
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
     }
   });
 
@@ -502,7 +666,7 @@ test.describe("Scratchpads", () => {
         .poll(async () => (await apiGet<Scratchpad>(request, `/scratchpads/${pad.id}`)).session_id)
         .toBeNull();
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
       rmSync(join(LIVE_REGISTRY_DIR, `claude-${externalId}.json`), { force: true });
       rmSync(transcriptPath, { force: true });
     }
@@ -535,16 +699,16 @@ test.describe("Scratchpads", () => {
       await page.getByTestId("scratchpad-exit-fullscreen").click();
       await expect(stage).not.toHaveAttribute("data-fullscreen");
     } finally {
-      await apiDelete(request, `/scratchpads/${pad.id}`);
+      await apiDelete(request, `/scratchpads/${pad.id}?ttl_days=0`);
     }
   });
 
   test("the command palette opens the new scratchpad dialog", async ({ page }) => {
-    await gotoView(page, "dashboard");
+    await gotoView(page, "activity");
     await page.getByTestId("command-palette-open").click();
     await page.getByTestId("command-palette-input").fill("new scratchpad");
     await page.locator('[data-command-id="new-scratchpad"]').click();
-    await expect(page).toHaveURL(/\/scratchpad(\?|$)/);
+    await expect(page).toHaveURL(/\/knowledge\/scratchpads(\?|$)/);
     await expect(page.getByTestId("scratchpad-form")).toBeVisible();
     expect(new URL(page.url()).searchParams.has("new")).toBe(false);
   });

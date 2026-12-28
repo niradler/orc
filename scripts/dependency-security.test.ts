@@ -11,12 +11,72 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = mkdtempSync(join(tmpdir(), "orc-dependency-security-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const repo = resolve(import.meta.dir, "..");
 const runnerRequire = createRequire(join(repo, "packages/runner/package.json"));
 const chokidarRequire = createRequire(runnerRequire.resolve("chokidar"));
+
+test("should block query-based reads of denied files through the docs Vite dependency", async () => {
+  const vitepressRequire = createRequire(Bun.resolveSync("vitepress", repo));
+  const vitePath = vitepressRequire.resolve("vite");
+  expect(Bun.semver.satisfies(version(vitePath), ">=6.4.6 <7")).toBe(true);
+  const viteEsm = join(
+    dirname(vitepressRequire.resolve("vite/package.json")),
+    "dist/node/index.js",
+  );
+  const vite = (await import(pathToFileURL(viteEsm).href)) as typeof import("vite");
+  const directory = join(root, "vite-denied-files");
+  mkdirSync(directory);
+  writeFileSync(join(directory, ".env"), "PRIVATE_FIXTURE=not-a-real-secret\n");
+  writeFileSync(join(directory, "public.txt"), "public fixture");
+  const server = await vite.createServer({
+    root: directory,
+    configFile: false,
+    logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, hmr: false },
+  });
+  try {
+    await server.listen();
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Vite listener unavailable");
+    expect(address.address).toBe("127.0.0.1");
+    const origin = `http://127.0.0.1:${address.port}`;
+    expect(
+      (await fetch(`${origin}/public.txt`, { signal: AbortSignal.timeout(5000) })).status,
+    ).toBe(200);
+    for (const query of ["", "?raw", "?import&raw", "?import&url&inline"]) {
+      const response = await fetch(`${origin}/.env${query}`, { signal: AbortSignal.timeout(5000) });
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("PRIVATE_FIXTURE");
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("should resolve patched Vite and Rolldown for the web dev server", () => {
+  const webRequire = createRequire(join(repo, "packages/web/package.json"));
+  const vitePath = webRequire.resolve("vite");
+  expect(Bun.semver.satisfies(version(vitePath), ">=8.3.7")).toBe(true);
+  const viteRequire = createRequire(vitePath);
+  expect(Bun.semver.satisfies(version(viteRequire.resolve("rolldown")), ">=1.2.17")).toBe(true);
+});
+
+test("should resolve patched cross-spawn through Pi and the MCP SDK", () => {
+  const pi = Bun.resolveSync(
+    "@earendil-works/pi-coding-agent",
+    join(repo, "packages/agent-runtime"),
+  );
+  const apiRequire = createRequire(join(repo, "packages/api/package.json"));
+  const sdk = apiRequire.resolve("@modelcontextprotocol/sdk/server/index.js");
+  for (const entry of [pi, sdk]) {
+    const spawn = createRequire(entry).resolve("cross-spawn");
+    expect(Bun.semver.satisfies(version(spawn), ">=7.1.1")).toBe(true);
+  }
+});
 
 test("should use patched minimatch while preserving SDK URL matching", async () => {
   const sdkRequire = createRequire(
@@ -229,21 +289,23 @@ test("should bound minimatch preprocessing through both desktop dependency paths
   const universalRequire = createRequire(builderRequire.resolve("@electron/universal"));
   for (const resolver of [builderRequire, universalRequire]) {
     const entry = resolver.resolve("minimatch");
-    expect(Bun.semver.satisfies(version(entry), ">=11.0.3 <12")).toBe(true);
+    expect(Bun.semver.satisfies(version(entry), ">=11.0.8 <12")).toBe(true);
     const child = Bun.spawnSync(
       [
         process.execPath,
         "--eval",
-        `const {Minimatch}=require(${JSON.stringify(entry)});` +
-          `const pattern=Array(10).fill('**/../x/y').join('/');` +
-          `const matcher=new Minimatch(pattern,{optimizationLevel:2,braceExpandMax:64});` +
-          `console.log(JSON.stringify({patterns:matcher.set.length,ordinary:new Minimatch('**/*.ts').match('src/index.ts')}));`,
+        `const assert = require("node:assert/strict");
+         const { Minimatch } = require(${JSON.stringify(entry)});
+         const options = { optimizationLevel: 2, braceExpandMax: 64 };
+         const pattern = Array(10).fill("**/../x/y").join("/");
+         assert.throws(() => new Minimatch(pattern, options), {
+           name: "RangeError",
+           message: /too many patterns/,
+         });
+         assert.ok(new Minimatch("**/*.ts", options).match("src/index.ts"));`,
       ],
-      { timeout: 5000, stdout: "pipe", stderr: "pipe" },
+      { timeout: 5000, stdout: "pipe", stderr: "pipe", windowsHide: true },
     );
-    expect(child.exitCode).toBe(0);
-    const result = JSON.parse(child.stdout.toString());
-    expect(result.patterns).toBeLessThanOrEqual(64);
-    expect(result.ordinary).toBe(true);
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
   }
 });

@@ -9,12 +9,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { readAgent, renderAgentInstructions } from "./agent-service.js";
+import { localAgentBinary } from "./config.js";
 import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
+import { orcHome } from "./home.js";
 import { readPackage } from "./package-service.js";
 import { validatePluginMcp } from "./plugin-service.js";
 import type { AgentFull, PackageFull } from "./primitive-types.js";
@@ -70,7 +71,7 @@ export function resolvePackageAgentBinary(name: string): string | null {
     const path = resolve(process.env.ORC_COPILOT_PATH);
     return existsSync(path) ? path : null;
   }
-  return Bun.which(name, { PATH: process.env.PATH ?? "" });
+  return localAgentBinary(name);
 }
 
 export function packageToolCommands(): {
@@ -101,7 +102,7 @@ export function packageToolCommands(): {
   return { apm: apm && existsSync(apm) ? [apm] : null, skills, bun };
 }
 
-const setupRoot = () => join(homedir(), ".orc", "agent-setups");
+const setupRoot = () => join(orcHome(), "agent-setups");
 
 export function listAgentSetups(root = setupRoot()): {
   setups: AgentSetup[];

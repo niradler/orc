@@ -1,14 +1,22 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { apiPost, gotoView } from "./_helpers";
+
+const tempDirs: string[] = [];
+
+test.afterEach(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  tempDirs.length = 0;
+});
 
 test("should autofill an explicit template, save unchanged, customize its pattern and retain it after reload", async ({
   page,
   request,
 }) => {
   const workspace = mkdtempSync(join(tmpdir(), "orc-explicit-template-"));
+  tempDirs.push(workspace);
   await gotoView(page, "rules");
   await page.getByTestId("rules-settings-tab").click();
   await page.getByTestId("rules-workspace").fill(workspace);
@@ -41,7 +49,14 @@ test("should autofill an explicit template, save unchanged, customize its patter
   expect(await check("python delete.py")).toBe("abstain");
   await row.getByTestId("event-rule-edit").click();
   await page.getByTestId("rule-filter-value").nth(1).fill("\\brm\\s+-(?:rf|fr)\\b");
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/rules") &&
+      response.request().method() !== "GET" &&
+      response.ok(),
+  );
   await page.getByTestId("event-rule-save").click();
+  await saved;
   await expect(page.getByTestId("rule-editor-panel")).toHaveCount(0);
   expect(await check("rm -fr build")).toBe("deny");
   await page.reload();

@@ -8,7 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Task, TaskPriority, TaskStatus } from "@/api/client";
 import { KanbanBoard } from "@/components/board/KanbanBoard";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -16,7 +16,9 @@ import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { GithubBoard } from "@/components/GithubBoard";
+import { GithubTaskBadge } from "@/components/GithubTaskBadge";
 import { PriorityBadge } from "@/components/PriorityBadge";
+import { ProjectGithubSync } from "@/components/ProjectGithubSync";
 import { ResponsiveFilters } from "@/components/ResponsiveFilters";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TaskDetailSheet } from "@/components/TaskDetailSheet";
@@ -84,6 +86,7 @@ interface TasksProps {
 
 export default function Tasks({ projectId: savedProjectId }: TasksProps) {
   const desktop = useBreakpoint("xl");
+  const phone = !useBreakpoint("md");
   const projectId = useProjectScope(savedProjectId);
   const [searchParams, setSearchParams] = useSearchParams();
   const pendingParams = useRef(searchParams);
@@ -93,6 +96,15 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
     openDetail,
     closeDetail,
   } = useDetailRoute("/tasks", "taskId");
+
+  const githubTab = projectId !== "unassigned" && searchParams.get("tab") === "github";
+  const composingIssue = githubTab && searchParams.get("newIssue") === "1";
+  const sectionHref = (section: "tasks" | "github") => {
+    const next = new URLSearchParams(searchParams);
+    if (section === "github") next.set("tab", "github");
+    else next.delete("tab");
+    return { pathname: "/tasks", search: next.toString() };
+  };
 
   const statusParam = searchParams.get("status");
   const statusFilter = (statusParam && STATUS_VALUES.has(statusParam) ? statusParam : "all") as
@@ -112,7 +124,10 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
     priorityParam && PRIORITY_VALUES.has(priorityParam) ? priorityParam : "all"
   ) as TaskPriority | "all";
   const search = searchParams.get("q") ?? "";
-  const viewMode: "board" | "table" = searchParams.get("view") === "table" ? "table" : "board";
+  // Phones default to the compact list; the board stays one tap away.
+  const viewParam = searchParams.get("view");
+  const viewMode: "board" | "table" =
+    viewParam === "board" ? "board" : viewParam === "table" || phone ? "table" : "board";
 
   const updateParam = useCallback(
     (key: string, value: string | null, defaultValue?: string) => {
@@ -204,8 +219,50 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
       </div>
     );
 
+  const sections = projectId !== "unassigned" && (
+    <nav
+      aria-label="Tasks sections"
+      className="mb-4 inline-flex w-fit gap-0.5 rounded-lg border border-border bg-surface p-0.5"
+    >
+      {(["tasks", "github"] as const).map((section) => (
+        <Link
+          key={section}
+          data-testid={section === "github" ? "github-board-toggle" : "tasks-tab"}
+          to={sectionHref(section)}
+          aria-current={githubTab === (section === "github") ? "page" : undefined}
+          className="inline-flex min-h-8 items-center rounded-md px-3 text-sm text-outline hover:text-on-surface aria-[current=page]:bg-surface-highest aria-[current=page]:font-medium aria-[current=page]:text-on-surface max-md:min-h-11"
+        >
+          {section === "github" ? "GitHub" : "Tasks"}
+        </Link>
+      ))}
+    </nav>
+  );
+  const githubView = projectId !== "unassigned" && (
+    <div key="github" hidden={!githubTab}>
+      <GithubBoard key={apiProjectId ?? "all"} projectId={apiProjectId} active={githubTab} />
+    </div>
+  );
+  if (githubTab) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {!composingIssue && sections}
+        {!composingIssue && <ViewHeader title="GitHub" />}
+        {githubView}
+        <TaskDetailSheet
+          projectScope={projectId}
+          taskId={selectedTaskId}
+          open={selectedTaskId !== null}
+          onOpenChange={(open) => {
+            if (!open) closeDetail();
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
+      {sections}
       <ViewHeader
         title="Tasks"
         meta={filteredByProject.length}
@@ -256,11 +313,13 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
         }
       />
 
+      {githubView}
       {(updateTask.error || deleteTask.error) && (
         <p role="alert" className="mb-4 text-sm text-error">
           {(updateTask.error ?? deleteTask.error)?.message}
         </p>
       )}
+      <ProjectGithubSync key={apiProjectId ?? "all"} projectId={apiProjectId} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 lg:max-w-md">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-outline" />
@@ -295,7 +354,6 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
             </SelectContent>
           </Select>
         </ResponsiveFilters>
-        <GithubBoard projectId={apiProjectId} unassigned={projectId === "unassigned"} />
       </div>
 
       {viewMode === "board" ? (
@@ -373,6 +431,7 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
                       <span className="block text-sm font-medium leading-5 wrap-break-word">
                         {task.title}
                       </span>
+                      <GithubTaskBadge task={task} />
                       <span
                         id={`task-row-meta-${task.id}`}
                         className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-outline"
@@ -455,6 +514,9 @@ export default function Tasks({ projectId: savedProjectId }: TasksProps) {
                           >
                             {task.title}
                           </button>
+                          <div>
+                            <GithubTaskBadge task={task} />
+                          </div>
                         </TableCell>
                         <TableCell>
                           {/** biome-ignore lint/a11y/noStaticElementInteractions: event stopper wrapping an interactive Select */}

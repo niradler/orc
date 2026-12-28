@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import type { createApp } from "../server.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

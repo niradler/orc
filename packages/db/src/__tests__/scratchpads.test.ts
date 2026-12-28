@@ -1,9 +1,10 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { SCRATCHPAD_CONTENT_MAX_BYTES } from "@orc/core/scratchpad";
+import { SCRATCHPAD_CONTENT_MAX_BYTES } from "@orcai/core/scratchpad";
 import { stopChangeTracking } from "../changes.js";
 import { createDb, getSqlite } from "../client.js";
-import { ScratchpadStore } from "../scratchpads.js";
+import { attachments, changeAttachment } from "../references.js";
+import { installScratchpads, ScratchpadStore } from "../scratchpads.js";
 
 let sqlite: Database;
 let store: ScratchpadStore;
@@ -21,6 +22,29 @@ afterEach(() => {
 
 const scene = (elements: unknown[] = []) =>
   JSON.stringify({ type: "excalidraw", version: 2, elements, appState: {}, files: {} });
+
+test("upgrade legacy pads twice without duplicating attachments or changing text references", () => {
+  const legacy = new Database(":memory:");
+  try {
+    legacy.exec(`PRAGMA foreign_keys=ON;
+ CREATE TABLE projects(id TEXT PRIMARY KEY,status TEXT);
+ CREATE TABLE tasks(id TEXT PRIMARY KEY,project_id TEXT,title TEXT,body TEXT);
+ CREATE TABLE scratchpads(id TEXT PRIMARY KEY,project_id TEXT,session_id TEXT,title TEXT,updated_at INTEGER,archived_at INTEGER,delete_after INTEGER);
+ INSERT INTO projects VALUES ('p','active');
+ INSERT INTO tasks VALUES ('t','p','Review','See pad notes');
+ INSERT INTO scratchpads VALUES ('notes','p',NULL,'Notes',1,NULL,NULL);`);
+    installScratchpads(legacy);
+    changeAttachment(legacy, "t", { kind: "pad", id: "notes" }, "add");
+    installScratchpads(legacy);
+    expect(attachments(legacy, { kind: "task", id: "t" })).toEqual([
+      { kind: "pad", label: "Notes", id: "notes" },
+    ]);
+    expect(legacy.query("SELECT body FROM tasks").get()).toEqual({ body: "See pad notes" });
+    expect(legacy.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    legacy.close();
+  }
+});
 
 describe("ScratchpadStore", () => {
   test("should create each kind at revision 1 with kind-appropriate empty content", () => {
@@ -162,9 +186,23 @@ describe("ScratchpadStore", () => {
     sqlite.exec("DELETE FROM projects WHERE id='p2'");
     expect(() => store.get(pad.id)).toThrow("Scratchpad not found");
     expect(store.get(unassigned.id).project_id).toBeNull();
-    store.remove(unassigned.id);
+    store.purge(unassigned.id);
     expect(() => store.get(unassigned.id)).toThrow("Scratchpad not found");
     expect(() => store.get(pad.id)).toThrow("Scratchpad not found");
-    expect(() => store.remove(unassigned.id)).toThrow("Scratchpad not found");
+    expect(() => store.purge(unassigned.id)).toThrow("Scratchpad not found");
+  });
+
+  test("should schedule a recoverable delete, list it until due, and restore it", () => {
+    const pad = store.create({ kind: "doc", title: "Recoverable" });
+    const scheduled = store.delete(pad.id, 7, new Date("2026-01-01T00:00:00Z"));
+    expect(scheduled?.archived_at).toBe(Math.floor(Date.parse("2026-01-01T00:00:00Z") / 1000));
+    expect(scheduled?.delete_after).toBe(Math.floor(Date.parse("2026-01-08T00:00:00Z") / 1000));
+    // The pad stays readable and searchable during the grace period.
+    expect(store.get(pad.id).content).toBe("");
+    expect(store.list({ q: "Recoverable" }).map((item) => item.id)).toEqual([pad.id]);
+
+    expect(store.restore(pad.id)).toMatchObject({ archived_at: null, delete_after: null });
+    expect(store.delete(pad.id, 0)).toBeNull();
+    expect(() => store.get(pad.id)).toThrow("Scratchpad not found");
   });
 });

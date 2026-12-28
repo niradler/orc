@@ -6,7 +6,6 @@ import { selectProject } from "./_helpers";
 // Root cause (suspected): the scope-dir .mcp.json routing is set up correctly
 // but worker agents aren't successfully calling task_update via MCP to set
 // status="review". Needs further debugging:
-//   - Verify startScheduler() is needed alongside startTaskLoop() in test-daemon
 //   - Confirm Claude CLI actually picks up .mcp.json from the project scope dir
 //   - Add verbose logging to workers to see MCP call failures
 //
@@ -150,12 +149,12 @@ test.describe("Real Agent Lifecycle Demo", () => {
 
     // ── Preflight: verify agent loop is running ──────────────────────────
     //
-    // The system job "orc-task-loop" is created when startTaskLoop() runs.
+    // The scheduler migrates or creates the flow pickup job on startup.
     // If it doesn't exist, the loop has never been started for this instance
     // and real agents cannot be dispatched.
 
     const { jobs } = await apiGet<JobList>(request, "/jobs?limit=100");
-    const loopJob = jobs.find((j) => j.name === "orc-task-loop");
+    const loopJob = jobs.find((j) => j.name === "orc-flow-pickup");
 
     if (!loopJob) {
       // Self-skip with a clear diagnostic — do not fail.

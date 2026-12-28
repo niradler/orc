@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { getApiUrl } from "@/api/client";
+import { OrcLoader } from "@/components/OrcLoader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,6 +16,7 @@ import {
   toDateInput,
   type WorkspacePreferences,
 } from "@/lib/api-credentials";
+import { readPreviousApiUrl, restorePreviousApiHost } from "@/lib/api-hosts";
 import { TERMINAL_FONT_KEY } from "@/lib/terminal-runtime";
 import { setTheme } from "@/lib/theme";
 
@@ -109,22 +111,40 @@ export function ApiAccessGate({ children }: { children: ReactNode }) {
     }
   }
 
+  const previousUrl = readPreviousApiUrl();
+  const backToPrevious = () => {
+    if (!restorePreviousApiHost()) return;
+    setState("checking");
+    setConnection({ url: getApiUrl() });
+  };
+
   if (state === "ready") return children;
   if (state !== "login")
     return (
       <main className="flex min-h-screen items-center justify-center bg-background text-foreground">
         <div className="space-y-4 p-6">
           {state === "checking" ? (
-            <p role="status">Connecting to ORC…</p>
+            <OrcLoader label="Connecting to ORC…" />
           ) : (
             <>
               <p role="alert">{error}</p>
-              <Button
-                data-testid="api-access-retry"
-                onClick={() => setConnection({ url: getApiUrl() })}
-              >
-                Retry connection
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  data-testid="api-access-retry"
+                  onClick={() => setConnection({ url: getApiUrl() })}
+                >
+                  Retry connection
+                </Button>
+                {previousUrl && (
+                  <Button
+                    variant="outline"
+                    data-testid="api-access-previous"
+                    onClick={backToPrevious}
+                  >
+                    Back to previous server
+                  </Button>
+                )}
+              </div>
             </>
           )}
         </div>
@@ -195,6 +215,18 @@ export function ApiAccessGate({ children }: { children: ReactNode }) {
             >
               {pending ? "Signing in…" : "Sign in"}
             </Button>
+            {previousUrl && (
+              <Button
+                data-testid="api-login-previous"
+                className="w-full"
+                type="button"
+                variant="ghost"
+                disabled={pending}
+                onClick={backToPrevious}
+              >
+                Back to previous server
+              </Button>
+            )}
           </form>
         </Dialog.Content>
       </Dialog.Portal>

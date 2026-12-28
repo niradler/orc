@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createOrcClient } from "@orc/sdk/client";
+import { createOrcClient } from "@orcai/sdk/client";
 import { moveTask } from "./move-task.js";
 import { resolveRemoteBase } from "./remote-target.js";
 

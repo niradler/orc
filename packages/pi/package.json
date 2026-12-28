@@ -1,0 +1,83 @@
+{
+  "name": "@orcai/pi",
+  "version": "0.1.90",
+  "description": "porc - one-stop ORC integration for the Pi coding agent: context, memories, skills, jobs, enforced rules and the ORC theme",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "orc",
+    "porc",
+    "agent",
+    "mcp",
+    "skills",
+    "jobs",
+    "rules",
+    "memory",
+    "theme"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/niradler/orc.git",
+    "directory": "packages/pi"
+  },
+  "homepage": "https://github.com/niradler/orc/tree/master/packages/pi",
+  "bugs": {
+    "url": "https://github.com/niradler/orc/issues"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/orc.ts",
+      "./extensions/context-checkpoint.ts"
+    ],
+    "themes": [
+      "./themes/*.json"
+    ],
+    "changelogPath": "./CHANGELOG.md"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./config": "./src/config.ts",
+    "./mcp": "./src/mcp.ts"
+  },
+  "files": [
+    "CHANGELOG.md",
+    "README.md",
+    "extensions",
+    "src",
+    "themes"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --parallel",
+    "clean": "rm -rf dist",
+    "bundle": "bun build extensions/orc.ts --target=node --format=esm --outfile dist/porc.js --external \"@earendil-works/*\" --external typebox"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
+    "@orcai/rule-client": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
+    "@orcai/core": "workspace:*",
+    "bun-types": "^1.4.4",
+    "typebox": "^1.4.6",
+    "typescript": "^7.0.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

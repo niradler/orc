@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { acpxPermissionArgs, ChatAgentOptionsSchema } from "@orc/core/chat-options";
+import { AGENT_COMMAND_PATTERN } from "@orcai/core/chat";
+import { acpxPermissionArgs, ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type ExecHost,
   type HostProcess,
@@ -9,9 +10,11 @@ import {
   hostExec,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import { providerProcessEnvironment } from "@orcai/core/provider-service";
+import { ACPX_CAPABILITIES } from "./capabilities.js";
 import { sessionExecHost } from "./execution-host.js";
 import { readProcessOutput } from "./io.js";
 import { type OrcMcpConfigFile, writeOrcMcpConfigFile } from "./orc-mcp.js";
@@ -49,6 +52,7 @@ type AcpxUpdate = {
     | { type?: string; text?: string }
     | Array<{ type?: string; text?: string; content?: { type?: string; text?: string } }>;
   toolCallId?: string;
+  name?: string;
   title?: string;
   kind?: string;
   status?: string;
@@ -125,6 +129,14 @@ export function formatAcpxToolOutput(update: AcpxUpdate): { content: string; isE
   }
   if (typeof record.content === "string") return { content: record.content, isError: failed };
   if (typeof record.error === "string") return { content: record.error, isError: true };
+  // OpenCode sends display text as ACP content and only bookkeeping in rawOutput.
+  if (
+    "metadata" in record &&
+    Object.keys(record).every((key) => key === "metadata" || key === "success")
+  ) {
+    const content = contentText(update.content);
+    if (content) return { content, isError: failed || record.success === false };
+  }
   if (Object.keys(record).every((key) => key === "success"))
     return { content: contentText(update.content), isError: failed || record.success === false };
   return { content: pretty(record), isError: failed };
@@ -132,18 +144,21 @@ export function formatAcpxToolOutput(update: AcpxUpdate): { content: string; isE
 
 /** ACP streams a tool call as a start plus updates; this merges them into ORC tool events. */
 export function createAcpxParser(): (line: string) => AgentEvent[] {
-  const tools = new Map<string, { name: string; input: string }>();
+  const tools = new Map<string, { name: string; input: string; toolName?: string }>();
 
   const toolUse = (update: AcpxUpdate): AgentEvent | null => {
     const id = update.toolCallId ?? ulid();
     const previous = tools.get(id);
-    const name = update._meta?.claudeCode?.toolName ?? update.title ?? previous?.name ?? "";
+    const toolName =
+      update._meta?.claudeCode?.toolName ??
+      (typeof update.name === "string" && update.name ? update.name : previous?.toolName);
+    const name = toolName ?? update.title ?? previous?.name ?? "";
     const input =
       update.rawInput === undefined
         ? (previous?.input ?? "")
         : formatAcpxToolInput(update.rawInput) || (previous?.input ?? "");
     if (previous && previous.name === name && previous.input === input) return null;
-    tools.set(id, { name, input });
+    tools.set(id, { name, input, ...(toolName ? { toolName } : {}) });
     return { type: "tool_use", data: { id, name, input } };
   };
 
@@ -173,19 +188,16 @@ export function createAcpxParser(): (line: string) => AgentEvent[] {
       const blocks = Array.isArray(content)
         ? content.map((block) => block?.content ?? block)
         : [content];
-      const type =
-        sessionUpdate === "agent_thought_chunk" || blocks[0]?.type === "thinking"
-          ? "thinking"
-          : "text";
-      const text = blocks
-        .filter(
-          (block) =>
-            (block?.type === "text" || block?.type === "thinking") &&
-            typeof block.text === "string",
-        )
-        .map((block) => block?.text ?? "")
-        .join("");
-      return text ? [{ type, data: text }] : [];
+      const events: AgentEvent[] = [];
+      for (const block of blocks) {
+        if (block?.type !== "text" && block?.type !== "thinking") continue;
+        if (typeof block.text !== "string" || !block.text) continue;
+        const type = sessionUpdate === "agent_thought_chunk" ? "thinking" : block.type;
+        const last = events.at(-1);
+        if (last?.type === type) last.data += block.text;
+        else events.push({ type, data: block.text });
+      }
+      return events;
     }
 
     if (sessionUpdate === "tool_call") {
@@ -321,6 +333,7 @@ export const ACPX_MISSING_MESSAGE =
   "to its location. Agents that do not need acpx (the built-in `claude` backend) still work.";
 
 export class AcpxSession implements AgentSession {
+  readonly capabilities = ACPX_CAPABILITIES;
   readonly id: string;
 
   private proc: ReturnType<typeof Bun.spawn> | null = null;
@@ -345,6 +358,14 @@ export class AcpxSession implements AgentSession {
   private mcpCleanup: Promise<void> = Promise.resolve();
   private parse = createAcpxParser();
   private gotError = false;
+  /**
+   * ACPX has no system slot: the instructions ride in the first prompt that
+   * reaches the agent and live in its history afterwards. The caller keeps
+   * offering them until a turn confirms delivery (opts.systemPromptDelivered),
+   * so a first turn that never reached the agent is offered them again.
+   */
+  readonly systemPromptOnce = true;
+  private systemPromptPending = true;
 
   constructor(opts: SessionOpts, acpxCmd: string[], host: ExecHost) {
     this.id = ulid();
@@ -384,7 +405,12 @@ export class AcpxSession implements AgentSession {
             ? ["--resume-session", this.opts.acpxNativeSessionId]
             : []),
         ],
-        { cwd: this.cwd, timeoutMs: 30_000 },
+        {
+          cwd: this.cwd,
+          timeoutMs: 30_000,
+          env: providerProcessEnvironment(this.opts.env),
+          passEnv: Object.keys(this.opts.env ?? {}),
+        },
       );
       if (result.code !== 0)
         throw new Error(
@@ -430,6 +456,7 @@ export class AcpxSession implements AgentSession {
       this.opts.orcMcpMode,
       "acpx",
       `acpx-${this.agent}-${this.sessionName}`,
+      this.opts.orcPreviewSessionId ?? this.opts.attentionContext?.chatThreadId,
     );
     return ["--mcp-config", this.mcpConfig.path];
   }
@@ -473,7 +500,10 @@ export class AcpxSession implements AgentSession {
     if (code !== 0) {
       const detail = this.stderrBuf.trim();
       const msg = `acpx exited with code ${code}${detail ? `: ${detail}` : ""}`;
-      logger.error(msg, { agent: this.agent, stderr: detail });
+      logger.error(this.opts.redactOutput?.(msg) ?? msg, {
+        agent: this.agent,
+        stderr: this.opts.redactOutput?.(detail) ?? detail,
+      });
       if (!this.gotError)
         this.push({
           type: "error",
@@ -495,7 +525,9 @@ export class AcpxSession implements AgentSession {
   async send(prompt: string): Promise<void> {
     if (this.proc) {
       await this.close().catch((err) =>
-        logger.warn("Failed to close previous ACPX process", { err }),
+        logger.warn("Failed to close previous ACPX process", {
+          message: this.opts.redactOutput?.(String(err)) ?? String(err),
+        }),
       );
     }
 
@@ -506,6 +538,15 @@ export class AcpxSession implements AgentSession {
     this.stderrBuf = "";
     this.eventQueue.length = 0;
 
+    const command = AGENT_COMMAND_PATTERN.test(prompt.trim());
+    const append =
+      !command && this.systemPromptPending && !this.opts.systemPromptDelivered
+        ? this.opts.systemPromptAppend
+        : undefined;
+    // Once submitted, the session's history owns the instructions; a later
+    // send() on this session must not repeat them.
+    if (append) this.systemPromptPending = false;
+    const text = command ? prompt.trim() : [append, prompt].filter(Boolean).join("\n\n");
     const args = [
       ...this.acpxCmd,
       "--format",
@@ -518,7 +559,7 @@ export class AcpxSession implements AgentSession {
       "prompt",
       "-s",
       this.sessionName,
-      prompt,
+      text,
     ];
 
     logger.info("Spawning ACPX process", {
@@ -530,6 +571,8 @@ export class AcpxSession implements AgentSession {
     let handle: HostProcess;
     try {
       handle = await hostSpawn(this.host, args, {
+        env: providerProcessEnvironment(this.opts.env),
+        passEnv: Object.keys(this.opts.env ?? {}),
         cwd: this.cwd,
         stdout: "pipe",
         stderr: "pipe",
@@ -550,11 +593,14 @@ export class AcpxSession implements AgentSession {
     this.drainOutput = readProcessOutput(this.proc, {
       stdout: (line) => this.handleLine(line),
       stderr: (line) => {
-        logger.debug("ACPX stderr", { agent: this.agent, line });
+        logger.debug("ACPX stderr", { agent: this.agent, bytes: line.length });
         this.stderrBuf += `${line}\n`;
       },
       onError: (err, stream) => {
-        logger.error(`Error reading ACPX ${stream}`, { err, agent: this.agent });
+        logger.error(`Error reading ACPX ${stream}`, {
+          message: this.opts.redactOutput?.(String(err)) ?? String(err),
+          agent: this.agent,
+        });
         if (stream === "stdout")
           this.push({ type: "error", data: `ACPX stream error: ${String(err)}` });
       },
@@ -615,18 +661,14 @@ async function acpxVersion(host: ExecHost, cmd: string[]): Promise<string | null
   }
 }
 
-function createAcpxBackend(agent?: "cursor"): AgentBackend {
+function createAcpxBackend(): AgentBackend {
   return {
-    name: agent ?? "acpx",
+    name: "acpx",
+    capabilities: ACPX_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: false },
 
     async preflight(opts = {}) {
       const host = sessionExecHost(opts);
-      if (agent && !(await hostBinary(host, "cursor-agent")))
-        return {
-          ok: false,
-          error: "Cursor Agent CLI not found on the execution host. Install Cursor CLI there.",
-        };
       let resolved: AcpxResolution | null;
       try {
         resolved = await resolveAcpx(host);
@@ -652,9 +694,8 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
       const resolved = await resolveAcpx(host).catch(() => null);
       return {
         kind: "cli",
-        requires: agent
-          ? "Cursor Agent CLI and acpx on the execution host"
-          : host.kind === "ssh"
+        requires:
+          host.kind === "ssh"
             ? `the acpx CLI on ${host.alias}`
             : "the acpx CLI (npm i -g acpx), or ORC_ACPX_PATH",
         target:
@@ -670,11 +711,7 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
       const host = sessionExecHost(opts);
       const resolved = await resolveAcpx(host);
       if (!resolved) throw new Error(acpxMissingMessage(host));
-      const session = new AcpxSession(
-        agent ? { ...opts, acpxAgent: agent } : opts,
-        resolved.cmd,
-        host,
-      );
+      const session = new AcpxSession(opts, resolved.cmd, host);
       await session.ensureSession();
       return session;
     },
@@ -683,11 +720,7 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
       const host = sessionExecHost(opts);
       const resolved = await resolveAcpx(host);
       if (!resolved) throw new Error(acpxMissingMessage(host));
-      const session = new AcpxSession(
-        { ...opts, ...(agent ? { acpxAgent: agent } : {}), runtimeSessionId },
-        resolved.cmd,
-        host,
-      );
+      const session = new AcpxSession({ ...opts, runtimeSessionId }, resolved.cmd, host);
       if (opts.acpxNativeSessionId) await session.ensureSession();
       return session;
     },
@@ -697,4 +730,3 @@ function createAcpxBackend(agent?: "cursor"): AgentBackend {
 }
 
 registerBackend("acpx", createAcpxBackend);
-registerBackend("cursor", () => createAcpxBackend("cursor"));

@@ -14,7 +14,8 @@ const A = "aaaaaaaa-1111-4222-8333-000000000001";
 const B = "bbbbbbbb-1111-4222-8333-000000000002";
 const C = "cccccccc-1111-4222-8333-000000000003";
 
-const writeSession = (pid: number, id: string) =>
+const projects = join(root, "projects", "-tmp-x");
+const writeSession = (pid: number, id: string) => {
   writeFileSync(
     join(root, `${pid}.json`),
     JSON.stringify({
@@ -25,6 +26,11 @@ const writeSession = (pid: number, id: string) =>
       status: "idle",
     }),
   );
+  writeFileSync(
+    join(projects, `${id}.jsonl`),
+    `${JSON.stringify({ type: "user", message: { content: "hello" } })}\n`,
+  );
+};
 
 const live = async (query = "") => {
   const res = await req(app, "GET", `/sessions/live?active=false${query}`);
@@ -36,13 +42,16 @@ const live = async (query = "") => {
 
 beforeAll(async () => {
   app = setupTestApp();
-  mkdirSync(root, { recursive: true });
+  mkdirSync(projects, { recursive: true });
   writeSession(process.pid, A);
   writeSession(1, B);
   writeSession(2, C);
-  await runSync([claudeAdapter({ registry: root, desktop: null, projects: null })], {
-    force: true,
-  });
+  await runSync(
+    [claudeAdapter({ registry: root, desktop: null, projects: join(root, "projects") })],
+    {
+      force: true,
+    },
+  );
 });
 
 afterAll(() => {
@@ -88,7 +97,7 @@ describe("session lines in a task body", () => {
     expect((await live(`&task_id=${older.id}`)).map((r) => r.session_id)).toContain(C);
   });
 
-  test("a manual link beats the body line and leaves the other task's list alone", async () => {
+  test("a manual attachment keeps a session's existing task body references", async () => {
     const tasks = (await (await req(app, "GET", "/tasks?limit=100")).json()).tasks as {
       id: string;
       title: string;
@@ -98,8 +107,14 @@ describe("session lines in a task body", () => {
     const row = (await (await req(app, "GET", "/sessions/live?active=false")).json()).sessions.find(
       (r: { session_id: string }) => r.session_id === A,
     );
-    await req(app, "PATCH", `/sessions/live/${row.id}`, { task_id: manual.id });
-    expect((await live()).find((r) => r.session_id === A)?.task?.id).toBe(manual.id);
-    expect((await live(`&task_id=${goal?.id}`)).map((r) => r.session_id)).toEqual([B]);
+    expect(
+      (
+        await req(app, "PATCH", `/sessions/live/${row.id}`, {
+          association: { target: { kind: "task", id: manual.id } },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await live(`&task_id=${manual.id}`)).map((r) => r.session_id)).toContain(A);
+    expect((await live(`&task_id=${goal?.id}`)).map((r) => r.session_id).sort()).toEqual([A, B]);
   });
 });

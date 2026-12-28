@@ -1,3 +1,10 @@
+import type { ChatQuestion, ChatThread } from "@orcai/core/chat";
+import type {
+  SessionDelivery,
+  SessionTurnOrigin,
+  SessionUpdate,
+} from "@orcai/core/session-messages";
+
 export const activeTurns = new Set<string>();
 
 export function turnKey(host: string | null, backend: string, runtimeId: string): string {
@@ -5,15 +12,55 @@ export function turnKey(host: string | null, backend: string, runtimeId: string)
 }
 
 export type NativeSession = { host: string | null; backend: string; runtimeId: string };
-// Null when no chat shows this session; the caller then pushes in the background.
-export type ChatTurnRunner = (session: NativeSession, prompt: string) => Promise<void> | null;
+export type ChatTarget = NativeSession | { threadId: string };
 
-let chatTurns: ChatTurnRunner = () => null;
+export type ChatTurnOptions = {
+  deliveries?: SessionDelivery[];
+  /** Who started the turn; recorded on the lease for the end-of-turn forward decision. */
+  origin?: SessionTurnOrigin;
+  originSessionId?: string | null;
+  originRequestIds?: string[];
+};
 
-export function registerChatTurns(runner: ChatTurnRunner): void {
-  chatTurns = runner;
+export type ChatControl = {
+  desktopClient?: (threadId: string) => string | undefined;
+  currentAssistant?: (instanceId: string) => ChatThread;
+  turn(target: ChatTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;
+  steer(target: ChatTarget, text: string, options?: ChatTurnOptions): Promise<boolean>;
+  canSteer(target: ChatTarget): boolean;
+  stop(threadId: string): boolean;
+  running(threadId: string): boolean;
+  waiting(threadId: string): "question" | "approval" | null;
+  question?: (threadId: string) => { runId: string; question: ChatQuestion } | null;
+  full(): boolean;
+  startPending(): void;
+  adopt?: (sourceId: string) => Promise<ChatThread | null>;
+  updateThread?: (threadId: string, patch: SessionUpdate) => ChatThread | null;
+};
+
+let control: ChatControl = {
+  turn: () => null,
+  steer: async () => false,
+  canSteer: () => false,
+  stop: () => false,
+  running: () => false,
+  waiting: () => null,
+  full: () => true,
+  startPending: () => {},
+};
+
+export function registerChatControl(next: ChatControl): void {
+  control = next;
 }
 
-export function runChatTurn(session: NativeSession, prompt: string): Promise<void> | null {
-  return chatTurns(session, prompt);
+export function chatControl(): ChatControl {
+  return control;
+}
+
+export function runChatTurn(
+  session: ChatTarget,
+  prompt: string,
+  options?: ChatTurnOptions,
+): Promise<void> | null {
+  return control.turn(session, prompt, options);
 }

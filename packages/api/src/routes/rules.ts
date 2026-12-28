@@ -1,24 +1,26 @@
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError } from "@orc/core/errors";
-import { resolveExecHost } from "@orc/core/exec-host";
-import { HumanRequestSchema } from "@orc/core/human-requests";
-import { RULE_CATALOG } from "@orc/core/rule-catalog";
-import { RULE_EVENT_ADAPTERS } from "@orc/core/rule-events";
-import { nativeHookQuestions } from "@orc/core/rule-hooks";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError } from "@orcai/core/errors";
+import { resolveExecHost } from "@orcai/core/exec-host";
+import { HumanRequestSchema } from "@orcai/core/human-requests";
+import { RULE_CATALOG } from "@orcai/core/rule-catalog";
+import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import { nativeHookQuestions } from "@orcai/core/rule-hooks";
 import {
   EventRuleSchema,
   RuleAskUserSchema,
   RuleCommandProcessorSchema,
   RuleOrcActionSchema,
   RuleScriptSchema,
-} from "@orc/core/rule-types";
-import { RuleEventSchema, RulePolicySchema } from "@orc/core/rules";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RuleStore } from "@orc/db/rules";
+} from "@orcai/core/rule-types";
+import { RuleEventSchema, RulePolicySchema } from "@orcai/core/rules";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RULE_HISTORY_LIMIT, RuleStore } from "@orcai/db/rules";
 import { bodyLimit } from "hono/body-limit";
+import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 import { executeBuiltinRuleAction } from "../rule-builtins.js";
 
@@ -51,6 +53,36 @@ const ResultSchema = z.object({
   command_processors: z
     .array(z.object({ rule_id: z.string(), target: RuleCommandProcessorSchema }))
     .optional(),
+});
+const MetricsSchema = z.object({
+  days: z.number(),
+  totals: z.object({
+    events: z.number(),
+    abstains: z.number(),
+    outcomes: z.number(),
+    denials: z.number(),
+    abstain_rate: z.number(),
+  }),
+  per_workspace: z.array(
+    z.object({
+      workspace: z.string(),
+      events: z.number(),
+      abstains: z.number(),
+      outcomes: z.number(),
+      last_seen: z.number(),
+    }),
+  ),
+  per_rule: z.array(
+    z.object({
+      workspace: z.string(),
+      revision_id: z.string(),
+      rule_id: z.string(),
+      outcome: z.string(),
+      count: z.number(),
+      last_seen: z.number(),
+    }),
+  ),
+  per_day: z.array(z.object({ day: z.number(), events: z.number(), abstains: z.number() })),
 });
 const RevisionSchema = z.object({
   id: z.string(),
@@ -236,7 +268,16 @@ app.openapi(
     method: "get",
     path: "/rules",
     tags: ["Rules"],
-    request: { query: z.object({ workspace: z.string().optional() }) },
+    request: {
+      query: z.object({
+        workspace: z.string().optional(),
+        cwd: z
+          .string()
+          .max(4096)
+          .refine((p) => isAbsolute(p), "cwd must be an absolute path")
+          .optional(),
+      }),
+    },
     responses: {
       200: {
         description: "Rule history and redacted decisions",
@@ -245,6 +286,7 @@ app.openapi(
             schema: z.object({
               enabled: z.boolean(),
               history: z.array(RevisionSchema),
+              history_truncated: z.boolean(),
               decisions: z.array(
                 z.object({
                   id: z.string(),
@@ -286,11 +328,15 @@ app.openapi(
   }),
   (c) => {
     const store = controls();
-    const workspace = c.req.valid("query").workspace;
+    const { workspace, cwd } = c.req.valid("query");
+    // cwd scopes to current policies covering the directory (parent workspaces
+    // included) so hook clients never plan from a truncated cross-workspace page.
+    const history = cwd ? store.active(cwd) : store.history(workspace);
     return c.json(
       {
         enabled: loadConfig().rules.enabled,
-        history: store.history(workspace),
+        history,
+        history_truncated: !cwd && history.length === RULE_HISTORY_LIMIT,
         decisions: store.decisions(workspace),
         actions: store.actions(workspace),
         events: RULE_EVENT_ADAPTERS,
@@ -308,11 +354,39 @@ app.openapi(
             backend: "codex",
             interception: "native_hook_requires_install_trust_and_conformance",
           },
+          { backend: "pi", interception: "pi_package_extension" },
+          {
+            backend: "opencode",
+            interception: "opencode_session_config",
+          },
           { backend: "other", interception: "unsupported" },
         ],
       },
       200,
     );
+  },
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/rules/metrics",
+    tags: ["Rules"],
+    request: {
+      query: z.object({
+        workspace: z.string().optional(),
+        days: z.coerce.number().int().min(1).max(3650).optional(),
+      }),
+    },
+    responses: {
+      200: {
+        description: "Aggregated rule volume, abstain rate and denials per rule",
+        content: { "application/json": { schema: MetricsSchema } },
+      },
+    },
+  }),
+  (c) => {
+    const { workspace, days } = c.req.valid("query");
+    return c.json(controls().metrics(workspace, days ?? 30), 200);
   },
 );
 app.openapi(
@@ -344,7 +418,15 @@ app.openapi(
   }),
   (c) => {
     const input = c.req.valid("json");
-    return c.json(controls().activate(input.policy, input.expected_id, input.reason), 201);
+    const revision = controls().activate(input.policy, input.expected_id, input.reason);
+    recordAudit(c, {
+      action: "rule.activated",
+      subject_ids: [revision.id],
+      project_id: revision.project_id,
+      note: input.reason.slice(0, 500),
+      snapshot: { workspace: revision.workspace, previous_id: revision.previous_id },
+    });
+    return c.json(revision, 201);
   },
 );
 app.openapi(
@@ -375,7 +457,15 @@ app.openapi(
   }),
   (c) => {
     const input = c.req.valid("json");
-    return c.json(controls().revert(input.id, input.reason), 200);
+    const revision = controls().revert(input.id, input.reason);
+    recordAudit(c, {
+      action: "rule.reverted",
+      subject_ids: [revision.id],
+      project_id: revision.project_id,
+      note: input.reason.slice(0, 500),
+      snapshot: { workspace: revision.workspace, restored_from: input.id },
+    });
+    return c.json(revision, 200);
   },
 );
 app.openapi(

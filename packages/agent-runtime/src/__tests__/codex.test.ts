@@ -1,9 +1,19 @@
-import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CodexSession, resolveCodexLaunch } from "../codex.js";
+import { resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { CodexSession, hasConfiguredOrcMcp, resolveCodexLaunch } from "../codex.js";
+import { createBackend } from "../registry.js";
 import type { AgentEvent } from "../types.js";
+
+const owned: { cwd: string; session: CodexSession }[] = [];
+afterEach(async () => {
+  for (const { cwd, session } of owned.splice(0)) {
+    await session.close();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 for (const inheritedOrc of [false, true]) {
   test(`should start and resume with ${inheritedOrc ? "an inherited" : "no inherited"} ORC MCP entry`, async () => {
@@ -17,6 +27,7 @@ for (const inheritedOrc of [false, true]) {
       process.execPath,
       script,
     ]);
+    owned.push({ cwd, session });
     await session.send("First work unit");
     const first: AgentEvent[] = [];
     for await (const event of session.events()) first.push(event);
@@ -59,6 +70,7 @@ test("should surface a failed exit even when stdout closes first", async () => {
     process.execPath,
     script,
   ]);
+  owned.push({ cwd, session });
   await session.send("probe");
   const events: AgentEvent[] = [];
   for await (const event of session.events()) events.push(event);
@@ -84,6 +96,7 @@ for (const listing of ["invalid-json", "failed-command"]) {
       process.execPath,
       script,
     ]);
+    owned.push({ cwd, session });
     await expect(session.send("Question")).rejects.toThrow(
       listing === "invalid-json"
         ? "Codex returned an invalid MCP configuration listing."
@@ -93,7 +106,7 @@ for (const listing of ["invalid-json", "failed-command"]) {
   });
 }
 
-test("should honor native MCP configuration, operator instructions and provider thinking summaries", async () => {
+test("should honor native MCP configuration, deliver operator instructions once and resume without them", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "orc-codex-chat-options-"));
   const script = join(cwd, "cli.ts");
   writeFileSync(
@@ -111,6 +124,7 @@ test("should honor native MCP configuration, operator instructions and provider 
     { kind: "local" },
     async () => [process.execPath, script],
   );
+  owned.push({ cwd, session });
   await session.send("Question");
   const events: AgentEvent[] = [];
   for await (const event of session.events()) events.push(event);
@@ -122,5 +136,138 @@ test("should honor native MCP configuration, operator instructions and provider 
   expect(output.args).toContain('sandbox_mode="read-only"');
   expect(output.args.join(" ")).not.toContain("mcp_servers");
   expect(output.prompt).toBe("Operator instructions\n\nQuestion");
+  await session.send("Follow-up");
+  const next: AgentEvent[] = [];
+  for await (const event of session.events()) next.push(event);
+  const followUp = next.find((event) => event.type === "text");
+  if (followUp?.type !== "text") throw new Error("No follow-up text");
+  const resumed = JSON.parse(followUp.data) as { args: string[]; prompt: string };
+  expect(resumed.args).toContain("resume");
+  expect(resumed.args).toContain("options-fixture");
+  expect(resumed.prompt).toBe("Follow-up");
   await session.close();
+});
+
+test("should deliver offered instructions once on a resumed codex thread", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-resume-preamble-"));
+  const script = join(cwd, "cli.ts");
+  writeFileSync(
+    script,
+    `const prompt=await Bun.stdin.text(); console.log(JSON.stringify({type:'thread.started',thread_id:'resume-fixture'})); console.log(JSON.stringify({type:'item.completed',item:{id:'answer-1',type:'agent_message',text:JSON.stringify({prompt,args:process.argv.slice(2)})}})); console.log(JSON.stringify({type:'turn.completed'}));`,
+  );
+  const session = new CodexSession(
+    {
+      cwd,
+      orcMcp: false,
+      runtimeSessionId: "resume-fixture",
+      systemPromptAppend: "Operator instructions",
+    },
+    { kind: "local" },
+    async () => [process.execPath, script],
+  );
+  owned.push({ cwd, session });
+  await session.send("Question");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) events.push(event);
+  const text = events.find((event) => event.type === "text");
+  if (text?.type !== "text") throw new Error("No text");
+  const output = JSON.parse(text.data) as { args: string[]; prompt: string };
+  expect(output.args).toContain("resume");
+  expect(output.prompt).toBe("Operator instructions\n\nQuestion");
+  await session.close();
+});
+
+test("should skip offered instructions once delivery is confirmed on a codex thread", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-delivered-"));
+  const script = join(cwd, "cli.ts");
+  writeFileSync(
+    script,
+    `const prompt=await Bun.stdin.text(); console.log(JSON.stringify({type:'thread.started',thread_id:'resume-fixture'})); console.log(JSON.stringify({type:'item.completed',item:{id:'answer-1',type:'agent_message',text:JSON.stringify({prompt,args:process.argv.slice(2)})}})); console.log(JSON.stringify({type:'turn.completed'}));`,
+  );
+  const session = new CodexSession(
+    {
+      cwd,
+      orcMcp: false,
+      runtimeSessionId: "resume-fixture",
+      systemPromptAppend: "Operator instructions",
+      systemPromptDelivered: true,
+    },
+    { kind: "local" },
+    async () => [process.execPath, script],
+  );
+  owned.push({ cwd, session });
+  await session.send("Question");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events()) events.push(event);
+  const text = events.find((event) => event.type === "text");
+  if (text?.type !== "text") throw new Error("No text");
+  const output = JSON.parse(text.data) as { args: string[]; prompt: string };
+  expect(output.args).toContain("resume");
+  expect(output.prompt).toBe("Question");
+  await session.close();
+});
+
+test("MCP discovery uses the selected Codex home and launch options", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-config-"));
+  const script = join(cwd, "probe.ts");
+  const home = join(cwd, "provider-home");
+  writeFileSync(
+    script,
+    `const matches = process.env.CODEX_HOME === ${JSON.stringify(home)} && process.argv.includes('features.shell_tool=true'); console.log(JSON.stringify(matches ? [{name:'orc'}] : []));`,
+  );
+  try {
+    expect(
+      await hasConfiguredOrcMcp({ kind: "local" }, [process.execPath, script], cwd, {
+        env: { CODEX_HOME: home },
+        chatAgentOptions: { runtime: "codex", args: ["-c", "features.shell_tool=true"] },
+      }),
+    ).toBe(true);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("Codex diagnostics report the configured executable and its actual version", async () => {
+  const previousHome = process.env.ORC_HOME;
+  const cwd = mkdtempSync(join(tmpdir(), "orc-codex-version-"));
+  const executable = join(cwd, "codex.cmd");
+  const bin = join(cwd, "node_modules", "@openai", "codex", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(executable, "@echo off", { mode: 0o755 });
+  writeFileSync(
+    join(bin, "codex.js"),
+    "if(process.argv[2] !== '--version') process.exit(1); console.log('codex-cli 9.9.9');",
+  );
+  try {
+    process.env.ORC_HOME = join(cwd, "orc-state");
+    resetConfig();
+    updateGlobalConfig((raw) => {
+      raw.providers = {
+        default_id: "fixture-version",
+        instances: [
+          {
+            id: "fixture-version",
+            name: "Fixture Codex",
+            agent: "codex",
+            enabled: true,
+            executable,
+            home: "",
+            model: "",
+            environment: [],
+          },
+        ],
+      };
+    });
+    const backend = createBackend("codex-cli");
+    expect(await backend.describe?.()).toMatchObject({
+      target: executable,
+      source: "config",
+      version: "9.9.9",
+    });
+  } finally {
+    if (previousHome === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = previousHome;
+    resetConfig();
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
 });

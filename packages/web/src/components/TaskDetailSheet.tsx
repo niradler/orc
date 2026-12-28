@@ -10,11 +10,17 @@ import { DetailField } from "@/components/DetailField";
 import { ErrorState } from "@/components/ErrorState";
 import { FormDialog } from "@/components/FormDialog";
 import { FlowPicker, USE_DEFAULT_FLOW, useEffectiveFlow } from "@/components/flow/FlowPicker";
-import { FlowRunPanel, FlowSectionHeading } from "@/components/flow/FlowRunPanel";
+import { FlowSectionHeading } from "@/components/flow/FlowRunPanel";
+import { GoalPanel } from "@/components/flow/GoalPanel";
+import { TaskFactoryRuns } from "@/components/flow/TaskFactoryRuns";
+import { GithubIssueSessions } from "@/components/GithubIssueSessions";
+import { HelpPopover } from "@/components/HelpPopover";
 import { Markdown } from "@/components/Markdown";
-import { MarkdownField } from "@/components/MarkdownField";
+import { MarkdownFormField } from "@/components/MarkdownFormField";
 import { PriorityBadge } from "@/components/PriorityBadge";
+import { ResourceLink } from "@/components/ResourceLink";
 import { StatusBadge } from "@/components/StatusBadge";
+import { TaskAttachments } from "@/components/TaskAttachments";
 import { TaskGitLinks } from "@/components/TaskGitLinks";
 import { TaskSessions } from "@/components/TaskSessions";
 import { Button } from "@/components/ui/button";
@@ -38,6 +44,7 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useTaskFactoryRuns } from "@/hooks/useFlows";
 import { useProjects } from "@/hooks/useProjects";
 import {
   useAddTaskComment,
@@ -88,7 +95,8 @@ export function TaskDetailSheet({
     if (open && fetchedTask && !inScope) onOpenChange(false);
   }, [open, fetchedTask, inScope, onOpenChange]);
   const { data: comments } = useTaskComments(task?.id ?? null);
-  const { data: links } = useTaskLinks(task?.id ?? null);
+  const { data: references } = useTaskLinks(task?.id ?? null);
+  const links = references?.links;
   const { data: projects } = useProjects();
   const addComment = useAddTaskComment();
   const createLink = useCreateTaskLink();
@@ -144,6 +152,10 @@ export function TaskDetailSheet({
   }, [links]);
 
   const effectiveFlow = useEffectiveFlow(task ?? {});
+  const factory = useTaskFactoryRuns(open ? (task?.id ?? null) : null);
+  const activeFlows = factory.data?.runs
+    ?.filter((run) => run.status === "running")
+    .map((run) => run.definition.name);
   const effectiveBackend = useEffectiveBackend(task ?? {});
 
   const projectName = useMemo(() => {
@@ -172,6 +184,32 @@ export function TaskDetailSheet({
             ) : task ? (
               <div className="space-y-2 pr-6">
                 <SheetTitle>{task.title}</SheetTitle>
+                {task.github_sync && (
+                  <div className="space-y-1 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-1">
+                      <a
+                        data-testid="task-github-issue-link"
+                        href={task.github_issue ?? undefined}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline"
+                      >
+                        GitHub #{task.github_sync.number}
+                      </a>
+                      <HelpPopover label="GitHub sync" testId="task-github-sync-help">
+                        Title, description and labels come from GitHub. Status changes sync both
+                        ways.
+                      </HelpPopover>
+                    </div>
+                    {task.github_sync.error ? (
+                      <p role="alert" className="text-error">
+                        {task.github_sync.error}
+                      </p>
+                    ) : task.status !== task.github_sync.status ? (
+                      <p>Status awaiting GitHub sync.</p>
+                    ) : null}
+                  </div>
+                )}
                 <div className="flex items-center gap-2">
                   <StatusBadge status={task.status} />
                   <PriorityBadge priority={task.priority} />
@@ -200,6 +238,15 @@ export function TaskDetailSheet({
             ) : task ? (
               <div className="space-y-6">
                 <TaskGitLinks key={task.id} task={task} />
+                {task.github_issue && (
+                  <GithubIssueSessions
+                    key={task.id}
+                    url={task.github_issue}
+                    title={task.title}
+                    projectId={task.project_id ?? undefined}
+                    taskId={task.id}
+                  />
+                )}
                 {task.body && (
                   <div className="space-y-1">
                     <div className="font-label text-xs font-medium text-outline">Body</div>
@@ -230,7 +277,9 @@ export function TaskDetailSheet({
                     )}
                   </DetailField>
                   <DetailField label="Flow">
-                    <span data-testid="task-flow-name">{effectiveFlow.label}</span>
+                    <span data-testid="task-flow-name">
+                      {activeFlows?.length ? activeFlows.join(", ") : effectiveFlow.label}
+                    </span>
                   </DetailField>
                   <DetailField label="Required Review">
                     {task.required_review ? "Yes" : "No"}
@@ -255,8 +304,8 @@ export function TaskDetailSheet({
                     <div className="flex items-center gap-2">
                       <div className="flex-1 h-2 bg-surface-highest rounded-lg overflow-hidden">
                         <div
-                          className="h-full bg-primary rounded-lg transition-all"
-                          style={{ width: `${Math.min(100, task.progress)}%` }}
+                          className="h-full w-full origin-left bg-primary transition-transform"
+                          style={{ transform: `scaleX(${Math.min(100, task.progress) / 100})` }}
                         />
                       </div>
                       <span className="font-label text-xs text-outline">{task.progress}%</span>
@@ -283,8 +332,14 @@ export function TaskDetailSheet({
                 <TaskSessions taskId={task.id} />
 
                 <div className="border-t border-surface-highest pt-4 space-y-3">
+                  <GoalPanel taskId={task.id} taskStatus={task.status} />
                   <FlowSectionHeading />
-                  <FlowRunPanel taskId={task.id} />
+                  <TaskFactoryRuns
+                    key={task.id}
+                    taskId={task.id}
+                    projectId={task.project_id}
+                    query={factory}
+                  />
                 </div>
 
                 <div className="border-t border-surface-highest pt-4 space-y-3">
@@ -295,51 +350,74 @@ export function TaskDetailSheet({
                     </div>
                     <button
                       type="button"
+                      aria-label="Link another task"
                       onClick={() => setShowAddLink(true)}
-                      className="text-primary hover:text-primary/80 transition-colors"
+                      className="inline-flex min-h-8 min-w-8 items-center justify-center text-primary hover:text-primary/80 transition-colors max-md:min-h-11 max-md:min-w-11"
                     >
                       <Plus size={14} />
                     </button>
                   </div>
 
+                  {references?.watched_task && <ResourceLink link={references.watched_task} />}
                   {links && links.length > 0 ? (
                     <div className="space-y-2">
                       {Object.entries(linksByType).map(([type, typeLinks]) => (
                         <div key={type} className="space-y-1">
-                          <div className="font-label text-[10px] font-medium text-outline">
+                          <div className="font-label text-xs font-medium text-outline">
                             {type.replace(/_/g, " ")}
                           </div>
-                          {typeLinks.map((link) => (
-                            <div
-                              key={link.id}
-                              className="flex items-center justify-between px-2 py-1 bg-surface-highest/50 rounded-lg"
-                            >
-                              <span className="font-mono text-xs text-on-surface-variant">
-                                {link.from_task_id === taskId
-                                  ? link.to_task_id.slice(-6)
-                                  : link.from_task_id.slice(-6)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  deleteLink.mutate({
-                                    taskId: taskId as string,
-                                    linkId: link.id,
-                                  })
-                                }
-                                className="text-outline hover:text-error transition-colors p-0.5"
+                          {typeLinks.map((link) => {
+                            const otherId =
+                              link.from_task_id === taskId ? link.to_task_id : link.from_task_id;
+                            return (
+                              <div
+                                key={link.id}
+                                className="flex items-center justify-between px-2 py-1 bg-surface-highest/50 rounded-lg"
                               >
-                                <Trash2 size={10} />
-                              </button>
-                            </div>
-                          ))}
+                                <ResourceLink
+                                  plain
+                                  link={{
+                                    kind: "task",
+                                    id: otherId,
+                                    label: otherId.slice(-6),
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    deleteLink.mutate({
+                                      taskId: taskId as string,
+                                      linkId: link.id,
+                                    })
+                                  }
+                                  aria-label={`Remove task link to ${otherId}`}
+                                  disabled={deleteLink.isPending}
+                                  className="inline-flex min-h-8 min-w-8 items-center justify-center text-outline hover:text-error transition-colors max-md:min-h-11 max-md:min-w-11 disabled:opacity-50"
+                                >
+                                  <Trash2 size={10} />
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <div className="font-body text-sm text-outline">No links</div>
+                    !task.project_id &&
+                    !references?.watched_task && (
+                      <div className="font-body text-sm text-outline">No links</div>
+                    )
                   )}
 
+                  {task.project_id && references?.attachments && (
+                    <TaskAttachments
+                      key={task.id}
+                      kind="task"
+                      projectId={task.project_id}
+                      id={task.id}
+                      links={references.attachments}
+                    />
+                  )}
                   {showAddLink && (
                     <div className="space-y-2 p-2 bg-surface-highest/30 rounded-lg border border-surface-highest">
                       <div className="grid grid-cols-2 gap-2">
@@ -413,7 +491,7 @@ export function TaskDetailSheet({
                         <div key={c.id} className="py-2 border-b border-border space-y-1">
                           <div className="flex items-center justify-between">
                             <span className="font-label text-xs  text-primary">{c.author}</span>
-                            <span className="font-label text-[10px] text-outline">
+                            <span className="font-label text-xs text-outline">
                               {new Date(c.created_at).toLocaleString()}
                             </span>
                           </div>
@@ -520,8 +598,7 @@ function EditTaskDialog({
     updateTask.mutate(
       {
         id: task.id,
-        title: title.trim(),
-        body: body.trim() || null,
+        ...(task.github_sync ? {} : { title: title.trim(), body: body.trim() || null }),
         status,
         priority,
         due_at: dueAt || null,
@@ -594,15 +671,17 @@ function EditTaskDialog({
                   aria-label="Title"
                   data-testid="edit-task-title"
                   value={title}
+                  readOnly={Boolean(task.github_sync)}
                   onChange={(e) => setTitle(e.target.value)}
                   className="bg-background border-control-border text-on-surface font-body text-sm"
                 />
               </div>
-              <MarkdownField
+              <MarkdownFormField
                 label="Body"
                 aria-label="Body"
                 data-testid="edit-task-body"
                 value={body}
+                readOnly={Boolean(task.github_sync)}
                 onChange={setBody}
                 rows={4}
               />
@@ -660,6 +739,7 @@ function EditTaskDialog({
                   <Label className="font-label text-xs font-medium text-outline">Project</Label>
                   <Select
                     value={projectId || "__none__"}
+                    disabled={Boolean(task.github_sync)}
                     onValueChange={(v) => setProjectId(v === "__none__" ? "" : v)}
                   >
                     <SelectTrigger
@@ -745,7 +825,12 @@ function EditTaskDialog({
                   flow. Detach it with <code>orc flow attach</code> to use a named flow instead.
                 </p>
               ) : (
-                <FlowPicker value={flowName} onChange={setFlowName} testId="edit-task-flow" />
+                <FlowPicker
+                  value={flowName}
+                  onChange={setFlowName}
+                  testId="edit-task-flow"
+                  projectId={projectId || undefined}
+                />
               )}
               {updateTask.error && (
                 <p role="alert" className="text-sm text-error md:col-span-2">

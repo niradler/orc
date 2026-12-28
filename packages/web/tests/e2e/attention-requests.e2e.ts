@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { HumanRequest } from "@orc/core/human-requests";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { expect, test } from "@playwright/test";
 import { apiGet, apiPost, gotoView, repoRoot, reviewAttentionRequest, tid } from "./_helpers";
 
@@ -7,6 +7,11 @@ test("should review compact requests, preserve masked drafts and return redacted
   page,
   request,
 }) => {
+  const labels: Record<string, string> = {
+    ACCOUNT: "Account",
+    TOKEN: "Access token",
+    ENDPOINT: "Service endpoint",
+  };
   const values = {
     ACCOUNT: "private-account-631",
     TOKEN: "private-token-823",
@@ -33,14 +38,16 @@ test("should review compact requests, preserve masked drafts and return redacted
             {
               name: "ACCOUNT",
               label: "Account",
+              allow_secret_ref: true,
               description: "The account used for this connection.",
             },
             {
               name: "TOKEN",
               label: "Access token",
+              allow_secret_ref: true,
               description: "Used only for this connection check.",
             },
-            { name: "ENDPOINT", label: "Service endpoint" },
+            { name: "ENDPOINT", label: "Service endpoint", allow_secret_ref: true },
           ],
         },
       }),
@@ -49,15 +56,21 @@ test("should review compact requests, preserve masked drafts and return redacted
   page.on("request", (sent) => {
     if (sent.method() === "POST" && /\/human-requests\/[^/]+\/run$/.test(sent.url())) runs++;
   });
-  await gotoView(page, "attention");
+  await gotoView(page, "notifications");
   const card = page.getByTestId(`attention-request-${entries[0]?.id}`);
   const other = page.getByTestId(`attention-request-${entries[1]?.id}`);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
+    // Phones switch from the popover to the full page; wait for the remount.
+    await expect(card).toBeVisible();
     await expect(card.getByTestId("attention-review")).toHaveAttribute("aria-expanded", "false");
     for (const entry of entries) {
-      const bounds = await page.getByTestId(`attention-request-${entry.id}`).boundingBox();
-      expect(bounds?.height).toBeLessThanOrEqual(72);
+      await expect
+        .poll(async () => {
+          const bounds = await page.getByTestId(`attention-request-${entry.id}`).boundingBox();
+          return bounds?.height ?? Number.POSITIVE_INFINITY;
+        })
+        .toBeLessThanOrEqual(72);
     }
     await page.screenshot({
       path: `../../output/playwright/attention-compact-${width}.png`,
@@ -74,11 +87,13 @@ test("should review compact requests, preserve masked drafts and return redacted
     const variable = `ORC_INPUT_${name}`;
     await expect(card.getByTestId(`attention-argument-name-${name}`)).toHaveText(variable);
     await expect(card.getByTestId("attention-command-preview")).toContainText(variable);
-    await expect(input).toHaveAccessibleName(new RegExp(variable));
+    await expect(input).toHaveAccessibleName(labels[name] ?? "");
     await expect(input).toHaveAttribute("type", "password");
     await input.fill(value);
   }
   await reviewAttentionRequest(other);
+  await expect(card).toHaveCount(0);
+  await page.getByTestId("notifications-show-read").click();
   await expect(card.getByTestId("attention-review")).toHaveAttribute("aria-expanded", "false");
   await reviewAttentionRequest(card);
   for (const [name, value] of Object.entries(values))
@@ -120,6 +135,7 @@ test("should review compact requests, preserve masked drafts and return redacted
     await expect(card).not.toContainText(value);
   }
   await page.reload();
+  await page.getByTestId("notifications-show-read").click();
   await expect(card.getByTestId("attention-review")).toHaveAttribute("aria-expanded", "false");
   await reviewAttentionRequest(card);
   await expect(card.getByTestId("attention-command-result")).toContainText(
@@ -127,7 +143,8 @@ test("should review compact requests, preserve masked drafts and return redacted
   );
   await reviewAttentionRequest(other);
   await other.getByTestId("attention-cancel").click();
-  await expect(other).toHaveCount(0);
+  await expect(other.getByTestId("attention-state")).toContainText("Cancelled");
+  await expect(page.locator(`[data-source-id="${entries[1]?.id}"]`)).toBeVisible();
   expect(runs).toBe(1);
 });
 
@@ -157,11 +174,21 @@ for (const width of [320, 390])
           ],
         },
       });
-      await gotoView(page, "attention");
+      await gotoView(page, "notifications");
       const card = page.getByTestId(`attention-request-${entry.id}`);
       await card.getByTestId("attention-review").tap();
+      const selectedRow = page.locator(`[data-source-id="${entry.id}"]`);
+      await expect(selectedRow.getByRole("img", { name: "Unread", exact: true })).toHaveCount(0);
+      await expect(selectedRow).toHaveCount(1);
       await card.getByTestId("attention-argument-ACCOUNT").fill("private-touch-account");
+      await expect(card.getByTestId("attention-argument-ACCOUNT")).toHaveValue(
+        "private-touch-account",
+      );
       await card.getByTestId("attention-argument-KEY").fill("private-touch-key");
+      await expect(card.getByTestId("attention-argument-ACCOUNT")).toHaveValue(
+        "private-touch-account",
+      );
+      await expect(card.getByTestId("attention-argument-KEY")).toHaveValue("private-touch-key");
       for (const name of ["ACCOUNT", "KEY"]) {
         await expect(card.getByTestId(`attention-argument-name-${name}`)).toHaveText(
           `ORC_INPUT_${name}`,
