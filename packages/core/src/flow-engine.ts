@@ -1,4 +1,10 @@
-import type { FlowCondition, FlowDefinition, NumericComparator, NumericOperand } from "./flow.js";
+import type {
+  FlowCondition,
+  FlowDefinition,
+  FlowNode,
+  NumericComparator,
+  NumericOperand,
+} from "./flow.js";
 import type { TaskStatus } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -49,7 +55,17 @@ export type FlowAction =
   | { kind: "complete"; nodeId: string; task_status: TaskStatus }
   | { kind: "halt"; reason: string; task_status: TaskStatus };
 
-export type FlowStep = { state: FlowState; actions: FlowAction[] };
+export type FlowStep = {
+  state: FlowState;
+  actions: FlowAction[];
+  loopVisits?: { nodeId: string; attempt: number; outcome: "body" | "done" | "invalid" }[];
+};
+
+export function gateOutcome(step: FlowStep, nodeId: string, attempt: number) {
+  return (
+    step.loopVisits?.find((v) => v.nodeId === nodeId && v.attempt === attempt)?.outcome ?? "entered"
+  );
+}
 
 export type ConditionContext = {
   outcome: string;
@@ -288,13 +304,51 @@ function cancelActive(
   state.active = keep;
 }
 
-function activate(
-  def: FlowDefinition,
+function checkLoop(
+  loop: NonNullable<FlowNode["loop"]>,
+  target: Target,
   state: FlowState,
   now: number,
-  targets: Target[],
-  actions: FlowAction[],
-): void {
+  index: number,
+) {
+  const { vars } = state;
+  const key = target.to;
+  delete vars[`${key}_index`];
+  if ("for_each" in loop) {
+    delete vars[`${key}_item`];
+    let rows = vars[loop.for_each];
+    // Script Jobs expose stdout as text, including when they emit a JSON array.
+    if (typeof rows === "string") {
+      try {
+        rows = JSON.parse(rows);
+      } catch {
+        return "invalid";
+      }
+    }
+    if (!Array.isArray(rows)) return "invalid";
+    if (index >= rows.length) return "done";
+    vars[`${key}_item`] = rows[index];
+  } else if ("count" in loop) {
+    const count = resolveOperand(loop.count, vars);
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return "invalid";
+    if (index >= count) return "done";
+  } else if (
+    !evaluateCondition(loop.while, {
+      outcome: target.outcome,
+      visits: state.visits,
+      executions: state.executions,
+      vars,
+      elapsed_secs: elapsedSecs(state, now),
+      self: key,
+    })
+  )
+    return "done";
+  vars[`${key}_index`] = index;
+  return "body";
+}
+
+function activate(def: FlowDefinition, now: number, targets: Target[], step: FlowStep): void {
+  const { state, actions } = step;
   const queue: Target[] = [...targets];
   let steps = 0;
 
@@ -386,7 +440,16 @@ function activate(
     if (node.vars) state.vars = { ...state.vars, ...node.vars };
 
     if (node.kind === "gate") {
-      const routed = routeFrom(def, state, now, target.to, "entered");
+      const outcome = node.loop ? checkLoop(node.loop, target, state, now, visits - 1) : "entered";
+      if (outcome !== "entered") {
+        step.loopVisits ??= [];
+        step.loopVisits.push({ nodeId: target.to, attempt: visits, outcome });
+        if (outcome === "invalid") {
+          haltRun(def, state, actions, `invalid_loop_input:${target.to}`);
+          return;
+        }
+      }
+      const routed = routeFrom(def, state, now, target.to, outcome);
       if (!routed.ok) {
         haltRun(def, state, actions, routed.halt);
         return;
@@ -430,9 +493,10 @@ export function startFlow(
     started_at: opts.now,
   };
   const actions: FlowAction[] = [];
-  activate(def, state, opts.now, [{ to: def.entry, from: null, outcome: "start" }], actions);
+  const step: FlowStep = { state, actions };
+  activate(def, opts.now, [{ to: def.entry, from: null, outcome: "start" }], step);
   detectStall(def, state, actions);
-  return { state, actions };
+  return step;
 }
 
 export function advanceFlow(
@@ -485,9 +549,10 @@ export function advanceFlow(
     return { state, actions };
   }
 
-  activate(def, state, opts.now, routed.targets, actions);
+  const step: FlowStep = { state, actions };
+  activate(def, opts.now, routed.targets, step);
   detectStall(def, state, actions);
-  return { state, actions };
+  return step;
 }
 
 /**
@@ -541,6 +606,8 @@ export function describeHalt(reason: string): string {
   const [kind, ...rest] = reason.split(":");
   const detail = rest.join(":");
   switch (kind) {
+    case "invalid_loop_input":
+      return `loop "${detail}" needs a nonnegative integer count or an array for for_each`;
     case "max_visits":
       return `node "${detail}" hit its max_visits cap`;
     case "max_node_executions":

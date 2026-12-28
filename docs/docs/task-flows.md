@@ -36,6 +36,41 @@ Open the saved copy, supply evidence and run it. Simulation checks routing only.
 
 For automation, see [MCP flow tools](./mcp.md#saved-flow-tools) and the [REST endpoints](./api.md#saved-flows).
 
+### Repeat steps in a flow
+
+In **Assistant**, ask for a flow that checks a condition before each pass. Preview the routes and simulate two passes. For example, ask “Repeat a human review twice, then finish.” The review step should appear twice in the simulated path.
+
+Use this definition with [flow_preview](./mcp.md#saved-flow-tools). Simulate it with `{"outcomes":{"review":["continue","continue"]}}`.
+
+```json
+{
+  "name": "two-reviews",
+  "entry": "next",
+  "nodes": {
+    "next": { "kind": "gate", "loop": { "count": 2 } },
+    "review": { "kind": "human", "prompt": "Review this pass.", "outcomes": ["continue"] },
+    "finish": { "kind": "terminal" }
+  },
+  "edges": [
+    { "from": "next", "to": "review", "when": { "outcome": "body" } },
+    { "from": "next", "to": "finish", "when": { "outcome": "done" } },
+    { "from": "review", "to": "next", "when": { "outcome": "continue" } }
+  ]
+}
+```
+
+Choose one `loop` setting. Keep the two gate edges and return the last step of the body to the gate. Route a body step directly to another destination to exit early.
+
+| Setting | When the body runs |
+| --- | --- |
+| `{"count":3}` or `{"count":{"var":"rounds"}}` | Up to the given number of passes, starting at index zero. |
+| `{"while":{"var":"more","eq":true}}` | While the condition matches. Set `more` in the run input and update it from a body step. The condition uses the same rules as an edge, including the incoming outcome. |
+| `{"for_each":"rows"}` | Once per item in order. Supply an array in `rows` or use a variable such as `list_output` containing a JSON array from a script Job. |
+
+The gate named `next` sets `next_index` and, for a collection, `next_item`. A script Job can receive both on stdin with `"inputs":{"index":{"var":"next_index"},"item":{"var":"next_item"}}`. Keep these names reserved. The gate clears them on `done`. A zero count or empty array skips the body. A missing or malformed count or collection halts the run. Check the source variable and ensure JSON output is complete and free of log lines.
+
+Iterations run sequentially. The gate reads the current input on every visit and uses its visit count across the whole run. Keep the collection stable and use a separate gate for each independent loop. Include the final check in `max_visits` and the flow execution limit. Two passes with one body step cost five executions. A limit stops the run even if a while condition stays true.
+
 ## GitHub issues as tasks
 
 Save the GitHub remote in **Projects → Configuration** and enable **Sync repository issues as tasks**. Use **Sync now** on the project’s Tasks page to import open issues. Check the linked issue before queueing work.

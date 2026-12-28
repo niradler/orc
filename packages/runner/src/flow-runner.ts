@@ -22,6 +22,7 @@ import {
   checkFlowTimeout,
   describeHalt,
   exhaustTokenBudget,
+  gateOutcome,
   interruptCommand,
   startFlow,
 } from "@orcai/core/flow-engine";
@@ -707,8 +708,9 @@ function recordPassiveVisits(
   taskId: string,
   def: FlowDefinition,
   before: Record<string, number>,
-  after: Record<string, number>,
+  step: FlowStep,
 ): void {
+  const after = step.state.visits;
   const sqlite = getSqlite();
   for (const [nodeId, count] of Object.entries(after)) {
     const node = def.nodes[nodeId];
@@ -716,13 +718,23 @@ function recordPassiveVisits(
       continue;
     const previous = before[nodeId] ?? 0;
     for (let attempt = previous + 1; attempt <= count; attempt++) {
+      const outcome = gateOutcome(step, nodeId, attempt);
       sqlite
         .query(
           `INSERT INTO flow_node_runs
                (id, flow_run_id, task_id, node_id, node_kind, attempt, status, outcome, started_at, ended_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'succeeded', 'entered', unixepoch(), unixepoch()) ON CONFLICT(flow_run_id, node_id, attempt, retry) DO NOTHING`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch(), unixepoch()) ON CONFLICT(flow_run_id, node_id, attempt, retry) DO NOTHING`,
         )
-        .run(ulid(), flowRunId, taskId, nodeId, node.kind, attempt);
+        .run(
+          ulid(),
+          flowRunId,
+          taskId,
+          nodeId,
+          node.kind,
+          attempt,
+          outcome === "invalid" ? "failed" : "succeeded",
+          outcome,
+        );
     }
   }
 }
@@ -736,7 +748,7 @@ function applyStep(
   step: FlowStep,
 ): void {
   const sqlite = getSqlite();
-  recordPassiveVisits(flowRunId, task.id, def, before.visits, step.state.visits);
+  recordPassiveVisits(flowRunId, task.id, def, before.visits, step);
 
   for (const action of step.actions) {
     applyAction(effects, flowRunId, def, task, step.state, action);

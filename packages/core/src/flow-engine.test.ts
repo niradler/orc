@@ -825,3 +825,97 @@ describe("all builtin flows", () => {
     }
   });
 });
+
+describe("configurable loop gate", () => {
+  function graph(loop: unknown, max_visits = 6) {
+    return {
+      name: "repeat",
+      entry: "next",
+      nodes: {
+        next: { kind: "gate", loop, max_visits },
+        work: { kind: "human", outcomes: ["again", "stop"] },
+        end: { kind: "terminal" },
+      },
+      edges: [
+        { from: "next", to: "work", when: { outcome: "body" } },
+        { from: "next", to: "end", when: { outcome: "done" } },
+        { from: "work", to: "next", when: { outcome: "again" } },
+        { from: "work", to: "end", when: { outcome: "stop" } },
+      ],
+    };
+  }
+  const again = () => ({ outcome: "again" });
+
+  test("counts from zero and includes the final gate check in the budget", () => {
+    const result = drive(def(graph({ count: { var: "size" } })), again, { vars: { size: 3 } });
+    expect(result.trail).toEqual(["work", "work", "work"]);
+    expect(result.state.executions).toBe(7);
+    expect(result.state.status).toBe("completed");
+    expect(drive(def(graph({ count: 0 })), again).trail).toEqual([]);
+    for (const size of [undefined, -1, 1.5, "3"]) {
+      const invalid = drive(def(graph({ count: { var: "size" } })), again, { vars: { size } });
+      expect(invalid.state.halt_reason).toBe("invalid_loop_input:next");
+    }
+    expect(drive(def(graph({ count: 3 })), () => ({ outcome: "stop" })).trail).toEqual(["work"]);
+  });
+
+  test("while checks before entry, sees reports and respects limits", () => {
+    const flow = def(graph({ while: { var: "more", eq: true } }, 3));
+    expect(drive(flow, again).trail).toEqual([]);
+    const result = drive(flow, (_, n) => ({ outcome: "again", vars: { more: n < 2 } }), {
+      vars: { more: true },
+    });
+    expect(result.trail).toEqual(["work", "work"]);
+    expect(result.state.status).toBe("completed");
+    expect(drive(flow, again, { vars: { more: true } }).state.halt_reason).toBe("max_visits:next");
+  });
+
+  test("while can use the incoming outcome and a command metric", () => {
+    const flow = def(
+      graph({
+        while: {
+          any: [{ outcome: "start" }, { all: [{ outcome: "again" }, { var: "score", lt: 2 }] }],
+        },
+      }),
+    );
+    const result = drive(flow, (_, n) => ({ outcome: "again", vars: { score: n } }));
+    expect(result.trail).toEqual(["work", "work"]);
+    expect(result.state.status).toBe("completed");
+  });
+
+  test("for each survives serialization, preserves item types and clears bindings on done", () => {
+    const flow = def(graph({ for_each: "rows" }));
+    const rows = [false, null, { a: 1 }];
+    let step = startFlow(flow, { now: NOW, vars: { rows } });
+    for (const [index, item] of rows.entries()) {
+      expect(step.state.vars).toMatchObject({ next_index: index, next_item: item });
+      step = advanceFlow(
+        flow,
+        JSON.parse(JSON.stringify(step.state)),
+        { nodeId: "work", attempt: index + 1, outcome: "again" },
+        { now: NOW },
+      );
+    }
+    expect(step.state.status).toBe("completed");
+    expect(step.state.vars).toEqual({ rows });
+    expect(drive(flow, again, { vars: { rows: [] } }).trail).toEqual([]);
+    for (const value of [undefined, "bad", "{}", 3]) {
+      expect(drive(flow, again, { vars: { rows: value } }).state.halt_reason).toBe(
+        "invalid_loop_input:next",
+      );
+    }
+  });
+
+  test("rejects invalid modes, conditions and missing routes", () => {
+    for (const loop of [
+      { count: -1 },
+      { count: 1, while: { always: true } },
+      { while: { visits: { node: "missing", lt: 2 } } },
+    ]) {
+      expect(parseFlowDefinition(graph(loop)).ok).toBe(false);
+    }
+    const raw = graph({ count: 2 });
+    raw.edges.splice(1, 1);
+    expect(parseFlowDefinition(raw).ok).toBe(false);
+  });
+});

@@ -151,6 +151,14 @@ export const FlowJoinSchema = z.strictObject({
 });
 export type FlowJoin = z.infer<typeof FlowJoinSchema>;
 
+const LoopSchema = z.union([
+  z.strictObject({
+    count: z.union([z.number().int().nonnegative(), z.strictObject({ var: z.string().min(1) })]),
+  }),
+  z.strictObject({ while: FlowConditionSchema }),
+  z.strictObject({ for_each: z.string().min(1) }),
+]);
+
 export const FlowNodeSchema = z.strictObject({
   kind: FlowNodeKindSchema,
   description: z.string().optional(),
@@ -183,6 +191,8 @@ export const FlowNodeSchema = z.strictObject({
   // the node timeout — never from an edge condition, which stays declarative.
   command: z.string().min(1).max(4000).optional(),
   metric_pattern: z.string().max(500).optional(),
+
+  loop: LoopSchema.optional(),
 
   // routing
   require_summary: z.boolean().optional(),
@@ -298,6 +308,30 @@ export function validateFlowGraph(def: FlowDefinition): FlowValidationIssue[] {
 
   for (const [id, node] of Object.entries(def.nodes)) {
     const outs = outgoing.get(id) ?? [];
+
+    if (node.loop) {
+      const path = `nodes.${id}.loop`;
+      if (node.kind !== "gate" || node.routing === "all" || node.outcomes) {
+        issues.push({
+          path,
+          message: "loop requires a gate with first routing and fixed outcomes",
+        });
+      }
+      if (
+        outs.length !== 2 ||
+        !["body", "done"].every((outcome) =>
+          outs.some((e) => e.when && "outcome" in e.when && e.when.outcome === outcome),
+        )
+      ) {
+        issues.push({ path, message: "loop needs exactly two edges with outcomes body and done" });
+      }
+      if ("while" in node.loop) {
+        for (const referenced of visitsNodesIn(node.loop.while)) {
+          if (!def.nodes[referenced])
+            issues.push({ path, message: `visits references unknown node "${referenced}"` });
+        }
+      }
+    }
 
     if (node.kind === "terminal") {
       if (outs.length > 0) {

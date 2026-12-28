@@ -308,3 +308,43 @@ test("signed delivery matches only a correlated run and commits once across retr
     ).status,
   ).toBe(400);
 }, 15000);
+
+test("loop gates feed each JSON job result to the next job via stdin", async () => {
+  const list = await job("list-items", {
+    command: `bun -e 'console.log(JSON.stringify(["a","b"]))'`,
+  });
+  const processRow = await job("process-row", {
+    command: `bun -e 'const {item,index}=JSON.parse(await Bun.stdin.text()); if (["a","b"][index]!==item) process.exit(1); console.log(index,item)'`,
+  });
+  const flow_id = await save({
+    name: "loop-jobs",
+    entry: "list",
+    nodes: {
+      list: { kind: "job", job_id: list },
+      next: { kind: "gate", loop: { for_each: "list_output" } },
+      work: {
+        kind: "job",
+        job_id: processRow,
+        inputs: { item: { var: "next_item" }, index: { var: "next_index" } },
+      },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      { from: "list", to: "next", when: passed },
+      { from: "next", to: "work", when: { outcome: "body" } },
+      { from: "next", to: "done", when: { outcome: "done" } },
+      { from: "work", to: "next", when: passed },
+    ],
+  });
+  const { id } = await post("/factory/runs", { project_id, flow_id, key: "loop-jobs" });
+  const run = await finish(id);
+  expect(run.reason).toBeNull();
+  expect(run.status).toBe("completed");
+  expect(
+    run.steps
+      .filter((s) => s.node_id === "next")
+      .sort((a, b) => a.attempt - b.attempt)
+      .map((s) => s.outcome),
+  ).toEqual(["body", "body", "done"]);
+  expect(run.steps.filter((s) => s.node_id === "work")).toHaveLength(2);
+});
