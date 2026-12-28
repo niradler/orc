@@ -81,7 +81,7 @@ Task IDs accept the full ULID or its last 6 characters.
 | `orc task review <id>` | Submit for review |
 | `orc task approve <id>` | `-c, --comment` |
 | `orc task reject <id>` | `-r, --reason` |
-| `orc task move <id>` | `--to <url>` (required): destination API base such as `https://orc.example.com` or `host:port`; `--to-secret <secret>` when the destination token differs from `ORC_API_SECRET`. Copies the task, its comments and links, then deletes it here. See [Move a project to the server](./self-hosted.md#move-a-project-to-the-server) |
+| `orc task move <id>` | `--to <url>` (required): destination API base such as `https://orc.example.com` or loopback `127.0.0.1:7700`. Use HTTPS for remote hosts and set `ORC_TO_SECRET` or pass `--to-secret <secret>` for destination authentication. Copies the task, its comments and links, then deletes it here. See [Move a project to the server](./self-hosted.md#move-a-project-to-the-server) |
 | `orc task delete <id>` | |
 
 Status values: `todo`, `doing`, `review`, `changes_requested`, `blocked`, `done`, `cancelled`.

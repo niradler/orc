@@ -1,13 +1,13 @@
-/** Destination for `orc task move --to`. A URL or host:port, the same target as `ORC_API_BASE`. */
+/** Task contents and destination credentials require TLS outside loopback. */
 export function resolveRemoteBase(target: string): string {
   const value = target.trim();
-  if (/^https?:\/\//i.test(value)) return value.replace(/\/+$/, "").replace(/\/api$/, "");
-  const match = /^(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/.exec(value);
-  if (match?.[1] && match[2]) {
-    const port = Number(match[2]);
-    if (port >= 1 && port <= 65535) return `http://${match[1]}:${port}`;
-  }
-  throw new Error(
-    `No connection profile named "${value}". Pass the destination API base, the same value as ORC_API_BASE (https://orc.example.com or 127.0.0.1:7700).`,
-  );
+  const raw = /^(?:\[[^\]]+\]|[\w.-]+):\d{1,5}$/.test(value) ? `http://${value}` : value;
+  if (!/^https?:\/\//i.test(raw) || !URL.canParse(raw))
+    throw new Error("Pass an ORC_API_BASE URL or loopback host:port");
+  const url = new URL(raw);
+  if (url.username || url.password || url.search || url.hash)
+    throw new Error("Destination must not include credentials, a query or a fragment");
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+    throw new Error("Use HTTPS for a remote destination");
+  return url.href.replace(/\/+$/, "").replace(/\/api$/, "");
 }

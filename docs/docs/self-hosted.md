@@ -32,16 +32,16 @@ Keep local and server projects distinct: a project path is interpreted on the ex
 
 ## Move a project to the server
 
-Export the project on the laptop and import the bundle on the server. Point the second command at the server with `ORC_API_BASE` and `ORC_API_SECRET`, or an access token.
+Set the destination token in `ORC_API_SECRET` for the import command only. Export the project on the laptop and import the bundle on the server. Point the second command at the server with `ORC_API_BASE` and `ORC_API_SECRET`, or an access token.
 
 ```bash
 orc export -p my-app > bundle.json
-ORC_API_BASE=https://orc.example.com ORC_API_SECRET=<token> orc import bundle.json
+ORC_API_BASE=https://orc.example.com orc import bundle.json
 ```
 
 The bundle carries the project's settings (folder, Git remote, tags, worker limit), its tasks with status, comments and links, memories, jobs, webhooks, flows and agent rules, and the chat channels that target the project. Importing the same bundle again updates the matching project, tasks and jobs instead of duplicating them.
 
-Secrets stay behind. Webhook signing secrets and tokens, channel credentials, secret job environment values and project secrets are not written to the bundle. `orc export` lists them, and `orc import` repeats the list under `Needs re-entry`:
+Only import bundles from trusted sources. Review commands, flows, paths and free text before sharing or importing them. These can contain sensitive data. Webhook signing secrets and tokens, channel credentials, secret job environment values and project secrets are not written to the bundle. `orc export` lists them, and `orc import` repeats the list under `Needs re-entry`:
 
 | Needs re-entry | What to do on the server |
 | --- | --- |
@@ -50,9 +50,9 @@ Secrets stay behind. Webhook signing secrets and tokens, channel credentials, se
 | Job environment values | Add the values to the job's environment on the server. Secret entries appear in the list by name. |
 | Project secrets | Add each name under the project's **Secrets** step in **Projects**, or under **Settings → Workspace → Secrets**. Jobs whose environment references `project/<name>` run once the secret exists. |
 
-Paths inside the bundle are laptop paths. Before running jobs on the server, check each job's working folder, watch path and host setting, the project's folder and the folder of any imported agent rule. Rules are skipped when their folder does not exist on the server. Agent routines, sessions, GitHub sync state and the project's execution host stay on the laptop.
+Import disables task auto-start, imported jobs, new webhooks, new channels and imported rules. Review them before enabling them. Existing channels are skipped. Flows are installed in the ORC user flow directory. Paths inside the bundle are laptop paths. Before running jobs on the server, check each job's working folder, watch path and host setting, the project's folder and the folder of any imported agent rule. Rules are skipped when their folder does not exist on the server. Agent routines, sessions, GitHub sync state and the project's execution host stay on the laptop.
 
-To move a single task instead of the whole project, run `orc task move <id> --to https://orc.example.com`. The task, its comments and its links are copied to the destination, then the task is deleted on the laptop. Pass `--to-secret` when the destination uses a different token than `ORC_API_SECRET`.
+To move a single task instead of the whole project, run `orc task move <id> --to https://orc.example.com`. The task, its comments and its links are copied to the destination, then the task is deleted on the laptop. Set `ORC_TO_SECRET` for an authenticated destination. The source token is never reused automatically. Use HTTPS outside loopback. If the task ID already exists, the move stops. If a link cannot be restored or verification fails, check both copies before retrying.
 
 `orc mem export` and `orc mem import` read and write the memory folder on the machine running the CLI and send the file contents to the server, so the same commands move memories between installations.
 

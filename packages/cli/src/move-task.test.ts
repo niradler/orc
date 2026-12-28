@@ -1,10 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOrcClient } from "@orcai/sdk/client";
 import { moveTask } from "./move-task.js";
 import { resolveRemoteBase } from "./remote-target.js";
 
 const secret = "move-secret";
+const home = mkdtempSync(join(tmpdir(), "orc-move-"));
 const servers: Array<ReturnType<typeof Bun.spawn>> = [];
 
 // Each ORC keeps its database in memory: the test only exercises the HTTP flow, and an
@@ -14,6 +17,7 @@ async function start(name: string): Promise<string> {
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== "ORC_API_BASE") env[key] = value;
   }
+  env.ORC_HOME = join(home, name);
   env.ORC_DB_PATH = ":memory:";
   env.ORC_API_SECRET = secret;
   const proc = Bun.spawn(["bun", join(import.meta.dir, "move-task-server.ts")], {
@@ -52,11 +56,14 @@ afterAll(async () => {
     server.kill();
     await server.exited;
   }
+  rmSync(home, { recursive: true, force: true });
 });
 describe("remote target", () => {
   test("should accept an API base or host:port and reject a profile name", () => {
     expect(resolveRemoteBase("https://orc.example.com/api/")).toBe("https://orc.example.com");
     expect(resolveRemoteBase("127.0.0.1:7711")).toBe("http://127.0.0.1:7711");
+    expect(() => resolveRemoteBase("http://remote.example")).toThrow();
+    expect(() => resolveRemoteBase("https://user:pass@remote.example")).toThrow();
     expect(() => resolveRemoteBase("cloud")).toThrow(/ORC_API_BASE/);
   });
 });
@@ -85,6 +92,38 @@ describe("task move", () => {
     });
     expect(comment.status).toBe(201);
 
+    await expect(moveTask({ source, destination: source, taskId: task.data.id })).rejects.toThrow(
+      /already exists/,
+    );
+    expect((await source.tasks.get(task.data.id)).data?.title).toBe("Carry this task");
+
+    const unauthorized = Bun.spawn(
+      [
+        "bun",
+        join(import.meta.dir, "index.ts"),
+        "task",
+        "move",
+        task.data.id,
+        "--to",
+        destinationUrl,
+      ],
+      {
+        env: {
+          ...process.env,
+          ORC_API_BASE: sourceUrl,
+          ORC_API_SECRET: secret,
+          ORC_TO_SECRET: "",
+          ORC_HOME: home,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(await unauthorized.exited).not.toBe(0);
+    expect(await new Response(unauthorized.stderr).text()).toMatch(
+      /unauthorized|invalid.*secret|authentication/i,
+    );
+    expect((await source.tasks.get(task.data.id)).data?.title).toBe("Carry this task");
     const moved = await moveTask({ source, destination, taskId: task.data.id });
     expect(moved.source_deleted).toBe(true);
     expect(moved.counts.tasks).toBe(1);

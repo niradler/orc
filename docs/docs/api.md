@@ -106,8 +106,8 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `GET` | `/tasks/{id}/goal` | The goal attached to a task, or null |
 | `GET` | `/tags` | Unique tags across resources |
 | `GET` | `/search` | Search all projects and resources |
-| `POST` | `/export` | Bundle a project (`{"project": "<name or id>"}`) or one task (`{"task": "<id>"}`) without secrets. The response is the bundle; `needs_reentry` lists what was left out |
-| `POST` | `/import` | Import a bundle from `/export`. Returns counts, skipped items, secrets issued for new webhooks and the `needs_reentry` list |
+| `POST` | `/export` | Bundle a project (`{"project": "<name or id>"}`) or one task (`{"task": "<id>"}`) with managed credentials removed. Review free text before sharing. `needs_reentry` lists what was left out |
+| `POST` | `/import` | Import a trusted bundle from `/export`. Jobs, task auto-start, new channels, new webhooks and imported rules start disabled. Returns counts, skipped items, secrets issued for new webhooks and the `needs_reentry` list |
 
 Use `GET /workspaces` to check the execution folder before starting work. See [workspace settings](./configuration.md#project-workspace-environment) for setup scripts, environment variables and ports. See [Move a project to the server](./self-hosted.md#move-a-project-to-the-server) for the transfer flow.
 

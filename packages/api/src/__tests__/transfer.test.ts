@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getUserFlowsDir, reloadFlows } from "@orcai/core/flow-service";
+import { reloadFlows } from "@orcai/core/flow-service";
 import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
 import { ChannelStore } from "@orcai/db/channels";
 import { getSqlite } from "@orcai/db/client";
@@ -20,7 +20,6 @@ const projectSecret = "project-secret-value";
 let app: ReturnType<typeof createApp>;
 
 beforeAll(() => {
-  rmSync(join(getUserFlowsDir(), flowName), { recursive: true, force: true });
   rmSync(scope, { recursive: true, force: true });
   mkdirSync(join(scope, ".orc", "flows", flowName), { recursive: true });
   writeFileSync(
@@ -36,13 +35,13 @@ beforeAll(() => {
       edges: [{ from: "work", to: "done", when: { outcome: "ok" } }],
     }),
   );
-  reloadFlows();
   app = setupTestApp();
+  reloadFlows();
 });
 
 afterAll(() => {
   teardownTestApp();
-  rmSync(join(getUserFlowsDir(), flowName), { recursive: true, force: true });
+
   rmSync(scope, { recursive: true, force: true });
   reloadFlows();
 });
@@ -240,6 +239,9 @@ describe("project export and import", () => {
       "Initial policy",
     );
 
+    getSqlite()
+      .query("UPDATE projects SET git_remote_url=? WHERE id=?")
+      .run("https://user:private@github.com/acme/app.git?token=private", project.id);
     const exported = await req(app, "POST", "/export", { project: "transfer-proj" });
     expect(exported.status).toBe(200);
     const bundle = await exported.json();
@@ -296,6 +298,10 @@ describe("project export and import", () => {
     expect(bundle.rules).toHaveLength(1);
 
     wipe();
+    const invalid = structuredClone(bundle);
+    invalid.memories[0].name = "invalid/name";
+    expect((await req(app, "POST", "/import", invalid)).status).toBe(400);
+    expect(getSqlite().query("SELECT id FROM projects").get()).toBeNull();
     const imported = await req(app, "POST", "/import", bundle);
     expect(imported.status).toBe(200);
     const result = await imported.json();
@@ -367,7 +373,7 @@ describe("project export and import", () => {
       env_vars: null,
       environment: JSON.stringify([{ name: "REGION", value: "eu-west-1", secret: false }]),
       settings: JSON.stringify({ timezone: "Europe/Berlin" }),
-      enabled: 1,
+      enabled: 0,
     });
     expect(jobRow("deploy-transfer")).toEqual({
       command: "echo deploy",
@@ -387,6 +393,8 @@ describe("project export and import", () => {
         ?.enabled,
     ).toBe(0);
     expect(new RuleStore(db).active(scope)[0]?.policy?.rules[0]?.id).toBe("deny-delete");
+    expect(new RuleStore(db).active(scope)[0]?.policy?.rules[0]?.enabled).toBe(false);
+    expect(db.query("SELECT enabled FROM webhooks").get()).toEqual({ enabled: 0 });
     expect(bundle.project.settings.git_remote_url).toBe("https://github.com/acme/app.git");
 
     // Secrets entered on this installation after the first import survive a re-import of the

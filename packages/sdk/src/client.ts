@@ -255,7 +255,11 @@ async function call<T>(
     const res = await fetch(url, {
       method,
       headers,
-      ...(headers["X-ORC-Memory-Operator"] ? { redirect: "error" as const } : {}),
+      ...(headers["X-ORC-Memory-Operator"] ||
+      path === "/api/import" ||
+      path.startsWith("/api/memory-transfer/")
+        ? { redirect: "error" as const }
+        : {}),
       ...(body !== undefined ? { body: form ? body : JSON.stringify(body) } : {}),
     });
 
@@ -671,38 +675,38 @@ export function createOrcClient(options?: OrcClientOptions) {
 
       previewImport: (
         project_id: string,
-        files: Array<{ file: string; content: string }>,
+        files: string | Array<{ file: string; content: string }>,
         dir?: string,
       ) =>
         c<MemoryImportPreview>("POST", "/memory-transfer/import/preview", {
           project_id,
-          files,
+          ...(typeof files === "string" ? { dir: files } : { files }),
           ...(dir ? { dir } : {}),
         }),
 
       importNative: (
         project_id: string,
-        files: Array<{ file: string; content: string }>,
+        files: string | Array<{ file: string; content: string }>,
         memories: Array<{ name: string; replace?: boolean | undefined }>,
         dir?: string,
       ) =>
         c<MemoryImportResult>("POST", "/memory-transfer/import", {
           project_id,
-          files,
+          ...(typeof files === "string" ? { dir: files } : { files }),
           memories,
           ...(dir ? { dir } : {}),
         }),
 
       previewExport: (
         project_id: string,
-        files: Array<{ file: string; content: string }>,
+        files: string | Array<{ file: string; content: string }>,
         names?: string[],
         dir?: string,
         index?: boolean,
       ) =>
         c<MemoryExportPlan>("POST", "/memory-transfer/export/preview", {
           project_id,
-          files,
+          ...(typeof files === "string" ? { dir: files } : { files }),
           names,
           ...(dir ? { dir } : {}),
           ...(index ? { index } : {}),
@@ -710,7 +714,7 @@ export function createOrcClient(options?: OrcClientOptions) {
 
       exportNative: (
         project_id: string,
-        files: Array<{ file: string; content: string }>,
+        files: string | Array<{ file: string; content: string }>,
         input: {
           names?: string[] | undefined;
           overwrite?: string[] | undefined;
@@ -724,7 +728,11 @@ export function createOrcClient(options?: OrcClientOptions) {
             files?: Array<{ name: string; file: string; content: string; replaced: boolean }>;
             index_content?: string | null;
           }
-        >("POST", "/memory-transfer/export", { project_id, files, ...input }),
+        >("POST", "/memory-transfer/export", {
+          project_id,
+          ...(typeof files === "string" ? { dir: files } : { files }),
+          ...input,
+        }),
     },
 
     scratchpads: {

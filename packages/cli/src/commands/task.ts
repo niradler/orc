@@ -1,4 +1,3 @@
-import { loadConfig } from "@orcai/core/config";
 import type { GithubTaskSync } from "@orcai/core/github-sync";
 import { shortId } from "@orcai/core/ids";
 import { createOrcClient } from "@orcai/sdk/client";
@@ -398,7 +397,7 @@ export function taskCommand() {
     .command("move <id>")
     .description("Move a task to another ORC. --to is an API base URL or host:port (ORC_API_BASE).")
     .requiredOption("--to <target>", "Destination API base, for example https://orc.example.com")
-    .option("--to-secret <secret>", "Destination bearer token; defaults to the current API secret")
+    .option("--to-secret <secret>", "Destination bearer token (defaults to ORC_TO_SECRET)")
     .action(async (id: string, opts: { to: string; toSecret?: string }) => {
       const source = createOrcClient({ source: "cli" });
       const full = await resolveTaskId(source, id);
@@ -413,17 +412,18 @@ export function taskCommand() {
         process.exitCode = 1;
         return;
       }
-      const secret = opts.toSecret ?? loadConfig().api.secret;
       const destination = createOrcClient({
         baseUrl,
         source: "cli",
-        ...(secret ? { secret } : {}),
+        secret: opts.toSecret ?? process.env.ORC_TO_SECRET ?? "",
+        actor: {},
       });
       try {
         const result = await moveTask({ source, destination, taskId: full });
+        if (!result.source_deleted) process.exitCode = 1;
         if (isJson()) return jsonOut(result);
         console.log(
-          `Moved ${shortId(full)} to ${baseUrl}${result.project_name ? ` (${result.project_name})` : ""}`,
+          `${result.source_deleted ? "Moved" : "Copied"} ${shortId(full)} to ${baseUrl}${result.project_name ? ` (${result.project_name})` : ""}`,
         );
         if (!result.source_deleted)
           console.error(`Imported, but the source task was not deleted: ${result.delete_error}`);

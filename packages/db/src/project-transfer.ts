@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChannelConnection } from "@orcai/core/channels";
 import { NotFoundError, ValidationError } from "@orcai/core/errors";
@@ -25,8 +25,8 @@ import { MemoryStore } from "./memories.js";
 import { ProjectSecretStore } from "./project-secrets.js";
 import { RuleStore } from "./rules.js";
 
-const SECRET_ENV = /(secret|password|passwd|credential|private[-_]?key|api[-_]?key)/i;
-const TOKEN_ENV = /(^|[_-])token($|[_-])/i;
+const SECRET_ENV =
+  /(secret|password|passwd|credential|private[-_]?key|api[-_]?key|access[-_]?key|token|database_url|authorization)/i;
 
 type TaskRow = {
   id: string;
@@ -108,7 +108,7 @@ function asJson<T>(value: unknown, fallback: T): T {
 }
 
 function secretEnvKey(key: string): boolean {
-  return SECRET_ENV.test(key) || TOKEN_ENV.test(key);
+  return SECRET_ENV.test(key);
 }
 
 function reentry(kind: NeedsReentry["kind"], entryName: string, field: string): NeedsReentry {
@@ -133,6 +133,17 @@ function projectById(db: Database, projectId: string): ProjectRow {
   return project;
 }
 
+function safeRemote(value: string | null): string | null {
+  if (!value?.includes("://")) return value;
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.protocol !== "ssh:") url.username = "";
+  url.password = "";
+  url.search = "";
+  url.hash = "";
+  return url.href;
+}
+
 function bundleProject(project: ProjectRow): NonNullable<ProjectBundle["project"]> {
   return {
     id: project.id,
@@ -141,7 +152,7 @@ function bundleProject(project: ProjectRow): NonNullable<ProjectBundle["project"
     status: project.status,
     settings: {
       scope: project.scope,
-      git_remote_url: project.git_remote_url,
+      git_remote_url: safeRemote(project.git_remote_url),
       tags: asJson<string[] | null>(project.tags, null),
       obsidian_path: project.obsidian_path,
       max_workers: project.max_workers,
@@ -155,7 +166,7 @@ function taskBundle(row: TaskRow): ProjectBundle["tasks"][number] {
     id: row.id,
     title: row.title,
     body: row.body,
-    git_repo: row.git_repo,
+    git_repo: safeRemote(row.git_repo),
     git_branch: row.git_branch,
     git_worktree: row.git_worktree,
     github_issue: row.github_issue,
@@ -518,13 +529,6 @@ function insertComment(
   return true;
 }
 
-function writeProjectFlow(scope: string | null, definition: { name: string }) {
-  if (!scope || !existsSync(scope)) return;
-  const dir = join(scope, ".orc", "flows", definition.name);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "flow.json"), `${JSON.stringify(definition, null, 2)}\n`);
-}
-
 function emptyResult(needs: NeedsReentry[]): ImportResult {
   return {
     project_id: null,
@@ -553,6 +557,87 @@ export function importBundle(
   hooks?: { onJob?: (job: Record<string, unknown>) => void },
 ): ImportResult {
   const bundle = ProjectBundleSchema.parse(raw);
+  const touchedJobs: string[] = [];
+  const result = db.transaction(() => importRecords(db, bundle, touchedJobs)).immediate();
+  let wroteFlow = false;
+  for (const flow of bundle.flows) {
+    const parsed = parseFlowDefinition(flow.definition);
+    if (!parsed.ok) {
+      result.skipped.push({ kind: "flow", name: flow.name, reason: parsed.errors.join("; ") });
+      continue;
+    }
+    const definition = parsed.definition;
+    if (definition.name in BUILTIN_FLOW_SOURCES) {
+      result.skipped.push({
+        kind: "flow",
+        name: definition.name,
+        reason: "Built-in flow already exists on the destination",
+      });
+      continue;
+    }
+    const current = readFlow(definition.name);
+    if (current && JSON.stringify(current.definition) === JSON.stringify(definition)) {
+      continue;
+    }
+    if (current?.source === "builtin") {
+      result.skipped.push({
+        kind: "flow",
+        name: definition.name,
+        reason: "Built-in flow already exists on the destination",
+      });
+      continue;
+    }
+    try {
+      if (!current) createFlow(definition);
+      else {
+        result.skipped.push({
+          kind: "flow",
+          name: definition.name,
+          reason: "A different flow with this name already exists",
+        });
+        continue;
+      }
+      wroteFlow = true;
+      result.counts.flows += 1;
+    } catch (error) {
+      result.skipped.push({
+        kind: "flow",
+        name: definition.name,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  if (wroteFlow) reloadFlows();
+
+  if (hooks?.onJob) {
+    for (const jobId of touchedJobs) {
+      const job = db
+        .query<Record<string, unknown>, [string]>("SELECT * FROM jobs WHERE id=?")
+        .get(jobId);
+      if (job) hooks.onJob(job);
+    }
+  }
+  return result;
+}
+
+function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[]): ImportResult {
+  if (!bundle.project) throw new ValidationError("Missing source project");
+  if (bundle.kind === "task") {
+    const [task] = bundle.tasks;
+    if (
+      !task ||
+      bundle.tasks.length !== 1 ||
+      !bundle.project ||
+      bundle.jobs.length ||
+      bundle.rules.length ||
+      bundle.channels.length ||
+      bundle.webhooks.length ||
+      bundle.memories.length
+    )
+      throw new ValidationError("Invalid single-task bundle");
+    if (db.query("SELECT 1 FROM tasks WHERE id=?").get(task.id))
+      throw new ValidationError("Task already exists on the destination");
+  }
   const result = emptyResult(bundle.needs_reentry);
   const project = bundle.project;
   let projectId: string | null = null;
@@ -605,8 +690,9 @@ export function importBundle(
     const owner = db
       .query<{ project_id: string | null }, [string]>("SELECT project_id FROM tasks WHERE id=?")
       .get(task.id);
-    let taskId = task.id;
-    if (owner && owner.project_id !== projectId) taskId = ulid();
+    const taskId = task.id;
+    if (owner && owner.project_id !== projectId)
+      throw new ValidationError("Task ID belongs to another project");
     taskIds.set(task.id, taskId);
     const values = [
       task.title,
@@ -628,16 +714,16 @@ export function importBundle(
       task.agent_backend,
       task.agent_model,
       task.max_review_rounds,
-      task.auto_start ? 1 : 0,
+      0,
       task.flow_name,
       task.flow_override == null ? null : JSON.stringify(task.flow_override),
       task.updated_at,
     ];
-    if (owner && taskId === task.id) {
+    if (owner) {
       db.query(
         `UPDATE tasks SET title=?, body=?, project_id=?, git_repo=?, git_branch=?, git_worktree=?, github_issue=?, github_pr=?, status=?, priority=?, progress=?, due_at=?, tags=?, author=?, skill_name=?, required_review=?, agent_backend=?, agent_model=?, max_review_rounds=?, auto_start=?, flow_name=?, flow_override=?, updated_at=? WHERE id=?`,
       ).run(...values, taskId);
-    } else if (!owner || taskId !== task.id) {
+    } else {
       db.query(
         `INSERT INTO tasks (title, body, project_id, git_repo, git_branch, git_worktree, github_issue, github_pr, status, priority, progress, due_at, tags, author, skill_name, required_review, agent_backend, agent_model, max_review_rounds, auto_start, flow_name, flow_override, updated_at, id, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -647,7 +733,7 @@ export function importBundle(
   }
 
   const jobIds = new Map<string, string>();
-  const touchedJobs: string[] = [];
+
   for (const job of bundle.jobs) {
     if (!projectId) {
       result.skipped.push({ kind: "job", name: job.name, reason: "Bundle has no project" });
@@ -685,17 +771,11 @@ export function importBundle(
           "SELECT env_vars, environment FROM jobs WHERE id=?",
         )
         .get(id);
-      const keptSecrets =
-        job.environment === null
-          ? []
-          : asJson<JobEnvironment | null>(existing?.environment, null)?.filter(
-              (entry) => entry.secret && !environment.some((item) => item.name === entry.name),
-            );
+      const keptSecrets = asJson<JobEnvironment | null>(existing?.environment, null)?.filter(
+        (entry) => entry.secret && !environment.some((item) => item.name === entry.name),
+      );
       if (keptSecrets?.length) environment = [...environment, ...keptSecrets];
-      const existingEnv =
-        job.env_vars === null
-          ? null
-          : asJson<Record<string, string> | null>(existing?.env_vars, null);
+      const existingEnv = asJson<Record<string, string> | null>(existing?.env_vars, null);
       if (existingEnv)
         for (const [key, value] of Object.entries(existingEnv))
           if (secretEnvKey(key) && !(key in (envVars ?? {})))
@@ -720,7 +800,7 @@ export function importBundle(
       job.working_dir,
       job.notify_on,
       job.notify_channel,
-      job.enabled ? 1 : 0,
+      0,
       projectId,
       job.settings ? JSON.stringify(job.settings) : null,
       environment.length ? JSON.stringify(environment) : null,
@@ -801,7 +881,9 @@ export function importBundle(
   for (const link of bundle.links) {
     const present = (taskId: string) =>
       taskIds.get(taskId) ??
-      (db.query("SELECT 1 FROM tasks WHERE id=?").get(taskId) ? taskId : null);
+      (db.query("SELECT 1 FROM tasks WHERE id=? AND project_id=?").get(taskId, projectId)
+        ? taskId
+        : null);
     const from = present(link.from_task_id);
     const to = present(link.to_task_id);
     if (!from || !to) {
@@ -848,7 +930,7 @@ export function importBundle(
           encryptSecret(secret),
           JSON.stringify(hook.events),
           JSON.stringify(hook.actions),
-          hook.enabled ? 1 : 0,
+          0,
         );
         result.issued.push({ kind: "webhook", name: hook.name, token, secret });
         result.counts.webhooks += 1;
@@ -876,58 +958,6 @@ export function importBundle(
     }
   }
 
-  let wroteFlow = false;
-  for (const flow of bundle.flows) {
-    const parsed = parseFlowDefinition(flow.definition);
-    if (!parsed.ok) {
-      result.skipped.push({ kind: "flow", name: flow.name, reason: parsed.errors.join("; ") });
-      continue;
-    }
-    const definition = parsed.definition;
-    if (definition.name in BUILTIN_FLOW_SOURCES) {
-      result.skipped.push({
-        kind: "flow",
-        name: definition.name,
-        reason: "Built-in flow already exists on the destination",
-      });
-      continue;
-    }
-    const current = readFlow(definition.name);
-    if (current && JSON.stringify(current.definition) === JSON.stringify(definition)) {
-      if (flow.source === "project") writeProjectFlow(project?.settings.scope ?? null, definition);
-      continue;
-    }
-    if (current?.source === "builtin") {
-      result.skipped.push({
-        kind: "flow",
-        name: definition.name,
-        reason: "Built-in flow already exists on the destination",
-      });
-      continue;
-    }
-    try {
-      if (!current) createFlow(definition);
-      else {
-        result.skipped.push({
-          kind: "flow",
-          name: definition.name,
-          reason: "A different flow with this name already exists",
-        });
-        continue;
-      }
-      if (flow.source === "project") writeProjectFlow(project?.settings.scope ?? null, definition);
-      wroteFlow = true;
-      result.counts.flows += 1;
-    } catch (error) {
-      result.skipped.push({
-        kind: "flow",
-        name: definition.name,
-        reason: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  if (wroteFlow) reloadFlows();
-
   if (projectId && bundle.project) {
     const sourceProjectId = bundle.project.id;
     const channels = new ChannelStore(db);
@@ -952,25 +982,18 @@ export function importBundle(
       });
       const existing = current.get(channel.id);
       if (existing) {
-        const merged = existing.targets.map((target) => {
-          const incoming = targets.find((item) => item.id === target.id);
-          if (!incoming) return target;
-          return {
-            ...target,
-            project_ids: [...new Set([...target.project_ids, ...incoming.project_ids])],
-          };
+        result.skipped.push({
+          kind: "channel",
+          name: channel.name,
+          reason: "Channel already exists on the destination",
         });
-        for (const target of targets) {
-          if (!merged.some((item) => item.id === target.id)) merged.push(target);
-        }
-        channels.saveConnection({ ...existing, targets: merged, routes: existing.routes });
         continue;
       }
       const created: ChannelConnection = {
         id: channel.id,
         name: channel.name,
         provider: channel.provider,
-        enabled: channel.credential_fields.length > 0 ? false : channel.enabled,
+        enabled: false,
         revision: 0,
         config: channel.config,
         credentials: {},
@@ -987,6 +1010,7 @@ export function importBundle(
       next.project_id = projectId;
       let ruleReady = true;
       for (const rule of next.rules) {
+        rule.enabled = false;
         if (rule.target.type !== "job") continue;
         const mapped = jobIds.get(rule.target.job_id);
         if (!mapped) {
@@ -1031,13 +1055,5 @@ export function importBundle(
     }
   }
 
-  if (hooks?.onJob) {
-    for (const jobId of touchedJobs) {
-      const job = db
-        .query<Record<string, unknown>, [string]>("SELECT * FROM jobs WHERE id=?")
-        .get(jobId);
-      if (job) hooks.onJob(job);
-    }
-  }
   return result;
 }

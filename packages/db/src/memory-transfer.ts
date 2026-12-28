@@ -229,6 +229,7 @@ export function memoryContentName(file: string): string {
   if (
     !name ||
     name !== file ||
+    /[\\/:]/.test(name) ||
     name === "." ||
     name === ".." ||
     name.toLowerCase() === INDEX_FILE.toLowerCase()
@@ -635,7 +636,7 @@ export function nativeMemoryText(
   return `---\n${frontmatter.trimEnd()}\n---\n\n${content.trim()}\n`;
 }
 
-function writeAtomic(file: string, text: string, create: boolean): void {
+export function writeAtomic(file: string, text: string, create: boolean): void {
   if (create) {
     writeFileSync(file, text, { flag: "wx" });
     return;
