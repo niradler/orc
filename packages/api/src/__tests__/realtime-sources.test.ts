@@ -302,11 +302,15 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     await observeCheckout(LOCAL_HOST, plain);
     // Checkouts observed by earlier suites reopen here and report ready asynchronously.
     const before = await waitForQuiet(() => files);
+    writeFileSync(join(plain, "deep", "direct-child.txt"), "x");
     writeFileSync(join(plain, "deep", "nested", "ignored.txt"), "x");
     await Bun.sleep(400);
     expect(files).toBe(before);
     writeFileSync(join(plain, "top.txt"), "x");
     await waitForChange(() => files, before);
+    const beforeNewDirectory = await waitForQuiet(() => files);
+    mkdirSync(join(plain, "visible"));
+    await waitForChange(() => files, beforeNewDirectory);
     const nested = join(repo, ".orc", "worktrees", "feature");
     mkdirSync(nested, { recursive: true });
     expect(Bun.spawnSync(["git", "init", "-q", nested]).exitCode).toBe(0);

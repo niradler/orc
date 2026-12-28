@@ -80,12 +80,6 @@ export function watchResourcePath(
           const parts = inside.replace(/\\/g, "/").split("/");
           if (checkout) {
             if (ignoreCheckoutPath(parts, checkout === "git")) return;
-            // Windows also reports changes to ancestor directories for ignored
-            // writes. Keep rename events, including directory creation/removal.
-            if (name && event === "change") {
-              const stats = await lstat(changed).catch(() => undefined);
-              if (closed || stats?.isDirectory()) return;
-            }
           } else if (
             parts.some((part) => ["node_modules", ".cache", "dist", ".next"].includes(part)) ||
             (parts.includes(".git") &&
@@ -94,6 +88,12 @@ export function watchResourcePath(
                 parts.at(-1)?.endsWith(".lock")))
           )
             return;
+          // Windows reports descendant writes as changes to ancestor directories
+          // even on shallow watches. Keep rename events for directory creation/removal.
+          if ((checkout || !recursive) && name && event === "change") {
+            const stats = await lstat(changed).catch(() => undefined);
+            if (closed || stats?.isDirectory()) return;
+          }
           pending.push(parts.join("/"));
           if (timer) return;
           timer = setTimeout(() => {
