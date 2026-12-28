@@ -32,7 +32,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, getApiUrl } from "@/api/client";
 import { chatTailKey, useChatTailPrefetch } from "@/hooks/useChatTailPrefetch";
 import { type FolderPickerSession, useFolderPickerSession } from "@/hooks/useFolderPickerSession";
@@ -321,7 +321,20 @@ function steersLive(tab: ChatTab): boolean {
 
 function useChatStore(desktopViewport: boolean) {
   const [params] = useSearchParams();
-  const { pathname, search } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const [launchFolder] = useState(() => {
+    if (pathname !== "/chat" || search || !hash.startsWith("#cwd=")) return null;
+    if (!["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname)) return null;
+    const cwd = new URLSearchParams(hash.slice(1)).get("cwd");
+    if (!cwd || cwd.length > 4096 || cwd.includes("\0") || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(cwd))
+      return null;
+    return cwd;
+  });
+  useEffect(() => {
+    if (launchFolder && pathname === "/chat" && hash.startsWith("#cwd="))
+      navigate({ pathname, search, hash: "" }, { replace: true });
+  }, [launchFolder, pathname, hash, search, navigate]);
   const selectedProject = params.get("project") ?? readStorage("orc_selected_project");
   const projects = useProjects();
   const projectFolders = useMemo(
@@ -346,8 +359,10 @@ function useChatStore(desktopViewport: boolean) {
       DEFAULT_CONFIG,
       parseChatPreferences(readStorage(CHAT_PREFERENCES_KEY)),
     );
+    const page = blankTab(config, launchFolder ? null : creationProject.current);
+    if (launchFolder) page.workspace = { cwd: launchFolder, host: null, worktree: false };
     return {
-      page: blankTab(config, creationProject.current),
+      page,
       side: blankTab(config, creationProject.current),
     };
   });
@@ -1306,6 +1321,7 @@ function useChatStore(desktopViewport: boolean) {
     // Explicit Assistant URLs own the selection even before a thread id is known.
     // Restore drafts and tabs in the background without replacing that selection.
     const restorePage =
+      !launchFolder &&
       !initialLinks.current.pageLinked &&
       initialAssistant.current !== "1" &&
       !(initialAssistant.current === "side" && initialLinks.current.redirecting);
@@ -1363,7 +1379,7 @@ function useChatStore(desktopViewport: boolean) {
     return () => {
       active = false;
     };
-  }, [activate, mutate, openThread, update, initials, stored, restoreThread]);
+  }, [activate, mutate, openThread, update, initials, stored, restoreThread, launchFolder]);
   useEffect(() => {
     const threads = tabs.flatMap((tab) => (tab.thread && !tab.hidden ? [tab.thread.id] : []));
     const activeTab = tabs.find((tab) => tab.key === activeKeys.page);
