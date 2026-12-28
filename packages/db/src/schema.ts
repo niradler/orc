@@ -418,6 +418,8 @@ export const usage_events = sqliteTable(
     session_id: text("session_id")
       .notNull()
       .references(() => gateway_sessions.id, { onDelete: "cascade" }),
+    billing: text("billing"),
+    tier: text("tier").notNull().default("standard"),
     event_key: text("event_key").notNull(),
     agent: text("agent").notNull(),
     model: text("model"),

@@ -42,6 +42,18 @@ const bucketsFor = (granularity: string) =>
     total_tokens: sample.input + sample.output + sample.cache,
   }));
 const report = {
+  cost: {
+    total_usd: 1.25,
+    within_plan_usd: 0.75,
+    extra_usage_usd: 0.25,
+    unclassified_usd: 0.25,
+    unpriced_requests: 2,
+  },
+  claude_limit: {
+    state: "extra_usage",
+    observed_at: Date.now(),
+    resets_at: Math.floor(Date.now() / 1000) + 1200,
+  },
   days: 30,
   since: now,
   granularity: "day",
@@ -192,6 +204,8 @@ for (const width of [1440, 390])
       await expect(page.getByTestId("usage-total-tokens")).toHaveText("125k");
       await expect(page.getByTestId("usage-total-requests")).toHaveText("42");
       await expect(page.getByTestId("usage-total-sessions")).toHaveText("7");
+      await expect(page.getByTestId("usage-cost")).toContainText("Extra usage $0.25");
+      await expect(page.getByTestId("usage-limit")).toContainText("Extra usage active");
       await expect(section).toContainText("Cache read");
       await expect(page.getByTestId("usage-chart")).toBeVisible();
       for (const provider of ["codex", "claude", "alibaba"]) {
@@ -232,6 +246,16 @@ for (const width of [1440, 390])
       await page.getByTestId("usage-quotas-help").blur();
       await page.getByTestId("usage-refresh").scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`usage-${width}-${theme}.png`) });
+      await page
+        .getByTestId("usage-total-tokens")
+        .evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: testInfo.outputPath(`cost-${width}-${theme}.png`) });
+      const costHelp = page.getByTestId("usage-cost-help");
+      if (width === 390) await costHelp.click();
+      else await costHelp.hover();
+      await expect(page.getByTestId("usage-cost-help-content")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await costHelp.blur();
       const modelRow = section.getByTestId("usage-model-row").first();
       await expect(modelRow).toContainText("gpt-6");
       await modelRow.click();

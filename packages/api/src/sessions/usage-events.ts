@@ -1,4 +1,4 @@
-import { USAGE_EVENT_VERSION, USAGE_RAW_RETENTION_DAYS } from "@orcai/core/usage";
+import { USAGE_EVENT_VERSION, USAGE_RAW_RETENTION_DAYS, type UsageTier } from "@orcai/core/usage";
 import { getSqlite } from "@orcai/db/client";
 import type { ParsedUsage, UsageEventInput } from "./usage-parsers.js";
 
@@ -21,6 +21,8 @@ type LedgerEvent = UsageEventInput & {
 };
 
 type StoredRow = {
+  billing: string | null;
+  tier: UsageTier;
   event_key: string;
   model: string | null;
   ts: number;
@@ -99,11 +101,13 @@ function group(
 ): LedgerEvent[] {
   const groups = new Map<string, LedgerEvent>();
   for (const event of events) {
-    const groupKey = keyOf(event);
+    const groupKey = `${event.billing ?? "unknown"}|${event.tier ?? "standard"}|${event.estimated}|${keyOf(event)}`;
     let row = groups.get(groupKey);
     if (!row) {
       row = emptyGroup(`rollup:${groupKey}`.slice(0, 300), tsOf(event), event.model);
       row.resolution = "rollup";
+      row.tier = event.tier ?? "standard";
+      row.billing = event.billing ?? null;
       groups.set(groupKey, row);
     }
     accumulate(row, event);
@@ -155,8 +159,8 @@ function replaceSessionRows(
     `INSERT INTO usage_events
        (id, session_id, event_key, agent, model, ts, input_tokens, output_tokens,
         cache_read_tokens, cache_write_tokens, reasoning_tokens, other_tokens,
-        total_tokens, requests, estimated_requests, resolution, estimated)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        total_tokens, requests, estimated_requests, resolution, estimated,billing,tier)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const event of events) {
     insert.run(
@@ -179,6 +183,8 @@ function replaceSessionRows(
       event.estimatedRequests,
       event.resolution,
       event.estimated ? 1 : 0,
+      event.billing ?? null,
+      event.tier ?? "standard",
     );
   }
 }
@@ -186,7 +192,7 @@ function replaceSessionRows(
 function readSessionEvents(sessionId: string): LedgerEvent[] {
   return getSqlite()
     .query<StoredRow, [string]>(
-      `SELECT event_key, model, ts, input_tokens, output_tokens, cache_read_tokens,
+      `SELECT event_key, model, ts,billing,tier, input_tokens, output_tokens, cache_read_tokens,
               cache_write_tokens, reasoning_tokens, other_tokens, requests,
               estimated_requests, resolution, estimated
        FROM usage_events WHERE session_id = ? ORDER BY ts`,
@@ -194,6 +200,8 @@ function readSessionEvents(sessionId: string): LedgerEvent[] {
     .all(sessionId)
     .map((row) => ({
       key: row.event_key,
+      billing: row.billing,
+      tier: row.tier,
       ts: row.ts,
       model: row.model,
       inputTokens: row.input_tokens,
@@ -235,6 +243,28 @@ export function writeSessionUsage(
           model ??= [...previous].reverse().find((event) => event.model)?.model ?? null;
         }
       }
+      if (agent === "claude" && usage.source !== "lifetime" && usage.events.length) {
+        const limits = sqlite
+          .query<{ state: string; observed_at: number; resets_at: number | null }, [string]>(
+            `SELECT state, observed_at,resets_at FROM claude_limit_changes
+           WHERE runtime_id=(SELECT runtime_session_id FROM gateway_sessions WHERE id=?)
+           ORDER BY observed_at`,
+          )
+          .all(sessionId);
+        if (limits.length) {
+          let index = -1;
+          for (const event of events.sort((a, b) => a.ts - b.ts)) {
+            while ((limits[index + 1]?.observed_at ?? Infinity) <= event.ts) index++;
+            const limit = limits[index];
+            if (
+              limit &&
+              !event.billing &&
+              (limit.resets_at === null || limit.resets_at * 1000 > event.ts)
+            )
+              event.billing = limit.state;
+          }
+        }
+      }
       events = rebalance(events, now);
       replaceSessionRows(sqlite, sessionId, agent, events);
       sqlite
@@ -260,6 +290,10 @@ export function writeSessionUsage(
 export function maintainUsageRetention(now = Date.now()): number {
   const sqlite = getSqlite();
   const cutoff = now - USAGE_RAW_RETENTION_DAYS * DAY_MS;
+  sqlite
+    .query(`DELETE FROM claude_limit_changes WHERE observed_at < ? AND NOT EXISTS
+    (SELECT 1 FROM gateway_sessions WHERE backend='claude' AND runtime_session_id=claude_limit_changes.runtime_id)`)
+    .run(cutoff);
   const sessions = sqlite
     .query<{ session_id: string; agent: string }, [number]>(
       `SELECT session_id, max(agent) AS agent

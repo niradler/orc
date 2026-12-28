@@ -14733,6 +14733,7 @@ export interface paths {
                     granularity?: "day" | "hour";
                     agent?: string;
                     model?: string;
+                    session_id?: string;
                     /** @description Project id, or unassigned for sessions without a project */
                     project_id?: string;
                 };
@@ -14809,6 +14810,13 @@ export interface paths {
                                 sessions: number;
                                 estimated_requests: number;
                                 bucket: string;
+                                cost?: {
+                                    total_usd: number;
+                                    within_plan_usd: number;
+                                    extra_usage_usd: number;
+                                    unclassified_usd: number;
+                                    unpriced_requests: number;
+                                };
                             }[];
                             coverage: {
                                 indexed_sessions: number;
@@ -14818,6 +14826,19 @@ export interface paths {
                                 unsupported_sessions: number;
                                 estimated_sessions: number;
                             };
+                            cost?: {
+                                total_usd: number;
+                                within_plan_usd: number;
+                                extra_usage_usd: number;
+                                unclassified_usd: number;
+                                unpriced_requests: number;
+                            };
+                            claude_limit?: {
+                                /** @enum {string} */
+                                state: "within_plan" | "approaching" | "extra_usage" | "rejected";
+                                observed_at: number;
+                                resets_at: number | null;
+                            } | null;
                         };
                     };
                 };

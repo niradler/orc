@@ -1,14 +1,8 @@
+import { ClaudeLimitSchema } from "@orcai/core/usage";
 import { z } from "zod";
 import type { AgentEvent } from "./types.js";
 
 const ResetSchema = z.number().finite().nonnegative().max(253402300799).optional();
-const ClaudeLimitSchema = z.object({
-  status: z.enum(["allowed", "allowed_warning", "rejected"]),
-  resetsAt: ResetSchema,
-  overageStatus: z.enum(["allowed", "allowed_warning", "rejected"]).optional(),
-  isUsingOverage: z.boolean().optional(),
-  overageInUse: z.boolean().optional(),
-});
 const CodexWindowSchema = z.object({
   usedPercent: z.number().finite().min(0).max(100),
   resetsAt: ResetSchema.nullable(),

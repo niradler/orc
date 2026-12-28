@@ -1,4 +1,12 @@
+import {
+  ClaudeLimitSchema,
+  claudeBillingState,
+  claudeUsageTier,
+  type UsageTier,
+} from "@orcai/core/usage";
 export type UsageEventInput = {
+  billing?: string | null;
+  tier?: UsageTier;
   key: string;
   ts: number;
   model: string | null;
@@ -115,6 +123,8 @@ export type ClaudeUsageScanner = {
 
 export function claudeUsageScanner(): ClaudeUsageScanner {
   const events = new Map<string, UsageEventInput>();
+  let billing: string | null = null;
+  let resetsAt = Infinity;
   let model: string | null = null;
   let permissionMode: string | null = null;
   let index = 0;
@@ -123,11 +133,20 @@ export function claudeUsageScanner(): ClaudeUsageScanner {
       index += 1;
       const mode = line.lastIndexOf('"permissionMode":"');
       if (mode !== -1) permissionMode = claudePermissionMode(line, mode);
-      if (!line.includes('"usage"')) return;
+      if (!line.includes('"usage"') && !line.includes('"rate_limit_event"')) return;
       let parsed: Json;
       try {
         parsed = JSON.parse(line) as Json;
       } catch {
+        return;
+      }
+      if (parsed.type === "rate_limit_event") {
+        const limit = ClaudeLimitSchema.safeParse(parsed.rate_limit_info);
+        resetsAt =
+          limit.success && limit.data.resetsAt !== undefined
+            ? limit.data.resetsAt * 1000
+            : Infinity;
+        billing = limit.success ? claudeBillingState(limit.data) : null;
         return;
       }
       const message = parsed.message as Json | undefined;
@@ -161,6 +180,12 @@ export function claudeUsageScanner(): ClaudeUsageScanner {
       event.cacheWriteTokens = Math.max(
         previous?.cacheWriteTokens ?? 0,
         count(usage.cache_creation_input_tokens),
+      );
+      if (event.ts >= resetsAt) billing = null;
+      event.billing = previous ? (previous.billing ?? null) : billing;
+      event.tier = claudeUsageTier(
+        usage.speed ?? previous?.tier,
+        event.inputTokens + event.cacheReadTokens + event.cacheWriteTokens,
       );
       model = event.model ?? model;
       events.set(id, event);

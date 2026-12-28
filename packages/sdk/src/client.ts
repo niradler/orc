@@ -1062,6 +1062,8 @@ export function createOrcClient(options?: OrcClientOptions) {
         params: {
           days?: "1" | "7" | "30" | "90" | "0";
           granularity?: "day" | "hour";
+          project_id?: string;
+          session_id?: string;
           agent?: string;
           model?: string;
         } = {},
