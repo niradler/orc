@@ -350,3 +350,43 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     rmSync(repo, { recursive: true, force: true });
   }
 }, 15_000);
+
+test.skipIf(process.platform === "linux")(
+  "should keep the event loop responsive while watching and releasing a large checkout",
+  async () => {
+    setupTestApp();
+    const repo = mkdtempSync(join(tmpdir(), "orc-large-watch-"));
+    for (let index = 0; index < 1000; index++)
+      mkdirSync(join(repo, `package-${index % 20}`, `folder-${index}`), { recursive: true });
+    expect(Bun.spawnSync(["git", "init", "-q", repo]).exitCode).toBe(0);
+    let files = 0;
+    const unsubscribe = changes.subscribe((change) => {
+      if (change.resources.includes("files")) files++;
+    });
+    let last = performance.now();
+    let longest = 0;
+    const heartbeat = setInterval(() => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+    }, 5);
+    let release = retainChangeSources();
+    try {
+      await observeCheckout(LOCAL_HOST, repo);
+      const before = await waitForQuiet(() => files);
+      writeFileSync(join(repo, "package-19", "folder-999", "seen.txt"), "x");
+      await waitForChange(() => files, before);
+      release();
+      await Bun.sleep(50);
+      release = retainChangeSources();
+      expect(longest).toBeLessThan(250);
+    } finally {
+      release();
+      clearInterval(heartbeat);
+      unsubscribe();
+      teardownTestApp();
+      rmSync(repo, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
