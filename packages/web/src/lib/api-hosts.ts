@@ -5,6 +5,10 @@
  * `orc_api_url` remains the active address (the API client reads it for every request). A host is
  * just a saved address plus optional Authorization token and proxy headers; switching writes the
  * address and lets `API_ACCESS_CHANGED` reload the workspace.
+ *
+ * The address is shared across tabs through local storage. Credentials stay in the tab's session
+ * storage unless the host opts into `rememberCredentials`, because local storage survives browser
+ * restarts and every tab on this origin can read it.
  */
 
 export const API_HOSTS_KEY = "orc_api_hosts";

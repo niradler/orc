@@ -1133,8 +1133,8 @@ function BrowserHosts() {
                   label="remember server credentials"
                   testId="api-host-remember-credentials-help"
                 >
-                  Keeps this server’s token and headers across tabs and browser restarts. Scripts on
-                  this dashboard’s origin can read them. Leave off to keep credentials for this tab.
+                  Keeps this server's token and headers across tabs and browser restarts. Scripts on
+                  this dashboard's origin can read them. Leave off to keep credentials for this tab.
                 </HelpPopover>
               </div>
               <div className="flex flex-wrap items-center gap-2">
