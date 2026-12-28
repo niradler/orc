@@ -6,6 +6,7 @@ import {
   browseWorkspace,
   chooseChatModel,
   chooseWorkspaceHost,
+  closeWorkspaceFolder,
   openChatSettings,
   openWorkspaceFolder,
   searchSessions,
@@ -75,6 +76,39 @@ async function workspaceFixture(page: import("@playwright/test").Page, hosts = [
 }
 
 for (const width of [1440, 390]) {
+  test(`@sanity CLI folder opens a fresh local chat at ${width}px`, async ({ page }) => {
+    await workspaceFixture(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/chat");
+    const input = page.getByTestId("chat-input");
+    await input.fill("Keep this earlier draft");
+    await expect(input).toHaveValue("Keep this earlier draft");
+    await page.screenshot({ path: resolve(artifacts, `before-${width}.png`) });
+    const cwd = "/local/projects/Docs #1 & QA";
+    const sends: Record<string, unknown>[] = [];
+    await page.route("**/api/chat/stream", (route) => {
+      sends.push(route.request().postDataJSON());
+      return route.fulfill({ status: 400, json: { error: "Captured folder launch" } });
+    });
+    await page.goto("about:blank");
+    await page.goto(`/chat#cwd=${encodeURIComponent(cwd)}`);
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue("");
+    await expect(page.getByTestId("chat-workspace-folder")).toHaveAttribute(
+      "title",
+      new RegExp(cwd),
+    );
+    await expect(page).toHaveURL((url) => url.pathname === "/chat" && !url.hash);
+    expect(sends).toEqual([]);
+    if (width === 390) await openWorkspaceFolder(page);
+    await page.screenshot({ path: resolve(artifacts, `after-${width}.png`) });
+    if (width === 390) await closeWorkspaceFolder(page);
+    await input.fill("Use this folder");
+    await page.getByTestId("chat-send-button").click();
+    await expect.poll(() => sends[0]?.workspace).toEqual({ cwd, host: null, worktree: false });
+    expect(sends[0]).not.toHaveProperty("threadId");
+  });
+
   test(`workspace folder chip names the project and exposes a copyable full path at ${width}px`, async ({
     page,
     request,

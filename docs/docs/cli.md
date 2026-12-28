@@ -2,6 +2,18 @@
 
 Open ORC Desktop or run `orc daemon start`. Use `orc <command> --help` for flags. For scripts, put `--json` before the command group.
 
+## Open ORC in your browser
+
+With ORC running, use `orc open` to open the local dashboard. To start a fresh chat in your terminal’s current folder, run the following command there.
+
+```sh
+orc .
+```
+
+Check the folder beside the composer. The agent starts when you send the first message. Your previous chats stay available.
+
+Both commands use the running local daemon’s port, falling back to the configured port. Use `orc --port 7701 open` to target a different local instance. Add `--print` to either command to print the link without opening a browser. The `orc .` link includes the full folder path.
+
 ## Global options
 
 These go before the command: `orc --json task list`.

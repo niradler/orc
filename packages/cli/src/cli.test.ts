@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "@orcai/api/server";
@@ -52,6 +52,79 @@ afterAll(() => {
   delete process.env.ORC_DB_PATH;
   delete process.env.ORC_API_SECRET;
   resetConfig();
+});
+
+test("open prints the local dashboard URL without credentials or a browser", async () => {
+  const result = await cli("--host", "127.0.0.1", "--json", "open", "--print");
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ url: `http://127.0.0.1:${port}/` });
+  expect(result.stderr).not.toContain(SECRET);
+});
+
+test("open current directory links to an unsent chat using a fragment", async () => {
+  const result = await cli("--host", "127.0.0.1", ".", "--print");
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.trim()).toBe(
+    `http://127.0.0.1:${port}/chat#cwd=${encodeURIComponent(process.cwd())}`,
+  );
+});
+
+if (process.platform !== "win32") {
+  test("open launches the browser with one argument and reports launcher failure", async () => {
+    const home = mkdtempSync(join(tmpdir(), "orc open # "));
+    try {
+      const launcher = join(home, process.platform === "darwin" ? "open" : "xdg-open");
+      writeFileSync(launcher, '#!/bin/sh\nprintf "%s\\n" "$#" "$1" > actual\nexit "$RESULT"\n', {
+        mode: 0o755,
+      });
+      const launch = async (result: string) => {
+        const proc = Bun.spawn([process.execPath, CLI, "."], {
+          cwd: home,
+          env: {
+            ...process.env,
+            PATH: home,
+            ORC_HOME: home,
+            ORC_API_HOST: "127.0.0.1",
+            ORC_API_PORT: String(port),
+            RESULT: result,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15000,
+        });
+        return { code: await proc.exited, stderr: await new Response(proc.stderr).text() };
+      };
+      const url = `http://127.0.0.1:${port}/chat#cwd=${encodeURIComponent(realpathSync(home))}`;
+      expect((await launch("0")).code).toBe(0);
+      expect(readFileSync(join(home, "actual"), "utf8")).toBe(`1\n${url}\n`);
+      const failed = await launch("1");
+      expect(failed.code).toBe(1);
+      expect(failed.stderr).toContain(`Open ${url} manually`);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
+
+test("open rejects non-local targets", async () => {
+  const result = await cli("--host", "example.org", "open", "--print");
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("loopback");
+});
+
+test("open refuses an unrelated service", async () => {
+  const unrelated = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ status: "ok" }),
+  });
+  try {
+    const result = await cli("--port", String(unrelated.port), "open", "--print");
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("No ORC service");
+  } finally {
+    unrelated.stop(true);
+  }
 });
 
 test("schema uses the user API settings when run from a workspace", async () => {
