@@ -26,6 +26,14 @@ test("saved ORC servers keep credentials in the tab until the user opts in to re
   await page.getByTestId("api-host-header-value-0").fill("proxy-secret");
   await expect(page.getByTestId("api-host-header-value-0")).toHaveAttribute("type", "password");
   await expect(page.getByTestId("api-host-remember-credentials")).not.toBeChecked();
+  const screenshots = process.env.ORC_SCREENSHOT_DIR;
+  if (screenshots) {
+    const help = page.getByTestId("api-host-remember-credentials-help");
+    await help.click();
+    await expect(page.getByTestId("api-host-remember-credentials-help-content")).toBeVisible();
+    await page.screenshot({ path: `${screenshots}/servers-remember-credentials-desktop.png` });
+    await help.click();
+  }
 
   await page.getByTestId("api-host-test").click();
   await expect(page.getByTestId("api-host-test-result")).toContainText("Reached the server");
@@ -47,6 +55,10 @@ test("saved ORC servers keep credentials in the tab until the user opts in to re
 
   const row = page.locator("li").filter({ hasText: "Lab" });
   await expect(row).toBeVisible();
+  await expect(row).toContainText("credentials in this tab");
+  if (screenshots) {
+    await page.screenshot({ path: `${screenshots}/servers-credentials-in-tab-desktop.png` });
+  }
   await row.getByRole("button", { name: "Edit" }).click();
   await expect(page.getByTestId("api-host-token")).toHaveAttribute("type", "password");
   await expect(page.getByTestId("api-host-token")).toHaveValue("lab-jwt-token");
@@ -68,6 +80,32 @@ test("saved ORC servers keep credentials in the tab until the user opts in to re
   expect(await page.evaluate(() => localStorage.getItem("orc_api_hosts"))).toContain(
     "lab-jwt-token",
   );
+});
+
+test("the remember credentials setting and its help work on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoView(page, "settings");
+  await page.goto("/settings?settingsSection=servers");
+  await page.getByTestId("api-host-add").click();
+  await page.getByTestId("api-host-name").fill("Work ORC");
+  await page.getByTestId("api-host-url").fill("https://orc.example.com/api");
+  await page.getByTestId("api-host-token").fill("demo-token");
+  const remember = page.getByTestId("api-host-remember-credentials");
+  await expect(remember).not.toBeChecked();
+
+  const help = page.getByTestId("api-host-remember-credentials-help");
+  const content = page.getByTestId("api-host-remember-credentials-help-content");
+  await help.click();
+  await expect(content).toBeVisible();
+  const screenshots = process.env.ORC_SCREENSHOT_DIR;
+  if (screenshots) {
+    await page.screenshot({ path: `${screenshots}/servers-remember-credentials-phone.png` });
+  }
+  await page.keyboard.press("Escape");
+  await expect(content).toBeHidden();
+
+  await remember.check();
+  await expect(remember).toBeChecked();
 });
 
 test("saved addresses are canonical and managed headers are refused", async ({ page }) => {
