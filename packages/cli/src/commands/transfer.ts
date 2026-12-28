@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import type { NeedsReentry } from "@orcai/core/project-bundle";
+import type { NeedsReentry, ProjectBundle } from "@orcai/core/project-bundle";
 import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
-import { isJson, jsonOut } from "../output.js";
+import { isJson, jsonErr, jsonOut } from "../output.js";
 
 function fail(message: string): never {
+  if (isJson()) jsonErr(message);
   console.error(`Error: ${message}`);
   process.exit(1);
 }
@@ -18,7 +19,7 @@ function printNeeds(needs: NeedsReentry[]) {
   if (!needs.length) return;
   console.error("Needs re-entry:");
   for (const item of needs)
-    console.error(`  ${item.kind} ${item.name}: ${item.field} — ${item.reason}`);
+    console.error(`  ${item.kind} ${item.name}: ${item.field} (${item.reason})`);
 }
 
 export function exportCommand() {
@@ -48,7 +49,7 @@ export function importCommand() {
         fail("Bundle is not valid JSON");
       }
       const client = createOrcClient({ source: "cli" });
-      const result = unwrap(await client.transfer.importBundle(bundle as never));
+      const result = unwrap(await client.transfer.importBundle(bundle as ProjectBundle));
       if (isJson()) return jsonOut(result);
       const where = result.project_name ?? "unscoped tasks";
       console.log(

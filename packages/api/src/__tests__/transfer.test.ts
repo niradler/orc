@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getUserFlowsDir, reloadFlows } from "@orcai/core/flow-service";
-import { decryptSecret } from "@orcai/core/secrets";
+import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
 import { ChannelStore } from "@orcai/db/channels";
 import { getSqlite } from "@orcai/db/client";
 import { RuleStore } from "@orcai/db/rules";
@@ -14,6 +14,8 @@ const scope = join(tmpdir(), `orc-transfer-${process.pid}`);
 const flowName = "zz-transfer-179";
 const bot = "bot-token-value";
 const envSecret = "env-token-value";
+const buildSecret = "build-token-value";
+const projectSecret = "project-secret-value";
 
 let app: ReturnType<typeof createApp>;
 
@@ -64,6 +66,7 @@ function wipe() {
     DELETE FROM channels;
     DELETE FROM rule_heads;
     DELETE FROM rule_revisions;
+    DELETE FROM project_secrets;
     DELETE FROM projects;
   `);
 }
@@ -131,9 +134,58 @@ describe("project export and import", () => {
         trigger_type: "manual",
         enabled: true,
         project_id: project.id,
-        env_vars: { LOG_LEVEL: "debug", API_TOKEN: envSecret },
+        settings: { timezone: "Europe/Berlin" },
+        environment: [
+          { name: "REGION", value: "eu-west-1", secret: false },
+          { name: "BUILD_TOKEN", value: buildSecret, secret: true },
+        ],
       })
     ).json();
+    expect(
+      (
+        await req(app, "POST", "/jobs", {
+          name: "deploy-transfer",
+          command: "echo deploy",
+          trigger_type: "webhook",
+          enabled: false,
+          project_id: project.id,
+          env_vars: {
+            LOG_LEVEL: "debug",
+            API_TOKEN: envSecret,
+            DEPLOY_TOKEN: "project/deploy-token",
+          },
+        })
+      ).status,
+    ).toBe(201);
+    // An agent routine and the factory's task pickup job belong to the installation, not the project.
+    const routine = await (
+      await req(app, "POST", "/jobs", {
+        name: "heartbeat-transfer",
+        command: "echo routine",
+        trigger_type: "manual",
+        enabled: false,
+        project_id: project.id,
+      })
+    ).json();
+    const pickup = await (
+      await req(app, "POST", "/jobs", {
+        name: "pickup-transfer",
+        command: "echo pickup",
+        trigger_type: "manual",
+        enabled: false,
+        project_id: project.id,
+      })
+    ).json();
+    getSqlite().query("UPDATE jobs SET system_routine='heartbeat' WHERE id=?").run(routine.id);
+    getSqlite().query("UPDATE jobs SET trigger_type='task' WHERE id=?").run(pickup.id);
+    expect(
+      (
+        await req(app, "POST", `/projects/${project.id}/secrets`, {
+          name: "deploy-token",
+          value: projectSecret,
+        })
+      ).status,
+    ).toBe(201);
     const hookRes = await req(app, "POST", "/webhooks", {
       name: "Build hook",
       provider: "generic",
@@ -192,12 +244,28 @@ describe("project export and import", () => {
     expect(exported.status).toBe(200);
     const bundle = await exported.json();
     const text = JSON.stringify(bundle);
-    expect(text).not.toContain(createdHook.secret);
-    expect(text).not.toContain(createdHook.token);
-    expect(text).not.toContain(bot);
-    expect(text).not.toContain(envSecret);
+    for (const secret of [createdHook.secret, createdHook.token, bot, envSecret, buildSecret])
+      expect(text).not.toContain(secret);
     expect(bundle.needs_reentry.map((item: { field: string }) => item.field)).toEqual(
-      expect.arrayContaining(["secret", "token", "bot_token", "API_TOKEN"]),
+      expect.arrayContaining([
+        "secret",
+        "token",
+        "bot_token",
+        "API_TOKEN",
+        "BUILD_TOKEN",
+        "deploy-token",
+      ]),
+    );
+    expect(bundle.needs_reentry).toContainEqual(
+      expect.objectContaining({
+        kind: "project_secret",
+        name: "deploy-token",
+        field: "deploy-token",
+      }),
+    );
+    // The reference itself is not a secret and does not need re-entry.
+    expect(bundle.needs_reentry.map((item: { field: string }) => item.field)).not.toContain(
+      "DEPLOY_TOKEN",
     );
     const statuses: Array<[string, string]> = bundle.tasks.map(
       (task: { title: string; status: string }): [string, string] => [task.title, task.status],
@@ -207,7 +275,22 @@ describe("project export and import", () => {
       ["Already done", "done"],
       ["Keep me open", "doing"],
     ]);
-    expect(bundle.jobs[0].env_vars).toEqual({ LOG_LEVEL: "debug" });
+    expect(bundle.jobs.map((job: { name: string }) => job.name).sort()).toEqual([
+      "deploy-transfer",
+      "nightly-transfer",
+    ]);
+    const byName = (name: string) => bundle.jobs.find((job: { name: string }) => job.name === name);
+    const nightly = byName("nightly-transfer");
+    expect(nightly.env_vars).toBeNull();
+    expect(nightly.environment).toEqual([
+      { name: "REGION", value: "eu-west-1", secret: false },
+      { name: "BUILD_TOKEN", value: null, secret: true },
+    ]);
+    expect(nightly.settings).toEqual({ timezone: "Europe/Berlin" });
+    const deploy = byName("deploy-transfer");
+    // A project secret reference is a name, not a value, and keeps the job wired on the destination.
+    expect(deploy.env_vars).toEqual({ LOG_LEVEL: "debug", DEPLOY_TOKEN: "project/deploy-token" });
+    expect(deploy.environment).toBeNull();
     expect(bundle.flows.map((flow: { name: string }) => flow.name)).toContain(flowName);
     expect(bundle.channels[0].credential_fields).toEqual(["bot_token"]);
     expect(bundle.rules).toHaveLength(1);
@@ -221,7 +304,7 @@ describe("project export and import", () => {
       tasks: 2,
       comments: 1,
       memories: 1,
-      jobs: 1,
+      jobs: 2,
       webhooks: 1,
       flows: 1,
       channels: 1,
@@ -261,14 +344,37 @@ describe("project export and import", () => {
     ).toBe("Run bun test");
     expect(
       db
-        .query<{ command: string; env_vars: string; enabled: number }, []>(
-          "SELECT command, env_vars, enabled FROM jobs WHERE name='nightly-transfer'",
+        .query<{ n: number }, [string, string]>(
+          "SELECT COUNT(*) AS n FROM jobs WHERE name IN (?,?)",
         )
-        .get(),
-    ).toEqual({
+        .get("heartbeat-transfer", "pickup-transfer")?.n,
+    ).toBe(0);
+    const jobRow = (name: string) =>
+      db
+        .query<
+          {
+            command: string;
+            env_vars: string | null;
+            environment: string | null;
+            settings: string | null;
+            enabled: number;
+          },
+          [string]
+        >("SELECT command, env_vars, environment, settings, enabled FROM jobs WHERE name=?")
+        .get(name);
+    expect(jobRow("nightly-transfer")).toEqual({
       command: "echo keep",
-      env_vars: JSON.stringify({ LOG_LEVEL: "debug" }),
+      env_vars: null,
+      environment: JSON.stringify([{ name: "REGION", value: "eu-west-1", secret: false }]),
+      settings: JSON.stringify({ timezone: "Europe/Berlin" }),
       enabled: 1,
+    });
+    expect(jobRow("deploy-transfer")).toEqual({
+      command: "echo deploy",
+      env_vars: JSON.stringify({ LOG_LEVEL: "debug", DEPLOY_TOKEN: "project/deploy-token" }),
+      environment: null,
+      settings: null,
+      enabled: 0,
     });
     const stored = db
       .query<{ secret: string; token: string }, []>("SELECT secret, token FROM webhooks")
@@ -282,9 +388,43 @@ describe("project export and import", () => {
     ).toBe(0);
     expect(new RuleStore(db).active(scope)[0]?.policy?.rules[0]?.id).toBe("deny-delete");
     expect(bundle.project.settings.git_remote_url).toBe("https://github.com/acme/app.git");
+
+    // Secrets entered on this installation after the first import survive a re-import of the
+    // same bundle, which must only refresh what the bundle carries.
+    db.query("UPDATE jobs SET environment=? WHERE name=?").run(
+      JSON.stringify([
+        { name: "REGION", value: "eu-west-1", secret: false },
+        { name: "BUILD_TOKEN", value: encryptSecret("typed-build"), secret: true },
+      ]),
+      "nightly-transfer",
+    );
+    db.query("UPDATE jobs SET env_vars=? WHERE name=?").run(
+      JSON.stringify({
+        LOG_LEVEL: "debug",
+        DEPLOY_TOKEN: "project/deploy-token",
+        API_TOKEN: "typed",
+      }),
+      "deploy-transfer",
+    );
     const again = await req(app, "POST", "/import", bundle);
     expect(again.status).toBe(200);
     expect((await again.json()).counts.tasks).toBe(0);
     expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM tasks").get()?.n).toBe(2);
+    expect(jobRow("deploy-transfer")?.env_vars).toBe(
+      JSON.stringify({
+        LOG_LEVEL: "debug",
+        DEPLOY_TOKEN: "project/deploy-token",
+        API_TOKEN: "typed",
+      }),
+    );
+    const environment = JSON.parse(jobRow("nightly-transfer")?.environment ?? "[]") as Array<{
+      name: string;
+      secret: boolean;
+      value: string | null;
+    }>;
+    expect(environment.map((entry) => entry.name).sort()).toEqual(["BUILD_TOKEN", "REGION"]);
+    const typed = environment.find((entry) => entry.name === "BUILD_TOKEN");
+    expect(typed?.secret).toBe(true);
+    expect(decryptSecret(typed?.value ?? "")).toBe("typed-build");
   });
 });

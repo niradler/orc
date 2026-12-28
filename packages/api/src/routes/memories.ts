@@ -512,7 +512,13 @@ app.openapi(
     const input = c.req.valid("json");
     if (input.files)
       return c.json(
-        previewMemoryImportContents(getSqlite(), input.project_id, input.files, input.dir ?? ""),
+        previewMemoryImportContents(
+          getSqlite(),
+          input.project_id,
+          input.files,
+          input.dir ?? "",
+          store(c),
+        ),
       );
     return c.json(previewMemoryImport(getSqlite(), input.project_id, input.dir ?? "", store(c)));
   },
@@ -580,10 +586,18 @@ app.openapi(
           input.files,
           input.memories,
           writer,
+          store(c),
         ),
       );
     return c.json(
-      importNativeMemories(getSqlite(), input.project_id, input.dir ?? "", input.memories, writer),
+      importNativeMemories(
+        getSqlite(),
+        input.project_id,
+        input.dir ?? "",
+        input.memories,
+        writer,
+        store(c),
+      ),
     );
   },
 );

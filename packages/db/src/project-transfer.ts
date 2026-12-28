@@ -8,19 +8,21 @@ import { FLOW_NAME_RE, parseFlowDefinition } from "@orcai/core/flow";
 import { createFlow, readFlow, reloadFlows } from "@orcai/core/flow-service";
 import { BUILTIN_FLOW_SOURCES } from "@orcai/core/flows/builtin";
 import { ulid } from "@orcai/core/ids";
-import type { JobAction } from "@orcai/core/job-actions";
-import { JobActionSchema } from "@orcai/core/job-actions";
+import { type JobAction, JobActionSchema, upgradeJobAction } from "@orcai/core/job-actions";
+import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
 import {
   type ImportResult,
   type NeedsReentry,
   type ProjectBundle,
   ProjectBundleSchema,
 } from "@orcai/core/project-bundle";
+import { parseProjectSecretRef } from "@orcai/core/project-secrets";
 import type { RulePolicy } from "@orcai/core/rule-types";
 import { RulePolicySchema } from "@orcai/core/rule-types";
 import { encryptSecret } from "@orcai/core/secrets";
 import { ChannelStore } from "./channels.js";
 import { MemoryStore } from "./memories.js";
+import { ProjectSecretStore } from "./project-secrets.js";
 import { RuleStore } from "./rules.js";
 
 const SECRET_ENV = /(secret|password|passwd|credential|private[-_]?key|api[-_]?key)/i;
@@ -76,6 +78,9 @@ type JobRow = {
   notify_on: ProjectBundle["jobs"][number]["notify_on"];
   notify_channel: string;
   enabled: number;
+  system_routine: string | null;
+  settings: string | null;
+  environment: string | null;
 };
 
 type ProjectRow = {
@@ -112,7 +117,11 @@ function reentry(kind: NeedsReentry["kind"], entryName: string, field: string): 
       ? "Excluded from the bundle; enter it again on the destination"
       : kind === "channel"
         ? "Channel credential is excluded and must be entered again on the destination"
-        : "Secret environment value is excluded and must be entered again on the destination";
+        : kind === "project_secret"
+          ? "Project secret value is excluded; create project/" +
+            field +
+            " on the destination and jobs that reference it will work"
+          : "Secret environment value is excluded and must be entered again on the destination";
   return { kind, name: entryName, field, reason };
 }
 
@@ -172,9 +181,14 @@ function taskBundle(row: TaskRow): ProjectBundle["tasks"][number] {
 
 function jobAction(row: JobRow): JobAction | null {
   if (!row.action) return row.command ? { type: "command", command: row.command } : null;
-  const parsed = JobActionSchema.safeParse(asJson(row.action, null));
+  const parsed = JobActionSchema.safeParse(upgradeJobAction(asJson(row.action, null)));
   if (!parsed.success) throw new ValidationError(`Job ${row.name} has an unreadable action`);
   return parsed.data;
+}
+
+/** A value that names a project secret (`project/<name>`) is a reference, not the secret itself. */
+function isSecretRef(value: string): boolean {
+  return parseProjectSecretRef(value) !== null;
 }
 
 function redactEnv(
@@ -185,13 +199,30 @@ function redactEnv(
   if (!raw) return null;
   const kept: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (secretEnvKey(key)) {
+    if (secretEnvKey(key) && !isSecretRef(value)) {
       needs.push(reentry("job_env", jobName, key));
       continue;
     }
     kept[key] = value;
   }
   return kept;
+}
+
+/**
+ * Secret entries keep their name so the destination job shows what is missing; the stored
+ * value is encrypted for this installation and would be unreadable elsewhere anyway.
+ */
+function redactEnvironment(
+  raw: JobEnvironment | null,
+  jobName: string,
+  needs: NeedsReentry[],
+): JobEnvironment | null {
+  if (!raw) return null;
+  return raw.map((entry) => {
+    if (!entry.secret) return entry;
+    needs.push(reentry("job_env", jobName, entry.name));
+    return { name: entry.name, value: null, secret: true };
+  });
 }
 
 function commentsFor(db: Database, where: string, args: string[]): ProjectBundle["comments"] {
@@ -304,8 +335,13 @@ function exportBundle(
         ),
       );
     }
+    // Agent routines and the factory's task pickup job are owned by the destination: the
+    // Assistant and the factory create them there, and the pickup job points at a saved
+    // factory flow that is not part of this bundle.
     const jobRows = db
-      .query<JobRow, [string]>("SELECT * FROM jobs WHERE project_id=? ORDER BY name")
+      .query<JobRow, [string]>(
+        "SELECT * FROM jobs WHERE project_id=? AND system_routine IS NULL AND trigger_type!='task' ORDER BY name",
+      )
       .all(project.id);
     jobs = jobRows.map((row) => {
       const action = jobAction(row);
@@ -326,6 +362,12 @@ function exportBundle(
         timeout_secs: row.timeout_secs,
         max_retries: row.max_retries,
         overlap: row.overlap,
+        settings: asJson<JobSettings | null>(row.settings, null),
+        environment: redactEnvironment(
+          asJson<JobEnvironment | null>(row.environment, null),
+          row.name,
+          needs,
+        ),
         env_vars: redactEnv(
           asJson<Record<string, string> | null>(row.env_vars, null),
           row.name,
@@ -337,6 +379,8 @@ function exportBundle(
         enabled: Boolean(row.enabled),
       };
     });
+    for (const secret of new ProjectSecretStore(db).list(project.id))
+      needs.push(reentry("project_secret", secret.name, secret.name));
     const jobIds = jobs.map((job) => job.id);
     if (jobIds.length) {
       comments.push(
@@ -629,6 +673,34 @@ export function importBundle(
     const action =
       job.action ?? (job.command ? { type: "command" as const, command: job.command } : null);
     const command = action?.type === "command" ? action.command : job.command;
+    // Secret entries have no value in the bundle; they are listed in needs_reentry and
+    // added on the destination, where they are encrypted with that installation's key.
+    let environment = (job.environment ?? []).filter((entry) => !entry.secret);
+    let envVars = job.env_vars;
+    if (byName) {
+      // Re-importing the same bundle must not wipe secrets entered on this installation
+      // after the first import: keep secret values that the bundle never carried.
+      const existing = db
+        .query<{ env_vars: string | null; environment: string | null }, [string]>(
+          "SELECT env_vars, environment FROM jobs WHERE id=?",
+        )
+        .get(id);
+      const keptSecrets =
+        job.environment === null
+          ? []
+          : asJson<JobEnvironment | null>(existing?.environment, null)?.filter(
+              (entry) => entry.secret && !environment.some((item) => item.name === entry.name),
+            );
+      if (keptSecrets?.length) environment = [...environment, ...keptSecrets];
+      const existingEnv =
+        job.env_vars === null
+          ? null
+          : asJson<Record<string, string> | null>(existing?.env_vars, null);
+      if (existingEnv)
+        for (const [key, value] of Object.entries(existingEnv))
+          if (secretEnvKey(key) && !(key in (envVars ?? {})))
+            envVars = { ...(envVars ?? {}), [key]: value };
+    }
     const fields = [
       job.name,
       job.description,
@@ -644,21 +716,23 @@ export function importBundle(
       job.timeout_secs,
       job.max_retries,
       job.overlap,
-      job.env_vars ? JSON.stringify(job.env_vars) : null,
+      envVars ? JSON.stringify(envVars) : null,
       job.working_dir,
       job.notify_on,
       job.notify_channel,
       job.enabled ? 1 : 0,
       projectId,
+      job.settings ? JSON.stringify(job.settings) : null,
+      environment.length ? JSON.stringify(environment) : null,
     ];
     if (byName) {
       db.query(
-        `UPDATE jobs SET name=?, description=?, command=?, action=?, skill_name=?, prompt_vars=?, inject_context=?, trigger_type=?, cron_expr=?, watch_path=?, run_at=?, timeout_secs=?, max_retries=?, overlap=?, env_vars=?, working_dir=?, notify_on=?, notify_channel=?, enabled=?, project_id=?, updated_at=unixepoch() WHERE id=?`,
+        `UPDATE jobs SET name=?, description=?, command=?, action=?, skill_name=?, prompt_vars=?, inject_context=?, trigger_type=?, cron_expr=?, watch_path=?, run_at=?, timeout_secs=?, max_retries=?, overlap=?, env_vars=?, working_dir=?, notify_on=?, notify_channel=?, enabled=?, project_id=?, settings=?, environment=?, updated_at=unixepoch() WHERE id=?`,
       ).run(...fields, id);
     } else {
       db.query(
-        `INSERT INTO jobs (name, description, command, action, skill_name, prompt_vars, inject_context, trigger_type, cron_expr, watch_path, run_at, timeout_secs, max_retries, overlap, env_vars, working_dir, notify_on, notify_channel, enabled, project_id, id)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO jobs (name, description, command, action, skill_name, prompt_vars, inject_context, trigger_type, cron_expr, watch_path, run_at, timeout_secs, max_retries, overlap, env_vars, working_dir, notify_on, notify_channel, enabled, project_id, settings, environment, id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(...fields, id);
       result.counts.jobs += 1;
     }

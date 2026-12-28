@@ -1,14 +1,21 @@
 import { z } from "zod";
-import { ChannelRouteSchema, ChannelTargetSchema } from "./channels.js";
+import { ChannelProviderSchema, ChannelRouteSchema, ChannelTargetSchema } from "./channels.js";
 import { JobActionSchema } from "./job-actions.js";
+import { JobEnvironmentSchema, JobSettingsSchema } from "./job-settings.js";
 import { RulePolicySchema } from "./rule-types.js";
+import {
+  JobOverlapSchema,
+  JobTriggerTypeSchema,
+  TaskPrioritySchema,
+  TaskStatusSchema,
+} from "./types.js";
 
 const name = z.string().trim().min(1).max(200);
 const id = z.string().trim().min(1).max(128);
 
 export const NeedsReentrySchema = z
   .object({
-    kind: z.enum(["webhook", "channel", "job_env"]),
+    kind: z.enum(["webhook", "channel", "job_env", "project_secret"]),
     name: z.string(),
     field: z.string(),
     reason: z.string(),
@@ -36,18 +43,8 @@ const TaskSchema = z
     git_worktree: z.string().nullable(),
     github_issue: z.string().nullable(),
     github_pr: z.string().nullable(),
-    status: z.enum([
-      "todo",
-      "queued",
-      "doing",
-      "review",
-      "changes_requested",
-      "blocked",
-      "done",
-      "paused",
-      "cancelled",
-    ]),
-    priority: z.enum(["low", "normal", "high", "critical"]),
+    status: TaskStatusSchema,
+    priority: TaskPrioritySchema,
     progress: z.number().int(),
     due_at: z.number().int().nullable(),
     tags: z.array(z.string()).nullable(),
@@ -90,6 +87,10 @@ const MemorySchema = z
   })
   .strict();
 
+/** Secret entries keep their name and arrive with a null value; the value itself never leaves the installation. */
+const BundleJobEnvironmentSchema = JobEnvironmentSchema;
+export type BundleJobEnvironment = z.infer<typeof BundleJobEnvironmentSchema>;
+
 const JobSchema = z
   .object({
     id,
@@ -100,13 +101,15 @@ const JobSchema = z
     skill_name: z.string().nullable(),
     prompt_vars: z.record(z.string(), z.string()).nullable(),
     inject_context: z.boolean(),
-    trigger_type: z.enum(["one-shot", "cron", "watch", "webhook", "manual", "bridge-msg"]),
+    trigger_type: JobTriggerTypeSchema,
     cron_expr: z.string().nullable(),
     watch_path: z.string().nullable(),
     run_at: z.number().int().nullable(),
     timeout_secs: z.number().int(),
     max_retries: z.number().int(),
-    overlap: z.enum(["skip", "queue", "kill"]),
+    overlap: JobOverlapSchema,
+    settings: JobSettingsSchema.nullable(),
+    environment: BundleJobEnvironmentSchema.nullable(),
     env_vars: z.record(z.string(), z.string()).nullable(),
     working_dir: z.string().nullable(),
     notify_on: z.enum(["never", "failure", "always"]),
@@ -146,7 +149,7 @@ const ChannelSchema = z
   .object({
     id: z.string().min(1).max(100),
     name: z.string().min(1).max(100),
-    provider: z.enum(["telegram", "slack"]),
+    provider: ChannelProviderSchema,
     enabled: z.boolean(),
     config: z.record(z.string(), z.unknown()),
     targets: z.array(ChannelTargetSchema),

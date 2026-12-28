@@ -1,22 +1,20 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOrcClient } from "@orcai/sdk/client";
 import { moveTask } from "./move-task.js";
 import { resolveRemoteBase } from "./remote-target.js";
 
-const root = mkdtempSync(join(tmpdir(), "orc-move-"));
 const secret = "move-secret";
 const servers: Array<ReturnType<typeof Bun.spawn>> = [];
 
+// Each ORC keeps its database in memory: the test only exercises the HTTP flow, and an
+// in-memory database leaves no files whose release could delay teardown.
 async function start(name: string): Promise<string> {
-  const db = join(root, `${name}.sqlite`);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== "ORC_API_BASE") env[key] = value;
   }
-  env.ORC_DB_PATH = db;
+  env.ORC_DB_PATH = ":memory:";
   env.ORC_API_SECRET = secret;
   const proc = Bun.spawn(["bun", join(import.meta.dir, "move-task-server.ts")], {
     cwd: join(import.meta.dir, "..", "..", ".."),
@@ -35,7 +33,10 @@ async function start(name: string): Promise<string> {
         if (chunk.done) break;
         buffer += decoder.decode(chunk.value);
         const line = buffer.split("\n").find((item) => /^\d+$/.test(item.trim()));
-        if (line) return line.trim();
+        if (line) {
+          reader.releaseLock();
+          return line.trim();
+        }
       }
       throw new Error(await new Response(proc.stderr).text());
     })(),
@@ -46,11 +47,12 @@ async function start(name: string): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
-afterAll(() => {
-  for (const server of servers) server.kill();
-  rmSync(root, { recursive: true, force: true });
+afterAll(async () => {
+  for (const server of servers) {
+    server.kill();
+    await server.exited;
+  }
 });
-
 describe("remote target", () => {
   test("should accept an API base or host:port and reject a profile name", () => {
     expect(resolveRemoteBase("https://orc.example.com/api/")).toBe("https://orc.example.com");
