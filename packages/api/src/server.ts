@@ -61,6 +61,7 @@ import { tasksRouter } from "./routes/tasks.js";
 import { peerRouter, teamRouter } from "./routes/team.js";
 import { terminalGitRouter } from "./routes/terminal-git.js";
 import { terminalsRouter } from "./routes/terminals.js";
+import { transferRouter } from "./routes/transfer.js";
 import { usageRouter } from "./routes/usage.js";
 import { webhookPublicRouter, webhooksRouter } from "./routes/webhooks.js";
 import { workspacesRouter } from "./routes/workspaces.js";
@@ -169,6 +170,7 @@ export function createApp() {
   app.route("/api", integrationsRouter);
   app.route("/", mcpRouter);
   app.route("/api", projectsRouter);
+  app.route("/api", transferRouter);
   app.route("/api", projectSecretsRouter);
   app.route("/api", skillsRouter);
   app.route("/api", rulesRouter);

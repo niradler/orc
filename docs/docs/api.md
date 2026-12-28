@@ -106,8 +106,10 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `GET` | `/tasks/{id}/goal` | The goal attached to a task, or null |
 | `GET` | `/tags` | Unique tags across resources |
 | `GET` | `/search` | Search all projects and resources |
+| `POST` | `/export` | Bundle a project (`{"project": "<name or id>"}`) or one task (`{"task": "<id>"}`) with managed credentials removed. Review free text before sharing. `needs_reentry` lists what was left out |
+| `POST` | `/import` | Import a trusted bundle from `/export`. Jobs, task auto-start, new channels, new webhooks and imported rules start disabled. Returns counts, skipped items, secrets issued for new webhooks and the `needs_reentry` list |
 
-Use `GET /workspaces` to check the execution folder before starting work. See [workspace settings](./configuration.md#project-workspace-environment) for setup scripts, environment variables and ports.
+Use `GET /workspaces` to check the execution folder before starting work. See [workspace settings](./configuration.md#project-workspace-environment) for setup scripts, environment variables and ports. See [Move a project to the server](./self-hosted.md#move-a-project-to-the-server) for the transfer flow.
 
 ### Memory
 
@@ -119,7 +121,7 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 | `POST` | `/memories/{name}/revert` | Revert a change |
 | `GET` | `/memory-limits` | Size limits |
 | `GET` | `/memory-transfer/sources` | Native memory folders |
-| `POST` | `/memory-transfer/import`, `/memory-transfer/export` (+ `/preview`) | Import / export native memory files |
+| `POST` | `/memory-transfer/import`, `/memory-transfer/export` (+ `/preview`) | Import / export native memory files. Send `dir` to read a folder on the server, or `files: [{file, content}]` with contents the client read; with `files` set, `dir` is only a label |
 
 ### Knowledge bases
 
