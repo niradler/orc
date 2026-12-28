@@ -75,14 +75,53 @@ function QuotaMeter({
   );
 }
 
-function AccountQuota({ account, stale }: { account: UsageQuota; stale: boolean }) {
-  const primary = account.windows.filter(
-    (window) => !window.label.includes(" · ") && window.label !== "Monthly extra usage",
+function UsageCredits({ window }: { window: QuotaWindow }) {
+  const { credits } = window;
+  const used = Number(window.used_percent.toFixed(2));
+  let amount = `${used}% used`;
+  if (credits) {
+    const money = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: credits.currency,
+      minimumFractionDigits: credits.decimal_places,
+      maximumFractionDigits: credits.decimal_places,
+    });
+    amount = `${money.format(credits.used)} of ${money.format(credits.limit)}`;
+  }
+  return (
+    <div className="space-y-1.5 text-xs" data-testid="usage-credits">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <span>Usage credits</span>
+        <span className="tabular-nums text-muted-foreground">{amount}</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Claude usage credits used"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={used}
+        aria-valuetext={amount}
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={cn("h-full rounded-full", used >= 100 ? "bg-error" : "bg-series-1")}
+          style={{ width: `${used}%` }}
+        />
+      </div>
+      {used >= 100 && <p className="text-error">Limit reached</p>}
+    </div>
   );
-  const main = primary.length ? primary : account.windows;
-  const secondary = primary.length
-    ? account.windows.filter((window) => !primary.includes(window))
-    : [];
+}
+
+function AccountQuota({ account, stale }: { account: UsageQuota; stale: boolean }) {
+  const credits =
+    account.provider === "claude"
+      ? account.windows.find((window) => window.label === "Monthly extra usage")
+      : undefined;
+  const allowances = account.windows.filter((window) => window !== credits);
+  const primary = allowances.filter((window) => !window.label.includes(" · "));
+  const main = primary.length ? primary : allowances;
+  const secondary = allowances.filter((window) => !main.includes(window));
   const name = providerNames[account.provider];
   let status = "Unavailable";
   if (account.status === "available") status = stale ? "Last reading" : "Available";
@@ -120,6 +159,7 @@ function AccountQuota({ account, stale }: { account: UsageQuota; stale: boolean 
           {account.message ?? "Quota data is unavailable."}
         </p>
       )}
+      {credits && account.status === "available" && <UsageCredits window={credits} />}
       {secondary.length > 0 && account.status === "available" && (
         <details className="group" data-testid="usage-quota-details">
           <summary className="flex min-h-11 cursor-pointer items-center gap-1 text-xs text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8">
@@ -128,7 +168,7 @@ function AccountQuota({ account, stale }: { account: UsageQuota; stale: boolean 
               size={12}
               className="-rotate-90 transition-transform group-open:rotate-0"
             />
-            {secondary.length} model / extra limits
+            {secondary.length} model {secondary.length === 1 ? "limit" : "limits"}
           </summary>
           <div className="divide-y divide-border/60">
             {secondary.map((window) => (

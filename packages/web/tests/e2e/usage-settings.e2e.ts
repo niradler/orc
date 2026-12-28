@@ -138,7 +138,12 @@ const quotas = {
         },
         { label: "7-day window", used_percent: 45, resets_at: null },
         { label: "Opus · 7 days", used_percent: 80, resets_at: null },
-        { label: "Monthly extra usage", used_percent: 30, resets_at: null },
+        {
+          label: "Monthly extra usage",
+          used_percent: 50.14,
+          resets_at: null,
+          credits: { used: 125.35, limit: 250, currency: "USD", decimal_places: 2 },
+        },
       ],
     },
     {
@@ -274,9 +279,14 @@ for (const width of [1440, 390])
       );
       const opus = claude.getByRole("progressbar", { name: "Claude Opus · 7 days used" });
       await expect(opus).not.toBeVisible();
+      const credits = claude.getByTestId("usage-credits");
+      await expect(credits).toBeVisible();
+      await expect(credits).toContainText("$125.35 of $250.00");
+      await expect(credits.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50.14");
+      await claude.screenshot({ path: testInfo.outputPath(`credits-${width}-${theme}.png`) });
       await claude.getByTestId("usage-quota-details").locator("summary").click();
       await expect(opus).toBeVisible();
-      await expect(claude).toContainText("Monthly extra usage");
+      await expect(claude.getByTestId("usage-quota-details")).not.toContainText("Usage credits");
       await expect(quota).toContainText("65% left");
       await expect(quota).toContainText("Limit reached");
       const alibaba = page.getByTestId("usage-quota-alibaba");

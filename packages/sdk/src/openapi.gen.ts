@@ -14891,6 +14891,12 @@ export interface paths {
                                 windows: {
                                     label: string;
                                     used_percent: number;
+                                    credits?: {
+                                        used: number;
+                                        limit: number;
+                                        currency: string;
+                                        decimal_places: number;
+                                    };
                                     /** Format: date-time */
                                     resets_at: string | null;
                                 }[];

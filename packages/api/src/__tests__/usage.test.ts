@@ -536,6 +536,31 @@ test("should retain every Alibaba allowance rather than only the monthly limit",
   ]);
 });
 
+test("Claude usage credits preserve currency and precision without inventing a budget", () => {
+  const extra_usage = {
+    is_enabled: true,
+    used_credits: 12535,
+    monthly_limit: 25000,
+    currency: "USD",
+    decimal_places: 2,
+  };
+  expect(decodeClaudeQuota({ extra_usage })[0]).toMatchObject({
+    used_percent: expect.closeTo(50.14, 2),
+    credits: { used: 125.35, limit: 250, currency: "USD", decimal_places: 2 },
+  });
+  expect(
+    decodeClaudeQuota({
+      extra_usage: { ...extra_usage, currency: "JPY", decimal_places: 0, used_credits: 30200 },
+    })[0],
+  ).toMatchObject({ used_percent: 100, credits: { used: 30200, limit: 25000 } });
+  expect(
+    decodeClaudeQuota({ extra_usage: { ...extra_usage, decimal_places: null } })[0]?.credits,
+  ).toBeUndefined();
+  expect(
+    decodeClaudeQuota({ extra_usage: { ...extra_usage, currency: "invalid" } })[0]?.credits,
+  ).toBeUndefined();
+});
+
 test("should retain Claude scoped allowances and enabled extra usage", () => {
   const windows = decodeClaudeQuota({
     five_hour: { utilization: 10 },

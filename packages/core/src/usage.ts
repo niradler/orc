@@ -39,6 +39,14 @@ export const UsageQuotaSchema = z.object({
     z.object({
       label: z.string(),
       used_percent: z.number().min(0).max(100),
+      credits: z
+        .object({
+          used: z.number().finite().nonnegative(),
+          limit: z.number().finite().positive(),
+          currency: z.string().regex(/^[A-Z]{3}$/),
+          decimal_places: z.number().int().min(0).max(6),
+        })
+        .optional(),
       resets_at: z.string().datetime().nullable(),
     }),
   ),

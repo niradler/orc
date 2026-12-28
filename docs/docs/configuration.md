@@ -67,6 +67,8 @@ Use the session inspector to open or stop a preview. Changing proxy settings sto
 
 Open **Settings → Usage** to compare tokens by agent, model or date. Select a time period to count requests made during it. Use provider quotas to check remaining capacity. A missing quota means ORC could not obtain that value. Provider billing records are the source for actual charges.
 
+Claude’s **Usage credits** bar shows monthly spending against the account limit. It shows a percentage when Claude omits currency or precision. This bar is independent of session filters.
+
 **Estimated cost** uses token prices for the selected filters. ORC applies your model price overrides first. The built-in [Claude rates](https://platform.claude.com/docs/en/about-claude/pricing) use five-minute cache writes, the higher Haiku 5.5 rate above 100,000 prompt tokens and fast rates when reported for Opus 5.5, Opus 5.6 and Fable 5.2. Unpriced requests are excluded.
 
 **Extra usage** includes requests after Claude reports overage is active, until the next state change or reset. Availability alone does not count. **Unclassified** includes older requests and providers without plan information. The Claude status shows the latest observed state among matching sessions.
