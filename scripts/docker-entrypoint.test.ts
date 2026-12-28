@@ -19,20 +19,17 @@ function runEntrypoint(setup: (legacy: string, data: string) => void) {
   mkdirSync(legacy, { recursive: true });
   mkdirSync(bin);
   writeFileSync(join(bin, "tini"), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
-  const script = readFileSync(resolve(import.meta.dir, "..", "docker-entrypoint.sh"), "utf8")
-    .split("\n")
-    .filter((line) => line !== "adopt_legacy /home/bun/.orc")
-    .join("\n");
+  const script = readFileSync(resolve(import.meta.dir, "..", "docker-entrypoint.sh"), "utf8");
   writeFileSync(join(root, "entrypoint.sh"), script, { mode: 0o755 });
   setup(legacy, data);
-  const result = spawnSync("sh", [join(root, "entrypoint.sh"), "true"], {
+  const result = spawnSync("sh", [join(root, "entrypoint.sh"), "printf", "started"], {
     env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, ORC_HOME: data },
     encoding: "utf8",
   });
   return { ...result, legacy, data };
 }
 
-test("adopts legacy user flows, agents and packages into ORC_HOME", () => {
+test("runs the command without moving legacy ~/.orc data into ORC_HOME", () => {
   const folders = [
     "flows",
     "agents",
@@ -43,27 +40,20 @@ test("adopts legacy user flows, agents and packages into ORC_HOME", () => {
     "package-commands",
   ];
   const run = runEntrypoint((legacy) => {
+    writeFileSync(join(legacy, "orc.db"), "legacy");
+    writeFileSync(join(legacy, "config.json"), "{}");
+    writeFileSync(join(legacy, "secret.key"), "secret");
     for (const folder of folders) {
       mkdirSync(join(legacy, folder, "x"), { recursive: true });
       writeFileSync(join(legacy, folder, "x", "file"), folder);
     }
   });
   expect(run.status).toBe(0);
-  for (const folder of folders) {
-    expect(readFileSync(join(run.data, folder, "x", "file"), "utf8")).toBe(folder);
-    expect(existsSync(join(run.legacy, folder))).toBe(false);
+  expect(run.stdout).toBe("started");
+  expect(existsSync(run.data)).toBe(false);
+  for (const name of ["orc.db", "config.json", "secret.key", ...folders]) {
+    expect(existsSync(join(run.legacy, name))).toBe(true);
+    expect(existsSync(join(run.data, name))).toBe(false);
   }
-});
-
-test("never overwrites a folder that already exists under ORC_HOME", () => {
-  const run = runEntrypoint((legacy, data) => {
-    mkdirSync(join(legacy, "flows", "old"), { recursive: true });
-    writeFileSync(join(legacy, "flows", "old", "flow.json"), "legacy");
-    mkdirSync(join(data, "flows", "current"), { recursive: true });
-    writeFileSync(join(data, "flows", "current", "flow.json"), "current");
-  });
-  expect(run.status).toBe(0);
-  expect(readFileSync(join(run.data, "flows", "current", "flow.json"), "utf8")).toBe("current");
-  expect(existsSync(join(run.data, "flows", "old"))).toBe(false);
-  expect(readFileSync(join(run.legacy, "flows", "old", "flow.json"), "utf8")).toBe("legacy");
+  expect(readFileSync(join(run.legacy, "flows", "x", "file"), "utf8")).toBe("flows");
 });

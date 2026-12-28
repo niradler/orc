@@ -110,8 +110,8 @@ docker compose up -d
 Without `ORC_API_SECRET` every endpoint is open, including job execution, which runs shell commands. Keep the port on `127.0.0.1` or set a strong secret.
 :::
 
-::: tip Upgrading from an earlier image
-Earlier images kept user flows, agents and packages in `~/.orc`. On first start, the container entrypoint moves those folders into `ORC_HOME` and never overwrites an existing destination folder. Back up the data volume before upgrading, then confirm your flows and agents after the restart. Package revision archives stay in `~/.orc/package-revisions`; move that folder to `ORC_HOME/package-revisions` if you keep the history.
+::: warning Upgrading from an older image
+Earlier images kept user flows, agents and packages in `~/.orc` inside the container. Recent releases moved that state into `ORC_HOME` once on first start; that one-time move has been removed. If your container still has data under `/home/bun/.orc`, back up the data volume and copy those files into `/data` before starting the new image, then confirm your flows and agents. Package revision archives stay in `~/.orc/package-revisions`; copy that folder to `/data/package-revisions` if you keep the history.
 :::
 
 Agent credentials are not included:

@@ -10,15 +10,16 @@ One continuous builder lifecycle from issue to merge-ready pull request. Keep ea
 
 ## SDLC checkpoints
 
-Copy and track progress:
+Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals) and track progress.
 
 ```text
 - [ ] 1. Explore & align (issue, callers, optional local ./.examples/ comparison, blockers/trade-offs)
 - [ ] 2. Isolate (dedicated worktree under .orc/worktrees/<name> off origin/master)
 - [ ] 3. Implement (code-craft.md; also load orc-ui if touching packages/web/)
 - [ ] 4. Verify (verify.md: targeted tests -> ci:changed -> ci:pr)
-- [ ] 5. UI approval gate (if UI changed: orc-ui demo-data desktop + phone screenshots for Nir)
-- [ ] 6. Ship PR (pr-checklist.md + scripts/pr-preflight.sh -> ready PR, never draft)
+- [ ] 5. Capture and inspect local desktop and phone evidence for UI changes.
+- [ ] 6. Run PR preflight, push the feature branch through the gate, open or update a ready PR, verify its head and return its link.
+- [ ] 7. Attach approved UI evidence to the PR. Track pending visual signoff separately.
 ```
 
 ### 1. Explore and align

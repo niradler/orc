@@ -111,7 +111,7 @@ if (( API_ROUTES_CHANGED )); then
 fi
 
 if (( WEB_UI_CHANGED )); then
-  warn "packages/web/src/ changed: complete orc-ui screenshot gate (desktop + phone via gh pr comment --attach)."
+  warn "Inspect desktop and phone screenshots locally. Open the ready PR, then attach approved images before merge."
 fi
 
 while IFS= read -r img; do

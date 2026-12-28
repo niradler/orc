@@ -90,10 +90,18 @@ export const NotificationUpdateSchema = z
   );
 
 export type OrcNotification = z.infer<typeof NotificationSchema>;
-/** Runs of one job group under the job; other updates group by session, then source. */
+/** Assistant results share a destination per project and agent, even across handoffs. */
+export function isAssistantResult(item: Pick<OrcNotification, "type" | "path">): boolean {
+  return (
+    (item.type === "agent.finished" || item.type === "agent.failed") &&
+    item.path.startsWith("/chat?assistant=1&")
+  );
+}
+
 export function notificationGroup(
   item: Pick<OrcNotification, "type" | "source_id" | "session_id" | "path">,
 ): string {
+  if (isAssistantResult(item)) return item.path;
   if (item.session_id) return item.session_id;
   return isJobRun(item) ? item.path.slice(0, item.path.indexOf("?")) : item.source_id;
 }

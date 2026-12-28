@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { ChatSettingsSchema } from "@orcai/core/chat";
+import type { NotificationPage } from "@orcai/core/notifications";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { openChatAgentModel, showPickerTab, showSessionSection } from "./_chat-ui";
 import { API_SECRET, repoRoot, toggleThemeInPlace } from "./_helpers";
@@ -24,7 +25,7 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-async function seedThread(request: APIRequestContext, thread: object) {
+async function seedThread(request: APIRequestContext, thread: object, finished = false) {
   const response = await request.post("/api/chat/assistant/thread", { headers });
   expect(response.status()).toBe(200);
   const { cwd, projectId } = await response.json();
@@ -33,8 +34,16 @@ async function seedThread(request: APIRequestContext, thread: object) {
     "bun",
     [
       "-e",
-      'import {getSqlite} from "./packages/db/src/client.ts";import {ChatStore} from "./packages/db/src/chat.ts";new ChatStore(getSqlite()).save(JSON.parse(process.argv[1]));',
+      `import {getSqlite} from "./packages/db/src/client.ts";
+       import {ChatStore} from "./packages/db/src/chat.ts";
+       const thread=JSON.parse(process.argv[1]);
+       new ChatStore(getSqlite()).save(thread);
+       if(process.argv[2]==="true"){
+         const {recordChatNotification}=await import("./packages/api/src/notifications.ts");
+         recordChatNotification(thread,crypto.randomUUID(),"finished");
+       }`,
       JSON.stringify({ ...thread, cwd, projectId }),
+      String(finished),
     ],
     { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000, windowsHide: true },
   );
@@ -61,6 +70,58 @@ function assistantThread(id: string, startedOrder: number, messages: unknown[], 
 }
 
 const handoffText = "## Goal\nKeep the Assistant chain readable.\n## Pending asks\nNone.";
+
+for (const width of [1440, 390]) {
+  test(`Assistant inbox groups replies and reads handoffs on open at ${width}px`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const previous = randomUUID();
+    const current = randomUUID();
+    const order = Date.now();
+    await seedThread(
+      request,
+      assistantThread(previous, order, [message("assistant", "I checked the release notes.")], {}),
+      true,
+    );
+    await seedThread(
+      request,
+      assistantThread(current, order + 1, [message("assistant", "The release notes are ready.")], {
+        previous,
+      }),
+      true,
+    );
+    const unread = async () => {
+      const response = await request.get("/api/notifications?unread=true", { headers });
+      const result: NotificationPage = await response.json();
+      return result.notifications.filter((item) => [previous, current].includes(item.source_id))
+        .length;
+    };
+    expect(await unread()).toBe(2);
+    await page.goto("/activity?project=all&notifications=open");
+    const group = page.getByTestId("notification-group").filter({ hasText: "Assistant" }).first();
+    await expect(group).toContainText("2 updates");
+    await page.getByTestId("notifications-mode-project").click();
+    await expect(group).toContainText("2 updates");
+    await expect(page.getByText("Loading workspace…")).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath(`assistant-group-${width}.png`) });
+    await page.goto("/activity?project=all");
+    await page.getByTestId("assistant-open-button").click();
+    await expect(page.getByTestId("chat-message").last()).toContainText(
+      "The release notes are ready.",
+    );
+    await expect.poll(unread).toBe(0);
+    await expectNoHorizontalOverflow(page);
+    await page.goto("/activity?project=all&notifications=open");
+    await page.getByTestId("notifications-show-read").click();
+    await group.getByTestId("notification-group-toggle").click();
+    await group.locator(`[data-source-id="${previous}"]`).getByTestId("notification-open").click();
+    await expect(page.getByTestId("chat-message").last()).toContainText(
+      "The release notes are ready.",
+    );
+  });
+}
 
 test("@sanity Assistant opens from the header, replies and persists across reload", async ({
   page,

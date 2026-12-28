@@ -90,6 +90,18 @@ function wakeOnConnectivity(wake: () => void): () => void {
   };
 }
 
+// Clipboard pastes create fresh File objects, often all named image.png.
+async function sameImage(file: File, candidates: File[]): Promise<boolean> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  for (const candidate of candidates) {
+    const other = new Uint8Array(await candidate.arrayBuffer());
+    let index = 0;
+    while (index < bytes.length && bytes[index] === other[index]) index++;
+    if (index === bytes.length) return true;
+  }
+  return false;
+}
+
 /** The dashboard page the user is chatting from, without the chat's own URL state. */
 export function currentRoute(): string {
   const params = new URLSearchParams(window.location.search);
@@ -125,6 +137,8 @@ export interface ChatTab extends PendingQueue {
   messages: ChatMessage[];
   draft: string;
   files: File[];
+  /** Pending image comparisons own this draft before any files are visible. */
+  checkingFiles?: Promise<boolean>;
   editingQueuedId: string | null;
   queuedDraft: string;
   queuePaused: boolean;
@@ -212,6 +226,7 @@ function releasable(tab: ChatTab): boolean {
   return Boolean(
     tab.hidden &&
       !tab.pendingModelSaves &&
+      !tab.checkingFiles &&
       (tab.thread || isBlank(tab)) &&
       !tab.draft &&
       !tab.files.length &&
@@ -234,6 +249,7 @@ const isBlank = (tab: ChatTab) =>
   !tab.messages.length &&
   !tab.queued.length &&
   !tab.files.length &&
+  !tab.checkingFiles &&
   !tab.streaming &&
   !tab.draft.trim();
 
@@ -342,6 +358,7 @@ function useChatStore(desktopViewport: boolean) {
       !tabs.some(
         (tab) =>
           tab.files.length ||
+          tab.checkingFiles ||
           tab.queueSaving ||
           ((tab.queued.length || tab.sendingQueued) && (!tab.thread || tab.queueWarning)),
       )
@@ -1933,6 +1950,8 @@ function useChatStore(desktopViewport: boolean) {
   const deliver = useCallback(
     async (surface: ChatSurface, input: string): Promise<"steered" | "queued" | "failed"> => {
       const key = activeKeysRef.current[surface];
+      const checking = find(key)?.checkingFiles;
+      if (checking && !(await checking)) return "failed";
       const current = find(key);
       if (!ready || !current) return "failed";
       if (steersLive(current)) {
@@ -2141,17 +2160,47 @@ function useChatStore(desktopViewport: boolean) {
     [update, find],
   );
   const addFiles = useCallback(
-    (surface: ChatSurface, files: File[]) =>
-      update(activeKeysRef.current[surface], (current) => {
-        const next = [...new Set([...current.files, ...files])];
-        if (
-          next.length > UPLOAD_MAX_FILES ||
-          next.reduce((sum, file) => sum + file.size, 0) > UPLOAD_MAX_BYTES
-        )
-          return { error: "Attach at most 10 files, totaling at most 20 MB" };
-        return { files: next, error: null };
-      }),
-    [update],
+    (surface: ChatSurface, files: File[]) => {
+      const key = activeKeysRef.current[surface];
+      const previous = find(key)?.checkingFiles;
+      // Serialize rapid pastes per draft, including comparisons still in flight at send time.
+      const stage = async () => {
+        if (previous) await previous;
+        const current = find(key);
+        if (!current) return false;
+        const next = [...current.files];
+        let size = next.reduce((sum, file) => sum + file.size, 0);
+        for (const file of new Set(files)) {
+          if (next.includes(file)) continue;
+          if (file.type.startsWith("image/")) {
+            const candidates = next.filter(
+              (other) => other.size === file.size && other.type.startsWith("image/"),
+            );
+            if (candidates.length && (await sameImage(file, candidates))) continue;
+          }
+          size += file.size;
+          if (next.length >= UPLOAD_MAX_FILES || size > UPLOAD_MAX_BYTES) {
+            update(key, () => ({ error: "Attach at most 10 files, totaling at most 20 MB" }));
+            return false;
+          }
+          next.push(file);
+        }
+        const added = next.slice(current.files.length);
+        update(key, (tab) => ({ files: [...tab.files, ...added], error: null }));
+        return true;
+      };
+      const pending: Promise<boolean> = stage()
+        .catch(() => {
+          update(key, () => ({ error: "Could not read the image. Try attaching it again." }));
+          return false;
+        })
+        .finally(() => {
+          if (find(key)?.checkingFiles === pending)
+            update(key, () => ({ checkingFiles: undefined }));
+        });
+      update(key, () => ({ checkingFiles: pending }));
+    },
+    [find, update],
   );
   const removeFile = useCallback(
     (surface: ChatSurface, index: number) =>

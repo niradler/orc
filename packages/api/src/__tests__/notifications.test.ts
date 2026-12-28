@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { type ChatEvent, ChatSettingsSchema, ChatThreadSchema } from "@orcai/core/chat";
 import type { HumanRequest } from "@orcai/core/human-requests";
-import type { NotificationPage, OrcNotification } from "@orcai/core/notifications";
+import {
+  type NotificationPage,
+  notificationGroup,
+  type OrcNotification,
+} from "@orcai/core/notifications";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
@@ -22,6 +26,71 @@ beforeAll(() => {
   app = setupTestApp();
 });
 afterAll(teardownTestApp);
+
+test("Assistant groups results by project and reads only the open handoff chain", async () => {
+  const sqlite = getSqlite();
+  const chats = new ChatStore(sqlite);
+  const projectId = crypto.randomUUID();
+  function save(previous?: string, instance = "assistant", project = projectId) {
+    const thread = ChatThreadSchema.parse({
+      id: crypto.randomUUID(),
+      title: "Assistant",
+      projectId: project,
+      assistant: { id: instance, previous },
+      config: ChatSettingsSchema.parse({}),
+      cwd: process.cwd(),
+      backend: "claude",
+      host: null,
+      runtimeId: null,
+      sourceId: null,
+      messages: [],
+      updatedAt: Date.now(),
+    });
+    chats.save(thread);
+    return thread;
+  }
+  const first = save();
+  const second = save(first.id);
+  const head = save(second.id);
+  const fresh = save();
+  const other = save(undefined, "helper");
+  const separate = save(undefined, "assistant", crypto.randomUUID());
+  recordChatNotification(first, "old", "finished");
+  sqlite
+    .query("UPDATE notifications SET path=? WHERE source_id=?")
+    .run(`/chat?chatThread=${first.id}&project=${projectId}`, first.id);
+  recordChatNotification(second, "failed", "failed");
+  recordChatNotification(first, "pending", "approval");
+  for (const thread of [head, fresh, other, separate])
+    recordChatNotification(thread, "done", "finished");
+  new NotificationStore(sqlite).syncAssistantResultPaths();
+  const list = async (): Promise<NotificationPage> =>
+    (await req(app, "GET", `/notifications?project_id=${projectId}`)).json();
+  const before = await list();
+  expect(before.unread).toBe(3);
+  const results = before.notifications.filter(
+    (item) => !item.requires_action && item.source_id !== other.id,
+  );
+  expect(results).toHaveLength(4);
+  expect(new Set(results.map(notificationGroup)).size).toBe(1);
+  expect(
+    results.every((item) => item.path.includes("assistant=1") && !item.path.includes("chatThread")),
+  ).toBe(true);
+  expect(before.notifications.find((item) => item.source_id === other.id)?.path).toContain(
+    "agentInstance=helper",
+  );
+  expect((await req(app, "POST", `/notifications/read?session_id=${head.id}`)).status).toBe(200);
+  const after = await list();
+  expect(
+    after.notifications
+      .filter((item) => item.read_at)
+      .map((item) => item.source_id)
+      .sort(),
+  ).toEqual([first.id, second.id, head.id].sort());
+  expect(after.notifications.find((item) => item.requires_action)?.read_at).toBeNull();
+  const unrelated = new NotificationStore(sqlite).list(50, 0, true, separate.projectId);
+  expect(unrelated.unread).toBe(1);
+});
 
 test("should keep one completion at the last active chat, isolating backend and execution host", async () => {
   const sqlite = getSqlite();
