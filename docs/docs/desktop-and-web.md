@@ -59,6 +59,16 @@ Open **Tasks** to create work, inspect its status and review submitted results. 
 
 [Search project knowledge](./usage-guide.md) for decisions. Open **Library** to reuse skills, agent profiles and packages.
 
+## Open another server in a browser
+
+In a browser, open **Settings → Servers** and choose **Add server** to save the address of another ORC installation, with an optional access token and proxy headers. **Save and use** switches the dashboard to it.
+
+The server's name and address stay saved in this browser. Its token and headers stay in the current tab only, including after a reload. To reuse them in other tabs and after a browser restart, turn on **Remember credentials in this browser** for that server.
+
+Tokens and headers saved before this setting existed move into the current tab the first time ORC reads them. To keep one, edit that server and turn on **Remember credentials in this browser** before closing the tab.
+
+The other server must list this dashboard's origin under **Settings → Security → Allowed web UI origins** and should use HTTPS, because a plain-http address sends the token and headers unencrypted. Prefer a revocable access token from that server's Security settings. Scripts running on this dashboard's origin can read saved tokens and headers.
+
 ## Phone and desktop behavior
 
 On a phone, chat and Inspector open as full pages. On desktop, drag a divider to resize a panel or double-click to restore its width.
