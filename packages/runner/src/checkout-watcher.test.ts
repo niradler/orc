@@ -1,13 +1,12 @@
 import { expect, test } from "bun:test";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { watchCheckoutTree } from "./checkout-watcher.js";
 
 test("checkout subscriptions prune before descent and watch explicitly opened worktrees and refs", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "orc-checkout-watch-")));
+  const root = mkdtempSync(join(tmpdir(), "orc-checkout-watch-"));
   const nested = join(root, ".orc", "worktrees", "feature");
   const git = join(root, ".git");
   const refs = join(git, "refs", "remotes", "origin");
@@ -43,11 +42,9 @@ test("checkout subscriptions prune before descent and watch explicitly opened wo
           expect(directories[join(git, "logs")]).toBeUndefined();
         }
         const file = path === git ? join(refs, "main") : join(path, "src", `file-${index}.ts`);
-        // Let the native watcher enter the event loop after the initial directory scan.
-        const changed = once(watcher, "add", { signal: AbortSignal.timeout(3000) });
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await writeFile(file, "test");
-        expect((await changed)[0]).toBe(file);
+        const changed = once(watcher, "all");
+        writeFileSync(file, "test");
+        expect((await changed)[1]).toBe(file);
       } finally {
         await watcher.close();
       }

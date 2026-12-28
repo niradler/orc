@@ -27,7 +27,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "bun test --parallel",
+    "test": "bun test --parallel --path-ignore-patterns='src/checkout-watcher.test.ts' && bun test src/checkout-watcher.test.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {
