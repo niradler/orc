@@ -1,3 +1,4 @@
+import type { AgentDefinition } from "@orcai/core/agent-instances";
 import {
   CHANNEL_ANY,
   ChannelCommandsSchema,
@@ -14,9 +15,9 @@ import {
   channelCommands,
   isChannelCatchAll,
   validChannelCondition,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, LoaderCircle, Pencil } from "lucide-react";
+import { ArrowDown, ArrowUp, LoaderCircle, Pencil, Trash2 } from "lucide-react";
 import { cloneElement, type ReactElement, useId, useState } from "react";
 import { api } from "@/api/client";
 import { AgentRunEditor, permissionLabels } from "@/components/AgentRunEditor";
@@ -29,6 +30,7 @@ import {
   ChannelNotificationSettings,
 } from "@/components/ChannelNotificationSettings";
 import { ChannelRetryList } from "@/components/ChannelRetryList";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,12 +50,103 @@ const sessionLabels = {
   thread: "New session per thread",
   message: "New session per message",
 } as const;
-type Project = { id: string; name: string };
+type Project = { id: string; name: string; scope?: string | null };
+type Reply = Extract<ChannelRoute["action"], { type: "agent" }>;
+type AssistantReply = Reply & { instance_id: string };
+
+function isAssistant(action: ChannelRoute["action"]): action is AssistantReply {
+  return action.type === "agent" && !!action.instance_id;
+}
+function assistantReply(project_id: string, instance_id = "assistant"): AssistantReply {
+  return {
+    type: "agent",
+    agent: "default",
+    instance_id,
+    project_id,
+    permissions: "read_only",
+    session: "continue",
+  };
+}
+function assistantName(id: string) {
+  return id === "assistant" ? "ORC Assistant" : `Agent · ${id}`;
+}
+function targetValue(action: Reply) {
+  return action.instance_id ? `assistant:${action.instance_id}` : action.agent;
+}
+function changeTarget(current: Reply, target: string): Reply {
+  if (target === targetValue(current)) return current;
+  const { project_id, session } = current;
+  if (target.startsWith("assistant:"))
+    return {
+      ...assistantReply(project_id, target.slice("assistant:".length)),
+      session,
+      permissions: current.permissions === "read_only" ? "read_only" : "ask",
+    };
+  return {
+    type: "agent",
+    agent: target,
+    project_id,
+    session,
+    permissions: current.permissions === "read_only" ? "read_only" : "ask",
+  };
+}
+function AssistantOptions({
+  instances,
+  selected,
+}: {
+  instances: AgentDefinition[];
+  selected: ChannelRoute["action"];
+}) {
+  const ids = new Set(["assistant", ...instances.map((i) => i.id)]);
+  return (
+    <>
+      {Array.from(ids, (id) => (
+        <option key={id} value={`assistant:${id}`}>
+          {id === "assistant" ? "Use ORC Assistant" : assistantName(id)}
+        </option>
+      ))}
+      {isAssistant(selected) && !ids.has(selected.instance_id) && (
+        <option disabled value={targetValue(selected)}>
+          {selected.instance_id} (unavailable)
+        </option>
+      )}
+    </>
+  );
+}
+
+function AssistantAccess({
+  action,
+  instances,
+  testId,
+}: {
+  action: AssistantReply;
+  instances: AgentDefinition[];
+  testId: string;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-1 text-sm">
+      <span className="min-w-0 break-words text-muted-foreground">
+        {action.session === "message" ? "New side session per message" : "Side session per chat"}
+      </span>
+      <HelpPopover label="Agent side session" testId={`${testId}-context-help`}>
+        Runs with this agent's memory, tools and rules. Only approved senders. Approvals appear here
+        as buttons.
+      </HelpPopover>
+      {!instances.some((item) => item.id === action.instance_id) && (
+        <p role="alert" className="text-error">
+          Choose an available persistent agent.
+        </p>
+      )}
+    </div>
+  );
+}
 function routeActionLabel(route: Pick<ChannelRoute, "action">, projects: Project[]): string {
   const action = route.action;
   if (action.type === "ignore") return "Ignore silently · no agent starts";
   if (action.type === "job") return `Run job ${action.job_id} · reply with its output`;
   const project = projects.find((project) => project.id === action.project_id);
+  if (action.instance_id)
+    return `${assistantName(action.instance_id)} · ${sessionLabels[action.session]} · Side session`;
   return `${action.profile ? `Profile: ${action.profile} · ` : ""}Agent: ${action.agent} · Project: ${project?.name ?? action.project_id} · ${sessionLabels[action.session]}${action.permissions !== "ask" ? ` · ${permissionLabels[action.permissions]}` : ""}${action.model ? ` · Model: ${action.model}` : ""}`;
 }
 
@@ -300,12 +393,14 @@ function TargetEditor({
 }
 
 function RouteEditor({
+  instances,
   value,
   projects,
   onSave,
   onCancel,
 }: {
   value: ChannelRoute;
+  instances: AgentDefinition[];
   projects: Project[];
   onSave: (v: ChannelRoute) => void;
   onCancel: () => void;
@@ -349,7 +444,7 @@ function RouteEditor({
             aria-label="Route action"
             data-testid="channel-route-action"
             className={control}
-            value={route.action.type}
+            value={isAssistant(route.action) ? targetValue(route.action) : route.action.type}
             onChange={(e) =>
               setRoute({
                 ...route,
@@ -358,17 +453,17 @@ function RouteEditor({
                     ? { type: "ignore" }
                     : e.target.value === "job"
                       ? { type: "job", job_id: jobs.data?.[0]?.id ?? "" }
-                      : {
-                          type: "agent",
-                          agent: "default",
-                          project_id: projects[0]?.id ?? "",
-                          session: "continue",
-                          permissions: "ask",
-                        },
+                      : changeTarget(
+                          route.action.type === "agent"
+                            ? route.action
+                            : assistantReply(projects[0]?.id ?? ""),
+                          e.target.value === "agent" ? "default" : e.target.value,
+                        ),
               })
             }
           >
-            <option value="agent">Invoke agent</option>
+            <AssistantOptions instances={instances} selected={route.action} />
+            <option value="agent">Chat Settings or custom agent</option>
             <option value="job">Run job</option>
             <option value="ignore">Ignore silently</option>
           </select>
@@ -438,7 +533,10 @@ function RouteEditor({
           </>
         )}
       </div>
-      {route.action.type === "agent" && (
+      {isAssistant(route.action) && (
+        <AssistantAccess testId="channel-route" instances={instances} action={route.action} />
+      )}
+      {route.action.type === "agent" && !route.action.instance_id && (
         <details>
           <summary
             data-testid="channel-route-agent-settings"
@@ -463,7 +561,13 @@ function RouteEditor({
         <Button
           type="button"
           data-testid="channel-route-apply"
-          disabled={!conditionValid}
+          disabled={
+            !conditionValid ||
+            (isAssistant(route.action) &&
+              !instances.some(
+                (i) => isAssistant(route.action) && i.id === route.action.instance_id,
+              ))
+          }
           onClick={() => {
             try {
               const parsed = ChannelRouteSchema.safeParse(route);
@@ -497,21 +601,27 @@ function RouteEditor({
 }
 
 function ConnectionEditor({
+  instances,
   draft,
   connected,
   provider,
   projects,
+  saved,
   update,
   run,
   onClose,
+  onRemoved,
 }: {
   draft: ChannelConnection;
+  instances: AgentDefinition[];
   connected: boolean;
   provider: ChannelProviderInfo;
   projects: Project[];
+  saved?: ChannelView;
   update: (v: ChannelConnection) => void;
   run: (work: () => Promise<string>) => Promise<void>;
   onClose: () => void;
+  onRemoved: () => void;
 }) {
   const client = useQueryClient();
   const [target, setTarget] = useState<{ original: string | null; value: ChannelTarget } | null>(
@@ -519,8 +629,12 @@ function ConnectionEditor({
   );
   const [rule, setRule] = useState<ChannelRoute | null>(null);
   const [replyTarget, setReplyTarget] = useState<string | null>(null);
-  const [replyProject, setReplyProject] = useState(projects[0]?.id ?? "");
-  const [replyAgent, setReplyAgent] = useState("default");
+  const [reply, setReply] = useState<Reply>(() => assistantReply(""));
+  const recipient = draft.targets.find((t) => t.id === replyTarget);
+  const replyProjects = projects.filter(
+    (p) => !recipient?.project_ids.length || recipient.project_ids.includes(p.id),
+  );
+  const existingReply = draft.routes.find((route) => route.id === `replies-${replyTarget}`);
   const { data: backends } = useBackends();
   const enabled = useEnabledAgents();
   const replyAgents = Array.from(
@@ -528,10 +642,10 @@ function ConnectionEditor({
       "default",
       ...enabled,
       ...(backends?.backends.map((backend) => backend.name) ?? []),
-      replyAgent,
+      ...(reply.type === "agent" ? [reply.agent] : []),
     ]),
   );
-  const [replyModel, setReplyModel] = useState("");
+
   const [shortcut, setShortcut] = useState<{
     original: string | null;
     command: string;
@@ -545,6 +659,7 @@ function ConnectionEditor({
     setConfigText(JSON.stringify(next, null, 2));
   };
   const [pair, setPair] = useState<{ id: string; url: string; message: string } | null>(null);
+  const [removeOpen, setRemoveOpen] = useState(false);
   const [configText, setConfigText] = useState(JSON.stringify(draft.config, null, 2));
   const [configError, setConfigError] = useState("");
   const pairState = useQuery({
@@ -618,6 +733,7 @@ function ConnectionEditor({
   const ruleEditor = rule && (
     <RouteEditor
       key={rule.id}
+      instances={instances}
       value={rule}
       projects={projects}
       onCancel={() => setRule(null)}
@@ -799,39 +915,85 @@ function ConnectionEditor({
           )}
           {provider.credentials
             .filter((field) => field.key !== "webhook_secret" || signedWebhook)
-            .map((field) => (
-              <div key={field.key} className="flex flex-wrap items-end gap-2">
-                <div className="w-full min-w-0 sm:w-auto sm:flex-1">
-                  <Field label={field.label}>
-                    <Input
-                      autoComplete="off"
-                      type="password"
-                      data-testid={`channel-credential-${field.key}`}
-                      value={draft.credentials[field.key] ?? ""}
-                      placeholder="Leave blank to keep the configured credential"
-                      onChange={(e) =>
+            .map((field) => {
+              const value = draft.credentials[field.key];
+              const envRef = value?.startsWith("env:") ? value : undefined;
+              const status = saved?.credentials?.[field.key];
+              const configured = !!status?.configured;
+              const envMissing =
+                (envRef && !field.env_set) ||
+                (!value && status?.source === "environment" && !configured);
+              return (
+                <div key={field.key} className="flex flex-wrap items-end gap-2">
+                  <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+                    <Field label={field.label}>
+                      {envRef ? (
+                        <Input
+                          readOnly
+                          data-testid={`channel-credential-${field.key}`}
+                          value={envRef}
+                          onFocus={(event) => event.currentTarget.select()}
+                        />
+                      ) : (
+                        <Input
+                          autoComplete="off"
+                          type="password"
+                          data-testid={`channel-credential-${field.key}`}
+                          value={value ?? ""}
+                          placeholder={
+                            configured
+                              ? "Leave blank to keep the configured credential"
+                              : status?.source === "environment"
+                                ? `Enter ${field.label.toLowerCase()} or set ${field.env}`
+                                : `Enter ${field.label.toLowerCase()}`
+                          }
+                          onChange={(e) =>
+                            update({
+                              ...draft,
+                              credentials: { ...draft.credentials, [field.key]: e.target.value },
+                            })
+                          }
+                        />
+                      )}
+                    </Field>
+                    {envMissing && (
+                      <p role="alert" className="mt-1 text-xs text-error">
+                        {field.env} is not set on the server. Set it or enter a value instead.
+                      </p>
+                    )}
+                  </div>
+                  {envRef ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
                         update({
                           ...draft,
-                          credentials: { ...draft.credentials, [field.key]: e.target.value },
+                          credentials: { ...draft.credentials, [field.key]: "" },
                         })
                       }
-                    />
-                  </Field>
+                    >
+                      Enter a value
+                    </Button>
+                  ) : (
+                    field.env_set && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          update({
+                            ...draft,
+                            credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
+                          })
+                        }
+                      >
+                        Use {field.env}
+                      </Button>
+                    )
+                  )}
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    update({
-                      ...draft,
-                      credentials: { ...draft.credentials, [field.key]: `env:${field.env}` },
-                    })
-                  }
-                >
-                  Use {field.env}
-                </Button>
-              </div>
-            ))}
+              );
+            })}
           {draft.provider === "slack-user" && (
             <Button
               type="button"
@@ -951,6 +1113,25 @@ function ConnectionEditor({
               </Button>
             )}
           </div>
+          {draft.revision > 0 && (
+            <div className="flex items-center gap-1 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="channel-remove"
+                onClick={() => setRemoveOpen(true)}
+                className="text-error"
+              >
+                <Trash2 size={14} />
+                Remove connection
+              </Button>
+              <HelpPopover label="Remove connection" testId="channel-remove-help">
+                Stops the connection and deletes its recipients, routing rules and stored
+                credentials. This cannot be undone.
+              </HelpPopover>
+            </div>
+          )}
           {pair && (
             <div className="space-y-2 border-l-2 border-border pl-3">
               <a
@@ -1034,16 +1215,29 @@ function ConnectionEditor({
                   </span>
                 </div>
                 <div className="flex gap-1">
-                  <Button
-                    variant="ghost"
-                    data-testid={`channel-enable-replies-${t.id}`}
-                    onClick={() => {
-                      setReplyTarget(t.id);
-                      setReplyProject(t.project_ids[0] ?? projects[0]?.id ?? "");
-                    }}
-                  >
-                    Set up agent replies
-                  </Button>
+                  {t.chat_id === CHANNEL_ANY ? (
+                    <span className="self-center text-xs text-muted-foreground">
+                      Use Routing for any-chat recipients.
+                    </span>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      data-testid={`channel-enable-replies-${t.id}`}
+                      onClick={() => {
+                        setReplyTarget(t.id);
+                        const current = draft.routes.find(
+                          (r) => r.id === `replies-${t.id}`,
+                        )?.action;
+                        const projectId =
+                          projects.find(
+                            (p) => !t.project_ids.length || t.project_ids.includes(p.id),
+                          )?.id ?? "";
+                        setReply(current?.type === "agent" ? current : assistantReply(projectId));
+                      }}
+                    >
+                      Set up agent replies
+                    </Button>
+                  )}
                   <Button variant="ghost" onClick={() => setTarget({ original: t.id, value: t })}>
                     Edit {t.id}
                   </Button>
@@ -1116,12 +1310,12 @@ function ConnectionEditor({
                 >
                   <select
                     className={control}
-                    value={replyProject}
-                    onChange={(e) => setReplyProject(e.target.value)}
+                    value={reply.project_id}
+                    onChange={(e) => setReply({ ...reply, project_id: e.target.value })}
                     data-testid="channel-replies-project"
                   >
                     <option value="">Choose project</option>
-                    {projects.map((p) => (
+                    {replyProjects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
@@ -1131,10 +1325,11 @@ function ConnectionEditor({
                 <Field label="Reply agent">
                   <select
                     className={control}
-                    value={replyAgent}
-                    onChange={(e) => setReplyAgent(e.target.value)}
+                    value={targetValue(reply)}
+                    onChange={(e) => setReply(changeTarget(reply, e.target.value))}
                     data-testid="channel-replies-agent"
                   >
+                    <AssistantOptions instances={instances} selected={reply} />
                     {replyAgents.map((agent) => (
                       <option key={agent} value={agent}>
                         {agent === "default" ? "Default (Chat Settings)" : agent}
@@ -1143,21 +1338,38 @@ function ConnectionEditor({
                   </select>
                 </Field>
               </div>
-              <Field label="Reply model (optional)">
-                <Input
-                  data-testid="channel-replies-model"
-                  value={replyModel}
-                  onChange={(e) => setReplyModel(e.target.value)}
-                  placeholder="Use the agent default"
-                />
-              </Field>
+              {isAssistant(reply) ? (
+                <AssistantAccess testId="channel-replies" instances={instances} action={reply} />
+              ) : (
+                <Field label="Reply model (optional)">
+                  <Input
+                    data-testid="channel-replies-model"
+                    value={reply.model ?? ""}
+                    onChange={(e) => setReply({ ...reply, model: e.target.value || undefined })}
+                    placeholder="Use the agent default"
+                  />
+                </Field>
+              )}
+              {!replyProjects.length && (
+                <p role="alert" className="text-sm text-error">
+                  No eligible projects. Check recipient restrictions.
+                </p>
+              )}
+              {existingReply && existingReply.action.type !== "agent" && (
+                <p role="alert" className="text-sm text-error">
+                  This recipient has a custom rule. Edit it in Routing.
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   data-testid="channel-replies-apply"
-                  disabled={!replyProject || !replyAgent.trim()}
+                  disabled={
+                    !replyProjects.some((p) => p.id === reply.project_id) ||
+                    (isAssistant(reply) && !instances.some((i) => i.id === reply.instance_id)) ||
+                    !!(existingReply && existingReply.action.type !== "agent")
+                  }
                   onClick={() =>
                     void run(async () => {
-                      const recipient = draft.targets.find((t) => t.id === replyTarget);
                       if (!recipient?.user_ids.length)
                         throw new Error("Pair this recipient or add approved sender IDs first.");
                       const rule = ChannelRouteSchema.parse({
@@ -1176,12 +1388,8 @@ function ConnectionEditor({
                               : []),
                           ],
                         },
-                        action: {
-                          type: "agent",
-                          agent: replyAgent.trim(),
-                          project_id: replyProject,
-                          ...(replyModel.trim() ? { model: replyModel.trim() } : {}),
-                        },
+                        ...(existingReply ?? {}),
+                        action: reply,
                       });
                       update({
                         ...draft,
@@ -1189,22 +1397,23 @@ function ConnectionEditor({
                           t.id === recipient.id
                             ? {
                                 ...t,
-                                inbound: true,
-                                outbound: true,
-                                attention: true,
-                                project_ids: t.project_ids.length
-                                  ? [...new Set([...t.project_ids, replyProject])]
-                                  : [],
+                                inbound: existingReply ? t.inbound : true,
+                                outbound: existingReply ? t.outbound : true,
+                                attention: existingReply
+                                  ? t.attention
+                                  : !github &&
+                                    t.chat_id !== CHANNEL_ANY &&
+                                    !t.user_ids.includes(CHANNEL_ANY),
                               }
                             : t,
                         ),
-                        routes: [
-                          ...draft.routes.filter(
-                            (r) => r.id !== rule.id && !isChannelCatchAll(r.condition),
-                          ),
-                          rule,
-                          ...draft.routes.filter((r) => isChannelCatchAll(r.condition)),
-                        ],
+                        routes: existingReply
+                          ? draft.routes.map((r) => (r.id === rule.id ? rule : r))
+                          : [
+                              ...draft.routes.filter((r) => !isChannelCatchAll(r.condition)),
+                              rule,
+                              ...draft.routes.filter((r) => isChannelCatchAll(r.condition)),
+                            ],
                       });
                       setReplyTarget(null);
                       return "Agent replies configured. Save the connection to activate them.";
@@ -1214,9 +1423,8 @@ function ConnectionEditor({
                   Apply agent replies
                 </Button>
                 <HelpPopover label="Agent reply routing" testId="channel-replies-help">
-                  The reply project is the default; “default” follows Chat Settings. /projects,
-                  /agent and /model change this conversation within recipient permissions. Apply,
-                  then save the connection.
+                  Earlier matching rules take priority. ORC Assistant uses its current settings.
+                  Default follows Chat Settings. Apply, then save the connection.
                 </HelpPopover>
                 <Button variant="ghost" onClick={() => setReplyTarget(null)}>
                   Cancel
@@ -1348,13 +1556,7 @@ function ConnectionEditor({
                 enabled: true,
                 condition:
                   draft.provider === "github" ? githubRouteCondition : defaultRouteCondition,
-                action: {
-                  type: "agent",
-                  agent: "default",
-                  project_id: projects[0]?.id ?? "",
-                  session: "continue",
-                  permissions: "ask",
-                },
+                action: assistantReply(projects[0]?.id ?? ""),
               })
             }
           >
@@ -1571,6 +1773,22 @@ function ConnectionEditor({
           )}
         </TabsContent>
       </Tabs>
+      <ConfirmDialog
+        open={removeOpen}
+        title="Remove connection"
+        description={`Remove "${draft.name}" and its stored credentials? Its recipients and routing rules are also deleted. This cannot be undone.`}
+        confirmLabel="Remove"
+        onConfirm={() => {
+          setRemoveOpen(false);
+          void run(async () => {
+            await api.channels.remove(draft.id);
+            await client.invalidateQueries({ queryKey: ["channels"] });
+            onRemoved();
+            return "Connection removed.";
+          });
+        }}
+        onCancel={() => setRemoveOpen(false)}
+      />
     </div>
   );
 }
@@ -1591,6 +1809,16 @@ export function ChannelSettings({ active }: { active: boolean }) {
     queryFn: () => api.projects.listAll(),
     enabled: active,
   });
+  const inventory = useQuery({
+    queryKey: ["agent-instances"],
+    queryFn: api.agentInstances.list,
+    enabled: active,
+  });
+  const privateFolders = new Set(Object.values(inventory.data?.folders ?? {}));
+  const channelProjects =
+    projects.data?.projects.filter(
+      (project) => !project.scope || !privateFolders.has(project.scope),
+    ) ?? [];
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ChannelConnection>>({});
   const [provider, setProvider] = useState<ChannelProviderId>("telegram");
@@ -1675,9 +1903,13 @@ export function ChannelSettings({ active }: { active: boolean }) {
         </div>
       </div>
       <ChannelNotificationSettings active={active} />
-      {(error || channels.error || providers.error) && (
+      {(error || channels.error || providers.error || projects.error || inventory.error) && (
         <p role="alert" className="break-words text-sm text-error">
-          {error || channels.error?.message || providers.error?.message}
+          {error ||
+            channels.error?.message ||
+            providers.error?.message ||
+            projects.error?.message ||
+            inventory.error?.message}
         </p>
       )}
       {pending ? (
@@ -1746,7 +1978,9 @@ export function ChannelSettings({ active }: { active: boolean }) {
                   provider={
                     providers.data.find((p) => p.id === draft.provider) as ChannelProviderInfo
                   }
-                  projects={projects.data?.projects ?? []}
+                  projects={channelProjects}
+                  saved={channels.data?.find((channel) => channel.id === draft.id)}
+                  instances={inventory.data?.instances ?? []}
                   update={(value) => {
                     if (value.revision > 0 && value.id !== editorId) {
                       setDrafts((prev) => {
@@ -1758,6 +1992,13 @@ export function ChannelSettings({ active }: { active: boolean }) {
                   }}
                   run={run}
                   onClose={() => setSelected(null)}
+                  onRemoved={() => {
+                    setDrafts((prev) => {
+                      const { [editorId]: _removed, ...rest } = prev;
+                      return rest;
+                    });
+                    setSelected(null);
+                  }}
                 />
               </div>
             ),

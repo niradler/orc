@@ -33,7 +33,7 @@ test("voice settings list connected microphones and save the choice in this brow
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await gotoView(page, "settings");
-  await settingsSection(page, "voice");
+  await settingsSection(page, "general");
   const select = page.getByTestId("settings-voice-input");
   await expect(select).toBeVisible();
   await expect(select).toHaveValue("");
@@ -56,7 +56,7 @@ test("voice settings list connected microphones and save the choice in this brow
 
   // A reload reads the saved choice back.
   await page.reload();
-  await settingsSection(page, "voice");
+  await settingsSection(page, "general");
   await expect(page.getByTestId("settings-voice-input")).toHaveValue(deviceId);
 
   // The help icon explains scope and permissions on focus, hover and tap.
@@ -95,7 +95,7 @@ test("a disconnected selection stays visible and warns about the fallback", asyn
   await gotoView(page, "settings");
   await page.evaluate(() => localStorage.setItem("orc_voice_input_device", "unplugged-mic"));
   await page.reload();
-  await settingsSection(page, "voice");
+  await settingsSection(page, "general");
   const select = page.getByTestId("settings-voice-input");
   await expect(select).toHaveValue("unplugged-mic");
   await expect(select.locator("option:checked")).toHaveText("Disconnected microphone");
@@ -109,7 +109,7 @@ test("a disconnected selection stays visible and warns about the fallback", asyn
 test("voice settings are reachable and usable on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await gotoView(page, "settings");
-  await settingsSection(page, "voice");
+  await settingsSection(page, "general");
   const select = page.getByTestId("settings-voice-input");
   await expect(select).toBeVisible();
   expect((await select.boundingBox())?.height).toBeGreaterThanOrEqual(44);
@@ -139,7 +139,7 @@ test("voice help opens on tap on a phone and stays in the viewport", async ({ br
   const page = await context.newPage();
   try {
     await gotoView(page, "settings");
-    await settingsSection(page, "voice");
+    await settingsSection(page, "general");
     await page.getByTestId("settings-voice-help").tap();
     const content = page.getByTestId("settings-voice-help-content");
     await expect(content).toBeVisible();
@@ -173,7 +173,7 @@ test("speech defaults save the language and a catalog voice on the server", asyn
     });
   });
   await gotoView(page, "settings");
-  await settingsSection(page, "voice");
+  await settingsSection(page, "general");
   const language = page.getByTestId("settings-speech-language");
   await expect(language).toBeVisible();
   await expect(language).toHaveValue("");
@@ -203,7 +203,7 @@ test("without a voice catalog the reply voice is a free-text id", async ({ page 
     return route.fulfill({ json: { ...state, voices: [], voice_source: "none" } });
   });
   await gotoView(page, "settings");
-  await settingsSection(page, "voice");
+  await settingsSection(page, "general");
   const voice = page.getByTestId("settings-speech-voice");
   await expect(voice).toBeVisible();
   expect(await voice.evaluate((element) => element.tagName)).toBe("INPUT");

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import {
   API_BASE,
@@ -47,10 +48,8 @@ test.describe("@sanity critical flows", () => {
       API_SECRET,
     );
     await page.goto("/");
+    await openChatSurface(page);
     const panel = page.getByTestId("chat-panel");
-    const openButton = page.getByTestId("chat-open-button");
-    await expect(panel.or(openButton).first()).toBeVisible();
-    if (!(await panel.isVisible())) await openButton.click();
     const marker = "PW-SANITY-OK";
     const input = page.getByTestId("chat-input");
     await input.fill(ask(marker));
@@ -132,7 +131,7 @@ test.describe("@sanity critical flows", () => {
       await page.getByTestId("kb-name-input").fill(name);
       await page.getByTestId("kb-create-submit").click();
       await expect(page.getByTestId("kb-overview-name")).toHaveText(name);
-      await page.getByTestId("kb-new-document").click();
+      await page.getByTestId("kb-top-add").click();
       await page.getByTestId("kb-doc-title-input").fill("Sanity note");
       await page.getByTestId("kb-doc-content-input").fill(`Look for ${needle} in this note.`);
       await page.getByTestId("kb-doc-create-submit").click();

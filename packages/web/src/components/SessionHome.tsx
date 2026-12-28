@@ -3,19 +3,19 @@ import {
   type ChatWorkspace,
   draftCheckoutId,
   nativeChatAgent,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import { Maximize2, Minimize2, PanelBottom, PanelRight, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type LiveSession, type Terminal } from "@/api/client";
+import { ApiError, api, type LiveSession, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { InspectorBrowser } from "@/components/inspector/InspectorBrowser";
 import { InspectorChangesHelp } from "@/components/inspector/InspectorChangesHelp";
 import { InspectorOverview } from "@/components/inspector/InspectorOverview";
 import { LinkedPullReview } from "@/components/inspector/InspectorPullRequests";
 import { InspectorTabs } from "@/components/inspector/InspectorTabs";
+import { InspectorFiles } from "@/components/inspector/OutsideFile";
 import { SessionTerminalHeader } from "@/components/SessionTerminalHeader";
-import { FilePanel } from "@/components/terminals/FilePanel";
 import { GitPanelBody } from "@/components/terminals/GitPanel";
 import { TerminalViewport } from "@/components/terminals/TerminalViewport";
 import { Button } from "@/components/ui/button";
@@ -177,7 +177,15 @@ export function useSessionLiveLink(home: SessionHomeNav, enabled: boolean) {
           go({ viewId: session.id, terminalId: null, liveId: null }, { replace: true });
           return;
         }
-        openThread(await api.chat.resume(liveId));
+        const thread = await api.chat.resume(liveId).catch((cause: unknown) => {
+          if (cause instanceof ApiError && cause.status === 404) return null;
+          throw cause;
+        });
+        if (!thread) {
+          go({ viewId: session.id, terminalId: null, liveId: null }, { replace: true });
+          return;
+        }
+        openThread(thread);
         go({ terminalId: null, liveId: null }, { replace: true });
       })
       .catch((cause) => {
@@ -210,7 +218,7 @@ export function SessionHomeToggles({
           data-testid="session-drawer-toggle"
           aria-label={home.drawer ? "Hide terminal" : "Show terminal"}
           aria-pressed={home.drawer}
-          className={iconButton}
+          className={cn(iconButton, gestures && "min-h-11 min-w-11")}
           onClick={() => home.go({ drawer: !home.drawer })}
         >
           <PanelBottom size={17} />
@@ -229,7 +237,7 @@ export function SessionHomeToggles({
           data-testid="session-inspector-toggle"
           aria-label={home.inspector ? "Hide inspector" : "Show inspector"}
           aria-pressed={!!home.inspector}
-          className={iconButton}
+          className={cn(iconButton, gestures && "min-h-11 min-w-11")}
           onClick={() => home.go({ inspector: home.inspector ? null : "overview" })}
         >
           <PanelRight size={17} />
@@ -435,9 +443,7 @@ function InspectorBody({
               }
             />
           )}
-          {shown === "files" && git && (
-            <FilePanel terminal={git} paneId={INSPECTOR_PANE_ID} active />
-          )}
+          {shown === "files" && git && <InspectorFiles terminal={git} sessionId={sessionId} />}
         </div>
       )}
     </div>

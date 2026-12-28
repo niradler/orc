@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { configuredApiSecret, globalConfigPath } from "@orc/core/config";
-import { daemonHome } from "@orc/core/daemon-runtime";
-import { userHome } from "@orc/core/home";
+import { configuredApiSecret, globalConfigPath } from "@orcai/core/config";
+import { daemonHome } from "@orcai/core/daemon-runtime";
+import { userHome } from "@orcai/core/home";
 import {
   app,
   BrowserWindow,
@@ -53,7 +53,7 @@ import {
 } from "./connection-settings.js";
 import { attachContextMenu } from "./context-menu-window.js";
 import { type Daemon, ensureDaemon } from "./daemon.js";
-import { acknowledgeMacInstall } from "./mac-install.js";
+import { reportMacInstall } from "./mac-install.js";
 import {
   NOTIFY_CHANNEL,
   OPEN_CHANNEL,
@@ -280,7 +280,7 @@ function openWindow(url: string): void {
     minWidth: 900,
     minHeight: 600,
     title: "orc",
-    backgroundColor: "#1f1f1e",
+    backgroundColor: "#000000",
     show: false,
     ...(app.isPackaged ? {} : { icon: iconPath }),
     webPreferences: {
@@ -608,10 +608,10 @@ function showNeedsYou(title: string): void {
   tray?.setToolTip(count ? `orc · ${count} unread notification${count === 1 ? "" : "s"}` : "orc");
 }
 
-const notifications = new Set<Notification>();
+const notifications = new Map<Notification, string | undefined>();
 
 function closeNotifications(): void {
-  for (const notification of notifications) notification.close();
+  for (const notification of notifications.keys()) notification.close();
   notifications.clear();
 }
 
@@ -623,10 +623,12 @@ function listenForNotifications(): void {
     const notification = new Notification({
       title: request.title,
       body: request.body,
-      silent: request.level === "done",
+      silent: true, // The renderer owns the single user-configured chime.
       ...(app.isPackaged ? {} : { icon: iconPath }),
     });
-    notifications.add(notification);
+    if (request.group)
+      for (const [previous, group] of notifications) if (request.group === group) previous.close();
+    notifications.set(notification, request.group);
     notification.on("close", () => notifications.delete(notification));
     notification.on("click", () => {
       notifications.delete(notification);
@@ -678,9 +680,12 @@ function firstRunSetup(): void {
       setAutostart(true);
       writeFileSync(marker, JSON.stringify({ autostart: true }));
     }
-    const { binDir } = installCli({ bin: orcBin(), version: app.getVersion() });
+    const { binDir } = installCli({ bin: orcBin(), version: displayVersion });
     if (process.platform === "win32") {
-      if (systemSetup) ensureOnWindowsUserPath(binDir);
+      if (systemSetup)
+        void ensureOnWindowsUserPath(binDir).catch((error) => {
+          console.error("[orc-desktop] PATH setup failed", error);
+        });
     } else {
       ensureOnPath({});
     }
@@ -720,6 +725,15 @@ function hardenSession(): void {
 }
 
 async function start(): Promise<void> {
+  const updateApp =
+    process.platform === "darwin" && app.isPackaged ? resolve(process.execPath, "../../..") : null;
+  const updateVersion = app.getVersion();
+  const failUpdate = (error: unknown): boolean => {
+    if (!updateApp || !reportMacInstall(updateApp, updateVersion, "failed")) return false;
+    console.error("[orc-desktop] Updated app could not start:", error);
+    app.quit();
+    return true;
+  };
   connection = readConnectionSettings(connectionPath());
   hardenSession();
   installRequestHeaders();
@@ -729,21 +743,22 @@ async function start(): Promise<void> {
   try {
     await bringUp();
   } catch (err) {
+    if (failUpdate(err)) return;
     await recover(err instanceof Error ? err.message : String(err), false);
   }
   if (quitting || !daemon) return;
   try {
     firstRunSetup();
     createTray();
-    if (process.platform === "darwin" && app.isPackaged)
-      acknowledgeMacInstall(resolve(process.execPath, "../../.."), app.getVersion());
     applyTarget(connection);
     updateLocalActions();
     const startHidden =
       process.argv.includes(HIDDEN_FLAG) ||
       (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
     if (!startHidden || openRequested) showWindow();
+    if (updateApp) reportMacInstall(updateApp, updateVersion, "ready");
   } catch (err) {
+    if (failUpdate(err)) return;
     dialog.showErrorBox("orc failed to start", err instanceof Error ? err.message : String(err));
     app.quit();
   }

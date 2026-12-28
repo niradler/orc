@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalPath, type DaemonRuntime, writeDaemonRuntime } from "@orc/core/daemon-runtime";
-import { ORC_VERSION } from "@orc/core/version";
+import { canonicalPath, type DaemonRuntime, writeDaemonRuntime } from "@orcai/core/daemon-runtime";
+import { ORC_VERSION } from "@orcai/core/version";
 import { type Daemon, ensureDaemon, isHealthy } from "./daemon.js";
 
 const directories: string[] = [];

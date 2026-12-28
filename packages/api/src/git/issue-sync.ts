@@ -1,17 +1,17 @@
-import { resolveGithubAuth } from "@orc/core/github-auth";
+import { resolveGithubAuth } from "@orcai/core/github-auth";
 import {
   type GithubSyncConfig,
   type GithubSyncState,
   type GithubTaskSync,
   githubIssueStatus,
   githubRepository,
-} from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import type { TaskStatus } from "@orc/core/types";
-import { getDb } from "@orc/db/client";
-import { projects, tasks } from "@orc/db/schema";
-import { updateTaskStatus } from "@orc/task-service";
+} from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import type { TaskStatus } from "@orcai/core/types";
+import { getDb } from "@orcai/db/client";
+import { projects, tasks } from "@orcai/db/schema";
+import { updateTaskStatus } from "@orcai/task-service";
 import { and, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 

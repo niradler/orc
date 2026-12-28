@@ -6,8 +6,8 @@ import type {
   RpcExtensionUIRequest,
   RpcSessionState,
 } from "@earendil-works/pi-coding-agent";
-import { CHAT_QUESTION_DISMISS_ANSWER } from "@orc/core/chat";
-import { ChatAgentOptionsSchema } from "@orc/core/chat-options";
+import { CHAT_QUESTION_DISMISS_ANSWER } from "@orcai/core/chat";
+import { ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   hostBinary,
   hostExec,
@@ -15,9 +15,9 @@ import {
   remoteTempPath,
   removeHostFile,
   writeHostFile,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import type { AgentCapabilities } from "@orc/core/types";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { z } from "zod";
 import { UNKNOWN_CAPABILITIES } from "./capabilities.js";
 import { sessionExecHost } from "./execution-host.js";

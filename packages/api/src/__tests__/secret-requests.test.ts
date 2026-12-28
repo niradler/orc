@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import type { HumanRequest, SecretClaimResult } from "@orc/core/human-requests";
-import type { ProjectSecretCheckResult, ProjectSecretMetadata } from "@orc/core/project-secrets";
-import { resetRedactedSecrets } from "@orc/core/secret-redactor";
-import { getDb, getSqlite } from "@orc/db/client";
-import { job_run_logs, job_runs } from "@orc/db/schema";
-import { executeJob } from "@orc/runner/executor";
+import type { HumanRequest, SecretClaimResult } from "@orcai/core/human-requests";
+import type { ProjectSecretCheckResult, ProjectSecretMetadata } from "@orcai/core/project-secrets";
+import { resetRedactedSecrets } from "@orcai/core/secret-redactor";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { job_run_logs, job_runs } from "@orcai/db/schema";
+import { executeJob } from "@orcai/runner/executor";
 import { eq } from "drizzle-orm";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

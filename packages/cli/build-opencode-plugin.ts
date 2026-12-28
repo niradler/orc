@@ -31,7 +31,7 @@ writeFileSync(
   join(out, "package.json"),
   `${JSON.stringify(
     {
-      name: "@orc/opencode",
+      name: "@orcai/opencode",
       version,
       type: "module",
       main: "index.js",

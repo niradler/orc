@@ -158,7 +158,7 @@ Expected result: about -550 KB from main, from a few lines changed.
   | assistant-stream | 34.9 KB |
   | @assistant-ui/store | 20.1 KB |
   | @assistant-ui/tap | 20.0 KB |
-  | zod (via `@orc/core` chat schemas) | 95.3 KB, much of it attributable to chat |
+  | zod (via `@orcai/core` chat schemas) | 95.3 KB, much of it attributable to chat |
 
 - `hooks/useChat.ts:560-745`: `ChatProvider` uses `useExternalStoreRuntime` and `AssistantRuntimeProvider` and wraps the whole app.
 - `ChatPanel.tsx` imports the `ThreadPrimitive` family statically. When closed, it renders a hidden div (`~:160`).
@@ -603,7 +603,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 ## W-24: minor bundle items
 
-- **Rules chunk is 200 KB, of which 141 KB is `re2js`**, imported through `@orc/core` `rule-filters.ts`. If the UI only needs regex *validation*, consider a light syntax check, or validating server-side on save. Otherwise the cost is acceptable, since it is route-lazy.
+- **Rules chunk is 200 KB, of which 141 KB is `re2js`**, imported through `@orcai/core` `rule-filters.ts`. If the UI only needs regex *validation*, consider a light syntax check, or validating server-side on save. Otherwise the cost is acceptable, since it is route-lazy.
 - **Fonts:** `@fontsource` imports emit 68 files (cyrillic, greek and vietnamese subsets, woff + woff2; 34 `@font-face` rules). Browsers only download subsets whose `unicode-range` matches, so the runtime cost is small. Importing only the `latin` subset CSS (`@fontsource/x/latin-400.css`) trims build output and precache size, which is relevant for the PWA effort.
 - Other lazy chunks are already split correctly:
 

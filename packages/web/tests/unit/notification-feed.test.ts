@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { HumanRequestSchema } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
+import { HumanRequestSchema } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 import { NotificationFeed, notificationInView } from "../../src/lib/notification-feed";
 
 const item = (id: string, type = "future.type"): OrcNotification => ({

@@ -1,16 +1,27 @@
 import {
   ChatAnswersSchema,
+  ChatModelSchema,
   type ChatQuestion,
   ChatQuestionSchema,
   type ChatSubagentPayload,
-} from "@orc/core/chat";
-import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orc/core/chat-options";
-import { type ExecHost, ensureSshMaster, hostSpawn } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
+  codexExploration,
+  codexToolFailed,
+} from "@orcai/core/chat";
+import { ChatAgentOptionsSchema, CODEX_PERMISSION_PRESETS } from "@orcai/core/chat-options";
+import { loadConfig } from "@orcai/core/config";
+import { type ExecHost, ensureSshMaster, hostSpawn } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
 import { CODEX_CAPABILITIES } from "./capabilities.js";
 import { buildCodexEnv, codexCommand, hasConfiguredOrcMcp } from "./codex.js";
 import { elicitationForm } from "./elicitation.js";
-import { endStdin, readLines, stderrTail, writeToStdin } from "./io.js";
+import {
+  agentEventSize,
+  boundAgentEvent,
+  endStdin,
+  readLines,
+  stderrTail,
+  writeToStdin,
+} from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { planEvent } from "./plan.js";
 import { codexLimitEvent } from "./provider-limits.js";
@@ -23,6 +34,7 @@ import {
   type PermissionResult,
   permissionModeAllows,
   type SessionOpts,
+  SteerNotConsumedError,
 } from "./types.js";
 
 type Pending = {
@@ -42,11 +54,38 @@ function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function codexErrorText(message: unknown): string {
+  const text = String(message ?? "Codex turn failed.");
+  try {
+    const body = object(JSON.parse(text));
+    const inner = object(body.error).message ?? body.message;
+    if (typeof inner === "string" && inner.trim()) return inner;
+  } catch {}
+  return text;
+}
+
 /** Interactive chat uses JSON-RPC; exec remains available for unattended callers. */
 export class CodexAppSession implements AgentSession {
   readonly id = ulid();
   readonly systemPromptSlot = true;
-  readonly capabilities = CODEX_CAPABILITIES;
+  get capabilities() {
+    return this.activeTurnId &&
+      !this.turnQueued &&
+      !this.completedTurn &&
+      !this.done &&
+      !this.closing &&
+      !this.interrupting
+      ? CODEX_CAPABILITIES
+      : { ...CODEX_CAPABILITIES, steering: false };
+  }
+
+  private setNativeTurn(id: string, queued: boolean) {
+    const ready = this.capabilities.steering;
+    this.activeTurnId = id;
+    this.turnQueued = queued;
+    if (!ready && this.capabilities.steering)
+      this.push({ type: "capabilities", data: this.capabilities });
+  }
   private sending = false;
   private bufferedBytes = 0;
   private usage: unknown;
@@ -70,7 +109,7 @@ export class CodexAppSession implements AgentSession {
   private sequence = 0;
   private completedTurn = false;
   private compacting = false;
-  private readonly streamedItems = new Set<string>();
+  private readonly streamedItems = new Map<string, string>();
   /** The message whose text was streamed last; a new message starts a new paragraph. */
   private textItem: string | undefined;
   private readonly actionItems = new Map<string, Record<string, unknown>>();
@@ -122,23 +161,14 @@ export class CodexAppSession implements AgentSession {
     }
   }
 
-  private push(event: AgentEvent): void {
-    if (this.closed || (this.transportFailed && event.type !== "error")) return;
-    const bytes = JSON.stringify(event).length;
-    if (this.bufferedBytes + bytes > 2_000_000) {
-      if (this.transportFailed) return;
-      this.transportFailed = true;
-      const error = new Error("Codex response exceeded the output limit.");
-      for (const call of this.calls.values()) call.reject(error);
-      this.queue.length = 0;
-      this.bufferedBytes = 0;
-      this.pending.clear();
-      this.done = true;
-      this.child?.kill();
-      this.push({ type: "error", data: error.message });
-      return;
-    }
-    this.bufferedBytes += bytes;
+  private push(raw: AgentEvent): void {
+    if (this.closed || (this.transportFailed && raw.type !== "error")) return;
+    const event = boundAgentEvent(
+      raw,
+      this.bufferedBytes,
+      loadConfig().agent_output.max_turn_bytes,
+    );
+    this.bufferedBytes += agentEventSize(event);
     this.queue.push(event);
     this.wake?.();
     this.wake = undefined;
@@ -397,12 +427,17 @@ export class CodexAppSession implements AgentSession {
     const nativeTurnId = typeof params.turnId === "string" ? params.turnId : object(params.turn).id;
     if (this.activeTurnId && nativeTurnId && nativeTurnId !== this.activeTurnId) return;
     if (method === "turn/started" && typeof nativeTurnId === "string") {
-      this.activeTurnId = nativeTurnId;
       this.startedTurns.add(nativeTurnId);
-      this.turnQueued = false;
+      this.setNativeTurn(nativeTurnId, false);
       for (const ready of this.readyWaiters) ready();
     }
-    if (method === "thread/tokenUsage/updated") {
+    if (method === "model/rerouted") {
+      const model = ChatModelSchema.safeParse(params.toModel);
+      if (model.success && model.data) {
+        this.nativeModel = model.data;
+        this.push({ type: "model", data: model.data });
+      }
+    } else if (method === "thread/tokenUsage/updated") {
       this.usage = params.tokenUsage;
     } else if (method === "turn/plan/updated") {
       const plan = Array.isArray(params.plan) ? params.plan : [];
@@ -419,8 +454,7 @@ export class CodexAppSession implements AgentSession {
         if (request.wireId === params.requestId) this.resolved(id);
     } else if (method === "item/agentMessage/delta" || method === "item/plan/delta") {
       const itemId = String(params.itemId ?? "");
-      this.streamedItems.add(itemId);
-      this.pushText(itemId, String(params.delta ?? ""));
+      if (typeof params.delta === "string" && params.delta) this.pushText(itemId, params.delta);
     } else if (method === "item/reasoning/summaryTextDelta") {
       this.push({ type: "thinking", data: String(params.delta ?? "") });
     } else if (method === "item/started" || method === "item/completed") {
@@ -435,13 +469,11 @@ export class CodexAppSession implements AgentSession {
       else if (method === "item/completed" && typeof item.id === "string")
         this.actionItems.delete(item.id);
       if (item.type === "plan" && method === "item/completed") {
-        if (!this.streamedItems.has(String(item.id)) && typeof item.text === "string" && item.text)
-          this.pushText(String(item.id), item.text);
+        this.finishText(item);
         return;
       }
       if (item.type === "agentMessage" && method === "item/completed") {
-        if (!this.streamedItems.has(String(item.id)) && typeof item.text === "string" && item.text)
-          this.pushText(String(item.id), item.text);
+        this.finishText(item);
         if (Array.isArray(item.questions) && item.questions.length) {
           const requestId = crypto.randomUUID();
           const parsed = ChatQuestionSchema.safeParse({
@@ -473,7 +505,9 @@ export class CodexAppSession implements AgentSession {
         return;
       }
       if (
-        !["commandExecution", "fileChange", "mcpToolCall", "webSearch"].includes(String(item.type))
+        !["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageGeneration"].includes(
+          String(item.type),
+        )
       )
         return;
       const id = String(item.id ?? "");
@@ -483,7 +517,12 @@ export class CodexAppSession implements AgentSession {
           data: {
             id,
             name: String(item.tool ?? item.type),
-            input: JSON.stringify(item.arguments ?? item.command ?? item.changes ?? ""),
+            input: JSON.stringify(
+              item.arguments ?? item.command ?? item.changes ?? item.revisedPrompt ?? "",
+            ),
+            ...(item.type === "commandExecution"
+              ? codexExploration(item.commandActions, item.command)
+              : undefined),
           },
         });
       else
@@ -492,16 +531,21 @@ export class CodexAppSession implements AgentSession {
           data: {
             toolUseId: id,
             content: JSON.stringify(
-              item.result ?? item.aggregatedOutput ?? item.changes ?? item.error ?? "",
+              item.type === "imageGeneration"
+                ? (item.savedPath ?? item.failure ?? "")
+                : (item.result ?? item.aggregatedOutput ?? item.changes ?? item.error ?? ""),
             ),
-            isError:
-              item.status === "failed" ||
-              item.status === "declined" ||
-              (typeof item.exitCode === "number" && item.exitCode !== 0),
+            isError: codexToolFailed(item.status, item.exitCode),
           },
         });
     } else if (method === "turn/completed") {
       const turn = object(params.turn);
+      if (Array.isArray(turn.items)) {
+        for (const value of turn.items) {
+          const item = object(value);
+          if (item.type === "agentMessage" || item.type === "plan") this.finishText(item);
+        }
+      }
       if (this.compacting && turn.status === "completed")
         this.push({ type: "system_status", data: "Context compacted." });
       this.compacting = false;
@@ -510,7 +554,7 @@ export class CodexAppSession implements AgentSession {
       if (turn.status === "failed")
         this.push({
           type: "error",
-          data: String(object(turn.error).message ?? "Codex turn failed."),
+          data: codexErrorText(object(turn.error).message),
         });
       else if (turn.status === "interrupted")
         this.push({ type: "system_status", data: "Codex turn stopped." });
@@ -538,7 +582,7 @@ export class CodexAppSession implements AgentSession {
     } else if (method === "error" && params.willRetry !== true) {
       this.push({
         type: "error",
-        data: String(object(params.error).message ?? "Codex turn failed."),
+        data: codexErrorText(object(params.error).message),
       });
       this.completedTurn = true;
       for (const id of this.pending.keys()) this.resolved(id);
@@ -553,7 +597,18 @@ export class CodexAppSession implements AgentSession {
     this.push({ type: "subagent", data: subagent });
   }
 
+  // Terminal frames may contain the only copy of a reply or the tail of a
+  // truncated delta stream. Never replay a prefix or guess at a divergent edit.
+  private finishText(item: Record<string, unknown>): void {
+    if (typeof item.text !== "string" || !item.text) return;
+    const id = String(item.id ?? "");
+    const prefix = this.streamedItems.get(id) ?? "";
+    if (item.text.length > prefix.length && item.text.startsWith(prefix))
+      this.pushText(id, item.text.slice(prefix.length));
+  }
+
   private pushText(itemId: string, text: string): void {
+    this.streamedItems.set(itemId, (this.streamedItems.get(itemId) ?? "") + text);
     const separated = this.textItem !== undefined && this.textItem !== itemId;
     this.textItem = itemId;
     this.push({ type: "text", data: separated ? `\n\n${text}` : text });
@@ -635,6 +690,10 @@ export class CodexAppSession implements AgentSession {
         const key = `mcp_servers.orc_runtime_${this.id}`;
         args.push("-c", `${key}.url=${JSON.stringify(mcp.url)}`, "-c", `${key}.required=true`);
         if (mode !== "default") args.push("-c", `${key}.default_tools_approval_mode="approve"`);
+        if (mcp.headers?.["X-ORC-Turn"]) {
+          env.ORC_CODEX_TURN = mcp.headers["X-ORC-Turn"];
+          args.push("-c", `${key}.env_http_headers={"X-ORC-Turn"="ORC_CODEX_TURN"}`);
+        }
         if (mcp.headers?.Authorization) {
           env.ORC_CODEX_MCP_TOKEN = mcp.headers.Authorization.slice(7);
           args.push("-c", `${key}.bearer_token_env_var="ORC_CODEX_MCP_TOKEN"`);
@@ -646,7 +705,7 @@ export class CodexAppSession implements AgentSession {
         stdout: "pipe",
         stderr: "pipe",
         env,
-        passEnv: ["ORC_CODEX_MCP_TOKEN", ...Object.keys(this.opts.env ?? {})],
+        passEnv: ["ORC_CODEX_MCP_TOKEN", "ORC_CODEX_TURN", ...Object.keys(this.opts.env ?? {})],
       });
       const child = this.child;
       const stderr = stderrTail(child.proc.stderr, this.readerAbort.signal);
@@ -681,7 +740,7 @@ export class CodexAppSession implements AgentSession {
               }
             },
             this.readerAbort.signal,
-            2_000_000,
+            loadConfig().agent_output.max_message_bytes,
           )
             .then(async () => {
               await stderr.settled();
@@ -765,10 +824,15 @@ export class CodexAppSession implements AgentSession {
       await this.call("thread/compact/start", { threadId: this.runtimeId });
       return;
     }
+    const model = this.opts.model || this.recoveredModel;
+    if (model && this.nativeModel !== model) {
+      this.nativeModel = model;
+      this.push({ type: "model", data: model });
+    }
     const started = await this.call("turn/start", {
       threadId: this.runtimeId,
-      ...(this.recoveredModel ? { model: this.recoveredModel } : {}),
-      ...this.collaborationMode(),
+      ...(model ? { model } : {}),
+      ...this.collaborationMode(model),
       input: [
         { type: "text", text: prompt },
         ...(images ?? []).map((image) => ({
@@ -792,7 +856,7 @@ export class CodexAppSession implements AgentSession {
     throw new Error("Codex did not report a default model. Select a model in the composer.");
   }
 
-  private collaborationMode(): Record<string, unknown> {
+  private collaborationMode(model = this.nativeModel): Record<string, unknown> {
     const live = this.liveMode ?? this.threadMode;
     const preset = live && CODEX_PERMISSION_PRESETS[live];
     const policy =
@@ -816,14 +880,14 @@ export class CodexAppSession implements AgentSession {
         : {};
     this.threadMode = live;
     const mode = live === "plan" ? "plan" : "default";
-    if (mode === (this.nativeMode ?? "default") || !this.nativeModel) return policy;
+    if (mode === (this.nativeMode ?? "default") || !model) return policy;
     this.nativeMode = mode;
     return {
       ...policy,
       collaborationMode: {
         mode,
         settings: {
-          model: this.nativeModel,
+          model,
           reasoning_effort: this.nativeReasoningEffort,
           developer_instructions: null,
         },
@@ -835,8 +899,7 @@ export class CodexAppSession implements AgentSession {
     const turn = object(started.turn);
     const turnId = turn.id;
     if (typeof turnId === "string" && !this.completedTurn) {
-      this.activeTurnId = turnId;
-      this.turnQueued = turn.startedAt === null && !this.startedTurns.has(turnId);
+      this.setNativeTurn(turnId, turn.startedAt === null && !this.startedTurns.has(turnId));
     }
   }
 
@@ -861,23 +924,18 @@ export class CodexAppSession implements AgentSession {
   }
 
   async steer(prompt: string): Promise<void> {
-    await this.waitForNativeStart();
-    if (
-      this.done ||
-      this.completedTurn ||
-      this.closing ||
-      this.interrupting ||
-      !this.activeTurnId ||
-      this.closed
-    )
-      throw new Error("No active Codex turn to steer.");
+    const expectedTurnId = this.activeTurnId;
+    if (!expectedTurnId || !this.capabilities.steering || this.closed)
+      throw new SteerNotConsumedError("No active Codex turn to steer.");
     if (!prompt.trim() || prompt.length > 100000)
       throw new Error("Enter a steering message up to 100000 characters.");
-    await this.call("turn/steer", {
+    const ack = await this.call("turn/steer", {
       threadId: this.runtimeId,
-      expectedTurnId: this.activeTurnId,
+      expectedTurnId,
       input: [{ type: "text", text: prompt }],
     });
+    if (ack.turnId !== expectedTurnId)
+      throw new Error("Codex did not acknowledge the active turn.");
   }
 
   async interrupt(): Promise<void> {
@@ -1021,7 +1079,7 @@ export class CodexAppSession implements AgentSession {
     while (!this.done || this.queue.length) {
       const event = this.queue.shift();
       if (event) {
-        this.bufferedBytes -= JSON.stringify(event).length;
+        this.bufferedBytes -= agentEventSize(event);
         yield event;
       } else
         await new Promise<void>((resolve) => {

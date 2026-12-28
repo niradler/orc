@@ -8,6 +8,7 @@ export interface NotifyRequest {
   level: "needs-you" | "done";
   /** ORC notification id; sent back on click so the renderer can mark it read. */
   id?: string;
+  group?: string;
 }
 
 const text = (value: unknown, max: number) =>
@@ -28,7 +29,8 @@ export function parseNotifyRequest(value: unknown): NotifyRequest | null {
   if (path.length > 2048 || path.includes("\\")) return null;
   if (level !== "needs-you" && level !== "done") return null;
   const id = notifyId(record.id);
-  return { title, body, path, level, ...(id ? { id } : {}) };
+  const group = text(record.group, 256);
+  return { title, body, path, level, ...(group ? { group } : {}), ...(id ? { id } : {}) };
 }
 
 export function shouldNotifyNatively(window: {

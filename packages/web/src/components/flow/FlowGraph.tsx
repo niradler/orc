@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type FlowGraphDefinition,
   type LaidOutEdge,
@@ -15,7 +15,7 @@ export type NodeVisualState = "idle" | "active" | "awaiting_human" | "succeeded"
 const KIND_GLYPH: Record<string, string> = {
   agent: "▶",
   gate: "◆",
-  human: "☻",
+  human: "◎",
   terminal: "■",
 };
 
@@ -47,8 +47,16 @@ const STATE_STYLE: Record<NodeVisualState, { box: string; title: string; sub: st
   },
 };
 
-export function visualState(state: NodeLedgerState | undefined): NodeVisualState {
+export type GraphState = Pick<NodeLedgerState, "status" | "outcome" | "visits"> & {
+  latest?: { error?: string | null };
+  count?: number;
+};
+
+export function visualState(state: GraphState | undefined): NodeVisualState {
   if (!state) return "idle";
+  if (state.status === "waiting") return "awaiting_human";
+  if (state.status === "queued") return "active";
+  if (state.status === "uncertain") return "failed";
   if (state.status === "awaiting_human") return "awaiting_human";
   if (state.status === "pending" || state.status === "running") return "active";
   if (state.status === "failed" || state.status === "cancelled") return "failed";
@@ -60,10 +68,11 @@ function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-function nodeSubtitle(node: LaidOutNode, state: NodeLedgerState | undefined): string {
+function nodeSubtitle(node: LaidOutNode, state: GraphState | undefined): string {
+  if (state?.count) return state.count === 1 ? state.status : `${state.count} ${state.status}`;
   if (state?.outcome) return `→ ${state.outcome}`;
   if (node.kind === "agent") return node.skill ?? node.role ?? "agent";
-  if (node.kind === "terminal") return node.task_status ?? "end";
+  if (node.kind === "terminal") return "end";
   if (node.join) return `join ${node.join.mode}`;
   if (node.routing === "all") return "fan out";
   return node.kind;
@@ -72,73 +81,139 @@ function nodeSubtitle(node: LaidOutNode, state: NodeLedgerState | undefined): st
 interface FlowGraphProps {
   definition: FlowGraphDefinition;
   /** Absent while a flow has never run - every node then draws as `idle`. */
-  states?: Record<string, NodeLedgerState>;
+  states?: Record<string, GraphState>;
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string) => void;
 }
 
 export function FlowGraph({ definition, states, selectedNodeId, onSelectNode }: FlowGraphProps) {
   const layout = useMemo(() => layoutFlowGraph(definition), [definition]);
+  const arrows = useId();
+  const viewport = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || !onSelectNode) return;
+    const observer = new ResizeObserver(() => setCompact(el.clientWidth < 520));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [onSelectNode]);
+  const selected = layout.nodes.find((node) => node.id === selectedNodeId);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || !selected) return;
+    if (compact) {
+      const row = el.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+      if (row) el.scrollTop = row.offsetTop - (el.clientHeight - row.offsetHeight) / 2;
+      return;
+    }
+    el.scrollLeft = selected.x - (el.clientWidth - NODE_W) / 2;
+    el.scrollTop = selected.y - (el.clientHeight - NODE_H) / 2;
+  }, [selected, compact]);
 
   return (
     <div
-      className="overflow-x-auto border border-surface-highest rounded-xs bg-surface-low"
+      ref={viewport}
+      className="relative max-h-[45vh] max-w-full overflow-auto border border-surface-highest rounded-xs bg-surface-low"
       data-testid="flow-graph"
       data-flow-name={definition.name}
     >
-      <svg
-        role="img"
-        aria-label={`Flow graph for ${definition.name}`}
-        width={layout.width}
-        height={layout.height}
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        style={{ minWidth: layout.width }}
-      >
-        <defs>
-          <marker
-            id="flow-arrow"
-            viewBox="0 0 8 8"
-            refX="7"
-            refY="4"
-            markerWidth="7"
-            markerHeight="7"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 0 L 8 4 L 0 8 z" className="fill-outline" />
-          </marker>
-          <marker
-            id="flow-arrow-loop"
-            viewBox="0 0 8 8"
-            refX="7"
-            refY="4"
-            markerWidth="7"
-            markerHeight="7"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 0 L 8 4 L 0 8 z" className="fill-tertiary" />
-          </marker>
-        </defs>
+      {compact && onSelectNode ? (
+        <div className="divide-y divide-border">
+          {layout.nodes.map((node) => {
+            const state = states?.[node.id];
+            return (
+              <button
+                key={node.id}
+                type="button"
+                aria-pressed={selectedNodeId === node.id}
+                data-testid="flow-graph-node"
+                data-node-id={node.id}
+                data-node-kind={node.kind}
+                data-node-state={visualState(state)}
+                className="block w-full text-left min-h-11 px-3 py-2 aria-pressed:bg-primary/10 aria-pressed:shadow-[inset_3px_0_rgb(var(--primary))] [overflow-wrap:anywhere]"
+                onClick={() => onSelectNode(node.id)}
+              >
+                <span className="font-medium">{node.id}</span>
+                <span className="text-xs text-muted-foreground">
+                  {" "}
+                  · {nodeSubtitle(node, state)}
+                  {node.task_status && node.task_status !== node.id ? ` · ${node.task_status}` : ""}
+                </span>
+                {layout.edges
+                  .filter((edge) => edge.from === node.id)
+                  .map((edge) => (
+                    <span
+                      key={edge.index}
+                      className="block text-xs text-muted-foreground"
+                      data-testid="flow-graph-edge"
+                      data-edge-from={edge.from}
+                      data-edge-to={edge.to}
+                      data-edge-kind={edge.kind}
+                    >
+                      {edge.text.replace(/^outcome /, "")} → {edge.to}
+                    </span>
+                  ))}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <svg
+          className="mx-auto"
+          role={onSelectNode ? "group" : "img"}
+          aria-label={`Flow graph for ${definition.name}`}
+          width={layout.width}
+          height={layout.height}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          style={{ minWidth: layout.width }}
+        >
+          <defs>
+            <marker
+              id={`${arrows}-arrow`}
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 8 4 L 0 8 z" className="fill-outline" />
+            </marker>
+            <marker
+              id={`${arrows}-loop`}
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 8 4 L 0 8 z" className="fill-tertiary" />
+            </marker>
+          </defs>
 
-        {layout.edges.map((edge) => (
-          <EdgePath key={`${edge.index}-${edge.from}-${edge.to}`} edge={edge} />
-        ))}
+          {layout.edges.map((edge) => (
+            <EdgePath key={`${edge.index}-${edge.from}-${edge.to}`} edge={edge} arrows={arrows} />
+          ))}
 
-        {layout.nodes.map((node) => (
-          <NodeBox
-            key={node.id}
-            node={node}
-            state={states?.[node.id]}
-            isEntry={node.id === definition.entry}
-            selected={selectedNodeId === node.id}
-            {...(onSelectNode ? { onSelect: onSelectNode } : {})}
-          />
-        ))}
-      </svg>
+          {layout.nodes.map((node) => (
+            <NodeBox
+              key={node.id}
+              node={node}
+              state={states?.[node.id]}
+              isEntry={node.id === definition.entry}
+              selected={selectedNodeId === node.id}
+              {...(onSelectNode ? { onSelect: onSelectNode } : {})}
+            />
+          ))}
+        </svg>
+      )}
     </div>
   );
 }
 
-function EdgePath({ edge }: { edge: LaidOutEdge }) {
+function EdgePath({ edge, arrows }: { edge: LaidOutEdge; arrows: string }) {
   if (!edge.path) return null;
   const isLoop = edge.kind !== "forward";
   return (
@@ -154,16 +229,18 @@ function EdgePath({ edge }: { edge: LaidOutEdge }) {
         strokeWidth={1.25}
         className={isLoop ? "stroke-tertiary/70" : "stroke-outline"}
         {...(isLoop ? { strokeDasharray: "4 3" } : {})}
-        markerEnd={isLoop ? "url(#flow-arrow-loop)" : "url(#flow-arrow)"}
+        markerEnd={`url(#${arrows}-${isLoop ? "loop" : "arrow"})`}
       />
       {edge.text && (
         <text
           x={edge.labelX}
           y={edge.labelY}
           textAnchor="middle"
-          className={`font-label text-[10px] ${isLoop ? "fill-tertiary/90" : "fill-outline"}`}
+          paintOrder="stroke"
+          strokeWidth={4}
+          className={`font-label text-[10px] stroke-surface-low ${isLoop ? "fill-tertiary/90" : "fill-outline"}`}
         >
-          {truncate(edge.text, 26)}
+          {truncate(edge.text.replace(/^outcome /, ""), isLoop ? 26 : 16)}
         </text>
       )}
     </g>
@@ -178,7 +255,7 @@ function NodeBox({
   onSelect,
 }: {
   node: LaidOutNode;
-  state: NodeLedgerState | undefined;
+  state: GraphState | undefined;
   isEntry: boolean;
   selected: boolean;
   onSelect?: (nodeId: string) => void;
@@ -212,6 +289,7 @@ function NodeBox({
           }
         : {})}
     >
+      <rect width={NODE_W} height={NODE_H} rx={radius} className="fill-surface-low" />
       <rect
         width={NODE_W}
         height={NODE_H}
@@ -233,7 +311,7 @@ function NodeBox({
           .filter(Boolean)
           .join(" · ")}
       </text>
-      {state?.latest.error && (
+      {state?.latest?.error && (
         <text x={NODE_W - 8} y={20} textAnchor="end" className="font-label text-[11px] fill-error">
           !
         </text>

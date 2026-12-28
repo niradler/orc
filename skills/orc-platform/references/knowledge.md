@@ -97,17 +97,21 @@ Prefer updating the existing lesson to creating overlapping documents. Reconcile
 contradictions against current evidence and preserve historical decisions where
 conditions differ. No durable learning means no forced document or memory write.
 
-1. Inspect the project's Learnings KB, its `editable_by` and current digest with
-   `kb_digest` action `get` / `orc kb digest show Learnings`. Active projects get
-   a starter KB/digest, but verify what exists; do not recreate one the user removed.
-2. For authorized setup, obtain `kb_digest` action `template`, adapt ownership,
+1. Use `kb_list` for the project. Learnings is opt-in. If the user requests it,
+   use **Enable Learnings** in project configuration or `kb_manage` action
+   `enable_learnings` with `project`. This creates or reuses the project's KB and
+   enables its digest. Otherwise leave missing or paused schedules alone.
+   Check whether the KB is editable and inspect the digest with `kb_digest` action `get` or
+   `orc kb digest show <kb>`. Use the KB ID from the listing for `<kb>`.
+2. For a separately authorized custom digest, obtain `kb_digest` action `template`, adapt ownership,
    sources and maintenance instructions, then action `set` with KB, backend and
-   manual/cron schedule. CLI: `orc kb digest template`, then
-   `orc kb digest set Learnings --backend <backend> --manual --instructions <file>`.
-   Choose cron only when recurring agent work is intended; inspect backend readiness
-   and use the scheduler host's timezone. An API-only process does not run the scheduler.
-3. Within scope use action `run` / `orc kb digest run Learnings`, then action `runs`
-   / `orc kb digest runs Learnings`. Scheduled runs can skip when nothing new has
+   manual or cron schedule. In the CLI, use `orc kb digest template`, then
+   `orc kb digest set <kb> --backend <backend> --manual --instructions <file>`.
+   New custom schedules start paused. Use `--enable` only for authorized recurring
+   work. Check backend readiness and use the scheduler host's time zone.
+   An API-only process does not run the scheduler.
+3. Within scope use action `run` / `orc kb digest run <kb>`, then action `runs`
+   / `orc kb digest runs <kb>`. Scheduled runs can skip when nothing new has
    happened since completion; manual runs always run. Inspect logs/session evidence,
    comments resolved, actual document revisions and `kb_maintenance` stale/failed items.
 4. The **assigned digest agent** handles open comments first, stays within its KB,

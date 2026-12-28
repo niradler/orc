@@ -3,12 +3,14 @@
  * Add a new provider here — task-loop, agent-runner, and chat all use this.
  */
 
-import type { AgentFull } from "@orc/core/agent-service";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { AGENT_COMMAND_PATTERN } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { createLogger } from "@orc/core/logger";
-import { packageInstructionsForAgent } from "@orc/core/package-service";
+import type { AgentFull } from "@orcai/core/agent-service";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { AGENT_COMMAND_PATTERN } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { createLogger } from "@orcai/core/logger";
+import { packageInstructionsForAgent } from "@orcai/core/package-service";
+import { getSqlite } from "@orcai/db/client";
+import { startupMemory } from "@orcai/db/startup-memory";
 import { sessionExecHost } from "./execution-host.js";
 import { backendSupportsToolAllowlist, createBackend, hasBackend } from "./registry.js";
 import type { AgentBackend, AgentBackendName, AgentSession, SessionOpts } from "./types.js";
@@ -40,7 +42,7 @@ async function resolveBackend(
     if (preflight.ok) {
       return { backend: claudeBackend, resolvedOpts: opts };
     }
-    if (sessionExecHost(opts).kind === "ssh") {
+    if (opts.isolation || opts.requireSelectedBackend || sessionExecHost(opts).kind === "ssh") {
       throw new Error(preflight.error ?? "Claude SDK preflight failed");
     }
     logger.warn("Claude SDK preflight failed, falling back to ACPX", {
@@ -111,7 +113,13 @@ export async function openAgentSession(
   const { backend, resolvedOpts } = await resolveBackend(backendName, profileOpts);
   validateProfileCapabilities(backend, resolvedOpts, profile);
   const context = profile
-    ? [renderAgentInstructions(profile), packageInstructionsForAgent(profile.path)]
+    ? [
+        renderAgentInstructions(profile),
+        packageInstructionsForAgent(profile.path),
+        profile.fields.startup_memory === true && opts.startupProjectId
+          ? startupMemory(getSqlite(), { projectId: opts.startupProjectId })
+          : "",
+      ]
         .filter(Boolean)
         .join("\n\n")
     : "";
@@ -165,6 +173,12 @@ export async function openAgentSession(
         : {}),
       ...(session.setModel
         ? { setModel: (model: string) => session.setModel?.(model) ?? Promise.resolve() }
+        : {}),
+      ...(session.runningBackgroundTasks
+        ? { runningBackgroundTasks: session.runningBackgroundTasks.bind(session) }
+        : {}),
+      ...(session.onResidentEvent
+        ? { onResidentEvent: session.onResidentEvent.bind(session) }
         : {}),
       ...(session.onUnexpectedExit
         ? { onUnexpectedExit: (listener) => session.onUnexpectedExit?.(listener) ?? (() => {}) }

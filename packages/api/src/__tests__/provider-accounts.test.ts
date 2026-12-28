@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderAccount, ProviderProfile } from "@orc/core/providers";
+import type { ProviderAccount, ProviderProfile } from "@orcai/core/providers";
 import {
   readClaudeIdentity,
   readCodexIdentity,

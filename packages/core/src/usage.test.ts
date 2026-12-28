@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { resolveModelPrice } from "./usage.js";
+import { resolveModelPrice, resultUsageTokens } from "./usage.js";
+
+test("run budgets count a provider total once, even alongside its component counts", () => {
+  expect(resultUsageTokens({ total: { totalTokens: 17, inputTokens: 12, outputTokens: 5 } })).toBe(
+    17,
+  );
+  expect(resultUsageTokens({ total: { inputTokens: 12, outputTokens: 5 } })).toBe(17);
+  expect(resultUsageTokens({ input_tokens: 12, input: 12, output_tokens: 5 })).toBe(17);
+  expect(resultUsageTokens({ total_tokens: 20, input_tokens: 12, output_tokens: 5 })).toBe(20);
+  expect(resultUsageTokens({ input_tokens: -2, output_tokens: Number.NaN })).toBe(0);
+});
 
 const price = { inputPerMillion: 1, outputPerMillion: 2 };
 const pricing = { model: price };

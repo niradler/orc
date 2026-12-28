@@ -3,12 +3,12 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OrcConfigSchema } from "@orc/core/config";
-import { writeRegistration } from "@orc/core/live-session";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import { ArchiveSearchSchema, type ArchiveUpload } from "@orc/core/session-archive";
-import { getSqlite } from "@orc/db/client";
-import type { EmbeddingProvider } from "@orc/knowledge/embeddings";
+import { OrcConfigSchema } from "@orcai/core/config";
+import { writeRegistration } from "@orcai/core/live-session";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import { ArchiveSearchSchema, type ArchiveUpload } from "@orcai/core/session-archive";
+import { getSqlite } from "@orcai/db/client";
+import type { EmbeddingProvider } from "@orcai/knowledge/embeddings";
 import { runSync } from "../session-watcher.js";
 import { closeSessionArchive, getSessionArchive, SessionArchive } from "../sessions/archive.js";
 import { indexDiscoveredSessions, scheduleSessionIndexing } from "../sessions/archive-local.js";
@@ -148,6 +148,31 @@ describe("session archive storage and identities", () => {
     expect(
       getSqlite().query("SELECT project_id FROM session_archives ORDER BY project_id").all(),
     ).toEqual([{ project_id: "pa" }, { project_id: "pb" }]);
+  });
+  test("local archive hits carry the native session visibility and automation flag", async () => {
+    const path = join(root, `${native}.jsonl`);
+    writeFileSync(path, `${meta}\n${message("A local transcript")}\n`);
+    getSqlite().run(
+      `INSERT INTO gateway_sessions(id,chat_id,backend,mode,runtime_session_id,transcript_path,project_id)
+       VALUES ('job','__task-loop__','codex','job',?,NULL,'pa'),
+              ('watched','__live-sessions__','codex','direct',?,?,'pa')`,
+      [native, native, path],
+    );
+    await indexDiscoveredSessions("pa");
+    await svc.ingest(upload());
+    const list = async () =>
+      (await (await req(app, "GET", "/sessions/archive?project_id=pa")).json()).sessions;
+    const sessions = await list();
+    expect(sessions).toContainEqual(
+      expect.objectContaining({ source_id: "orc-host:local", hidden: true, automatic: true }),
+    );
+    expect(
+      sessions.find((s: { source_id: string }) => s.source_id === "fixture-pc"),
+    ).not.toHaveProperty("hidden");
+    await req(app, "PATCH", "/sessions/live/watched", { hidden: false });
+    expect(await list()).toContainEqual(
+      expect.objectContaining({ source_id: "orc-host:local", hidden: false, automatic: true }),
+    );
   });
   test("TLS proxy grants retain the request host and HTTPS scheme", async () => {
     const response = await app.request("http://orc.example.com/api/sessions/archive/sync", {
@@ -357,6 +382,7 @@ describe("session retrieval", () => {
           ...Array.from({ length: turns }, (_, n) =>
             JSON.stringify({
               type: "response_item",
+              timestamp: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(),
               payload: {
                 type: "message",
                 role: n % 2 ? "assistant" : "user",
@@ -381,6 +407,18 @@ describe("session retrieval", () => {
       const all = await svc.search(search("needle", { mode, project_id: "pa", limit: 20 }));
       expect(all.sessions.map((s) => s.id).sort()).toEqual([...ids].sort());
       expect(all.sessions.every((s) => s.passages.length <= 3)).toBe(true);
+      const bounds = {
+        session: ids[0],
+        after: "2026-01-01T00:05:00Z",
+        before: "2026-01-01T00:06:00Z",
+      };
+      const filtered = await svc.search(search("needle", { ...bounds, mode }));
+      expect(filtered.sessions.map((s) => s.id)).toEqual(ids.slice(0, 1));
+      expect(filtered.sessions[0]?.passages.map((p) => p.turn)).toEqual([5]);
+      expect((await svc.search(search("", { ...bounds, session: ids[1] }))).sessions).toEqual([]);
+      expect(
+        (await svc.search(search("Conversation", { ...bounds, session: ids[1] }))).sessions,
+      ).toEqual([]);
       const expanded = await svc.search(search("needle tokens", { mode: "lexical" }));
       expect(expanded.sessions.map((s) => s.id).sort()).toEqual([...ids].sort());
       expect(expanded.sessions.every((s) => s.passages.length <= 3)).toBe(true);
@@ -836,6 +874,12 @@ describe("sessions of every enabled provider", () => {
     expect(
       (await svc.search(search("Jupiter", { agent: "gemini" }))).sessions.map((s) => s.native_id),
     ).toEqual([]);
+    const historical = await svc.search(
+      search("Jupiter", { session: rewritten.session.id, mode: "lexical" }),
+    );
+    expect(historical.sessions[0]?.passages[0]?.citation).toBe(
+      `session:${rewritten.session.id}@1#1`,
+    );
     expect((await svc.search(search("tundra lemmings"))).sessions.map((s) => s.native_id)).toEqual([
       fallback,
     ]);
@@ -868,7 +912,7 @@ describe("sessions of every enabled provider", () => {
     expect(stamps().some((key) => key.includes(undecodable))).toBe(false);
   });
 
-  test("scheduled indexing waits for settling files and an earlier trigger replaces a later one", async () => {
+  test("scheduled indexing waits for settling files, an earlier trigger replaces a later one and keeps the shortest settle window", async () => {
     const id = randomUUID();
     const path = join(root, `${id}.jsonl`);
     writeFileSync(path, cursorSession("The canyon echoes thunder"));
@@ -882,6 +926,7 @@ describe("sessions of every enabled provider", () => {
     expect(pass.settling).toBeGreaterThan(0);
     expect(archived()).toBe(false);
     scheduleSessionIndexing(60_000);
+    scheduleSessionIndexing(5);
     scheduleSessionIndexing(20, 600);
     for (let i = 0; i < 40 && !archived(); i++) await Bun.sleep(100);
     expect(archived()).toBe(true);

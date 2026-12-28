@@ -13,7 +13,7 @@ export function JobScheduleFields({
   cron: string;
   timezone: string;
   onChange: (cron: string) => void;
-  onTimezone: (timezone: string) => void;
+  onTimezone?: (timezone: string) => void;
 }) {
   const parsed = parseDailyCron(cron);
   const [advanced, setAdvanced] = useState(Boolean(cron && !parsed));
@@ -105,7 +105,8 @@ export function JobScheduleFields({
           id="job-timezone"
           required
           value={timezone}
-          onChange={(event) => onTimezone(event.target.value)}
+          readOnly={!onTimezone}
+          onChange={(event) => onTimezone?.(event.target.value)}
           placeholder="Asia/Jerusalem"
         />
       </div>

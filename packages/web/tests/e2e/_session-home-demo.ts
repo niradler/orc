@@ -1,4 +1,4 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import type { Page } from "@playwright/test";
 import { API_SECRET } from "./_helpers";
 
@@ -34,7 +34,7 @@ function thread(id: string, title: string, answer: string, updatedAt: number): C
 }
 
 /** Two chats, one Claude agent in an ORC terminal and one Codex session started outside ORC. */
-export async function mockSessionHome(page: Page, now = Date.now()) {
+export async function mockSessionHome(page: Page, now = Date.now(), busyBillingFolder = false) {
   const iso = (ago: number) => new Date(now - ago * 60_000).toISOString();
   const chats = [
     thread(
@@ -90,6 +90,19 @@ export async function mockSessionHome(page: Page, now = Date.now()) {
       last_activity_at: iso(2),
     },
   ];
+  const codex = live[1];
+  if (busyBillingFolder && codex) {
+    const newer = Array.from({ length: 7 }, (_, index) => ({
+      ...codex,
+      id: `billing-session-${index}`,
+      name: `Billing session ${index}`,
+      agent: "claude",
+      status: index < 2 ? "stopped" : "running",
+      waiting_for_human: false,
+      last_activity_at: iso(1),
+    }));
+    live.splice(1, 0, ...newer);
+  }
   const terminal = {
     id: HOME.terminal,
     name: "Claude: cart rounding",
@@ -111,7 +124,7 @@ export async function mockSessionHome(page: Page, now = Date.now()) {
   await page.route("**/api/chat/models?**", (r) =>
     r.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (r) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (r) =>
     r.request().method() === "GET"
       ? r.fulfill({
           json: {
@@ -135,7 +148,9 @@ export async function mockSessionHome(page: Page, now = Date.now()) {
   const resumed = "50000000-0000-4000-8000-000000000003";
   await page.route(`**/api/chat/threads/${resumed}/live`, (r) => r.fulfill({ status: 204 }));
   for (const chat of chats) {
-    await page.route(`**/api/chat/threads/${chat.id}`, (r) => r.fulfill({ json: chat }));
+    await page.route(`**/api/chat/threads/${chat.id}{,?window=tail}`, (r) =>
+      r.fulfill({ json: chat }),
+    );
     await page.route(`**/api/chat/threads/${chat.id}/live`, (r) => r.fulfill({ status: 204 }));
   }
   await page.route("**/api/sessions/live?**", (r) =>

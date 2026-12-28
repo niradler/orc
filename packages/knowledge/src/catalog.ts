@@ -7,9 +7,9 @@ import type {
   KbParseState,
   KbRevision,
   KnowledgeBase,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 
-/** Row shapes and mappers for the orc.db catalog tables (see @orc/db/kb). */
+/** Row shapes and mappers for the orc.db catalog tables (see @orcai/db/kb). */
 
 export type KbRow = {
   id: string;
@@ -41,6 +41,8 @@ export type DocRow = {
   source_id: string | null;
   external_path: string | null;
   folder_detached: number;
+  source_url: string | null;
+  fetched_at: number | null;
   parse_state: KbParseState;
   index_state: KbIndexState;
   parser_id: string | null;
@@ -138,6 +140,8 @@ export const toDoc = (r: DocRow): KbDocument => ({
   revision: r.revision,
   editable: isEditable(r),
   folder_sync: r.origin === "external" ? (r.folder_detached ? "detached" : "following") : null,
+  source_url: r.source_url,
+  fetched_at: r.fetched_at,
   parse_state: r.parse_state,
   index_state: r.index_state,
   parser:
@@ -167,8 +171,9 @@ export const toRevision = (r: RevisionRow): KbRevision => ({
 });
 
 export const DOC_COLUMNS = `id, kb_id, title, description, path, labels, origin, media_type, original_name,
-  size_bytes, content_hash, revision, content, source_id, external_path, folder_detached, parse_state, index_state,
-  parser_id, parser_version, parser_options_hash, warnings, derived_from, stale, created_at, updated_at, updated_by`;
+  size_bytes, content_hash, revision, content, source_id, external_path, folder_detached, source_url, fetched_at,
+  parse_state, index_state, parser_id, parser_version, parser_options_hash, warnings, derived_from, stale,
+  created_at, updated_at, updated_by`;
 
 export class Catalog {
   constructor(readonly db: Database) {}
@@ -176,7 +181,7 @@ export class Catalog {
   kb(id: string): KbRow | null {
     return this.db
       .query(
-        `SELECT k.*, (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count
+        `SELECT k.*, (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id AND d.deleted_at IS NULL) AS document_count
          FROM knowledge_bases k WHERE k.id = ?`,
       )
       .get(id) as KbRow | null;
@@ -184,7 +189,7 @@ export class Catalog {
 
   doc(id: string): DocRow | null {
     return this.db
-      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE id = ?`)
+      .query(`SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND id = ?`)
       .get(id) as DocRow | null;
   }
 

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { userHome } from "@orc/core/home";
+import { userHome } from "@orcai/core/home";
 import { z } from "zod";
 import { DEFAULT_RECALL, type RecallOptions } from "./recall.js";
 

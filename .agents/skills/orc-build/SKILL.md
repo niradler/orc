@@ -10,18 +10,23 @@ One continuous builder lifecycle from issue to merge-ready pull request. Keep ea
 
 ## SDLC checkpoints
 
-Copy and track progress:
+Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals) and track progress.
 
 ```text
 - [ ] 1. Explore & align (issue, callers, optional local ./.examples/ comparison, blockers/trade-offs)
 - [ ] 2. Isolate (dedicated worktree under .orc/worktrees/<name> off origin/master)
 - [ ] 3. Implement (code-craft.md; also load orc-ui if touching packages/web/)
 - [ ] 4. Verify (verify.md: targeted tests -> ci:changed -> ci:pr)
-- [ ] 5. UI approval gate (if UI changed: orc-ui demo-data desktop + phone screenshots for Nir)
-- [ ] 6. Ship PR (pr-checklist.md + scripts/pr-preflight.sh -> ready PR, never draft)
+- [ ] 5. Capture and inspect local desktop and phone evidence for UI changes.
+- [ ] 6. Run PR preflight, push the feature branch through the gate, open or update a ready PR, verify its head and return its link.
+- [ ] 7. Attach approved UI evidence to the PR. Track pending visual signoff separately.
 ```
 
 ### 1. Explore and align
+
+**Reuse comes first. Chat is the primary control surface.** Trace the user's request through Assistant chat, ordinary session tools, existing services and persisted state. Try the existing path and identify the exact missing capability before designing changes. Use inventory profiles, `session_start` and `session_send` for delegation, flows for repeatable orchestration, and project knowledge for recall. Get explicit direction before introducing another screen, control, API family or store for an existing workflow.
+
+Treat the approved HLD and later user corrections as the scope. For each requirement, record the existing mechanism, intended change, acceptance scenario and evidence. Flag deviations before implementation. A broad issue or competitor comparison does not expand scope.
 
 - Read the issue and trace every affected caller, schema, route, and test before editing.
 - When comparing architectures, interaction models, or edge cases, you may inspect local reference projects in `./.examples/` (see [code-craft.md](code-craft.md#private-local-references-examples) for the strict zero-leak rule).
@@ -40,14 +45,16 @@ Allowed worktree roots: `.orc/worktrees/<name>`, `.claude/worktrees/<name>`, or 
 
 ### 3. Implement cleanly
 
-Follow [code-craft.md](code-craft.md) for package boundaries, Zod/DB/SDK contracts, docs-over-comments, and code quality. If your change touches `packages/web/`, also follow the `orc-ui` skill from the start so desktop, phone, and `DESIGN.md` rules are built in rather than retrofitted.
+Use typed factories to register new handlers and shared enums for closed sets of values. Follow [code-craft.md](code-craft.md) for package boundaries, Zod/DB/SDK contracts, docs-over-comments, and code quality. If your change touches `packages/web/`, also follow the `orc-ui` skill from the start so desktop, phone, and `DESIGN.md` rules are built in rather than retrofitted.
 
 ### 4. Verify before push
+
+Drive the product as a user following [the user testing procedure](verify.md#user-testing). Record what the user actually saw, what the system did, and anything missing. Reconcile the final diff and test evidence against the HLD and latest direction before calling the work ready.
 
 Follow [verify.md](verify.md):
 - Iterate fast with single-file tests and `bun run ci:changed` (no browser).
 - Run `bun run ci:pr` as the merge gate (`ci:full` is pre-release only, never a merge gate).
-- Update matching `docs/docs/` pages for any user-visible change and run `bun run docs:build`.
+- Apply the documentation rule in [AGENTS.md](../../../AGENTS.md#documentation). Leave accurate instructions unchanged. Follow the tour refresh rules for featured surfaces and run `bun run docs:build` for documentation changes.
 
 ### 5. Ship the pull request
 

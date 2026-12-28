@@ -4,7 +4,7 @@ import {
   ChannelOperators,
   type ChannelTimeWindow,
   validChannelCondition,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";

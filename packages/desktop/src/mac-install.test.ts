@@ -1,9 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchMacInstall, validateMacBundle } from "./mac-install.js";
+import { launchMacInstall, reportMacInstall, validateMacBundle } from "./mac-install.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -108,9 +116,9 @@ test.skipIf(process.platform !== "darwin")(
   },
 );
 
-test.skipIf(process.platform !== "darwin")(
-  "should restore the prior bundle when the replacement cannot launch",
-  async () => {
+test.skipIf(process.platform !== "darwin").each(["crashes", "reports failure"] as const)(
+  "should restore the prior bundle when the replacement %s",
+  async (failure) => {
     const root = mkdtempSync(join(tmpdir(), "orc-mac-rollback-"));
     roots.push(root);
     const installedApp = join(root, "Installed app.app");
@@ -122,9 +130,12 @@ test.skipIf(process.platform !== "darwin")(
       join(workspace, "next.app/Contents/Info.plist"),
       '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.orc.crash-fixture</string><key>CFBundleVersion</key><string>2</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
     );
-    writeFileSync(join(workspace, "next.app/Contents/MacOS/fixture"), "#!/bin/sh\nexit 1\n", {
-      mode: 0o755,
-    });
+    writeFileSync(join(workspace, "owner"), installedApp);
+    writeFileSync(
+      join(workspace, "next.app/Contents/MacOS/fixture"),
+      failure === "crashes" ? "#!/bin/sh\nexit 1\n" : "#!/bin/sh\nexec /bin/sleep 30\n",
+      { mode: 0o755 },
+    );
     writeFileSync(join(installedApp, "original"), "preserved");
     const parent = Bun.spawn(["/bin/sleep", "0.2"], { stdout: "ignore", stderr: "ignore" });
     await launchMacInstall({
@@ -136,14 +147,21 @@ test.skipIf(process.platform !== "darwin")(
     });
     await parent.exited;
     const deadline = Date.now() + 10_000;
+    const result = join(workspace, "result");
     while (Date.now() < deadline) {
-      try {
-        if (readFileSync(join(workspace, "result"), "utf8").trim() === "error") break;
-      } catch {}
+      if (existsSync(result)) {
+        const status = readFileSync(result, "utf8").trim();
+        if (status === "error") break;
+        if (status === "launching:2.0.0" && failure === "reports failure") {
+          expect(reportMacInstall(installedApp, "1.0.0", "failed")).toBe(false);
+          expect(reportMacInstall(installedApp, "2.0.0", "failed")).toBe(true);
+        }
+      }
       await Bun.sleep(100);
     }
     expect(readFileSync(join(installedApp, "original"), "utf8")).toBe("preserved");
-    expect(readFileSync(join(workspace, "result"), "utf8").trim()).toBe("error");
+    expect(readFileSync(result, "utf8").trim()).toBe("error");
     expect(parent.exitCode).toBe(0);
   },
+  15_000,
 );

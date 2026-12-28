@@ -1,4 +1,4 @@
-import { ValidationError } from "@orc/core/errors";
+import { ValidationError } from "@orcai/core/errors";
 import { defaultShell, type LaunchDeps } from "../terminals/launch.js";
 
 export function commandShell(deps: LaunchDeps): string[] {

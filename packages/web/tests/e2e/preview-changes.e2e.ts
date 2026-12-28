@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { showSessionSection } from "./_chat-ui";
 import { PREVIEW_FOLDER as FOLDER, mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -168,8 +169,11 @@ test("commit draft survives closing the inspector and switching chats", async ({
   // kept per terminal, not per chat tab. The list defaults to grouped Projects,
   // so switch to the flat Recents view first.
   const list = page.getByTestId("chat-session-sidebar").getByTestId("chat-session-list");
-  await page.getByTestId("session-navigation-recents").click();
-  await list.locator(`[data-history-id="chat:${HOME.chatB}"]`).locator("button").first().click();
+  await showSessionSection(page, "recents");
+  await list
+    .locator(`[data-history-id="chat:${HOME.chatB}"]`)
+    .getByTestId(/^chat-(session-select|resume-thread)$/)
+    .click();
   await expect(page.getByText("Three billing bugs are open.").first()).toBeVisible();
   await openChanges(page);
   await expect(panel.getByTestId("git-commit-message")).toHaveValue("demo: keep this draft");
@@ -180,7 +184,9 @@ test("quiet no-session state when no chat session is selected", async ({ page })
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockSessionHome(page);
   await mockPreviewBridge(page);
-  await page.route("**/api/chat/threads", (r) => r.fulfill({ json: { threads: [] } }));
+  await page.route("**/api/chat/threads{,?window=tail}", (r) =>
+    r.fulfill({ json: { threads: [] } }),
+  );
   await page.goto("/chat?project=all");
   await openInspector(page);
   const empty = page.getByTestId("session-inspector-git-empty");

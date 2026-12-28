@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApp } from "@orc/api/server";
-import { resetConfig } from "@orc/core/config";
-import { getUserFlowsDir } from "@orc/core/flow-service";
-import { closeKnowledgeService } from "@orc/knowledge";
+import { createApp } from "@orcai/api/server";
+import { resetConfig } from "@orcai/core/config";
+import { getUserFlowsDir } from "@orcai/core/flow-service";
+import { closeKnowledgeService } from "@orcai/knowledge";
 
 const CLI = join(import.meta.dir, "index.ts");
 const SECRET = "cli-test-secret";
@@ -257,6 +258,29 @@ describe("CLI - mem commands", () => {
     expect(res.status).toBe(201);
   });
 
+  test("should require operator proof, allow explicit shared writes and reject ambiguous scope", async () => {
+    const key = randomBytes(32).toString("hex");
+    const saved = process.env.ORC_MEMORY_OPERATOR;
+    const digest = process.env.ORC_MEMORY_OPERATOR_SHA256;
+    try {
+      process.env.ORC_MEMORY_OPERATOR_SHA256 = createHash("sha256").update(key).digest("hex");
+      const add = ["mem", "add", "estimate-zone", "--global", "-d", "Estimates", "-c", "UTC"];
+      process.env.ORC_MEMORY_OPERATOR = "";
+      expect((await cli(...add)).exitCode).toBe(1);
+      process.env.ORC_MEMORY_OPERATOR = key;
+      expect((await cli(...add)).exitCode).toBe(0);
+      expect((await cli("mem", "list", "--global")).stdout).toContain("[global] estimate-zone");
+      expect((await cli("mem", "show", "estimate-zone", "--global")).stdout).toContain("UTC");
+      expect((await mem("list", "--global")).exitCode).toBe(1);
+      expect((await mem("list")).stdout).not.toContain("estimate-zone");
+    } finally {
+      if (saved === undefined) delete process.env.ORC_MEMORY_OPERATOR;
+      else process.env.ORC_MEMORY_OPERATOR = saved;
+      if (digest === undefined) delete process.env.ORC_MEMORY_OPERATOR_SHA256;
+      else process.env.ORC_MEMORY_OPERATOR_SHA256 = digest;
+    }
+  });
+
   test("orc mem add stores a memory by name", async () => {
     const result = await mem(
       "add",
@@ -501,6 +525,8 @@ function scratch(prefix: string): string {
 describe("CLI - kb round-trip", () => {
   test("orc kb create, add, docs, get and search agree with each other", async () => {
     const dir = scratch("orc-cli-kb-");
+    const previous = process.env.ORC_ACTIVE_PROJECT;
+    process.env.ORC_ACTIVE_PROJECT = "cli-kb-test";
     process.env.ORC_KNOWLEDGE_ROOT = join(dir, "knowledge");
     resetConfig();
     try {
@@ -509,16 +535,43 @@ describe("CLI - kb round-trip", () => {
       expect(created.exitCode).toBe(0);
       const kb = JSON.parse(created.stdout);
       expect(kb.name).toBe("cli-runbooks");
+      const digest = await cli(
+        "--json",
+        "kb",
+        "digest",
+        "set",
+        kb.id,
+        "-p",
+        "cli-kb-test",
+        "--min-items",
+        "4",
+        "--max-age-minutes",
+        "90",
+      );
+      expect(digest.exitCode).toBe(0);
+      expect(JSON.parse(digest.stdout)).toMatchObject({ min_items: 4, max_age_minutes: 90 });
 
       const listed = await cli("kb", "list", "-p", "cli-kb-test");
-      expect(listed.stdout).toContain(`${kb.id}  cli-runbooks [project] 0 docs`);
+      expect(listed.stdout).toContain(`${kb.id}  cli-runbooks [project: cli-kb-test] 0 docs`);
 
       const file = join(dir, "deploy.md");
       writeFileSync(file, "# Deploy\n\nRoll the zebracanary fleet before the main fleet.\n");
+      await api("/projects", {
+        method: "POST",
+        body: JSON.stringify({ name: "cli-kb-other", scope: process.cwd() }),
+      });
+      const other = await cli("--json", "kb", "create", "cli-runbooks", "-p", "cli-kb-other");
+      expect(other.exitCode).toBe(0);
+      expect((await cli("kb", "add", kb.id, file, "-p", "cli-kb-other")).stderr).toContain(
+        "selected project",
+      );
+      expect((await cli("kb", "add", kb.id, file)).stderr).toContain("Current directory belongs");
       const added = await cli(
         "--json",
         "kb",
         "add",
+        "-p",
+        "cli-kb-test",
         "cli-runbooks",
         file,
         "--path",
@@ -532,6 +585,13 @@ describe("CLI - kb round-trip", () => {
       const docId = documents[0].id;
 
       const docs = await cli("--json", "kb", "docs", "cli-runbooks");
+      expect(JSON.parse(docs.stdout).project).toBe("cli-kb-test");
+      expect(
+        (await cli("kb", "digest", "show", "-p", "cli-kb-other", "cli-runbooks")).stdout,
+      ).toContain("project: cli-kb-other");
+      expect((await cli("kb", "get", "-p", "cli-kb-other", docId)).stderr).toContain(
+        "selected project",
+      );
       const listing = JSON.parse(docs.stdout).documents;
       expect(listing).toHaveLength(1);
       expect(listing[0]).toMatchObject({ id: docId, path: "runbooks/deploy.md", labels: ["ops"] });
@@ -545,12 +605,74 @@ describe("CLI - kb round-trip", () => {
       expect(found.exitCode).toBe(0);
       expect(JSON.parse(found.stdout).hits[0].document_id).toBe(docId);
 
-      const removed = await cli("kb", "rm", docId);
+      const removed = await cli("kb", "rm", docId, "-p", "cli-kb-test");
       expect(removed.stdout).toContain(`Deleted ${docId}`);
       expect(
         JSON.parse((await cli("--json", "kb", "docs", "cli-runbooks")).stdout).documents,
       ).toEqual([]);
     } finally {
+      if (previous === undefined) delete process.env.ORC_ACTIVE_PROJECT;
+      else process.env.ORC_ACTIVE_PROJECT = previous;
+      await closeKnowledgeService();
+      delete process.env.ORC_KNOWLEDGE_ROOT;
+      resetConfig();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("orc kb add --url fetches a page as a source; refetch picks up changes", async () => {
+    const dir = scratch("orc-cli-kb-url-");
+    process.env.ORC_KNOWLEDGE_ROOT = join(dir, "knowledge");
+    resetConfig();
+    let page =
+      "<html><head><title>CLI Page</title></head><body><h1>CLI Page</h1><p>cli zebrapage body.</p></body></html>";
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/gone") return new Response("gone", { status: 404 });
+        return new Response(page, { headers: { "Content-Type": "text/html" } });
+      },
+    });
+    try {
+      await api("/projects", { method: "POST", body: JSON.stringify({ name: "cli-kb-url" }) });
+      await cli("--json", "kb", "create", "cli-web", "-p", "cli-kb-url");
+      const url = `http://127.0.0.1:${fixture.port}/page.html`;
+      const project = ["-p", "cli-kb-url"];
+      const added = await cli("--json", "kb", "add", "cli-web", "--url", url, ...project);
+      expect(added.exitCode).toBe(0);
+      const { documents, failed } = JSON.parse(added.stdout);
+      expect(failed).toBe(0);
+      const doc = documents[0];
+      expect(doc.source_url).toBe(url);
+
+      const got = await cli("kb", "get", doc.id, ...project);
+      expect(got.stdout).toContain(`source: ${url}`);
+
+      page = page.replace("zebrapage", "quailpage");
+      expect((await cli("kb", "refetch", doc.id, "--no-project")).exitCode).toBe(1);
+      const refetched = await cli("--json", "kb", "refetch", doc.id, ...project);
+      expect(refetched.exitCode).toBe(0);
+      expect(JSON.parse(refetched.stdout).revision).toBe(2);
+
+      const bad = await cli(
+        "kb",
+        "add",
+        "cli-web",
+        "--url",
+        `http://127.0.0.1:${fixture.port}/gone`,
+        ...project,
+      );
+      expect(bad.exitCode).toBe(1);
+      expect(bad.stderr).toContain("HTTP 404");
+      const comments = await cli("--json", "kb", "comment", "list", "cli-web", ...project);
+      expect(comments.stdout).toContain("/gone");
+
+      const both = await cli("kb", "add", "cli-web", "--url", url, "somefile.md");
+      expect(both.exitCode).toBe(1);
+    } finally {
+      fixture.stop(true);
       await closeKnowledgeService();
       delete process.env.ORC_KNOWLEDGE_ROOT;
       resetConfig();
@@ -797,7 +919,10 @@ describe("CLI - channels send through a fake Telegram API", () => {
 
   afterAll(async () => {
     try {
-      await save(false);
+      const listed = await fetch(`http://127.0.0.1:${port}/api/channels`, {
+        headers: { Authorization: `Bearer ${SECRET}` },
+      }).then((res) => res.json() as Promise<Array<{ id: string }>>);
+      if (listed.some((channel) => channel.id === connection.id)) await save(false);
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -847,6 +972,18 @@ describe("CLI - channels send through a fake Telegram API", () => {
     expect(unknown.exitCode).toBe(1);
     expect(unknown.stderr).toMatch(/^Error: /);
     expect(telegram.filter((call) => call.method === "sendMessage")).toHaveLength(1);
+  });
+
+  test("orc channels rm removes the connection", async () => {
+    const removed = await cli("channels", "rm", "cli-telegram");
+    expect(removed.stderr).toBe("");
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stdout).toContain("Removed channel cli-telegram.");
+    const listed = await cli("channels", "list");
+    expect(listed.stdout).not.toContain("cli-telegram");
+    const missing = await cli("channels", "rm", "cli-telegram");
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).toMatch(/^Error: /);
   });
 });
 
@@ -943,5 +1080,91 @@ describe("CLI - project archive", () => {
     const result = await cli("project", "archive", "cli-no-such-project");
     expect(result.stderr).toContain("Project not found: cli-no-such-project");
     expect(result.exitCode).toBe(1);
+  });
+});
+
+describe("CLI - error paths fail loudly", () => {
+  async function run(args: string[], env: Record<string, string | undefined> = {}) {
+    const home = scratch("orc-cli-errors-");
+    try {
+      const proc = Bun.spawn(["bun", "--no-env-file", CLI, "--port", String(port), ...args], {
+        timeout: 15000,
+        env: {
+          ...process.env,
+          ORC_HOME: home,
+          ORC_ACTIVE_PROJECT: undefined,
+          ORC_API_PORT: String(port),
+          ORC_API_SECRET: SECRET,
+          ...env,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      return { stdout, stderr, exitCode: await proc.exited };
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  test("a missing task exits 1, as JSON under --json", async () => {
+    const show = await run(["task", "show", "NOPE01"]);
+    expect(show.stderr).toContain("Task not found: NOPE01");
+    expect(show.exitCode).toBe(1);
+    expect((await run(["task", "update", "NOPE01", "--status", "done"])).exitCode).toBe(1);
+    const json = await run(["--json", "task", "show", "NOPE01"]);
+    expect(JSON.parse(json.stderr)).toEqual({ error: "Task not found: NOPE01" });
+    expect(json.exitCode).toBe(1);
+  });
+
+  test("an API error prints its message, not the raw object", async () => {
+    const bad = { ORC_API_SECRET: "wrong-secret" };
+    const plain = await run(["task", "list", "--no-project"], bad);
+    expect(plain.stderr.trim()).toBe("Error: Unauthorized");
+    expect(plain.exitCode).toBe(1);
+    const json = await run(["--json", "task", "list", "--no-project"], bad);
+    expect(JSON.parse(json.stderr)).toEqual({ error: "Unauthorized" });
+    const status = await run(["status"], bad);
+    expect(status.stdout).not.toContain("Jobs:");
+    expect(status.stderr).toContain("Unauthorized");
+    expect(status.exitCode).toBe(1);
+  });
+
+  test("channels list honors --json and says when there are none", async () => {
+    const listed = await api<unknown[]>("/channels");
+    const json = await run(["--json", "channels", "list"]);
+    expect(JSON.parse(json.stdout)).toEqual(listed);
+    const empty = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json([]) });
+    try {
+      const plain = await run(["--port", String(empty.port), "channels", "list"], {
+        ORC_API_PORT: String(empty.port),
+      });
+      expect(plain.stdout.trim()).toBe("No channel connections.");
+      expect(plain.exitCode).toBe(0);
+    } finally {
+      empty.stop(true);
+    }
+  });
+
+  test("kb list and kb search without a project fail like task list", async () => {
+    for (const args of [
+      ["kb", "list"],
+      ["kb", "search", "anything"],
+      ["task", "list"],
+    ]) {
+      const result = await run(args);
+      expect(result.stderr).toContain("No project set");
+      expect(result.exitCode).toBe(1);
+    }
+  });
+
+  test("flow list writes no ANSI codes when piped", async () => {
+    const result = await run(["flow", "list"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("orc-default");
+    expect(result.stdout).not.toContain("\x1b[");
   });
 });

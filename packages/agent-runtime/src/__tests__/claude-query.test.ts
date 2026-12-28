@@ -1,6 +1,96 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 
+test("Assistant native tools restrict availability without granting Claude approval", () => {
+  const script = `
+    import { mock } from "bun:test";
+    mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+      HOOK_EVENTS: [],
+      query: ({options}) => {
+        const stream = (async function* () {
+          const blocked = await options.canUseTool("Write", {}, {signal:options.abortController.signal});
+          console.log("OPTIONS", JSON.stringify([options.permissionMode, options.tools, options.allowedTools, blocked.behavior]));
+          yield {type:"result", subtype:"success", session_id:"assistant-fixture", is_error:false, usage:{}, duration_ms:1};
+        })();
+        return {[Symbol.asyncIterator]:()=>stream, close:()=>{}, return:async()=>stream.return()};
+      }
+    }));
+    await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+    const {createBackend}=await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
+    for (const permissionMode of ["plan","default","acceptEdits","bypassPermissions"]) {
+      const session=await createBackend("claude").resumeSession("assistant-fixture",{
+        cwd:process.cwd(), executionHost:null, interactive:true, autoApprove:false, orcMcp:true,
+        toolAllowlist:permissionMode==="bypassPermissions" ? [] : ["Bash","Read"],
+        toolAllowlistPolicy:"restrict", permissionMode,
+      });
+      try {
+        await session.send("Fixture");
+        for await (const event of session.events()) if (event.type==="result") break;
+      } finally { await session.close(); }
+    }
+  `;
+  const result = Bun.spawnSync([process.execPath, "-e", script], {
+    cwd: resolve(import.meta.dir, "../.."),
+    timeout: 15000,
+    stdout: "pipe",
+    stderr: "pipe",
+    windowsHide: true,
+  });
+  expect(result.exitCode).toBe(0);
+  const calls = result.stdout
+    .toString()
+    .split("\n")
+    .filter((line) => line.startsWith("OPTIONS "))
+    .map((line) => JSON.parse(line.slice(8)));
+  expect(calls).toEqual([
+    ["plan", ["Bash", "Read"], ["mcp__orc"], "deny"],
+    ["default", ["Bash", "Read"], ["mcp__orc"], "deny"],
+    ["acceptEdits", ["Bash", "Read"], ["mcp__orc"], "deny"],
+    ["bypassPermissions", [], ["mcp__orc"], "deny"],
+  ]);
+});
+
+test("a Team Assistant excludes native settings, tools, private relay hooks and MCP", () => {
+  const script = `
+ import {mock} from "bun:test";
+ import {mkdtempSync,writeFileSync} from "node:fs";
+ import {join} from "node:path";
+ import {tmpdir} from "node:os";
+ const config=mkdtempSync(join(tmpdir(),"orc-connection-"));
+ const configured={ANTHROPIC_BASE_URL:"https://provider.invalid",ANTHROPIC_AUTH_TOKEN:"fixture",ANTHROPIC_MODEL:"team-model"};
+ writeFileSync(join(config,"settings.json"),JSON.stringify({env:{...configured,CLAUDE_PRIVATE_VALUE:"private",NODE_OPTIONS:"ignored"},hooks:{SessionStart:[]}}));
+ process.env.CLAUDE_CONFIG_DIR=config;
+ for (const k of Object.keys(process.env))if(k.startsWith("ANTHROPIC_")||k.startsWith("CLAUDE_CODE_USE_")||k==="CLAUDE_CODE_OAUTH_TOKEN")delete process.env[k];
+ let isolated=false;
+ mock.module("@anthropic-ai/claude-agent-sdk",()=>({
+ HOOK_EVENTS:["UserPromptSubmit"],
+ query:({options})=>{
+ const stream=(async function*(){
+ const denied=await options.canUseTool("Bash",{command:"fixture"},{signal:options.abortController.signal});
+ isolated=Object.entries(configured).every(([key,value])=>options.env[key]===value)&&!options.env.CLAUDE_PRIVATE_VALUE&&options.env.NODE_OPTIONS!=="ignored"&&denied.behavior==="deny"&&!options.hooks&&options.settingSources?.length===0&&options.tools?.length===0&&options.allowedTools?.length===0&&options.strictMcpConfig===true&&Object.keys(options.mcpServers).length===0&&options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY==="1"&&options.systemPrompt==="Isolated only";
+ yield {type:"result",subtype:"success",session_id:"team-fixture",is_error:false,usage:{},duration_ms:1};
+ })();
+ return {[Symbol.asyncIterator]:()=>stream,close:()=>{},return:async()=>stream.return()};
+ }
+ }));
+ await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+ const {createBackend}=await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
+ const session=await createBackend("claude").resumeSession("team-fixture",{cwd:process.cwd(),orcMcp:false,executionHost:null,toolAllowlist:[],isolation:"team",systemPromptAppend:"Isolated only"});
+ try{
+ await session.send("Fixture");
+ for await(const event of session.events())if(event.type==="result"&&isolated) console.log("team isolated");
+ }finally{await session.close();}
+ `;
+  const result = Bun.spawnSync([process.execPath, "-e", script], {
+    cwd: resolve(import.meta.dir, "../.."),
+    timeout: 15000,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toContain("team isolated");
+});
+
 for (const outcome of ["success", "error", "cancel"]) {
   test(`should close the Claude SDK query after ${outcome}`, () => {
     const script = `
@@ -97,6 +187,10 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
       yield cache(2000);
       yield start; yield delta("Done");
       yield assistant([{ type: "text", text: "Done" }]);
+      yield start;
+      yield assistant([{ type: "text", text: "Missing deltas" }]);
+      yield start; yield delta("Partial");
+      yield assistant([{ type: "text", text: "Partial text" }]);
       yield cache(25, "child-tool");
       yield {type:"result",subtype:"success",session_id:"stream-fixture",is_error:false,usage:{},duration_ms:1};
     })();
@@ -140,6 +234,11 @@ try {
     "lo",
     "\n\n",
     "Done",
+    "\n\n",
+    "Missing deltas",
+    "\n\n",
+    "Partial",
+    " text",
   ]);
 });
 
@@ -208,8 +307,8 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     return { [Symbol.asyncIterator]: () => stream, close: () => {}, return: async () => stream.return() };
   },
 }));
-const {createTestDb, closeDb, getSqlite} = await import("@orc/db/client");
-const {SessionMessageStore} = await import("@orc/db/session-messages");
+const {createTestDb, closeDb, getSqlite} = await import("@orcai/db/client");
+const {SessionMessageStore} = await import("@orcai/db/session-messages");
 createTestDb();
 const sqlite = getSqlite();
 sqlite.run("INSERT INTO bridge_chats (id, platform, chat_id) VALUES ('fixture-chat', 'test', 'fixture-chat')");

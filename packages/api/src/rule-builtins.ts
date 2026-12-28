@@ -1,14 +1,14 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { shortId, ulid } from "@orc/core/ids";
-import type { RuleEvent } from "@orc/core/rule-types";
-import { claudeMemoryDirectory, syncClaudeMemory } from "@orc/db/agent-memory";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { tasks } from "@orc/db/schema";
-import { executeTool } from "@orc/mcp/tools";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { shortId, ulid } from "@orcai/core/ids";
+import type { RuleEvent } from "@orcai/core/rule-types";
+import { claudeMemoryDirectory, syncClaudeMemory } from "@orcai/db/agent-memory";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { tasks } from "@orcai/db/schema";
+import { executeTool } from "@orcai/mcp/tools";
 import { sql } from "drizzle-orm";
 
 type SnapshotTaskRow = { id: string; title: string; status: string; priority: string };

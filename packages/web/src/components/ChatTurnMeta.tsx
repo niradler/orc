@@ -1,4 +1,4 @@
-import { type ChatTurn, ChatTurnSchema, type CompactionContext } from "@orc/core/chat";
+import { type ChatTurn, ChatTurnSchema, type CompactionContext } from "@orcai/core/chat";
 import { ArrowRightLeft, ChevronsDownUp } from "lucide-react";
 import { memo } from "react";
 import { foldTurn, formatDuration } from "@/lib/chat-activity";
@@ -39,7 +39,9 @@ export function ChatIdleCompactionStatus({
       <ChevronsDownUp aria-hidden="true" size={12} className="shrink-0" />
       <span className="min-w-0 text-center">
         {label}
-        {turn.outcome === "completed" && drop && <span className="tabular-nums"> · {drop}</span>}
+        {turn.outcome === "completed" && drop && (
+          <span className="inline-block whitespace-nowrap tabular-nums"> · {drop}</span>
+        )}
       </span>
       <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-outline-variant" />
     </div>
@@ -101,7 +103,7 @@ function CompactionDividerLabel({
 }) {
   const { label, drop } = compactionDividerLabel(divider);
   return (
-    <span data-testid="chat-turn-divider-label" className="truncate">
+    <span data-testid="chat-turn-divider-label" className="text-center text-wrap">
       {label}
       {drop && <span className="tabular-nums"> · {drop}</span>}
     </span>
@@ -189,7 +191,7 @@ export const ChatTurnMeta = memo(function ChatTurnMeta({
           title={[`${verb} ${formatDuration(durationMs)}`, ended && `ended ${ended}`]
             .filter(Boolean)
             .join(", ")}
-          className="tabular-nums"
+          className="chat-footer-duration tabular-nums"
         >
           {!reason && <span className="sr-only">{verb} </span>}
           {formatDuration(durationMs)}

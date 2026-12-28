@@ -109,7 +109,7 @@ if (process.platform === "linux") app.commandLine.appendSwitch("no-sandbox");
 const report = (event: string, details: Record<string, unknown> = {}) => {
   appendFileSync(
     join(root, "events.jsonl"),
-    `${JSON.stringify({ event, runId: ports.runId, version: app.getVersion(), pid: process.pid, ...details })}\n`,
+    `${JSON.stringify({ event, runId: ports.runId, version: app.getVersion(), pid: process.pid, at: Date.now(), ...details })}\n`,
   );
 };
 report("started", { packaged: app.isPackaged, data: env.ORC_HOME });
@@ -177,9 +177,26 @@ timer = setInterval(async () => {
       const state = await window.webContents.executeJavaScript("window.orcDesktop.updates.state()");
       if (state.phase === "downloaded") report("downloaded");
       if (state.phase === "error") report("update-error", { message: state.error });
-      if (command === "check" || command === "install") {
-        report(`requested-${command}`);
-        await window.webContents.executeJavaScript(`window.orcDesktop.updates.${command}()`);
+      if (command === "check") {
+        report("requested-check");
+        await window.webContents.executeJavaScript("window.orcDesktop.updates.check()");
+      } else if (command === "install") {
+        await window.loadURL(
+          new URL("/settings?settingsSection=about", window.webContents.getURL()).href,
+        );
+        await window.webContents.executeJavaScript(`(async () => {
+          const deadline = Date.now() + 10000;
+          while (Date.now() < deadline) {
+            const button = document.querySelector('[data-testid="about-update-install"]');
+            if (button && !button.disabled) {
+              button.click();
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          throw new Error("Restart to update was unavailable");
+        })()`);
+        report("requested-install");
       }
     } else if ((command === "check" || command === "install") && window && !window.isDestroyed()) {
       report(`requested-${command}`);

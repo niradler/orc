@@ -3,13 +3,14 @@ import {
   NotificationFilterSchema,
   notificationMatches,
   notificationSummary,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import {
   NotificationDeliveryStore,
   notificationDestination,
-} from "@orc/db/notification-deliveries";
-import { notificationProjectLabel } from "@orc/db/notification-producers";
-import { hasHumanRequestSnooze } from "@orc/db/notifications";
+} from "@orcai/db/notification-deliveries";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { hasHumanRequestSnooze } from "@orcai/db/notifications";
+import { providerFailureMessage } from "./providers/base.js";
 import type { ChannelService } from "./service.js";
 
 const active = new WeakSet<ChannelService>();
@@ -69,16 +70,30 @@ export async function forwardChannelNotifications(
           store.finish(claim, "skipped", "Request is snoozed");
           continue;
         }
-        const notify: unknown = request ? JSON.parse(request.payload).notify : [];
-        if (!Array.isArray(notify) || !notify.includes(connection.provider)) {
+        const payload = request ? JSON.parse(request.payload) : {};
+        if (!Array.isArray(payload.notify) || !payload.notify.includes(connection.provider)) {
           store.finish(claim, "skipped", "Producer did not select this provider");
+          continue;
+        }
+        const source = payload.origin?.channel;
+        if (
+          target.attention &&
+          source?.connection === connection.id &&
+          source.target === target.id &&
+          source.chat_id === target.chat_id &&
+          target.user_ids.includes(source.sender_id) &&
+          (!target.thread_id || target.thread_id === source.thread_id)
+        ) {
+          store.finish(claim, "skipped", "Posted in the originating conversation");
           continue;
         }
       }
       const path =
         event.type === "human.request"
           ? `/activity?notifications=open&request=${encodeURIComponent(event.source_id)}`
-          : event.type.startsWith("job.") || event.type.startsWith("agent.")
+          : event.type.startsWith("job.") ||
+              event.type.startsWith("agent.") ||
+              event.type.startsWith("monitor.")
             ? event.path
             : "/activity?notifications=open";
       const link = new URL(path, policy.base_url);
@@ -104,7 +119,7 @@ export async function forwardChannelNotifications(
         if (receipt.status === "accepted") store.finish(claim, "delivered", null, receipt.id);
         else if (
           receipt.status === "failed" &&
-          receipt.error === "Channel provider: rate_limited" &&
+          receipt.error === providerFailureMessage(connection.provider, "rate_limited") &&
           claim.attempts < 4
         )
           store.finish(claim, "pending", "Rate limited; retry scheduled", receipt.id);

@@ -1,5 +1,5 @@
 import "./ActivityPreview.css";
-import type { UsageReport } from "@orc/core/usage";
+import type { UsageReport } from "@orcai/core/usage";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -89,6 +89,8 @@ export default function Dashboard({ projectId: savedProjectId }: DashboardProps)
     queryKey: WORKSPACE_PREFERENCES_KEY,
     queryFn: api.settings.get,
   });
+  const inventory = useQuery({ queryKey: ["agent-instances"], queryFn: api.agentInstances.list });
+  const agentFolders = Object.values(inventory.data?.folders ?? {});
   const [holdSetup, setHoldSetup] = useState(false);
   const sessionsQuery = useLiveSessions(false, scopeParams?.project_id);
   const usageQuery = useQuery({
@@ -105,7 +107,11 @@ export default function Dashboard({ projectId: savedProjectId }: DashboardProps)
   const sessionGroups = groupSessions(
     scopedSessions.filter((session, index) => index < 20 || session.status !== "stopped"),
     projects ?? [],
-  ).map((group) => ({ ...group, sessions: group.sessions.slice(0, 5) }));
+  ).map((group) => {
+    const live = group.sessions.filter((session) => session.status !== "stopped");
+    const recent = group.sessions.filter((session) => session.status === "stopped");
+    return { ...group, sessions: [...live, ...recent.slice(0, Math.max(0, 5 - live.length))] };
+  });
   const scopedJobs =
     projectId === "unassigned"
       ? (jobs ?? []).filter((job) => job.project_id === null)
@@ -133,7 +139,8 @@ export default function Dashboard({ projectId: savedProjectId }: DashboardProps)
   const showFirstRun =
     holdSetup ||
     (Array.isArray(projects) &&
-      projects.length === 0 &&
+      !inventory.isPending &&
+      projects.every((project) => agentFolders.includes(project.scope ?? "")) &&
       preferences !== undefined &&
       preferences.setup_dismissed !== true);
 

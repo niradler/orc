@@ -46,6 +46,7 @@ const steps: Step[] = [
   ["Dependency security regressions", ["bun", "test", "scripts/dependency-security.test.ts"]],
   ["Gate env isolation", ["bun", "test", "scripts/gate-env.test.ts"]],
   ["Test home isolation", ["bun", "test", "scripts/test-home-isolation.test.ts"]],
+  ["Docker entrypoint adoption", ["bun", "test", "scripts/docker-entrypoint.test.ts"]],
   ["Knip dependency hygiene", ["bun", "run", "knip:deps"]],
 ];
 

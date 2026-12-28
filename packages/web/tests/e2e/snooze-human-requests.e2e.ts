@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
-import { ChatSettingsSchema } from "@orc/core/chat";
-import type { HumanRequest } from "@orc/core/human-requests";
-import type { NotificationPage } from "@orc/core/notifications";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import type { NotificationPage } from "@orcai/core/notifications";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 import {
   API_BASE,
@@ -296,10 +296,10 @@ test("phone snooze bottom sheet, 44px touch targets, zero overflow, and session 
       messages: threadMessages,
       updatedAt: Date.now(),
     };
-    await page.route(`**/api/chat/threads/${threadId}`, (route) =>
+    await page.route(`**/api/chat/threads/${threadId}{,?window=tail}`, (route) =>
       route.fulfill({ json: mockedThread }),
     );
-    await page.route(`**/api/chat/threads/${threadId}/refresh`, (route) =>
+    await page.route(`**/api/chat/threads/${threadId}/refresh{,?window=tail}`, (route) =>
       route.fulfill({ json: mockedThread }),
     );
     await page.route(`**/api/chat/threads/${threadId}/live`, (route) =>

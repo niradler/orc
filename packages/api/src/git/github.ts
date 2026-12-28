@@ -1,10 +1,10 @@
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError, OrcError, ValidationError } from "@orc/core/errors";
-import { type ExecHost, resolveExecHost } from "@orc/core/exec-host";
-import { resolveGithubAuth } from "@orc/core/github-auth";
-import { githubIssueReference } from "@orc/core/github-sync";
-import { type GitResult, gitRunner } from "@orc/core/session-dir";
-import { getDb } from "@orc/db/client";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError, OrcError, ValidationError } from "@orcai/core/errors";
+import { type ExecHost, resolveExecHost } from "@orcai/core/exec-host";
+import { resolveGithubAuth } from "@orcai/core/github-auth";
+import { githubIssueReference } from "@orcai/core/github-sync";
+import { type GitResult, gitRunner } from "@orcai/core/session-dir";
+import { getDb } from "@orcai/db/client";
 import { z } from "zod";
 import { gitStatus } from "./panel.js";
 import { knownWorktrees } from "./registry.js";

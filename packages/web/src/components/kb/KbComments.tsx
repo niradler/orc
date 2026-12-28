@@ -1,4 +1,4 @@
-import { KB_COMMENT_STATUSES, type KbComment, type KbCommentStatus } from "@orc/core/kb";
+import { KB_COMMENT_STATUSES, type KbComment, type KbCommentStatus } from "@orcai/core/kb";
 import { type FormEvent, useState } from "react";
 import { api } from "@/api/client";
 import { useAction } from "@/components/kb/KbDialogs";

@@ -1,7 +1,13 @@
+import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configuredApiSecret, loadConfig, type OrcConfig, resolveApiBase } from "@orc/core/config";
+import {
+  configuredApiSecret,
+  loadConfig,
+  type OrcConfig,
+  resolveApiBase,
+} from "@orcai/core/config";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -12,16 +18,21 @@ import {
   resolveExecHost,
   type SshExecHost,
   writeHostFile,
-} from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import type { McpSettings } from "@orc/core/mcp-settings";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import type { McpSettings } from "@orcai/core/mcp-settings";
 
 export const ORC_MCP_SERVER_NAME = "orc";
 export const ORC_TOOL_PREFIX = `mcp__${ORC_MCP_SERVER_NAME}__`;
 // Permission rule matching every tool of the orc server; the served set is chosen by the MCP URL.
 export const ORC_TOOLS_RULE = `mcp__${ORC_MCP_SERVER_NAME}`;
+export const keepsUserMcp = (allowlist: string[]) =>
+  allowlist.some(
+    (tool) =>
+      tool.startsWith("mcp__") && tool !== ORC_TOOLS_RULE && !tool.startsWith(ORC_TOOL_PREFIX),
+  );
 
-export type OrcMcpMode = McpSettings["default_mode"];
+export type OrcMcpMode = McpSettings["default_mode"] | "restricted";
 
 export type OrcHttpMcpServer = {
   type: "http";
@@ -30,12 +41,39 @@ export type OrcHttpMcpServer = {
   alwaysLoad?: boolean;
 };
 
+// Only a running manager turn can issue a proof. Child sessions and caller
+// supplied session IDs never inherit it. A restarted process has no live proofs.
+type ManagerTurn = { thread: string; instance: string; proof: string };
+const turns = new Map<string, ManagerTurn>();
+const parked = new WeakMap<object, ManagerTurn>();
+
+export function beginManagerTurn(thread: string, instance: string, resident?: object | null) {
+  const previous = resident && parked.get(resident);
+  const entry =
+    previous && previous.thread === thread && previous.instance === instance
+      ? previous
+      : { thread, instance, proof: randomBytes(32).toString("base64url") };
+  turns.set(thread, entry);
+  return (session?: object | null) => {
+    if (turns.get(thread) !== entry) return;
+    turns.delete(thread);
+    if (session) parked.set(session, entry);
+  };
+}
+
+export function verifiedManager(thread?: string, proof?: string) {
+  if (!thread || !proof) return;
+  const live = turns.get(thread);
+  if (live && live.proof === proof)
+    return { kind: "agent" as const, instance: live.instance, thread };
+}
+
 export function buildOrcMcpServer(
   host: ExecHost = resolveExecHost(),
   alwaysLoad = false,
   mode: OrcMcpMode = loadConfig().mcp.default_mode,
   project?: string,
-  previewSession?: string,
+  sessionId?: string,
 ): OrcHttpMcpServer {
   let config: OrcConfig;
   try {
@@ -50,13 +88,14 @@ export function buildOrcMcpServer(
   const query = new URLSearchParams();
   query.set("mode", mode);
   if (project) query.set("project", project);
-  if (previewSession) {
-    query.set("preview_session", previewSession);
-    query.set("session", previewSession);
-  }
+  if (sessionId) query.set("session", sessionId);
   const headers: Record<string, string> = {};
   if (secret) headers.Authorization = `Bearer ${secret}`;
-  if (previewSession) headers["X-ORC-Session"] = previewSession;
+  if (sessionId) {
+    headers["X-ORC-Session"] = sessionId;
+    const turn = turns.get(sessionId);
+    if (turn && secret) headers["X-ORC-Turn"] = turn.proof;
+  }
   return {
     type: "http",
     ...(alwaysLoad ? { alwaysLoad: true } : {}),
@@ -70,10 +109,10 @@ export function buildOrcMcpServers(
   alwaysLoad = false,
   mode: OrcMcpMode = loadConfig().mcp.default_mode,
   project?: string,
-  previewSession?: string,
+  sessionId?: string,
 ): Record<string, OrcHttpMcpServer> {
   return {
-    [ORC_MCP_SERVER_NAME]: buildOrcMcpServer(host, alwaysLoad, mode, project, previewSession),
+    [ORC_MCP_SERVER_NAME]: buildOrcMcpServer(host, alwaysLoad, mode, project, sessionId),
   };
 }
 
@@ -87,10 +126,10 @@ export async function writeOrcMcpConfigFile(
   mode: OrcMcpMode = loadConfig().mcp.default_mode,
   format: "claude" | "acpx" = "claude",
   stableName?: string,
-  previewSession?: string,
+  sessionId?: string,
 ): Promise<OrcMcpConfigFile> {
   if (host.kind === "ssh") await ensureSshMaster(host);
-  const servers = buildOrcMcpServers(host, false, mode, project, previewSession);
+  const servers = buildOrcMcpServers(host, false, mode, project, sessionId);
   const mcpServers =
     format === "acpx"
       ? Object.entries(servers).map(([name, server]) => ({

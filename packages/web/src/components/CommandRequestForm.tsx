@@ -1,4 +1,4 @@
-import type { HumanRequest } from "@orc/core/human-requests";
+import type { HumanRequest } from "@orcai/core/human-requests";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ApiError, api } from "@/api/client";

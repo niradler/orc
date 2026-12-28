@@ -1,12 +1,12 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { parseDraftCheckoutId } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import type { ExecHost } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
+import { parseDraftCheckoutId } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import type { ExecHost } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
 import { previewSession } from "../desktop-preview/session.js";
-import { checkoutFiles, saveCheckoutFile } from "../git/files.js";
+import { checkoutFiles, resolveCheckoutFile, saveCheckoutFile } from "../git/files.js";
 import { checkoutGithubFeed, GithubCiSchema } from "../git/github.js";
 import { commitStaged, gitDiff, gitStatus, stageFiles, switchBranch } from "../git/panel.js";
 import {
@@ -142,12 +142,46 @@ app.openapi(
 app.openapi(
   createRoute({
     method: "get",
+    path: "/terminals/{id}/files/resolve",
+    tags: ["Terminals"],
+    summary: "Resolve a mentioned path to an existing file inside a terminal or session checkout",
+    description:
+      "Accepts absolute, `~/`, `file://`, working-folder-relative and checkout-relative paths. A relative path that is not found directly falls back to the closest tracked or untracked file ending with it.",
+    request: {
+      params,
+      query: z.object({ target: z.string().min(1).max(4096) }),
+    },
+    responses: {
+      200: {
+        description: "Checkout-relative path of the existing entry",
+        content: {
+          "application/json": {
+            schema: z.object({ path: z.string(), directory: z.boolean() }),
+          },
+        },
+      },
+      404: { description: "No matching file in this checkout" },
+    },
+  }),
+  async (c) => {
+    const { host, cwd } = await folder(c.req.valid("param").id);
+    return c.json(await resolveCheckoutFile(host, cwd, c.req.valid("query").target), 200);
+  },
+);
+app.openapi(
+  createRoute({
+    method: "get",
     path: "/terminals/{id}/files",
     tags: ["Terminals"],
     summary: "Browse or preview files inside a terminal or session checkout",
+    description:
+      "Lists one directory at a time. Dependencies, caches, worktrees and entries matched by .gitignore are left out unless `ignored=1`, which returns them flagged as `ignored`.",
     request: {
       params,
-      query: z.object({ path: z.string().max(4096).default("") }),
+      query: z.object({
+        path: z.string().max(4096).default(""),
+        ignored: z.enum(["0", "1"]).default("0"),
+      }),
     },
     responses: {
       200: {
@@ -163,6 +197,7 @@ app.openapi(
                     name: z.string(),
                     path: z.string(),
                     directory: z.boolean(),
+                    ignored: z.boolean().optional(),
                   }),
                 )
                 .nullable(),
@@ -177,7 +212,8 @@ app.openapi(
   }),
   async (c) => {
     const { host, cwd } = await folder(c.req.valid("param").id);
-    return c.json(await checkoutFiles(host, cwd, c.req.valid("query").path), 200);
+    const { path, ignored } = c.req.valid("query");
+    return c.json(await checkoutFiles(host, cwd, path, ignored === "1"), 200);
   },
 );
 app.openapi(

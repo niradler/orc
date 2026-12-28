@@ -123,7 +123,7 @@ export interface WorkspaceRecord {
   updated_at: number;
 }
 
-/** Persistence the runtime needs; `@orc/db` supplies the SQLite implementation. */
+/** Persistence the runtime needs; `@orcai/db` supplies the SQLite implementation. */
 export interface WorkspaceEnvironmentStore {
   byPath(path: string): WorkspaceRecord | null;
   create(input: {

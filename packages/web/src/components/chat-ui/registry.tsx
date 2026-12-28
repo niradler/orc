@@ -1,8 +1,9 @@
 import { type Components, defineRegistry } from "@json-render/react";
-import { chatUiCatalog } from "@orc/core/chat-ui";
+import { chatUiCatalog } from "@orcai/core/chat-ui";
 import { lazy, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useChatUiAction } from "./actions";
 import { JobCard, ScratchpadCard, SessionList, TaskCard, TaskList } from "./entities";
 import { HtmlBlock } from "./HtmlBlock";
 import { Callout, KeyValue, Metric, Progress, Table } from "./presentation";
@@ -10,6 +11,7 @@ import { SessionUsageCard } from "./SessionUsageCard";
 
 // Recharts only loads when an answer actually charts something.
 const Chart = lazy(() => import("./Chart"));
+const FlowPreview = lazy(() => import("@/components/flow/FlowPreview"));
 const Sparkline = lazy(() => import("./Chart").then((module) => ({ default: module.Sparkline })));
 const ChartFallback = () => <div className="h-56 w-full" aria-hidden="true" />;
 // Same caption line plus 2rem plot as the real sparkline, so lazy loading does not shift the answer.
@@ -27,6 +29,39 @@ const BUTTON_VARIANT = {
   destructive: "destructive",
 } as const;
 
+function PressButton({
+  label,
+  variant,
+  disabled,
+  runActions,
+}: {
+  label: string;
+  variant: keyof typeof BUTTON_VARIANT | null | undefined;
+  disabled: boolean | undefined;
+  /** json-render types `emit` as void, but it resolves after the last action. */
+  runActions: () => unknown;
+}) {
+  const { press, pressing } = useChatUiAction();
+  return (
+    <Button
+      type="button"
+      size="sm"
+      className="w-fit aria-disabled:opacity-50"
+      data-testid="chat-ui-button"
+      variant={BUTTON_VARIANT[variant ?? "secondary"]}
+      disabled={disabled}
+      // Not `disabled`: that would drop keyboard focus in the middle of a press.
+      aria-disabled={pressing}
+      onClick={(event) => {
+        // The second click of a double click is not another press.
+        if (event.detail <= 1) void press(runActions);
+      }}
+    >
+      {label}
+    </Button>
+  );
+}
+
 const components: Components<typeof chatUiCatalog> = {
   Stack: ({ props, children }) => (
     <div
@@ -40,17 +75,12 @@ const components: Components<typeof chatUiCatalog> = {
     </div>
   ),
   Button: ({ props, emit, loading }) => (
-    <Button
-      type="button"
-      size="sm"
-      className="w-fit"
-      data-testid="chat-ui-button"
-      variant={BUTTON_VARIANT[props.variant ?? "secondary"]}
+    <PressButton
+      label={props.label}
+      variant={props.variant}
       disabled={loading}
-      onClick={() => emit("press")}
-    >
-      {props.label}
-    </Button>
+      runActions={() => emit("press")}
+    />
   ),
   Task: ({ props }) => <TaskCard id={props.id} />,
   TaskList: ({ props }) => (
@@ -84,6 +114,11 @@ const components: Components<typeof chatUiCatalog> = {
   Callout: ({ props }) => <Callout tone={props.tone} text={props.text} title={props.title} />,
   Html: ({ props }) => <HtmlBlock html={props.html} title={props.title} height={props.height} />,
   SessionUsage: ({ props }) => <SessionUsageCard sessionId={props.sessionId} />,
+  FlowPreview: ({ props }) => (
+    <Suspense fallback={<ChartFallback />}>
+      <FlowPreview key={props.draftId ?? props.runId ?? props.taskId} {...props} />
+    </Suspense>
+  ),
 };
 
 // Actions are dispatched through JSONUIProvider handlers (see ChatUiRenderer), which need

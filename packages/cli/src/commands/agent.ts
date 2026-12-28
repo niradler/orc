@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { parseAgent } from "@orc/core/agent-service";
-import { parseApmManifest } from "@orc/core/package-service";
-import { parsePluginManifest } from "@orc/core/plugin-service";
-import { encodeSkillFile, listSkillFiles, validateSkillPath } from "@orc/core/skill-files";
-import { createOrcClient } from "@orc/sdk/client";
-import type { PackageFull, SkillRefContent } from "@orc/sdk/types";
+import { parseAgent } from "@orcai/core/agent-service";
+import { parseApmManifest } from "@orcai/core/package-service";
+import { parsePluginManifest } from "@orcai/core/plugin-service";
+import { encodeSkillFile, listSkillFiles, validateSkillPath } from "@orcai/core/skill-files";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { PackageFull, SkillRefContent } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { isJson, jsonOut } from "../output.js";
 

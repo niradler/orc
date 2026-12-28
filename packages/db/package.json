@@ -1,11 +1,13 @@
 {
-  "name": "@orc/db",
-  "version": "0.1.76",
+  "name": "@orcai/db",
+  "version": "0.1.90",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
+    "./references": "./src/references.ts",
     "./notification-deliveries": "./src/notification-deliveries.ts",
     "./notifications": "./src/notifications.ts",
+    "./monitors": "./src/monitors.ts",
     "./notification-producers": "./src/notification-producers.ts",
     "./channels": "./src/channels.ts",
     "./human-requests": "./src/human-requests.ts",
@@ -22,6 +24,7 @@
     "./kb": "./src/kb.ts",
     "./kb-digest": "./src/kb-digest.ts",
     "./memories": "./src/memories.ts",
+    "./startup-memory": "./src/startup-memory.ts",
     "./scratchpads": "./src/scratchpads.ts",
     "./mcp-prompts": "./src/mcp-prompts.ts",
     "./mcp-tasks": "./src/mcp-tasks.ts",
@@ -42,11 +45,11 @@
     "push": "drizzle-kit push",
     "studio": "drizzle-kit studio",
     "migrate": "bun run src/migrate.ts",
-    "test": "bun test --parallel",
+    "test": "bun test --parallel=2",
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/core": "workspace:*",
+    "@orcai/core": "workspace:*",
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {

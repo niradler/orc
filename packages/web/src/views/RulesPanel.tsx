@@ -1,5 +1,5 @@
-import { copyRuleTemplate, RULE_CATALOG } from "@orc/core/rule-catalog";
-import { type EventRule, EventRuleSchema, type RulePolicy } from "@orc/core/rule-types";
+import { copyRuleTemplate, RULE_CATALOG } from "@orcai/core/rule-catalog";
+import { type EventRule, EventRuleSchema, type RulePolicy } from "@orcai/core/rule-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
@@ -505,8 +505,8 @@ export function RulesPanel() {
                 <summary className="cursor-pointer font-medium">Agent connections</summary>
                 <p className="text-xs text-muted-foreground">
                   Claude SDK sessions connect when rule enforcement is on. Native agents need
-                  installed, trusted hooks and a supported host. Pi uses @orc/pi; OpenCode uses the
-                  OpenCode plugin.
+                  installed, trusted hooks and a supported host. Pi uses @orcai/pi; OpenCode uses
+                  the OpenCode plugin.
                 </p>
                 {hookAgents.map((agent) => (
                   <p key={agent} className="text-xs break-all">

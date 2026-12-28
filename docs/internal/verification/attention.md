@@ -83,7 +83,7 @@ has a question on the secondary host and an approval on the local host. Both
 remain visible and the indicator counts two. It demonstrates UI behavior; the
 separate native checks above establish real provider delivery.
 
-![Distinct host notices remain visible](attention-host-visibility.png)
+![Distinct host notices remain visible](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/attention-host-visibility.png?raw=true)
 
 ## Scope and limits
 

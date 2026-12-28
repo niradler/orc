@@ -1,5 +1,5 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 
 /** The open workspace the notifier compares against without importing UI modules. */
 export type NotificationView = {
@@ -50,6 +50,8 @@ export function notificationInView(item: OrcNotification, view: NotificationView
     if (sideThread) openThreads.add(sideThread);
     if (sideSource) openSources.add(sideSource);
   }
+  if (item.session_id && (openThreads.has(item.session_id) || openSources.has(item.session_id)))
+    return true;
   if (targetThread && openThreads.has(targetThread)) return true;
   if (item.type.startsWith("agent.") && openSources.has(item.source_id)) return true;
   const liveId = pageOpen ? (params.get("sessionLive") ?? params.get("sessionView")) : null;

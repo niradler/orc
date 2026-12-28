@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { chatBackendFor, OPENCODE_CAPABILITIES } from "../capabilities.js";
 import { createBackend } from "../index.js";
 import type { AgentEvent, SessionOpts } from "../types.js";
@@ -50,7 +50,7 @@ const ask=(scenario,sessionId,toolCallId)=>{if(toolCallId){update(sessionId,{ses
 for await (const line of createInterface({input:process.stdin})) {
   const m=JSON.parse(line);appendFileSync(${JSON.stringify(`${argvFile}.wire`)},line+'\\n');
   if(m.method==='initialize')emit({id:m.id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,promptCapabilities:{image:true},mcpCapabilities:{http:true}}}});
-  else if(m.method==='session/new')emit({id:m.id,result:{sessionId:'oc-ses-1',configOptions:[{id:'model',name:'Model',category:'model',type:'select',currentValue:'a',options:[{value:'test/model',name:'Test'}]}]}});
+  else if(m.method==='session/new')emit({id:m.id,result:{sessionId:'oc-ses-1',configOptions:[{id:'model',name:'Model',category:'model',type:'select',currentValue:'a',options:[{value:'custom-provider/example-model',name:'Example model'}]}]}});
   else if(m.method==='session/load')emit({id:m.id,result:{configOptions:[{id:'model',name:'Model',category:'model',type:'select',currentValue:'a',options:[{value:'custom-provider/example-model',name:'Example model'}]}]}});
   else if(m.method==='session/set_config_option')emit({id:m.id,result:{configOptions:[]}});
   else if(m.method==='session/prompt'){
@@ -63,7 +63,14 @@ for await (const line of createInterface({input:process.stdin})) {
     else if(text.includes('GUARDED-QUESTION')){prompts.set(String(ask('single','oc-ses-1','call_guard_1')),{promptId:m.id,scenario:'single'});}
     else{
       const scenario=['single','multi','free','custom','unsupported','cancel'].find(name=>text.includes(name));
-      if(!scenario){update('oc-ses-1',{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'OPENCODE REPLY'}});emit({id:m.id,result:{stopReason:'end_turn'}});}
+      if(!scenario){
+        if(text.endsWith('hello')){
+          const shell={toolCallId:'shell-1',kind:'execute',rawInput:{command:'git diff'}};
+          update('oc-ses-1',{...shell,sessionUpdate:'tool_call',name:'shell',title:'git diff',status:'pending'});
+          update('oc-ses-1',{...shell,sessionUpdate:'tool_call_update',title:'git diff',status:'in_progress'});
+          update('oc-ses-1',{sessionUpdate:'tool_call_update',toolCallId:'shell-1',status:'completed',rawOutput:{}});
+        }
+        update('oc-ses-1',{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'OPENCODE REPLY'}});emit({id:m.id,result:{stopReason:'end_turn'}});}
       else prompts.set(String(ask(scenario,'oc-ses-1')),{promptId:m.id,scenario});
     }
   }
@@ -245,7 +252,7 @@ test("opencode propagates bound ORC session identity via MCP URL, X-ORC-Session 
       expect(orcMcp).toBeDefined();
       const url = new URL(orcMcp.url);
       expect(url.searchParams.get("session")).toBe("chat-thread-521");
-      expect(url.searchParams.get("preview_session")).toBe("chat-thread-521");
+      expect(url.searchParams.has("preview_session")).toBe(false);
       expect(orcMcp.headers).toContainEqual({
         name: "X-ORC-Session",
         value: "chat-thread-521",
@@ -306,6 +313,9 @@ test("opencode backend runs the builtin ACP command with a provider executable o
         steering: true,
       });
       const events = await drainText(session);
+      expect(events.filter((event) => event.type === "tool_use")).toEqual([
+        { type: "tool_use", data: { id: "shell-1", name: "shell", input: "git diff" } },
+      ]);
       expect(events.some((event) => event.type === "text" && event.data === "OPENCODE REPLY")).toBe(
         true,
       );
@@ -591,6 +601,29 @@ test("should answer ACP single-select, multi-select, free-text and custom questi
       expect(lastAnswer(argvFile)).toEqual({
         scenario: "custom",
         result: { action: "accept", content: { fruit: "Mango", fruit_custom: "Mango" } },
+      });
+    } finally {
+      await session.close();
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+});
+
+test("a typed free-text answer to an OpenCode choice question is delivered and keeps the turn alive", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "orc-opencode-choice-freetext-"));
+  try {
+    const { argvFile, session } = await startPeer(cwd);
+    try {
+      const { events } = await answerPrompt(session, "single select", () => ({
+        target: ["we have mcp tools, use those"],
+      }));
+      expect(events.some((event) => event.type === "error")).toBe(false);
+      expect(events.some((event) => event.type === "result")).toBe(true);
+      expect(session.alive()).toBe(true);
+      expect(lastAnswer(argvFile)).toEqual({
+        scenario: "single",
+        result: { action: "accept", content: { target: "we have mcp tools, use those" } },
       });
     } finally {
       await session.close();

@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { ParsedBlock } from "@orc/core/kb";
+import type { ParsedBlock } from "@orcai/core/kb";
 import type { Chunk } from "./chunker.js";
 import {
   cosineDistance,
@@ -38,7 +38,14 @@ export type IndexedChunk = {
   media_type: string;
 };
 
-export type ChunkFilter = { kb_ids: string[]; labels?: string[]; media_types?: string[] };
+export type ChunkFilter = {
+  kb_ids: string[];
+  labels?: string[];
+  media_types?: string[];
+  document_family?: string | undefined;
+  after?: string | undefined;
+  before?: string | undefined;
+};
 export type DocumentIndexInput = {
   document_id: string;
   kb_id: string;
@@ -46,7 +53,7 @@ export type DocumentIndexInput = {
   title: string;
   labels: string[];
   media_type: string;
-  chunks: Chunk[];
+  chunks: (Chunk & { turn_time?: string | null })[];
 };
 
 type ChunkRow = Omit<IndexedChunk, "heading_path" | "locator" | "labels"> & {
@@ -125,9 +132,11 @@ export class IndexDb {
         text TEXT NOT NULL,
         labels TEXT NOT NULL,
         media_type TEXT NOT NULL,
-        input_hash TEXT NOT NULL
+        input_hash TEXT NOT NULL,
+        turn_time TEXT
       );
       CREATE UNIQUE INDEX IF NOT EXISTS chunks_doc_idx ON chunks(document_id, ordinal);
+      CREATE INDEX IF NOT EXISTS chunks_hash_idx ON chunks(input_hash);
       CREATE INDEX IF NOT EXISTS chunks_kb_idx ON chunks(kb_id);
       CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
         title, headings, labels, text, tokenize = 'unicode61 remove_diacritics 2'
@@ -153,6 +162,14 @@ export class IndexDb {
 
   static async open(path: string): Promise<IndexDb> {
     const idx = new IndexDb(path);
+    if (!idx.db.query("SELECT 1 FROM pragma_table_info('chunks') WHERE name = 'turn_time'").get()) {
+      idx.db.transaction(() => {
+        idx.db.exec("ALTER TABLE chunks ADD COLUMN turn_time TEXT");
+        idx.db.run("UPDATE chunks SET revision = 0 WHERE media_type = ?", [
+          "application/x-orc-session",
+        ]);
+      })();
+    }
     const { backend, detail } = await loadVectorBackend(idx.db);
     idx.backend = backend;
     idx.backendDetail = detail;
@@ -166,8 +183,8 @@ export class IndexDb {
   /** Replaces a document's chunks atomically; unchanged passages keep their cached embeddings. */
   replaceDocument(doc: DocumentIndexInput) {
     const insert = this.db.query(
-      `INSERT INTO chunks (document_id, kb_id, revision, ordinal, title, heading_path, locator, text, labels, media_type, input_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO chunks (document_id, kb_id, revision, ordinal, title, heading_path, locator, text, labels, media_type, input_hash, turn_time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const fts = this.db.query(
       "INSERT INTO chunks_fts (rowid, title, headings, labels, text) VALUES (?, ?, ?, ?, ?)",
@@ -188,11 +205,34 @@ export class IndexDb {
           JSON.stringify(doc.labels),
           doc.media_type,
           hash,
+          c.turn_time ?? null,
         );
         const id = Number(res.lastInsertRowid);
         fts.run(id, doc.title, c.heading_path.join(" "), doc.labels.join(" "), c.text);
       }
     })();
+  }
+
+  // An FTS row marks a live chunk. Keep the source chunks for recovery but
+  // withdraw every retrieval path, including shared-cache writes from late jobs.
+  hideDocument(documentId: string) {
+    this.db
+      .transaction(() => {
+        this.db.run(
+          "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE document_id = ?)",
+          [documentId],
+        );
+        this.db.run(
+          "DELETE FROM chunk_vectors WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)",
+          [documentId],
+        );
+        this.db.run(
+          `DELETE FROM embed_cache WHERE input_hash IN (SELECT input_hash FROM chunks WHERE document_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM chunks c JOIN chunks_fts f ON f.rowid = c.id WHERE c.input_hash = embed_cache.input_hash)`,
+          [documentId],
+        );
+      })
+      .immediate();
   }
 
   deleteDocument(documentId: string) {
@@ -232,7 +272,7 @@ export class IndexDb {
   }
 
   chunkCount(): number {
-    return (this.db.query("SELECT count(*) n FROM chunks").get() as { n: number }).n;
+    return (this.db.query("SELECT count(*) n FROM chunks_fts").get() as { n: number }).n;
   }
 
   getChunks(ids: number[]): IndexedChunk[] {
@@ -241,7 +281,9 @@ export class IndexDb {
     for (let offset = 0; offset < unique.length; offset += 500) {
       const batch = unique.slice(offset, offset + 500);
       const rows = this.db
-        .query(`SELECT * FROM chunks WHERE id IN (${batch.map(() => "?").join(",")})`)
+        .query(
+          `SELECT c.* FROM chunks c JOIN chunks_fts f ON f.rowid=c.id WHERE c.id IN (${batch.map(() => "?").join(",")})`,
+        )
         .all(...batch) as (ChunkRow & { input_hash?: string })[];
       chunks.push(...rows.map(({ input_hash: _, ...r }) => toChunk(r)));
     }
@@ -250,7 +292,9 @@ export class IndexDb {
 
   documentChunks(documentId: string): IndexedChunk[] {
     const rows = this.db
-      .query("SELECT * FROM chunks WHERE document_id = ? ORDER BY ordinal")
+      .query(
+        "SELECT c.* FROM chunks c JOIN chunks_fts f ON f.rowid=c.id WHERE c.document_id = ? ORDER BY c.ordinal",
+      )
       .all(documentId) as (ChunkRow & { input_hash?: string })[];
     return rows.map(({ input_hash: _, ...r }) => toChunk(r));
   }
@@ -258,6 +302,20 @@ export class IndexDb {
   private filterSql(f: ChunkFilter, alias: string): { sql: string; params: string[] } {
     const parts = [`${alias}.kb_id IN (${f.kb_ids.map(() => "?").join(",")})`];
     const params = [...f.kb_ids];
+    if (f.document_family) {
+      parts.push(
+        `(${alias}.document_id = ? OR substr(${alias}.document_id, 1, length(?) + 1) = ? || '@')`,
+      );
+      params.push(f.document_family, f.document_family, f.document_family);
+    }
+    if (f.after) {
+      parts.push(`${alias}.turn_time >= ?`);
+      params.push(new Date(f.after).toISOString());
+    }
+    if (f.before) {
+      parts.push(`${alias}.turn_time < ?`);
+      params.push(new Date(f.before).toISOString());
+    }
     if (f.labels?.length) {
       parts.push(
         `EXISTS (SELECT 1 FROM json_each(${alias}.labels) WHERE value IN (${f.labels.map(() => "?").join(",")}))`,
@@ -269,6 +327,17 @@ export class IndexDb {
       params.push(...f.media_types);
     }
     return { sql: parts.join(" AND "), params };
+  }
+
+  matchingDocuments(filter: ChunkFilter): string[] {
+    if (!filter.kb_ids.length) return [];
+    const { sql, params } = this.filterSql(filter, "c");
+    return this.db
+      .query<{ document_id: string }, string[]>(
+        `SELECT DISTINCT document_id FROM chunks c JOIN chunks_fts live ON live.rowid = c.id WHERE ${sql}`,
+      )
+      .all(...params)
+      .map((row) => row.document_id);
   }
 
   /** BM25 over title/headings/labels/text; AND first, widened to OR when AND is too narrow. */
@@ -389,7 +458,7 @@ export class IndexDb {
       .query(
         `SELECT c.id, c.title, c.heading_path, c.text, c.input_hash FROM chunks c
          LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-         WHERE v.chunk_id IS NULL ${documentId ? "AND c.document_id = ?" : ""}
+         WHERE EXISTS (SELECT 1 FROM chunks_fts live WHERE live.rowid = c.id) AND v.chunk_id IS NULL ${documentId ? "AND c.document_id = ?" : ""}
          ORDER BY c.id LIMIT ?`,
       )
       .all(...(documentId ? [profile, documentId, limit] : [profile, limit]))
@@ -410,7 +479,7 @@ export class IndexDb {
       this.db
         .query(
           `SELECT count(*) n FROM chunks c LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-           WHERE v.chunk_id IS NULL`,
+           WHERE EXISTS (SELECT 1 FROM chunks_fts live WHERE live.rowid = c.id) AND v.chunk_id IS NULL`,
         )
         .get(profile) as { n: number }
     ).n;
@@ -431,7 +500,9 @@ export class IndexDb {
       "INSERT OR REPLACE INTO embed_cache (profile, input_hash, embedding) VALUES (?, ?, ?)",
     );
     // The chunk may have been replaced by a newer revision while the embedding call was in flight.
-    const exists = this.db.query("SELECT 1 FROM chunks WHERE id = ? AND input_hash = ?");
+    const exists = this.db.query(
+      "SELECT 1 FROM chunks c JOIN chunks_fts f ON f.rowid = c.id WHERE c.id = ? AND c.input_hash = ?",
+    );
     this.db
       .transaction(() => {
         let dimensions = this.vectorDimensions(profile) ?? undefined;
@@ -442,9 +513,10 @@ export class IndexDb {
         }
         const cached = new Set<string>();
         for (const r of rows) {
+          if (!exists.get(r.chunk_id, r.hash)) continue;
           if (!cached.has(r.hash)) cache.run(profile, r.hash, r.vector);
           cached.add(r.hash);
-          if (exists.get(r.chunk_id, r.hash)) vec.run(r.chunk_id, profile, r.vector);
+          vec.run(r.chunk_id, profile, r.vector);
         }
       })
       .immediate();
@@ -455,7 +527,7 @@ export class IndexDb {
     return !this.db
       .query(
         `SELECT 1 FROM chunks c LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.profile = ?
-         WHERE c.document_id = ? AND v.chunk_id IS NULL LIMIT 1`,
+         WHERE c.document_id = ? AND v.chunk_id IS NULL AND EXISTS (SELECT 1 FROM chunks_fts f WHERE f.rowid=c.id) LIMIT 1`,
       )
       .get(profile, documentId);
   }

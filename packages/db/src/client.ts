@@ -1,16 +1,19 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { installAudit } from "./audit.js";
 import { installChangeTracking, stopChangeTracking } from "./changes.js";
 import { installChat } from "./chat.js";
+import { installFactory } from "./factory.js";
+import { installFactoryEffects } from "./factory-effects.js";
 import { HumanRequestStore } from "./human-requests.js";
 import { installKnowledgeBases } from "./kb.js";
 import { installMcpPrompts } from "./mcp-prompts.js";
 import { installMcpTasks } from "./mcp-tasks.js";
-import { installMemories } from "./memories.js";
+import { installMemories, upgradeMemoryDigests } from "./memories.js";
+import { installMonitors } from "./monitors.js";
 import { NotificationStore } from "./notifications.js";
 import { installProjectSecrets } from "./project-secrets.js";
 import { installReusableWebhooks } from "./reusable-webhooks.js";
@@ -139,6 +142,11 @@ function setupDb(sqlite: Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS job_runs_job_id_idx ON job_runs(job_id);
+
+    CREATE TABLE IF NOT EXISTS native_digest_reviews (
+      run_id TEXT PRIMARY KEY REFERENCES job_runs(id) ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS job_run_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -327,6 +335,7 @@ function setupDb(sqlite: Database): void {
       error TEXT,
       skill_name TEXT,
       gateway_session_id TEXT REFERENCES gateway_sessions(id) ON DELETE SET NULL,
+      command_owner_pid INTEGER,
       resume_session INTEGER NOT NULL DEFAULT 0,
       started_at INTEGER,
       ended_at INTEGER,
@@ -337,6 +346,27 @@ function setupDb(sqlite: Database): void {
       ON flow_node_runs(flow_run_id, node_id, attempt, retry);
     CREATE INDEX IF NOT EXISTS flow_node_runs_run_idx ON flow_node_runs(flow_run_id, created_at);
     CREATE INDEX IF NOT EXISTS flow_node_runs_status_idx ON flow_node_runs(status);
+
+    CREATE TABLE IF NOT EXISTS standing_goals (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      owner TEXT NOT NULL,
+      spec TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'active',
+      next_review INTEGER NOT NULL,
+      evidence TEXT,
+      pending INTEGER NOT NULL DEFAULT 0,
+      reviews INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS standing_due ON standing_goals(owner,state,next_review);
+    CREATE TABLE IF NOT EXISTS heartbeat_offers (
+      id TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      sent_at INTEGER NOT NULL,
+      day TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS heartbeat_history ON heartbeat_offers(owner,sent_at);
 
     CREATE TABLE IF NOT EXISTS goals (
       id TEXT PRIMARY KEY,
@@ -447,6 +477,7 @@ function setupDb(sqlite: Database): void {
     "ALTER TABLE gateway_sessions ADD COLUMN a2a_url TEXT",
     "ALTER TABLE tasks ADD COLUMN skill_name TEXT",
     "ALTER TABLE jobs ADD COLUMN skill_name TEXT",
+    "ALTER TABLE jobs ADD COLUMN system_routine TEXT",
     "ALTER TABLE jobs ADD COLUMN action TEXT",
     "ALTER TABLE jobs ADD COLUMN settings TEXT",
     "ALTER TABLE jobs ADD COLUMN environment TEXT",
@@ -464,6 +495,7 @@ function setupDb(sqlite: Database): void {
     // Housekeeping a re-sync must not overwrite: a human rename and a hidden row.
     "ALTER TABLE gateway_sessions ADD COLUMN display_title TEXT",
     "ALTER TABLE gateway_sessions ADD COLUMN hidden_at INTEGER",
+    "ALTER TABLE gateway_sessions ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0",
     // Drift fix: schema.ts has declared bridge_chats.project_id for a while, but
     // it was only ever added to existing DBs out-of-band — fresh installs never
     // got it, so any drizzle insert into bridge_chats failed. Skipped as a
@@ -476,6 +508,7 @@ function setupDb(sqlite: Database): void {
     // `attempt` with the engine's visit counter made a later visit to the same
     // node collide with the retry's row and strand the run.
     "ALTER TABLE flow_node_runs ADD COLUMN retry INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE flow_node_runs ADD COLUMN command_owner_pid INTEGER",
     "ALTER TABLE flow_runs ADD COLUMN paused_secs INTEGER NOT NULL DEFAULT 0",
     "DROP INDEX IF EXISTS flow_node_runs_attempt_idx",
     "CREATE UNIQUE INDEX IF NOT EXISTS flow_node_runs_attempt_idx ON flow_node_runs(flow_run_id, node_id, attempt, retry)",
@@ -500,7 +533,9 @@ function setupDb(sqlite: Database): void {
     "UPDATE usage_events SET resolution='rollup' WHERE resolution IN ('day','model')",
     "CREATE INDEX IF NOT EXISTS usage_events_raw_ts_idx ON usage_events(ts) WHERE resolution='request'",
     "ALTER TABLE gateway_sessions ADD COLUMN parent_session_id TEXT",
+    "ALTER TABLE gateway_sessions ADD COLUMN native_starter_id TEXT",
     "ALTER TABLE gateway_sessions ADD COLUMN spawned_from_session_id TEXT",
+    "ALTER TABLE gateway_sessions ADD COLUMN notify TEXT",
     // Deleting a project archives it first; the maintenance sweep purges it once
     // delete_after passes, so an accidental delete stays recoverable for a while.
     "ALTER TABLE projects ADD COLUMN archived_at INTEGER",
@@ -544,6 +579,7 @@ function setupDb(sqlite: Database): void {
     .immediate();
   mergeDuplicateLiveSessions(sqlite);
   sqlite.exec(INDEXES);
+  installAutomaticSessions(sqlite);
   syncTaskSearchTrigger(sqlite);
 
   // FTS5 has no unique constraint on id: INSERT OR IGNORE appended another
@@ -570,6 +606,50 @@ function setupDb(sqlite: Database): void {
     sqlite.exec(`INSERT OR IGNORE INTO bridge_chats (id, platform, chat_id, mode, authorized, updated_at, created_at)
       VALUES ('__live-sessions__', 'telegram', '__live-sessions__', 'direct', 0, unixepoch(), unixepoch())`);
   } catch {}
+}
+
+// Runner and watcher write separate rows, in either order. Mark the native row
+// only once so a subsequent "Show in list" survives resumes and restarts.
+function installAutomaticSessions(sqlite: Database): void {
+  sqlite
+    .transaction(() => {
+      if (
+        sqlite
+          .query(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='automatic_session_insert'",
+          )
+          .get()
+      )
+        return;
+      sqlite.exec(`
+      CREATE INDEX IF NOT EXISTS gateway_sessions_runner_native_idx
+        ON gateway_sessions(backend, IFNULL(execution_host, ''), runtime_session_id)
+        WHERE chat_id = '__task-loop__' AND runtime_session_id IS NOT NULL;
+    `);
+      const mark = `UPDATE gateway_sessions SET automatic=1, hidden_at=COALESCE(hidden_at, unixepoch())
+      WHERE chat_id='__live-sessions__' AND automatic=0 AND runtime_session_id IS NOT NULL`;
+      const owned = `EXISTS (
+      SELECT 1 FROM gateway_sessions runner WHERE runner.chat_id='__task-loop__'
+        AND runner.backend=gateway_sessions.backend
+        AND IFNULL(runner.execution_host,'')=IFNULL(gateway_sessions.execution_host,'')
+        AND runner.runtime_session_id=gateway_sessions.runtime_session_id
+    )`;
+      sqlite.exec(`${mark} AND ${owned}`);
+      for (const [name, event] of [
+        ["insert", "INSERT"],
+        ["update", "UPDATE OF runtime_session_id, execution_host, backend"],
+      ]) {
+        sqlite.exec(`
+        CREATE TRIGGER automatic_session_${name} AFTER ${event} ON gateway_sessions
+        WHEN NEW.chat_id IN ('__task-loop__','__live-sessions__') AND NEW.runtime_session_id IS NOT NULL
+        BEGIN
+          ${mark} AND backend=NEW.backend AND IFNULL(execution_host,'')=IFNULL(NEW.execution_host,'')
+            AND runtime_session_id=NEW.runtime_session_id AND ${owned};
+        END;
+      `);
+      }
+    })
+    .immediate();
 }
 
 const LIVE_SESSION_REFERENCES = [
@@ -650,6 +730,7 @@ const INDEXES = `
   CREATE INDEX IF NOT EXISTS gateway_sessions_status_role_idx ON gateway_sessions(status, role);
   CREATE INDEX IF NOT EXISTS gateway_sessions_project_idx ON gateway_sessions(project_id);
   CREATE INDEX IF NOT EXISTS gateway_sessions_parent_idx ON gateway_sessions(backend, parent_session_id);
+  CREATE INDEX IF NOT EXISTS gateway_sessions_native_starter_idx ON gateway_sessions(backend, native_starter_id);
   CREATE INDEX IF NOT EXISTS gateway_sessions_spawned_from_idx ON gateway_sessions(backend, spawned_from_session_id);
   CREATE UNIQUE INDEX IF NOT EXISTS gateway_sessions_live_native_idx
     ON gateway_sessions(backend, IFNULL(execution_host, ''), runtime_session_id)
@@ -723,15 +804,15 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   }
 
   const sqlite = new Database(path);
+  // Connection setup itself writes database metadata. A second process can
+  // arrive before WAL setup, so install the busy handler before any pragma.
+  sqlite.exec("PRAGMA busy_timeout=5000;");
   // New databases reclaim freed pages in bounded daily passes (see retention.ts).
   // An existing database keeps its current mode; switching it needs a one-time VACUUM.
   if (path !== ":memory:") sqlite.exec("PRAGMA auto_vacuum=INCREMENTAL;");
   sqlite.exec("PRAGMA journal_mode=WAL;");
   sqlite.exec("PRAGMA foreign_keys=ON;");
   sqlite.exec("PRAGMA synchronous=NORMAL;");
-  // Wait for the write lock instead of throwing SQLITE_BUSY under concurrent
-  // writers (task loop, gateway, scheduler all share this connection's DB).
-  sqlite.exec("PRAGMA busy_timeout=5000;");
   // Auto-checkpoint the WAL every ~1000 pages. Continuous overlapping readers
   // can still defer it, so the scheduler also runs a periodic TRUNCATE
   // checkpoint (see checkpointWal) to stop the WAL growing unbounded.
@@ -780,11 +861,27 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   sqlite.exec("PRAGMA optimize=0x10002;");
   dropRetiredTables(sqlite);
   installAudit(sqlite);
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS team_config (
+      kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, credential TEXT,
+      PRIMARY KEY(kind,id)
+    );
+    CREATE TABLE IF NOT EXISTS team_tasks (
+      direction TEXT NOT NULL, peer TEXT NOT NULL, request_id TEXT NOT NULL,
+      id TEXT NOT NULL UNIQUE, origin TEXT NOT NULL, digest TEXT NOT NULL,
+      state TEXT NOT NULL, result TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      PRIMARY KEY(direction,peer,request_id)
+    );
+    CREATE INDEX IF NOT EXISTS team_tasks_updated ON team_tasks(updated);
+  `);
   installChat(sqlite);
+  installFactoryEffects(sqlite);
+  installFactory(sqlite);
   installKnowledgeBases(sqlite);
   installSessionArchive(sqlite);
   installSkillHistory(sqlite);
   installMemories(sqlite);
+  upgradeMemoryDigests(sqlite);
   installRules(sqlite);
   installScratchpads(sqlite);
   installMcpPrompts(sqlite);
@@ -793,6 +890,7 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   installProjectSecrets(sqlite);
   new HumanRequestStore(sqlite);
   new SessionMessageStore(sqlite);
+  installMonitors(sqlite);
   new NotificationStore(sqlite);
 
   installChangeTracking(sqlite, path);
@@ -813,6 +911,15 @@ export function createTestDb(): OrcDb {
 export function getSqlite(db?: OrcDb): Database {
   const d = db ?? getDb();
   return (d as unknown as { $client: Database }).$client;
+}
+
+export function projectFolder(projectId: string | null | undefined): string | null {
+  if (!projectId) return null;
+  return (
+    getSqlite()
+      .query<{ scope: string | null }, [string]>("SELECT scope FROM projects WHERE id = ?")
+      .get(projectId)?.scope ?? null
+  );
 }
 
 export type DbStorageStats = {

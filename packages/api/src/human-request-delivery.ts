@@ -1,15 +1,15 @@
-import { type AgentBackend, type AgentEvent, createBackend } from "@orc/agent-runtime";
-import { changes } from "@orc/core/changes";
-import { nativeChatAgent } from "@orc/core/chat";
-import { chatRuntimeFor } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { execHostFor, hostRuntime } from "@orc/core/exec-host";
-import type { HumanRequest } from "@orc/core/human-requests";
-import { createLogger } from "@orc/core/logger";
-import type { SessionDelivery } from "@orc/core/session-messages";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { gateway_sessions } from "@orc/db/schema";
+import { type AgentBackend, type AgentEvent, createBackend } from "@orcai/agent-runtime";
+import { changes } from "@orcai/core/changes";
+import { nativeChatAgent } from "@orcai/core/chat";
+import { chatRuntimeFor } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { createLogger } from "@orcai/core/logger";
+import type { SessionDelivery } from "@orcai/core/session-messages";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { getHandoffService } from "./handoffs/service.js";
 import { LIVE_CHAT_ID } from "./session-watcher.js";
@@ -322,6 +322,8 @@ export type DeliveryBatch<T> = {
   claim(): T[];
   prompt(items: T[]): string;
   deliveries?(items: T[]): SessionDelivery[];
+  /** Extra turn options (origin) for deliveries that start a new turn. */
+  turnOptions?(items: T[]): Omit<ChatTurnOptions, "deliveries"> | undefined;
   delivered(items: T[], via: "chat" | "resume"): void;
   failed(items: T[], error: string): void;
   changed(): void;
@@ -349,7 +351,11 @@ export async function deliverWhenIdle<T>(
     batch.changed();
     const prompt = batch.prompt(claimed);
     const deliveries = batch.deliveries?.(claimed);
-    const inChat = deps.chatTurn(target, prompt, deliveries?.length ? { deliveries } : undefined);
+    const options: ChatTurnOptions = {
+      ...(deliveries?.length ? { deliveries } : {}),
+      ...(batch.turnOptions?.(claimed) ?? {}),
+    };
+    const inChat = deps.chatTurn(target, prompt, Object.keys(options).length ? options : undefined);
     if (inChat) await inChat;
     else {
       await runTurn(deps, target, prompt);

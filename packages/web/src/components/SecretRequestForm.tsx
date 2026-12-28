@@ -1,5 +1,5 @@
-import type { HumanRequest } from "@orc/core/human-requests";
-import { PROJECT_SECRET_NAME_REGEX } from "@orc/core/project-secrets";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { PROJECT_SECRET_NAME_REGEX } from "@orcai/core/project-secrets";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, ClipboardPaste, Copy, ExternalLink, Eye, EyeOff, Lock } from "lucide-react";
 import { type CSSProperties, type ReactNode, useState } from "react";

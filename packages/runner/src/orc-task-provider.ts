@@ -3,10 +3,10 @@ import type {
   TaskProvider,
   TaskStatusUpdateOpts,
   TaskStatusUpdateResult,
-} from "@orc/core";
-import { getDb, getSqlite } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
-import { updateTaskStatus as _updateTaskStatus, addTaskComment } from "@orc/task-service";
+} from "@orcai/core";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
+import { updateTaskStatus as _updateTaskStatus, addTaskComment } from "@orcai/task-service";
 import { eq } from "drizzle-orm";
 
 export class OrcTaskProvider implements TaskProvider {
@@ -18,6 +18,7 @@ export class OrcTaskProvider implements TaskProvider {
          FROM tasks t
          WHERE (t.status = 'todo' OR t.status = 'changes_requested')
            AND t.auto_start = 1
+           AND NOT EXISTS (SELECT 1 FROM factory_links l JOIN factory_runs r ON r.id=l.run_id WHERE l.task_id=t.id AND r.status='running')
            AND t.claimed_by IS NULL
            AND (t.skill_name IS NOT NULL OR t.agent_backend IS NOT NULL
                 OR t.flow_name IS NOT NULL OR t.flow_override IS NOT NULL
@@ -44,6 +45,7 @@ export class OrcTaskProvider implements TaskProvider {
         `SELECT t.id, t.title, t.body, t.status, t.skill_name, t.agent_backend, t.agent_model, t.tags, t.project_id
          FROM tasks t
          WHERE t.status = 'review'
+           AND NOT EXISTS (SELECT 1 FROM factory_links l JOIN factory_runs r ON r.id=l.run_id WHERE l.task_id=t.id AND r.status='running')
            AND (t.github_issue_id IS NULL OR t.auto_start = 1)
            AND t.claimed_by IS NULL
          ORDER BY

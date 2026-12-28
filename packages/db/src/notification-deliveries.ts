@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { changes } from "@orc/core/changes";
-import type { ChannelConnection, ChannelTarget } from "@orc/core/channels";
-import { loadConfig } from "@orc/core/config";
+import { changes } from "@orcai/core/changes";
+import type { ChannelConnection, ChannelTarget } from "@orcai/core/channels";
+import { loadConfig } from "@orcai/core/config";
 import {
   type NotificationDelivery,
   type NotificationForwardingPolicy,
@@ -11,7 +11,7 @@ import {
   notificationMatches,
   notificationTitle,
   type OrcNotification,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import { z } from "zod";
 import { hasHumanRequestSnooze, NotificationStore } from "./notifications.js";
 
@@ -95,6 +95,11 @@ export class NotificationDeliveryStore {
         this.db
           .query("DELETE FROM notification_destinations WHERE connection=? AND target=?")
           .run(row.connection, row.target);
+  }
+  removeConnection(connection: string): void {
+    this.db.query("DELETE FROM notification_destinations WHERE connection=?").run(connection);
+    this.db.query("DELETE FROM notification_deliveries WHERE connection_id=?").run(connection);
+    this.db.query("DELETE FROM notification_receipt_pins WHERE connection=?").run(connection);
   }
   enqueue(connections: readonly ChannelConnection[]): void {
     this.syncDestinations(connections);

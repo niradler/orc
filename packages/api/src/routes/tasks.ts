@@ -1,17 +1,17 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { parseFlowDefinition } from "@orc/core/flow";
-import { readFlow } from "@orc/core/flow-service";
-import { GithubTaskSyncSchema, validateGithubTaskEdit } from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
-import type { TaskStatus } from "@orc/core/types";
-import { AgentBackendSchema, TaskPrioritySchema, TaskStatusSchema } from "@orc/core/types";
-import { getDb, getSqlite } from "@orc/db/client";
-import { comments, task_links, tasks } from "@orc/db/schema";
-import { withTaskAudit } from "@orc/db/task-audit";
-import { withTx } from "@orc/db/tx";
-import { addTaskComment, updateTaskStatus } from "@orc/task-service";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { parseFlowDefinition } from "@orcai/core/flow";
+import { readFlow } from "@orcai/core/flow-service";
+import { GithubTaskSyncSchema, validateGithubTaskEdit } from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
+import type { TaskStatus } from "@orcai/core/types";
+import { AgentBackendSchema, TaskPrioritySchema, TaskStatusSchema } from "@orcai/core/types";
+import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
+import { comments, task_links, tasks } from "@orcai/db/schema";
+import { withTaskAudit } from "@orcai/db/task-audit";
+import { withTx } from "@orcai/db/tx";
+import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { auditActor } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
@@ -312,12 +312,16 @@ const addCommentRoute = createRoute({
  * `flow_name` or a malformed `flow_override` only surfaces when the task loop
  * tries to run it — by which point the task just blocks itself.
  */
-function validateFlowFields(body: {
-  flow_name?: string | null | undefined;
-  flow_override?: Record<string, unknown> | null | undefined;
-}): void {
+function validateFlowFields(
+  body: {
+    flow_name?: string | null | undefined;
+    flow_override?: Record<string, unknown> | null | undefined;
+  },
+  projectId: string | null | undefined,
+): void {
   if (body.flow_name) {
-    if (!readFlow(body.flow_name)) throw new NotFoundError("Flow", body.flow_name);
+    if (!readFlow(body.flow_name, projectFolder(projectId)))
+      throw new NotFoundError("Flow", body.flow_name);
   }
   if (body.flow_override) {
     const parsed = parseFlowDefinition(body.flow_override);
@@ -462,7 +466,7 @@ app.openapi(getRoute, async (c) => {
 app.openapi(createRoute_, async (c) => {
   const db = getDb();
   const body = c.req.valid("json");
-  validateFlowFields(body);
+  validateFlowFields(body, body.project_id);
   const now = new Date();
   const id = ulid();
 
@@ -499,7 +503,7 @@ app.openapi(createRoute_, async (c) => {
 
   const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
   if (!task) throw new Error("Expected task to exist after write");
-  import("@orc/runner/task-loop")
+  import("@orcai/runner/flow-pickup")
     .then((m) => m.triggerTaskCheck())
     .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
   return c.json(toDto(task, 0), 201);
@@ -512,7 +516,7 @@ app.openapi(updateRoute, async (c) => {
 
   const existing = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
   if (!existing) throw new NotFoundError("Task", id);
-  validateFlowFields(body);
+  validateFlowFields(body, body.project_id !== undefined ? body.project_id : existing.project_id);
 
   validateGithubTaskEdit(existing, body);
   if (body.status && body.status !== existing.status) {
@@ -563,7 +567,7 @@ app.openapi(updateRoute, async (c) => {
   const updated = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
   if (!updated) throw new Error("Expected updated to exist after write");
 
-  import("@orc/runner")
+  import("@orcai/runner")
     .then((m) => m.triggerTaskCheck())
     .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
 
@@ -579,7 +583,7 @@ app.openapi(deleteRoute, async (c) => {
   // Stop the flow first. The rows cascade, but a live agent session does not: it
   // would keep working (auto-approved) on a task that no longer exists, and keep
   // counting against max_workers until the idle sweep noticed 20 minutes later.
-  const { haltFlowRunForTask } = await import("@orc/runner/flow-runner");
+  const { haltFlowRunForTask } = await import("@orcai/runner/flow-runner");
   await haltFlowRunForTask(id, "task was deleted").catch((err) =>
     logger.warn("halting the task's flow before delete failed", { err }),
   );
@@ -700,7 +704,7 @@ app.openapi(batchCreateRoute, async (c) => {
     if (linkRows.length) tx.insert(task_links).values(linkRows).run();
   }, db);
 
-  import("@orc/runner/task-loop")
+  import("@orcai/runner/flow-pickup")
     .then((m) => m.triggerTaskCheck())
     .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
   return c.json({ created: items.length, mapping }, 201);

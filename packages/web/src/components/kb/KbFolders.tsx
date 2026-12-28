@@ -1,4 +1,4 @@
-import type { KbSource, KbSourceScan, KnowledgeBase } from "@orc/core/kb";
+import type { KbSource, KbSourceScan, KnowledgeBase } from "@orcai/core/kb";
 import { FolderOpen, FolderSync, Plus } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { api } from "@/api/client";

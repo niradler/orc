@@ -1,4 +1,4 @@
-# @orc/rule-client
+# @orcai/rule-client
 
 Shared agent-side client for ORC rule hooks. One generic adapter factory; each coding
 agent supplies only its native event map. All rule evaluation stays in
@@ -15,7 +15,7 @@ and parsing its decision — is identical for every embedded agent, so it lives 
 ## Usage
 
 ```ts
-import { createRuleClient } from "@orc/rule-client/factory";
+import { createRuleClient } from "@orcai/rule-client/factory";
 
 const client = createRuleClient({
   backend: "opencode",
@@ -37,7 +37,7 @@ if (gate.run) {
 }
 ```
 
-Prebuilt adapters: `@orc/rule-client/pi` and `@orc/rule-client/opencode` export the native
+Prebuilt adapters: `@orcai/rule-client/pi` and `@orcai/rule-client/opencode` export the native
 phase maps, blocking sets and bound `planRules` / `ruleHookGate` / `runRuleHook` functions.
 
 ## Modules

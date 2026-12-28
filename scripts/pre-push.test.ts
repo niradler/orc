@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { validatePush } from "./pre-push.js";
 
 const zero = "0".repeat(40);
@@ -59,7 +59,7 @@ test("preflight allows redaction and tooling metadata but rejects introduced ref
       },
       {
         branch: "added-text",
-        body: `${reference}\nnew ${reference}\n`,
+        body: `${reference}\nnew ${reference.toUpperCase()}\n`,
         message: "add text",
         code: 1,
       },
@@ -77,11 +77,29 @@ test("preflight allows redaction and tooling metadata but rejects introduced ref
         message: "add hidden reference",
         code: 1,
       },
+      {
+        branch: "approval-screenshot",
+        body: "safe\n",
+        message: "add an approval screenshot",
+        path: "approval-SCREENSHOT.png",
+        code: 1,
+      },
+      {
+        branch: "unreferenced-doc-screenshot",
+        body: "safe\n",
+        message: "add a docs screenshot without a reference",
+        path: "docs/public/screens/example.png",
+        code: 1,
+      },
     ];
     for (const scenario of cases) {
       git("switch", "-c", scenario.branch, "master");
       writeFileSync(join(directory, "source.txt"), scenario.body);
-      if (scenario.path) writeFileSync(join(directory, scenario.path), "safe\n");
+      if (scenario.path) {
+        const file = join(directory, scenario.path);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, "safe\n");
+      }
       commit(scenario.message);
       const result = spawnSync(bash, [script, "master"], {
         cwd: directory,
@@ -120,7 +138,12 @@ test("should validate the actual pushed commits and reject dirty or unrelated ch
     Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
   );
   function git(...args: string[]): string {
-    const result = Bun.spawnSync(["git", ...args], { cwd: directory, env, timeout: 10_000 });
+    const result = Bun.spawnSync(["git", ...args], {
+      cwd: directory,
+      env,
+      timeout: 10_000,
+      windowsHide: true,
+    });
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
   }

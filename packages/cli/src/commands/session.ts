@@ -1,5 +1,5 @@
-import { configuredApiSecret, loadConfig, resolveApiBase } from "@orc/core/config";
-import { shortId } from "@orc/core/ids";
+import { configuredApiSecret, loadConfig, resolveApiBase } from "@orcai/core/config";
+import { shortId } from "@orcai/core/ids";
 import { Command } from "commander";
 import { commandError, isJson, jsonOut } from "../output.js";
 

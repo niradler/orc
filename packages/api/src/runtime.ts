@@ -1,36 +1,44 @@
-import { loadConfig } from "@orc/core/config";
-import { createLogger } from "@orc/core/logger";
-import { RESTART_EXIT_CODE } from "@orc/core/process-supervisor";
-import { initializeAgentPreferences } from "@orc/core/provider-service";
-import { closeDb, getSqlite } from "@orc/db/client";
-import { importConfigMcpPrompts } from "@orc/db/mcp-prompts";
-import { ProjectSecretStore } from "@orc/db/project-secrets";
-import { startChannelRuntime } from "@orc/gateway/channel-runtime";
+import { changes } from "@orcai/core/changes";
+import { loadConfig } from "@orcai/core/config";
+import { installationIdentity } from "@orcai/core/installation";
+import { createLogger } from "@orcai/core/logger";
+import { RESTART_EXIT_CODE } from "@orcai/core/process-supervisor";
+import { initializeAgentPreferences } from "@orcai/core/provider-service";
+import { closeDb, getSqlite } from "@orcai/db/client";
+import { importConfigMcpPrompts } from "@orcai/db/mcp-prompts";
+import { ProjectSecretStore } from "@orcai/db/project-secrets";
+import { startChannelRuntime } from "@orcai/gateway/channel-runtime";
 import {
   closeKnowledgeService,
   getKnowledgeService,
   startKnowledgeMaintenance,
-} from "@orc/knowledge";
+} from "@orcai/knowledge";
+import { setLessonWriter } from "@orcai/runner/factory-ledger";
+import { startFlowSupervisor } from "@orcai/runner/flow-supervisor";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { reconcileChatTurnLeases } from "./chat-recovery.js";
 import { startGithubIssueSync } from "./git/issue-sync.js";
 import { startHumanRequestDelivery } from "./human-request-delivery.js";
-import { withKbJobHooks } from "./kb-jobs.js";
 import {
+  agentPathReady,
   beginDrain,
+  isDraining,
   registerRestartHandler,
   registerShutdownHandler,
   runShutdownHooks,
 } from "./lifecycle.js";
+import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
-import { drainChatTurns } from "./routes/chat.js";
+import { provisionAgents } from "./routes/agent-instances.js";
+import { currentAssistant, drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
 import { createApp } from "./server.js";
 import { startSessionMessageDelivery } from "./session-message-delivery.js";
 import { reconcileSessionProjects, startSessionWatcher } from "./session-watcher.js";
 import { closeSessionArchive } from "./sessions/archive.js";
+import { assistantLaunch } from "./sessions/assistant.js";
 import { shutdownTerminals } from "./terminals/service.js";
 import {
   handleTerminalUpgrade,
@@ -41,6 +49,13 @@ import { handleVoiceUpgrade, type VoiceSocketData, voiceWebsocket } from "./voic
 
 const logger = createLogger("api");
 const config = loadConfig();
+try {
+  getSqlite();
+} catch (error) {
+  throw new Error(
+    `Cannot open the database at ${config.db.path}: ${error instanceof Error ? error.message : error}`,
+  );
+}
 try {
   importConfigMcpPrompts(getSqlite());
 } catch (err) {
@@ -70,6 +85,17 @@ try {
     );
 } catch (error) {
   logger.error("Chat turn lease reconcile failed; the send path will settle them", error);
+}
+try {
+  installationIdentity();
+} catch (error) {
+  logger.error("Installation identity needs attention", error);
+}
+try {
+  await provisionAgents((id) => logger.warn("Persistent agent needs attention", { id }));
+  rearmAssistantHandoff();
+} catch (error) {
+  logger.warn("Assistant handoff timer was not re-armed", error);
 }
 
 type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData;
@@ -116,7 +142,19 @@ if (server.port === undefined) throw new Error("ORC API did not bind a TCP port"
 config.api.port = server.port;
 process.env.ORC_API_PORT = String(server.port);
 // Persist discovery after publishing the bound port to callers holding this config.
-initializeAgentPreferences();
+if (agentPathReady) {
+  // First-run discovery persists its results. Do not save an incomplete list
+  // while a GUI launch is still resolving the user's agent executables.
+  void agentPathReady
+    .then(() => {
+      if (isDraining()) return;
+      initializeAgentPreferences();
+      changes.publish("settings", "agents");
+    })
+    .catch((error) => logger.warn("Agent discovery failed", error));
+} else {
+  initializeAgentPreferences();
+}
 
 const stopSessionWatcher = startSessionWatcher();
 const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
@@ -127,16 +165,56 @@ void reconcileSessionProjects().catch((error) =>
 const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
+const stopMonitorScheduler = await startMonitorScheduler();
 const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
+
 const stopNotificationMaintenance = startNotificationMaintenance();
-const channels = startChannelRuntime().catch(() => {
+const stopFlowSupervisor = startFlowSupervisor();
+const channels = startChannelRuntime(undefined, (instanceId) => {
+  const parent = currentAssistant(instanceId);
+  const { config, launch, instructions, tools } = assistantLaunch(
+    false,
+    parent.cwd,
+    instanceId,
+    "channel",
+  );
+  if (!parent.projectId) throw new Error("Persistent agent home is unavailable.");
+  return {
+    agent: config.agent,
+    providerId: config.providerId,
+    model: config.model,
+    permissionMode: config.permissionMode,
+    instructions,
+    tools,
+    launch,
+    projectId: parent.projectId,
+    parentId: parent.id,
+  };
+}).catch(() => {
   logger.error("Channels failed to start; inspect Channels in Settings");
   return async () => {};
 });
 // Recover interrupted knowledge jobs and start folder rescans; failures must not stop the API.
 startKnowledgeMaintenance()
-  .then(async () => withKbJobHooks(await getKnowledgeService()).ensureLearningsKbs())
+  .then(async () => {
+    const service = await getKnowledgeService();
+    setLessonWriter((project, kb, title, content, note, edit) =>
+      edit
+        ? service.updateDocument(
+            { source: "api", project_id: project, actor: { name: "Reviewed lesson" } },
+            edit.id,
+            { expected_revision: edit.revision, content },
+            { note },
+          )
+        : service.createDocument(
+            { source: "api", project_id: project, actor: { name: "Reviewed lesson" } },
+            kb,
+            { title, content },
+            note,
+          ),
+    );
+  })
   .catch((err) => logger.error("Knowledge service failed to start", err));
 
 logger.info(`API server running on http://${config.api.host}:${config.api.port}`);
@@ -156,7 +234,9 @@ async function shutdown(signal: string, exitCode = 0) {
   // resurrect a daemon the operator asked to stop. The resumable state is
   // already durable, so the requested code is always the honest one.
   const forceExit = setTimeout(() => process.exit(exitCode), 10000);
+  stopFlowSupervisor();
   forceExit.unref();
+  await stopMonitorScheduler();
   await drainChatTurns().catch((error) => logger.error("Chat turn drain failed", error));
   stopSessionWatcher();
   clearInterval(proxyMaintenance);
@@ -164,6 +244,7 @@ async function shutdown(signal: string, exitCode = 0) {
   stopAttentionPush();
   stopJobPush();
   stopHumanRequestDelivery();
+
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
   await stopGithubIssueSync();

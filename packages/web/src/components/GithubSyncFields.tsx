@@ -2,7 +2,7 @@ import {
   DEFAULT_GITHUB_STATUS_LABELS,
   type GithubSyncConfig,
   type GithubSyncState,
-} from "@orc/core/github-sync";
+} from "@orcai/core/github-sync";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

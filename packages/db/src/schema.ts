@@ -1,8 +1,8 @@
-import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orc/core/github-sync";
-import { type JobAction, upgradeJobAction } from "@orc/core/job-actions";
-import type { JobEnvironment, JobSettings } from "@orc/core/job-settings";
-import type { SessionHandoffRequest } from "@orc/core/session-handoff";
-import type { WorkspaceEnvironment } from "@orc/core/workspace-settings";
+import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
+import { type JobAction, type Routine, upgradeJobAction } from "@orcai/core/job-actions";
+import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
+import type { SessionHandoffRequest } from "@orcai/core/session-handoff";
+import type { WorkspaceEnvironment } from "@orcai/core/workspace-settings";
 import { sql } from "drizzle-orm";
 import {
   customType,
@@ -13,6 +13,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { chatSummary } from "./chat-summary.js";
 
 const jobAction = customType<{ data: JobAction | null; driverData: string | null }>({
   dataType: () => "text",
@@ -33,7 +34,23 @@ export const chat_threads = sqliteTable(
     updated_at: integer("updated_at").notNull(),
     data: text("data").notNull(),
   },
-  (t) => [index("chat_threads_updated_idx").on(t.updated_at)],
+  (t) => [
+    index("chat_threads_updated_idx").on(t.updated_at),
+    index("chat_threads_summary_idx").on(
+      t.updated_at,
+      t.id,
+      ...chatSummary.expressions.map((expression) => sql.raw(expression)),
+    ),
+    index("chat_threads_source_idx")
+      .on(sql`json_extract(${t.data}, '$.sourceId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_runtime_idx")
+      .on(sql`json_extract(${t.data}, '$.runtimeId')`)
+      .where(sql`json_valid(${t.data})`),
+    index("chat_threads_parent_idx")
+      .on(sql`json_extract(${t.data}, '$.spawnedBy.sessionId')`)
+      .where(sql`json_valid(${t.data})`),
+  ],
 );
 
 export const projects = sqliteTable(
@@ -187,11 +204,12 @@ export const jobs = sqliteTable(
     description: text("description"),
     command: text("command").notNull(),
     action: jobAction("action"),
+    system_routine: text("system_routine").$type<Routine>(),
     skill_name: text("skill_name"),
     prompt_vars: text("prompt_vars", { mode: "json" }).$type<Record<string, string>>(),
     inject_context: integer("inject_context", { mode: "boolean" }).default(true).notNull(),
     trigger_type: text("trigger_type", {
-      enum: ["one-shot", "cron", "watch", "webhook", "manual", "bridge-msg"],
+      enum: ["one-shot", "cron", "watch", "webhook", "task", "manual", "bridge-msg"],
     }).notNull(),
     cron_expr: text("cron_expr"),
     watch_path: text("watch_path"),
@@ -347,7 +365,9 @@ export const gateway_sessions = sqliteTable(
     mode: text("mode").notNull(),
     runtime_session_id: text("runtime_session_id"),
     parent_session_id: text("parent_session_id"),
+    native_starter_id: text("native_starter_id"),
     spawned_from_session_id: text("spawned_from_session_id"),
+    notify: text("notify", { enum: ["auto", "all", "final", "none"] }),
     execution_host: text("execution_host"),
     cwd: text("cwd"),
     acpx_agent: text("acpx_agent"),
@@ -355,6 +375,7 @@ export const gateway_sessions = sqliteTable(
     title: text("title"),
     // A human's name wins over the title the agent store reports, which a re-sync rewrites.
     display_title: text("display_title"),
+    automatic: integer("automatic", { mode: "boolean" }).default(false).notNull(),
     hidden_at: integer("hidden_at", { mode: "timestamp" }),
     model: text("model"),
     status: text("status", { enum: ["idle", "running", "stopped", "error"] })
@@ -385,6 +406,7 @@ export const gateway_sessions = sqliteTable(
   (t) => [
     index("gateway_sessions_chat_idx").on(t.chat_id, t.updated_at),
     index("gateway_sessions_parent_idx").on(t.backend, t.parent_session_id),
+    index("gateway_sessions_native_starter_idx").on(t.backend, t.native_starter_id),
     index("gateway_sessions_spawned_from_idx").on(t.backend, t.spawned_from_session_id),
   ],
 );
@@ -499,6 +521,7 @@ export const session_messages = sqliteTable(
     delivered_via: text("delivered_via", { enum: ["hook", "chat", "resume", "steer"] }),
     delivery_error: text("delivery_error"),
     request_id: text("request_id"),
+    reply_to: text("reply_to"),
     created_at: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updated_at: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
     delivered_at: integer("delivered_at", { mode: "timestamp_ms" }),
@@ -507,6 +530,19 @@ export const session_messages = sqliteTable(
     index("session_messages_target_idx").on(t.target_session_id, t.state, t.position),
     index("session_messages_native_idx").on(t.target_native_id, t.target_backend, t.state),
   ],
+);
+
+/** One durable result (explicit reply or automatic fallback) per source request. */
+export const session_result_reservations = sqliteTable(
+  "session_result_reservations",
+  {
+    request_id: text("request_id").primaryKey(),
+    message_id: text("message_id").notNull(),
+    kind: text("kind", { enum: ["reply", "fallback"] }).notNull(),
+    superseded_message_id: text("superseded_message_id"),
+    created_at: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("session_result_reservations_message_idx").on(t.message_id)],
 );
 
 /**
@@ -596,7 +632,7 @@ export const flow_node_runs = sqliteTable(
       .references(() => tasks.id, { onDelete: "cascade" }),
     node_id: text("node_id").notNull(),
     node_kind: text("node_kind", {
-      enum: ["agent", "gate", "human", "terminal"],
+      enum: ["agent", "command", "gate", "human", "terminal"],
     }).notNull(),
     // The graph visit this row belongs to (the engine's attempt number).
     attempt: integer("attempt").default(1).notNull(),
@@ -617,6 +653,7 @@ export const flow_node_runs = sqliteTable(
       onDelete: "set null",
     }),
     resume_session: integer("resume_session", { mode: "boolean" }).default(false).notNull(),
+    command_owner_pid: integer("command_owner_pid"),
     started_at: integer("started_at", { mode: "timestamp" }),
     ended_at: integer("ended_at", { mode: "timestamp" }),
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),

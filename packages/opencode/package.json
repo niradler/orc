@@ -1,6 +1,6 @@
 {
-  "name": "@orc/opencode",
-  "version": "0.1.76",
+  "name": "@orcai/opencode",
+  "version": "0.1.90",
   "description": "ORC rules for OpenCode: native plugin hooks that enforce workspace guardrails and automation through orc rules hook opencode",
   "type": "module",
   "keywords": [
@@ -36,10 +36,10 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@orc/rule-client": "workspace:*"
+    "@orcai/rule-client": "workspace:*"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.3.0",
+    "@opencode/plugin": "2.6.3",
     "bun-types": "^1.4.4",
     "typescript": "^7.0.2"
   },

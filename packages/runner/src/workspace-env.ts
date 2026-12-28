@@ -1,7 +1,7 @@
-import type { ExecHost } from "@orc/core/exec-host";
-import { createJobOutputRedactor } from "@orc/core/job-environment";
-import { createLogger } from "@orc/core/logger";
-import { getRegisteredSecrets, redactRegisteredSecrets } from "@orc/core/secret-redactor";
+import type { ExecHost } from "@orcai/core/exec-host";
+import { createJobOutputRedactor } from "@orcai/core/job-environment";
+import { createLogger } from "@orcai/core/logger";
+import { getRegisteredSecrets, redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import {
   ensureWorkspaceEnvironment,
   parseWorkspaceEnvironment,
@@ -11,10 +11,10 @@ import {
   workspacePortEnv,
   worktreeDir,
   worktreeRoot,
-} from "@orc/core/workspace-environment";
-import { getSqlite } from "@orc/db/client";
-import { resolveProjectSecretEnv } from "@orc/db/project-secrets";
-import { workspaceEnvironmentStore } from "@orc/db/workspaces";
+} from "@orcai/core/workspace-environment";
+import { getSqlite } from "@orcai/db/client";
+import { resolveProjectSecretEnv } from "@orcai/db/project-secrets";
+import { workspaceEnvironmentStore } from "@orcai/db/workspaces";
 
 const logger = createLogger("runner:workspace");
 

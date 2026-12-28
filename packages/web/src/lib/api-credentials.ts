@@ -3,9 +3,9 @@ import type {
   ComposerProfile,
   FavoriteModel,
   IdleCompactionPolicy,
-} from "@orc/core/chat";
-import type { ProviderPaths } from "@orc/core/coding-agents";
-import type { ModelPricingMap } from "@orc/core/usage";
+} from "@orcai/core/chat";
+import type { ProviderPaths } from "@orcai/core/coding-agents";
+import type { ModelPricingMap } from "@orcai/core/usage";
 import { activeApiHeaders } from "./api-hosts";
 
 export const API_ACCESS_CHANGED = "orc-api-access-changed";
@@ -20,14 +20,19 @@ export type BrowserSession = {
 
 export type WorkspacePreferences = {
   attention_retention_hours?: number;
+  notify_external_sessions?: boolean;
   notification_retention_days?: number;
   audit_retention_days?: number;
   job_history_retention_days?: number;
+  monitor_retention_days?: number;
+  monitor_event_limit?: number;
+  monitor_log_limit_mb?: number;
   request_retention_days?: number;
   database_size_limit_mb?: number;
   database_size_action?: "warn" | "prune";
   theme?: "dark" | "light";
   terminal_font?: string;
+  ai_session_titles?: boolean;
   chat?: ChatSettings;
   idle_compaction?: IdleCompactionPolicy;
   favorite_models?: FavoriteModel[];

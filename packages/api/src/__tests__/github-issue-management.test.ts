@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { loadConfig, resetConfig } from "@orc/core/config";
+import { loadConfig, resetConfig } from "@orcai/core/config";
 import type { GithubDeps } from "../git/github.js";
 import {
   createIssue,

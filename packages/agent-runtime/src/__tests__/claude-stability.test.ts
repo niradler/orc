@@ -56,7 +56,7 @@ try {
   expect(result?.model).toBe("qwen4-max");
 });
 
-test("Claude holds turn completion while local_bash background task is in flight and emits background_task updates", () => {
+test("One-shot Claude holds turn completion while local_bash background task is in flight and emits background_task updates", () => {
   const script = `
 import { mock } from "bun:test";
 mock.module("@anthropic-ai/claude-agent-sdk", () => ({
@@ -75,6 +75,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
       };
       yield { type: "system", subtype: "task_started", task_id: "bash-99", tool_use_id: "tu-bash", description: "Run PR validation gate", task_type: "local_bash" };
       yield { type: "result", subtype: "success", session_id: "bg-1", is_error: false, usage: { output_tokens: 5 }, duration_ms: 100 };
+      await Bun.sleep(60);
       yield { type: "system", subtype: "task_notification", task_id: "bash-99", status: "completed", output_file: "/tmp/out.log", summary: "All checks passed" };
       yield { type: "assistant", message: { model: "claude-sonnet-4-6", content: [{ type: "text", text: "PR gate passed." }] } };
       yield { type: "result", subtype: "success", session_id: "bg-1", is_error: false, usage: { output_tokens: 8 }, duration_ms: 4500 };
@@ -85,7 +86,8 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 const { loadConfig } = await import(${JSON.stringify(new URL("../../../core/src/config.ts", import.meta.url).href)});
 const config = loadConfig();
 loadConfig({ rules: { ...config.rules, enabled: false }, preferences: {} });
-await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+const sdk=await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+sdk.setClaudeSteerContinuationGraceMs(10);
 const { createBackend } = await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
 const session = await createBackend("claude").startSession({ cwd: process.cwd(), orcMcp: false, executionHost: null });
 try {
@@ -123,8 +125,10 @@ try {
   expect(texts).toEqual(["PR gate passed."]);
 });
 
-test("resident ClaudeSDKSession reuses one live query across turns, vetoes canStopRuntime during background work, and reports unexpected exit", () => {
-  const script = `
+test.each(["throw", "eof"])(
+  "resident Claude reuses the query and reports work lost on %s",
+  (exit) => {
+    const script = `
 import { mock } from "bun:test";
 let queryCount = 0;
 let activeHandle = null;
@@ -163,7 +167,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     const stream = (async function* () {
       while (true) {
         while (out.length > 0) yield out.shift();
-        if (ended) return;
+        if (ended) { if (${JSON.stringify(exit)} === "throw") throw Error("process exited"); return; }
         await new Promise((r) => { wake = r; });
       }
     })();
@@ -210,32 +214,36 @@ try {
   }));
 } finally { await session.close(); }
 `;
-  const res = runScript(script);
-  expect({ exitCode: res.exitCode, stderr: res.stderr }).toMatchObject({ exitCode: 0 });
-  const line = res.stdout.split("\n").find((l) => l.startsWith("OUT:"));
-  const out = JSON.parse((line ?? "OUT:{}").slice(4)) as {
-    queryCount: number;
-    aliveAfterTurn1: boolean;
-    canStopIdle: boolean;
-    canStopDuringBg: boolean;
-    t1: string[];
-    t2: string[];
-    exits: { stderr: string; lostBackgroundWork: { kind: string; id: string; label: string }[] }[];
-  };
-  expect(out.queryCount).toBe(1);
-  expect(out.aliveAfterTurn1).toBe(true);
-  expect(out.canStopIdle).toBe(true);
-  expect(out.canStopDuringBg).toBe(false);
-  expect(out.t1).toEqual(["turn1:first"]);
-  expect(out.t2).toEqual(["turn2:second"]);
-  expect(out.exits).toHaveLength(1);
-  expect(out.exits[0]?.stderr).toContain("fatal: OOM killed");
-  expect(out.exits[0]?.lostBackgroundWork).toEqual([
-    { kind: "shell", id: "bg-live", label: "long gate" },
-  ]);
-});
+    const res = runScript(script);
+    expect({ exitCode: res.exitCode, stderr: res.stderr }).toMatchObject({ exitCode: 0 });
+    const line = res.stdout.split("\n").find((l) => l.startsWith("OUT:"));
+    const out = JSON.parse((line ?? "OUT:{}").slice(4)) as {
+      queryCount: number;
+      aliveAfterTurn1: boolean;
+      canStopIdle: boolean;
+      canStopDuringBg: boolean;
+      t1: string[];
+      t2: string[];
+      exits: {
+        stderr: string;
+        lostBackgroundWork: { kind: string; id: string; label: string }[];
+      }[];
+    };
+    expect(out.queryCount).toBe(1);
+    expect(out.aliveAfterTurn1).toBe(true);
+    expect(out.canStopIdle).toBe(true);
+    expect(out.canStopDuringBg).toBe(false);
+    expect(out.t1).toEqual(["turn1:first"]);
+    expect(out.t2).toEqual(["turn2:second"]);
+    expect(out.exits).toHaveLength(1);
+    expect(out.exits[0]?.stderr).toContain("fatal: OOM killed");
+    expect(out.exits[0]?.lostBackgroundWork).toEqual([
+      { kind: "shell", id: "bg-live", label: "long gate" },
+    ]);
+  },
+);
 
-test("background completion grace settles without false steering warning even if rate_limit_event arrives", () => {
+test("resident shell releases the reply before notification and wakes a separate response", () => {
   const script = `
 import { mock } from "bun:test";
 mock.module("@anthropic-ai/claude-agent-sdk", () => ({
@@ -243,13 +251,14 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
     const stream = (async function* () {
       yield { type: "system", subtype: "init", session_id: "bg-grace-1", model: "claude-sonnet-4-6" };
+      yield { type: "system", subtype: "task_started", task_id: "foreground", task_type: "local_bash", is_backgrounded: false };
       yield { type: "system", subtype: "task_started", task_id: "bg-g1", description: "quick check", task_type: "local_bash" };
       yield { type: "result", subtype: "success", session_id: "bg-grace-1", is_error: false, usage: { output_tokens: 4 }, duration_ms: 10 };
-      await Bun.sleep(20);
+      await released;
       yield { type: "system", subtype: "task_notification", task_id: "bg-g1", status: "completed", summary: "ok" };
-      await Bun.sleep(15);
-      yield { type: "rate_limit_event", rate_limit_info: { status: "allowed" } };
-      await Bun.sleep(500);
+      yield { type: "system", subtype: "init", session_id: "bg-grace-1" };
+      yield { type: "assistant", message: { content: [{type:"text",text:"finished"}] } };
+      yield { type: "result", subtype: "success", session_id: "bg-grace-1", is_error: false, usage: { output_tokens: 2 }, duration_ms: 25 };
     })();
     return { [Symbol.asyncIterator]: () => stream, close: () => {}, return: async () => stream.return() };
   },
@@ -258,23 +267,121 @@ const { loadConfig } = await import(${JSON.stringify(new URL("../../../core/src/
 const config = loadConfig();
 loadConfig({ rules: { ...config.rules, enabled: false }, preferences: {} });
 const sdk = await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
-sdk.setClaudeSteerContinuationGraceMs(80);
+let release;
+const released=new Promise(resolve=>{ release=resolve; });
 const { createBackend } = await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
 const session = await createBackend("claude").startSession({ cwd: process.cwd(), orcMcp: false, executionHost: null, resident: true });
 try {
   await session.send("run quick check");
   const events = [];
   for await (const event of session.events()) events.push(event);
-  console.log("OUT:" + JSON.stringify(events));
-} finally { await session.close(); }
+  if(session.canStopRuntime() || session.runningBackgroundTasks().length !== 1) throw Error("lost shell or included foreground command");
+  const wake=new Promise(resolve=>session.onResidentEvent(event=>{if(event==="turn")resolve();}));
+  release();
+  await wake;
+  const follow=[];
+  for await (const event of session.events()) follow.push(event);
+  console.log("OUT:" + JSON.stringify({events,follow}));
+} finally { release(); await session.close(); }
 `;
   const res = runScript(script);
   expect({ exitCode: res.exitCode, stderr: res.stderr }).toMatchObject({ exitCode: 0 });
   const line = res.stdout.split("\n").find((l) => l.startsWith("OUT:"));
-  const events = JSON.parse((line ?? "OUT:[]").slice(4)) as { type: string; data: unknown }[];
-  expect(events.some((e) => e.type === "result")).toBe(true);
-  const statuses = events
-    .filter((e) => e.type === "system_status")
-    .map((e) => String(e.data ?? ""));
-  expect(statuses.some((s) => s.includes("steering message was not answered"))).toBe(false);
+  type Frame = { type: string; data: unknown };
+  const { events, follow } = JSON.parse((line ?? "OUT:{}").slice(4)) as {
+    events: Frame[];
+    follow: Frame[];
+  };
+  expect(events.filter((e) => e.type === "background_task")).toMatchObject([
+    { data: { id: "bg-g1", status: "running" } },
+  ]);
+  expect(events.at(-1)).toMatchObject({ type: "result", data: { durationMs: 10 } });
+  expect(follow.filter((e) => e.type === "text")).toEqual([{ type: "text", data: "finished" }]);
+  expect(follow.at(-1)).toMatchObject({ type: "result", data: { durationMs: 25 } });
 });
+
+test.each([
+  [false, true, false, false],
+  [true, true, false, false],
+  [false, false, false, false],
+  [false, true, true, false],
+  [false, true, false, true],
+  [true, true, false, true],
+])(
+  "resumed Claude (resident %p, answers %p, notification error %p, origin only %p) ends the turn on the result that answers its prompt, not on a self-initiated notification turn",
+  (resident, answers, notificationError, originOnly) => {
+    const script = `
+import { mock } from "bun:test";
+const seen = { resume: undefined };
+mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+  HOOK_EVENTS: [],
+  query: ({ prompt, options }) => {
+    seen.resume = options.resume;
+    const out = [];
+    let wake = null;
+    let ended = false;
+    const emit = (m) => { out.push(m); wake?.(); wake = null; };
+    const finish = () => { ended = true; wake?.(); wake = null; };
+    options.abortController?.signal.addEventListener("abort", finish, { once: true });
+    (async () => {
+      for await (const user of prompt) {
+        const echo = ${originOnly} ? { origin: { kind: "unclassified" } } : { user_message_uuid: user.uuid, user_message_uuids: [user.uuid] };
+        const version = ${originOnly} ? "2.1.200" : "2.1.311";
+        const self = ${originOnly} ? { origin: { kind: "task-notification" } } : {};
+        emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: version });
+        emit({ type: "assistant", message: { model: "claude-sonnet-4-6", content: [{ type: "text", text: "No response requested." }] } });
+        emit(${notificationError} ? { type: "result", subtype: "error_during_execution", session_id: "nt-1", is_error: true, errors: ["Overloaded"], usage: { output_tokens: 0 }, duration_ms: 7, ...self } : { type: "result", subtype: "success", session_id: "nt-1", is_error: false, usage: { output_tokens: 4 }, duration_ms: 7, ...self });
+        await Bun.sleep(30);
+        if (!${answers}) continue;
+        emit({ type: "system", subtype: "init", session_id: "nt-1", model: "claude-sonnet-4-6", claude_code_version: version });
+        emit({ type: "assistant", ...echo, message: { model: "claude-sonnet-4-6", content: [{ type: "text", text: "Real reply to " + user.message.content }] } });
+        emit({ type: "result", subtype: "success", session_id: "nt-1", is_error: false, usage: { output_tokens: 9 }, duration_ms: 99, ...echo });
+      }
+      finish();
+    })().catch(() => {});
+    const stream = (async function* () {
+      while (true) {
+        while (out.length > 0) yield out.shift();
+        if (ended) return;
+        await new Promise((r) => { wake = r; });
+      }
+    })();
+    return { [Symbol.asyncIterator]: () => stream, close: finish, return: async () => { finish(); return stream.return(); } };
+  },
+}));
+const { loadConfig } = await import(${JSON.stringify(new URL("../../../core/src/config.ts", import.meta.url).href)});
+const config = loadConfig();
+loadConfig({ rules: { ...config.rules, enabled: false }, preferences: {} });
+const sdk = await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
+sdk.setClaudeSteerContinuationGraceMs(200);
+const { createBackend } = await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
+const session = await createBackend("claude").resumeSession("nt-1", { cwd: process.cwd(), orcMcp: false, executionHost: null, resident: ${resident} });
+try {
+  await session.send("the delivered message");
+  const events = [];
+  for await (const event of session.events()) events.push(event);
+  console.log("OUT:" + JSON.stringify({ resume: seen.resume, events }));
+} finally { await session.close(); }
+`;
+    const res = runScript(script);
+    expect({ exitCode: res.exitCode, stderr: res.stderr }).toMatchObject({ exitCode: 0 });
+    const line = res.stdout.split("\n").find((l) => l.startsWith("OUT:"));
+    const out = JSON.parse((line ?? "OUT:{}").slice(4)) as {
+      resume?: string;
+      events: { type: string; data: Record<string, unknown> }[];
+    };
+    expect(out.resume).toBe("nt-1");
+    const results = out.events.filter((e) => e.type === "result");
+    expect(out.events.some((e) => e.type === "error")).toBe(false);
+    expect(results).toHaveLength(1);
+    expect(results[0]?.data).toMatchObject({
+      runtimeSessionId: "nt-1",
+      durationMs: answers ? 99 : 7,
+    });
+    expect(out.events.some((e) => e.type === "system_status")).toBe(!answers);
+    if (answers)
+      expect(out.events.filter((e) => e.type === "text").map((e) => e.data)).toContain(
+        "Real reply to the delivered message" as never,
+      );
+  },
+);

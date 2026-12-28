@@ -9,6 +9,7 @@ function git(root: string, args: string[]): string {
     cwd: root,
     env: gitEnv,
     timeout: 30_000,
+    windowsHide: true,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -45,10 +46,11 @@ if (import.meta.main) {
   const records = await Bun.stdin.text();
   try {
     if (validatePush(root, records)) {
-      const result = Bun.spawnSync(["bun", "run", "ci:pr"], {
+      const result = Bun.spawnSync([process.execPath, "run", "ci:pr"], {
         cwd: root,
         env: gitEnv,
         timeout: 45 * 60_000,
+        windowsHide: true,
         stdout: "inherit",
         stderr: "inherit",
         stdin: "ignore",

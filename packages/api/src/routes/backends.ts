@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { probeBackends } from "@orc/agent-runtime";
-import { loadConfig } from "@orc/core/config";
-import { AgentCapabilitiesSchema } from "@orc/core/types";
+import { probeBackends } from "@orcai/agent-runtime";
+import { loadConfig } from "@orcai/core/config";
+import { AgentCapabilitiesSchema } from "@orcai/core/types";
 import { createRouter } from "../lib/router.js";
 
 const app = createRouter();

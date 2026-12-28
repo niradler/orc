@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
+  AssistantSettingsSchema,
   ChatSettingsSchema,
   ComposerProfilesSchema,
   FavoriteModelsSchema,
@@ -10,6 +11,7 @@ import {
 import { AGENT_ID_PATTERN, ProviderPathsSchema } from "./coding-agents.js";
 import { orcHome, userHome } from "./home.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
+import { monitorPreferenceFields } from "./monitors.js";
 import { PortProxyConfigSchema } from "./port-proxy.js";
 import { StoredProvidersSchema } from "./providers.js";
 import { decryptSecret } from "./secrets.js";
@@ -111,11 +113,19 @@ export const OrcConfigSchema = z.object({
     excluded_sessions: z.array(z.uuid()).optional(),
   }).optional(),
   providers: StoredProvidersSchema.optional(),
+  assistant: AssistantSettingsSchema.partial().optional(),
+  assistant_state: z
+    .object({
+      project_id: z.string().optional(),
+      seeded_jobs: z.array(z.string()).optional(),
+    })
+    .optional(),
   preferences: z
     .object({
       theme: z.enum(["dark", "light"]).optional(),
       terminal_font: z.string().max(200).optional(),
       attention_retention_hours: z.number().int().min(1).max(8760).optional(),
+      ...monitorPreferenceFields,
       /** Days of finished job, flow and stopped gateway history to keep. */
       job_history_retention_days: z.number().int().min(1).max(3650).optional(),
       /** Days of answered human requests and finished MCP tasks to keep. */
@@ -126,8 +136,10 @@ export const OrcConfigSchema = z.object({
       database_size_action: z.enum(["warn", "prune"]).optional(),
       /** Grace days between a pad's expiry and its permanent purge. */
       scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
+      notify_external_sessions: z.boolean().optional(),
       notification_retention_days: z.number().int().min(1).max(3650).optional(),
       audit_retention_days: z.number().int().min(1).max(3650).optional(),
+      ai_session_titles: z.boolean().optional(),
       chat: ChatSettingsSchema.optional(),
       favorite_models: FavoriteModelsSchema.optional(),
       composer_profiles: ComposerProfilesSchema.optional(),
@@ -284,6 +296,21 @@ export const OrcConfigSchema = z.object({
       max_decision_rows: z.number().int().min(1000).max(1_000_000).default(200_000),
     })
     .default({ enabled: true, retention_days: 30, max_decision_rows: 200_000 }),
+
+  agent_output: z
+    .object({
+      max_message_bytes: z
+        .number()
+        .int()
+        .min(1024 * 1024)
+        .default(64 * 1024 * 1024),
+      max_turn_bytes: z
+        .number()
+        .int()
+        .min(1024 * 1024)
+        .default(8 * 1024 * 1024),
+    })
+    .default({ max_message_bytes: 64 * 1024 * 1024, max_turn_bytes: 8 * 1024 * 1024 }),
 
   agent_loop: z
     .object({
@@ -483,6 +510,13 @@ function fromEnv(): Record<string, unknown> {
     context.layer1_memory_limit = Number(process.env.ORC_LAYER1_MEMORIES);
   if (Object.keys(context).length) env.context = context;
 
+  const agentOutput: Record<string, unknown> = {};
+  if (process.env.ORC_AGENT_MAX_MESSAGE_BYTES)
+    agentOutput.max_message_bytes = Number(process.env.ORC_AGENT_MAX_MESSAGE_BYTES);
+  if (process.env.ORC_AGENT_MAX_TURN_BYTES)
+    agentOutput.max_turn_bytes = Number(process.env.ORC_AGENT_MAX_TURN_BYTES);
+  if (Object.keys(agentOutput).length) env.agent_output = agentOutput;
+
   const knowledge: Record<string, unknown> = {};
   if (process.env.ORC_KNOWLEDGE_ROOT) knowledge.root = process.env.ORC_KNOWLEDGE_ROOT;
   if (process.env.ORC_KNOWLEDGE_PARSER) knowledge.parser = process.env.ORC_KNOWLEDGE_PARSER;
@@ -574,6 +608,12 @@ export function resolveApiBase(config?: Pick<OrcConfig, "api">): string {
   return `http://${dialableHost(host)}:${port}`;
 }
 
+/** Human-facing links only. API calls and signed transfers keep their transport origin. */
+export function resolveDashboardBase(requestOrigin?: string): string {
+  const config = loadConfig();
+  return config.port_proxy?.dashboard_origin ?? requestOrigin ?? resolveApiBase(config);
+}
+
 let _config: OrcConfig | null = null;
 
 export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
@@ -586,7 +626,12 @@ export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
   if (existsSync(globalPath)) raw = deepMerge(raw, loadJsonFile(globalPath));
   if (existsSync(localConfigPath)) {
     // The workspace must not choose the endpoint that receives the user's API credential.
-    const { api: _workspaceApi, ...workspaceConfig } = loadJsonFile(localConfigPath) ?? {};
+    const {
+      api: _workspaceApi,
+      assistant: _workspaceAssistant,
+      assistant_state: _workspaceAssistantState,
+      ...workspaceConfig
+    } = loadJsonFile(localConfigPath) ?? {};
     raw = deepMerge(raw, workspaceConfig);
   }
   raw = deepMerge(raw, fromEnv());

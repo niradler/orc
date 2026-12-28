@@ -1,7 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { apiDelete, apiPost, gotoView, repoRoot, tid } from "./_helpers";
+import { searchSessions } from "./_chat-ui";
+import { apiDelete, apiPost, gotoView, repoRoot, tid, toggleThemeInPlace } from "./_helpers";
 
 test("view help works with keyboard, hover and touch without permanent introductions", async ({
   page,
@@ -47,7 +48,34 @@ test("view help works with keyboard, hover and touch without permanent introduct
   }
 });
 
-test("phone session filters survive resize and reload", async ({ page }) => {
+test.describe("touch session controls", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("phone session filters support tap and outside dismissal", async ({ page }) => {
+    await gotoView(page, "sessions");
+    await page.getByTestId("chat-session-search-toggle").tap();
+    await page.getByTestId("chat-session-filters").tap();
+    await expect(page.getByTestId("chat-session-agent")).toBeVisible();
+    for (const id of ["filters", "agent", "sort", "search-toggle", "deep-search", "search"]) {
+      const box = await page.getByTestId(`chat-session-${id}`).boundingBox();
+      expect(box?.height, id).toBeGreaterThanOrEqual(44);
+      expect(box?.width, id).toBeGreaterThanOrEqual(44);
+    }
+    await page.getByTestId("chat-session-search-toggle").tap();
+    await expect(page.getByTestId("chat-session-agent")).toBeHidden();
+  });
+});
+
+test("phone session filters survive resize and reload", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const shot = (name: string) =>
+    (name === "desktop" || name === "desktop-alt"
+      ? page.getByTestId("chat-session-sidebar")
+      : page
+    ).screenshot({
+      animations: "disabled",
+      path: info.outputPath(`filters-${name}.png`),
+    });
   await page.setViewportSize({ width: 390, height: 844 });
   // The agent filter lists agents that actually have sessions.
   const now = new Date().toISOString();
@@ -58,7 +86,7 @@ test("phone session filters survive resize and reload", async ({ page }) => {
           id: `filters-${agent}`,
           session_id: `native-filters-${agent}`,
           agent,
-          name: `${agent} filters`,
+          name: agent === "codex" ? "Check release build" : "Review cart totals",
           status: "idle",
           cwd: "/fixture",
           project_id: null,
@@ -73,20 +101,54 @@ test("phone session filters survive resize and reload", async ({ page }) => {
     route.fulfill({ json: { sessions: [], has_more: false } }),
   );
   await gotoView(page, "sessions");
+  const filters = page.getByTestId("chat-session-filters");
+  await expect(page.getByTestId("chat-session-agent")).toBeHidden();
+  await expect(
+    page.getByTestId("chat-history-row").filter({ hasText: "Check release build" }),
+  ).toBeVisible();
+  await shot("phone");
+  await filters.click();
   await page.getByTestId("chat-session-agent").selectOption("codex");
   await page.getByTestId("chat-session-sort").selectOption("active-asc");
+  await shot("phone-open");
+  await page.keyboard.press("Escape");
+  await expect(filters).toBeFocused();
+  await expect(filters).toHaveAccessibleName(/2 active/);
   const hidden = page.getByTestId("chat-session-hidden");
+  await filters.click();
   await hidden.click();
-  await expect(hidden).toHaveAttribute("aria-pressed", "true");
+  await expect(hidden).toBeChecked();
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(filters).toHaveAccessibleName(/3 active/);
+  await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
+  await shot("desktop");
+  await toggleThemeInPlace(page);
+  await shot("desktop-alt");
+  await toggleThemeInPlace(page);
+  await filters.focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByTestId("chat-session-agent")).toBeVisible();
+  const states = page.getByTestId("session-filters");
+  await expect(states).toBeVisible();
+  expect(await states.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await shot("desktop-open");
   await expect(page.getByTestId("chat-session-agent")).toHaveValue("codex");
   await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await filters.click();
   await expect(page.getByTestId("chat-session-agent")).toHaveValue("codex");
   await expect(page.getByTestId("chat-session-sort")).toHaveValue("active-asc");
-  await expect(page.getByTestId("chat-session-hidden")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("chat-session-hidden")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await searchSessions(page, "cart totals");
+  await expect(page.getByTestId("chat-history-row")).toHaveCount(0);
+  await filters.click();
+  const agent = page.getByTestId("chat-session-agent");
+  await expect(agent).toHaveValue("codex");
+  await agent.selectOption("");
+  await expect(page.getByTestId("chat-history-row")).toContainText("Review cart totals");
 });
 
 test("scratchpad search applies without a button and retains kind and project filters", async ({
@@ -227,8 +289,7 @@ test("populated workspaces fit desktop and phone", async ({ page, request }) => 
             page.getByTestId("chat-session-list").getByTestId("chat-history-row"),
           ).toBeVisible();
         if (route === "knowledge/scratchpads") {
-          // Extra pads can appear (auto Learnings digest, concurrent fixtures);
-          // assert the seeded pads instead of an exact row count.
+          // Concurrent fixtures can add pads, so check the seeded titles.
           for (const title of ["Release checklist", "UI cleanup proposal", "Access provider flow"])
             await expect(
               page.getByTestId("scratchpad-row").filter({ hasText: title }),
@@ -249,5 +310,75 @@ test("populated workspaces fit desktop and phone", async ({ page, request }) => 
     await apiDelete(request, `/jobs/${backgroundJob.id}`);
     for (const id of pads) await apiDelete(request, `/scratchpads/${id}?ttl_days=0`);
     await apiDelete(request, `/projects/${project.id}?ttl_days=0`);
+  }
+});
+
+test("Hidden reveals automatic sessions with a robot on desktop and phone", async ({ page }) => {
+  await page.route(
+    (url) => url.pathname === "/api/chat/threads",
+    (route) => route.fulfill({ json: { threads: [] } }),
+  );
+  const now = new Date().toISOString();
+  const sessions = ["Review onboarding copy", "Release checks", "Update search filters"].map(
+    (name, index) => ({
+      id: `example-${index}`,
+      session_id: `native-example-${index}`,
+      agent: index === 0 ? "claude" : "codex",
+      name,
+      automatic: index === 1,
+      hidden: index === 1,
+      status: "idle",
+      cwd: "/demo/workspace",
+      project_id: null,
+      last_activity_at: now,
+      created_at: now,
+      tokens_used: null,
+    }),
+  );
+  await page.route("**/api/sessions/live?**", (route) => {
+    const includeHidden = new URL(route.request().url()).searchParams.has("include_hidden");
+    return route.fulfill({
+      json: { sessions: sessions.filter((row) => includeHidden || !row.hidden) },
+    });
+  });
+  await page.route("**/api/sessions/archive?**", (route) =>
+    route.fulfill({
+      json: {
+        sessions: [
+          {
+            id: "indexed-run",
+            metadata: { cwd: "/demo/workspace", subdirectory: "" },
+            project_id: null,
+            native_id: "native-example-1",
+            source_id: "orc-host:local",
+            agent: "codex",
+            title: "Release checks",
+            updated_at: now,
+            hidden: true,
+            automatic: true,
+          },
+        ],
+        has_more: false,
+      },
+    }),
+  );
+  await gotoView(page, "sessions");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const robot = page.getByTestId("automatic-session");
+    const toggle = page.getByTestId("chat-session-hidden");
+    await page.getByTestId("chat-session-filters").click();
+    const rows = page.getByTestId("chat-history-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: "Release checks" })).toHaveCount(0);
+    await toggle.click();
+    await expect(page.getByTestId("chat-resume-live")).toHaveCount(3);
+    await expect(rows.filter({ hasText: "Release checks" })).toHaveCount(1);
+    await expect(robot).toBeVisible();
+    await expect(rows.filter({ hasText: "Hidden" })).toHaveCount(0);
+    await expect(robot).toHaveAccessibleName("Automatically started session");
+    await toggle.click();
+    await expect(robot).toHaveCount(0);
+    await page.keyboard.press("Escape");
   }
 });

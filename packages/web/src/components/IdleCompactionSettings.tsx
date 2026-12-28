@@ -2,7 +2,7 @@ import {
   IDLE_COMPACTION_DEFAULTS,
   type IdleCompactionPolicy,
   IdleCompactionPolicySchema,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 import { ChevronRight } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { api } from "@/api/client";

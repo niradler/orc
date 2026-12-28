@@ -1,4 +1,8 @@
-import { CHAT_QUESTION_DISMISS_ANSWER, ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import {
+  CHAT_QUESTION_DISMISS_ANSWER,
+  ChatSettingsSchema,
+  type ChatThread,
+} from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatActions, openChatSettings, settingsSection } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
@@ -197,7 +201,9 @@ for (const { width, mainChat } of [
         },
       }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await gotoView(page, "activity");
     await page.goto(mainChat ? "/chat" : "/?chat=open");
@@ -268,9 +274,6 @@ for (const { width, mainChat } of [
         expandedBox.y >= expandedMessages.y + expandedMessages.height - 2,
     ).toBe(true);
     expect(expandedBox?.width).toBe(barBox?.width);
-    await expect(page.getByTestId("chat-send-outcome").filter({ visible: true })).toHaveText(
-      `command_${"tool".repeat(60)} permission pending · sends queue`,
-    );
     // A running turn owns the session: resuming it in a terminal waits for idle.
     await openChatActions(page);
     await expect(
@@ -472,7 +475,9 @@ for (const width of [390, 1440]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "activity");
     await page.goto("/?chat=open");
@@ -627,7 +632,9 @@ for (const width of [390, 1440]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: thread }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: thread }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "activity");
     await page.goto("/?chat=open");
@@ -664,7 +671,7 @@ for (const width of [390, 1440]) {
 
 test("permission defaults persist through Settings reload", async ({ page }) => {
   await gotoView(page, "settings");
-  await settingsSection(page, "chat");
+  await settingsSection(page, "agents", { agentsTab: "chat" });
   const selector = page.getByTestId("chat-permission-mode");
   await selector.selectOption("bypassPermissions");
   await page.getByTestId("chat-settings-save").click();
@@ -674,6 +681,34 @@ test("permission defaults persist through Settings reload", async ({ page }) => 
   await selector.selectOption("default");
   await page.getByTestId("chat-settings-save").click();
 });
+
+for (const width of [1440, 390]) {
+  test(`child session report policy persists through Settings reload at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    const auth = { Authorization: `Bearer ${API_SECRET}` };
+    const initial = (await (await request.get("/api/settings", { headers: auth })).json()) as {
+      chat?: { spawnNotify?: string };
+    };
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await gotoView(page, "settings");
+      await settingsSection(page, "agents", { agentsTab: "chat" });
+      await page.getByTestId("chat-spawn-notify").selectOption("final");
+      await page.getByTestId("chat-settings-save").click();
+      await expect(page.getByTestId("chat-settings-feedback")).toContainText("Chat defaults saved");
+      await page.reload();
+      await settingsSection(page, "agents", { agentsTab: "chat" });
+      await expect(page.getByTestId("chat-spawn-notify")).toHaveValue("final");
+    } finally {
+      await request.patch("/api/settings", {
+        headers: auth,
+        data: { chat: { ...initial.chat, spawnNotify: initial.chat?.spawnNotify } },
+      });
+    }
+  });
+}
 
 test("switching to an ACPX agent keeps its native permission policy", async ({ page, request }) => {
   await request.patch("/api/settings", {

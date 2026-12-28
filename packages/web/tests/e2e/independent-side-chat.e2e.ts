@@ -1,5 +1,6 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSurface, showSessionSection } from "./_chat-ui";
 import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -33,7 +34,7 @@ async function mockThreeChats(page: Page) {
     ],
   };
   const all = [...data.chats, chatC];
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.request().method() === "GET"
       ? route.fulfill({
           json: {
@@ -69,18 +70,22 @@ async function mockThreeChats(page: Page) {
       },
     ],
   };
-  await page.route(`**/api/chat/threads/${resumedId}`, (route) =>
+  await page.route(`**/api/chat/threads/${resumedId}{,?window=tail}`, (route) =>
     route.fulfill({ json: resumedThread }),
   );
-  await page.route(`**/api/chat/threads/${CHAT_C}`, (route) => route.fulfill({ json: chatC }));
+  await page.route(`**/api/chat/threads/${CHAT_C}{,?window=tail}`, (route) =>
+    route.fulfill({ json: chatC }),
+  );
   await page.route(`**/api/chat/threads/${CHAT_C}/live`, (route) => route.fulfill({ status: 204 }));
   return { ...data, chatC };
 }
 
 async function selectInRecents(container: ReturnType<Page["locator"]>, historyId: string) {
-  const recents = container.getByTestId("session-navigation-recents");
-  if ((await recents.getAttribute("aria-selected")) !== "true") await recents.click();
-  await container.locator(`[data-history-id="${historyId}"] button`).first().click();
+  await showSessionSection(container.page(), "recents", container);
+  await container
+    .locator(`[data-history-id="${historyId}"]`)
+    .getByTestId(/^chat-(session-select|resume-thread|resume-live)$/)
+    .click();
 }
 
 test.describe("independent side chat and Chat page", () => {
@@ -95,7 +100,7 @@ test.describe("independent side chat and Chat page", () => {
 
     await expect(pageSurface.getByTestId("chat-panel")).toContainText("Here is the checkout plan.");
 
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await expect(sideSurface.getByTestId("chat-panel")).toBeVisible();
     await expect(pageSurface.getByTestId("chat-panel")).toContainText("Here is the checkout plan.");
 
@@ -212,7 +217,7 @@ test.describe("independent side chat and Chat page", () => {
     await expect(page.getByTestId("session-home")).toContainText("Here is the checkout plan.");
 
     await page.getByTestId("nav-activity").click();
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     const sideSurface = page.getByTestId("side-chat");
     await sideSurface.getByTestId("chat-input").fill("Draft carried across breakpoint");
 
@@ -436,7 +441,7 @@ test.describe("independent side chat and Chat page", () => {
       },
       { chatA: HOME.chatA, chatB: HOME.chatB },
     );
-    await page.route(`**/api/chat/threads/${HOME.chatA}`, async (route) => {
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 250));
       await route.fulfill({ json: data.chats[0] });
     });
@@ -471,7 +476,7 @@ test.describe("independent side chat and Chat page", () => {
     await expect(page).toHaveURL(/\/chat\?/);
     await expect(pageSurface.getByTestId("chat-input")).toHaveValue("Unsaved draft from side");
 
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await expect(sideSurface.getByTestId("chat-panel")).toBeVisible();
     await expect(sideSurface.getByTestId("chat-input")).toHaveValue("");
 

@@ -1,7 +1,12 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { changes } from "@orc/core/changes";
-import type { PreviewOperation, PreviewRequest } from "@orc/core/desktop-preview";
-import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from "@orc/core/errors";
+import { changes } from "@orcai/core/changes";
+import type { PreviewOperation, PreviewRequest } from "@orcai/core/desktop-preview";
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+} from "@orcai/core/errors";
 
 interface Client {
   id: string;

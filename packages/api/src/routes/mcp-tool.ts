@@ -1,8 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ValidationError } from "@orc/core/errors";
-import { getSqlite } from "@orc/db/client";
-import { ScratchpadStore } from "@orc/db/scratchpads";
-import { executeTool, toolDefinitions } from "@orc/mcp/tools";
+import { ValidationError } from "@orcai/core/errors";
+import { getSqlite } from "@orcai/db/client";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { executeTool, toolDefinitions } from "@orcai/mcp/tools";
 import { clientOrigin } from "../lib/client-origin.js";
 import { createRouter } from "../lib/router.js";
 import { scratchpadContentUrls } from "../scratchpad-content.js";

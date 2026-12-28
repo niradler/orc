@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import type { AgentBackend, AgentEvent, SessionOpts } from "@orc/agent-runtime";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import type { AgentBackend, AgentEvent, SessionOpts } from "@orcai/agent-runtime";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import {
   type DeliveryDeps,
   deliverIdleAnswers,

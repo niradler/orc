@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { getSqlite } from "@orc/db/client";
-import { createWorkspaceEnvironment } from "@orc/db/workspaces";
+import { getSqlite } from "@orcai/db/client";
+import { createWorkspaceEnvironment } from "@orcai/db/workspaces";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 

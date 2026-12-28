@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChatEvent, ChatThreadSchema } from "@orc/core/chat";
-import { type HumanRequest, HumanRequestSchema } from "@orc/core/human-requests";
+import { type ChatEvent, ChatThreadSchema } from "@orcai/core/chat";
+import { type HumanRequest, HumanRequestSchema } from "@orcai/core/human-requests";
 import { z } from "zod";
 
 // Opt-in: uses the installed agents and their configured provider credentials.

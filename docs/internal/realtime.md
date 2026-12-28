@@ -44,11 +44,10 @@ publish filesystem changes. Shared checkout watchers are released after the last
 disconnects. SSH checkout watchers use blocking Linux inotify through the Python/SSH
 infrastructure; watcher failures are logged and their connection is retried.
 
-Session discovery runs once initially, then responds to filesystem changes, native
-process-exit notifications, and one-shot activity-expiry deadlines. POSIX process-exit
-notifications require Python 3 with `pidfd_open` (Linux) or `kqueue` (macOS); Windows uses
-PowerShell's native process wait. Watcher failures are logged rather than hidden behind
-periodic refreshes. Scheduled jobs, the agent task loop, timeout sweeps and transport
+Session discovery runs once initially, then responds to filesystem changes, process-exit
+notifications, and one-shot activity-expiry deadlines. Local PID watchers check liveness
+once per second in the daemon without starting helper processes. Remote POSIX watchers
+use Python 3 with `pidfd_open` (Linux) or `kqueue` (macOS). Scheduled jobs, the agent task loop, timeout sweeps and transport
 keepalives retain their separate scheduling roles.
 
 Reverse proxies must allow streaming responses without buffering and keep the connection

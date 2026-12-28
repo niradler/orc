@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 async function openChatWithReply(page: Page): Promise<{
@@ -8,7 +9,7 @@ async function openChatWithReply(page: Page): Promise<{
 }> {
   const prompt = "Respond after 100ms. Reply with exactly: SELECTION-SOURCE.";
   await page.goto("/tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill(prompt);
   await page.getByTestId("chat-send-button").click();
   const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
@@ -142,11 +143,17 @@ test("offers the same actions in the message menu for keyboard use", async ({ pa
   await page.getByTestId("chat-input").fill("");
 
   const trigger = assistant.getByTestId("chat-message-selection-menu");
+  await expect(trigger).toHaveAttribute("data-can-pin", "true");
   await trigger.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByTestId("chat-message-selection-actions");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveCount(4);
+  await expect(menu.getByTestId("chat-message-copy")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("chat-message-fork")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("chat-message-selection-ask")).toBeFocused();
+  await expect(menu.getByTestId("chat-message-pin")).toHaveText("Pin to Inspector");
   await page.keyboard.press("Enter");
 
   const draft = page.getByTestId("chat-input");
@@ -185,6 +192,15 @@ test("saves the selection to a linked scratchpad", async ({ page, request }) => 
 
 test("keeps the toolbar and the menu path inside a phone viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          document.body.dataset.copied = value;
+        },
+      },
+    }),
+  );
   const { assistant, reply } = await openChatWithReply(page);
   await selectReply(reply);
   const toolbar = page.getByTestId("chat-selection-toolbar");
@@ -204,6 +220,10 @@ test("keeps the toolbar and the menu path inside a phone viewport", async ({ pag
   await trigger.click();
   await expect(page.getByTestId("chat-message-selection-actions")).toBeVisible();
   await expect(page.getByTestId("chat-message-selection-copy")).toBeVisible();
+  await page.getByTestId("chat-message-selection-actions").getByTestId("chat-message-copy").click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", /^SELECTION-SOURCE\s*$/);
+  await expect(trigger).toHaveAccessibleName("Copied");
+  await expect(trigger).toHaveAccessibleName("Message actions");
 });
 
 test.describe("touch", () => {
@@ -265,4 +285,36 @@ test.describe("touch", () => {
       expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(44);
     }
   });
+});
+
+test("completed replies keep local actions and inventory when the saved thread cannot refresh", async ({
+  page,
+}) => {
+  await page.goto("/tasks?chat=full");
+  let failed = 0;
+  await page.route(
+    (url) => /^\/api\/chat\/threads\/[^/]+$/.test(url.pathname),
+    (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      failed++;
+      return route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
+    },
+  );
+  await page
+    .getByTestId("chat-input")
+    .fill("Respond after 100ms. Review https://example.org/review");
+  await page.getByTestId("chat-send-button").click();
+  const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+  await expect(assistant).toContainText("example.org");
+  await expect.poll(() => failed).toBeGreaterThan(0);
+  const menu = assistant.getByTestId("chat-message-selection-menu");
+  await expect(menu).toHaveAttribute("data-can-pin", "false");
+  await menu.click();
+  await expect(page.getByTestId("chat-message-selection-copy")).toBeVisible();
+  await expect(page.getByTestId("chat-message-pin")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("session-inspector-toggle").filter({ visible: true }).click();
+  await expect(page.getByTestId("inventory-item").filter({ hasText: "example.org" })).toContainText(
+    "2 references",
+  );
 });

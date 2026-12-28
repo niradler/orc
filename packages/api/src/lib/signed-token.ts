@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { UnauthorizedError } from "@orc/core/errors";
+import { UnauthorizedError } from "@orcai/core/errors";
 import type { z } from "zod";
 
 /**

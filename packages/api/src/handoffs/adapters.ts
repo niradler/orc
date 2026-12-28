@@ -1,7 +1,7 @@
 import { posix, win32 } from "node:path";
-import { ValidationError } from "@orc/core/errors";
-import type { ExecHost } from "@orc/core/exec-host";
-import type { SessionBundle, SessionHandoffRequest } from "@orc/core/session-handoff";
+import { ValidationError } from "@orcai/core/errors";
+import type { ExecHost } from "@orcai/core/exec-host";
+import type { SessionBundle, SessionHandoffRequest } from "@orcai/core/session-handoff";
 import { installOpenCodeSession, validateOpenCodeBundle } from "./opencode-store.js";
 
 export interface ImportedFile {

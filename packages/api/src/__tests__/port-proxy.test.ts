@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { ChatThreadSchema } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import type { PortForward } from "@orc/core/port-proxy";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
-import { executeTool } from "@orc/mcp/tools";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import type { PortForward } from "@orcai/core/port-proxy";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { executeTool } from "@orcai/mcp/tools";
 import { issueAccessToken } from "../lib/access-tokens.js";
 import { portProxy } from "../port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "../port-proxy/ws.js";

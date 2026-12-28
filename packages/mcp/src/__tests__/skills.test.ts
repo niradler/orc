@@ -1,9 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { getUserSkillsDir, readSkill, reloadCache, type SkillFull } from "@orc/core/skill-service";
-import { createTestDb, getSqlite } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import {
+  getUserSkillsDir,
+  readSkill,
+  reloadCache,
+  type SkillFull,
+} from "@orcai/core/skill-service";
+import { createTestDb, getSqlite } from "@orcai/db/client";
 import { executeTool } from "../tools.js";
 
 const originalActiveProject = process.env.ORC_ACTIVE_PROJECT;

@@ -1,5 +1,5 @@
-import type { ChannelInbound } from "@orc/core/channels";
-import { UPLOAD_MAX_FILES } from "@orc/core/session-file-types";
+import type { ChannelInbound } from "@orcai/core/channels";
+import { UPLOAD_MAX_FILES } from "@orcai/core/session-file-types";
 
 type TelegramObject = Record<string, unknown>;
 function object(value: unknown): TelegramObject {

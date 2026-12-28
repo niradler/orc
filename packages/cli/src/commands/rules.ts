@@ -1,20 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { loadConfig } from "@orc/core/config";
-import { runHumanRuleActions } from "@orc/core/human-request-client";
-import { recordLiveSessionEvent } from "@orc/core/live-session";
-import { createRuleAdapter } from "@orc/core/rule-adapter";
-import { runRuleBuiltinActions } from "@orc/core/rule-builtin";
-import { copyRuleTemplate, RULE_CATALOG } from "@orc/core/rule-catalog";
-import { RULE_EVENT_ADAPTERS } from "@orc/core/rule-events";
-import type { RuleHookBackend } from "@orc/core/rule-hooks";
-import { sessionMessageContext } from "@orc/core/session-messages";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { RuleStore } from "@orc/db/rules";
-import { SessionMessageStore } from "@orc/db/session-messages";
-import { createOrcClient } from "@orc/sdk";
+import { loadConfig } from "@orcai/core/config";
+import { runHumanRuleActions } from "@orcai/core/human-request-client";
+import { recordLiveSessionEvent } from "@orcai/core/live-session";
+import { createRuleAdapter } from "@orcai/core/rule-adapter";
+import { runRuleBuiltinActions } from "@orcai/core/rule-builtin";
+import { copyRuleTemplate, RULE_CATALOG } from "@orcai/core/rule-catalog";
+import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
+import type { RuleHookBackend } from "@orcai/core/rule-hooks";
+import { sessionMessageContext } from "@orcai/core/session-messages";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { RuleStore } from "@orcai/db/rules";
+import { SessionMessageStore } from "@orcai/db/session-messages";
+import { createOrcClient } from "@orcai/sdk";
 import { Command } from "commander";
 
 function output(result: { data: unknown; error: { error: string } | null }): void {
@@ -178,9 +178,9 @@ export function rulesCommand(): Command {
     .action((backend, opts) => {
       if (!Object.hasOwn(RULE_EVENT_ADAPTERS, backend)) throw new Error("Unsupported hook backend");
       const packageEnforced: Record<string, string> = {
-        pi: "Pi enforces ORC rules through the @orc/pi package; no hook install needed",
+        pi: "Pi enforces ORC rules through the @orcai/pi package; no hook install needed",
         opencode:
-          "OpenCode enforces ORC rules through the @orc/opencode plugin; no hook install needed",
+          "OpenCode enforces ORC rules through the @orcai/opencode plugin; no hook install needed",
       };
       if (Object.hasOwn(packageEnforced, backend)) throw new Error(packageEnforced[backend]);
       const hookTimeout = Number(opts.timeoutSeconds);

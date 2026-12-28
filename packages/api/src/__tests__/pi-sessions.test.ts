@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { nativeChatAgent } from "@orc/core/chat";
-import { loadConfig } from "@orc/core/config";
-import { hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
-import { writeRegistration } from "@orc/core/live-session";
-import { getSqlite } from "@orc/db/client";
+import { nativeChatAgent } from "@orcai/core/chat";
+import { loadConfig } from "@orcai/core/config";
+import { hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
+import { writeRegistration } from "@orcai/core/live-session";
+import { getSqlite } from "@orcai/db/client";
 import { runSync } from "../session-watcher.js";
 import { withLifecycle } from "../sessions/lifecycle.js";
 import { parsePiSession, piAdapter, piSessionRoots } from "../sessions/pi.js";
@@ -59,6 +59,7 @@ test("should import native Pi identity, name, usage and transcript while isolati
           message: {
             role: "toolResult",
             toolCallId: "call",
+            isError: true,
             content: [{ type: "text", text: "Read result" }],
           },
         }),
@@ -86,9 +87,54 @@ test("should import native Pi identity, name, usage and transcript while isolati
       name: "read",
       input: '{"path":"README.md"}',
       result: "Read result",
+      isError: true,
     });
     expect(JSON.stringify(transcript)).toContain("[Image]");
     expect(JSON.stringify(transcript)).not.toContain("private image bytes");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("should index an already imported Pi transcript outside the current scan roots", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orc-pi-backfill-"));
+  const transcriptPath = join(root, "registered.jsonl");
+  const timestampDate = new Date(timestamp);
+  try {
+    writeFileSync(
+      transcriptPath,
+      log([
+        header,
+        entry("u", null, { type: "message", message: { role: "user", content: "Count tokens" } }),
+        entry("a", "u", {
+          type: "message",
+          message: { role: "assistant", content: "Counted", usage: { input: 100, output: 23 } },
+        }),
+      ]),
+    );
+    const [record] = await piAdapter(join(root, "empty-scan-root")).list(
+      new Map([
+        [
+          nativeId,
+          {
+            lastActivityMs: timestampDate.getTime(),
+            tokensUsed: null,
+            usageVersion: 0,
+            session: {
+              externalId: nativeId,
+              backend: "pi",
+              title: "Registered session",
+              status: "stopped",
+              createdAt: timestampDate,
+              lastActivityAt: timestampDate,
+              transcriptPath,
+            },
+          },
+        ],
+      ]),
+    );
+    expect(record?.transcriptPath).toBe(transcriptPath);
+    expect(await record?.usage?.()).toMatchObject({ tokens: 123 });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

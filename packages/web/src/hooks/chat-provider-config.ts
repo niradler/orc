@@ -1,6 +1,6 @@
-import type { ChatSettings } from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import type { ProviderProfile } from "@orc/core/providers";
+import type { ChatSettings } from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import type { ProviderProfile } from "@orcai/core/providers";
 
 export type ProviderDrafts = Record<string, { model: string; options?: ChatAgentOptions }>;
 

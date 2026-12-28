@@ -1,6 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { copyFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
-import { showSessionSection } from "./_chat-ui";
-import { API_SECRET } from "./_helpers";
+import { openChatSurface, showSessionSection } from "./_chat-ui";
+import { API_SECRET, repoRoot } from "./_helpers";
 import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
 
@@ -77,7 +82,9 @@ for (const width of [1440, 390])
       await expect(page.getByTestId("chat-header-actions")).toBeHidden();
 
       list = await sessionList(page, narrow);
-      await row(list, `chat:${HOME.chatB}`).locator("button").first().click();
+      await row(list, `chat:${HOME.chatB}`)
+        .getByTestId(/^chat-(session-select|resume-thread)$/)
+        .click();
       await expect(page.getByText("Three billing bugs are open.").first()).toBeVisible();
       await expect(page).not.toHaveURL(/sessionTerminal=/);
       await expect(page.getByTestId("session-terminal")).toBeHidden();
@@ -103,7 +110,7 @@ for (const width of [1440, 390])
       await expect(page).toHaveURL(/inspector=overview/);
       const inspector = page.getByTestId("session-inspector");
       await expect(inspector).toBeVisible();
-      await expect(inspector.getByTestId("session-inspector-host")).toContainText("local");
+      await expect(inspector.getByTestId("session-inspector-host")).toHaveCount(0);
       await expect(inspector.getByTestId("session-inspector-folder")).toContainText(
         "/home/demo/acme-shop",
       );
@@ -195,8 +202,11 @@ for (const width of [1440, 390])
     });
 
     test("opens from Activity Sessions and leaving returns to that page", async ({ page }) => {
-      await mockSessionHome(page);
+      await mockSessionHome(page, Date.now(), true);
       await page.goto("/activity?project=all");
+      const billing = page.getByTestId("activity-session-group").filter({ hasText: "billing-api" });
+      await expect(billing).toContainText("6 live");
+      await billing.screenshot({ path: test.info().outputPath(`activity-live-${width}.png`) });
       await page
         .locator(`[data-testid="activity-session-link"][data-session-id="${HOME.codexLive}"]`)
         .click();
@@ -204,7 +214,9 @@ for (const width of [1440, 390])
       await expect(page.getByTestId("session-view")).toHaveCount(0);
 
       const list = await sessionList(page, narrow);
-      await row(list, `chat:${HOME.chatA}`).locator("button").first().click();
+      await row(list, `chat:${HOME.chatA}`)
+        .getByTestId(/^chat-(session-select|resume-thread)$/)
+        .click();
       await expect(page.getByText("Here is the checkout plan.").first()).toBeVisible();
 
       // The chat page has no close button: Back walks out through its
@@ -274,7 +286,9 @@ for (const width of [1440, 390])
         .click();
       await expect(page.getByText("Resumed.").first()).toBeVisible();
       const list = await sessionList(page, width < 1280);
-      await row(list, `chat:${HOME.chatA}`).locator("button").first().click();
+      await row(list, `chat:${HOME.chatA}`)
+        .getByTestId(/^chat-(session-select|resume-thread)$/)
+        .click();
       await expect(
         page.getByTestId("session-project-breadcrumb").filter({ visible: true }),
       ).toHaveText("Shop");
@@ -369,7 +383,7 @@ test("leaving the phone chat page with Back keeps history as it was before openi
   await mockSessionHome(page);
   await page.goto("/activity?project=all");
   await page.goto("/tasks?project=all");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("session-home")).toBeVisible();
   // Chat is a regular page on the phone: no close button, Back leaves it.
   await expect(page.getByTestId("chat-close-button")).toHaveCount(0);
@@ -417,8 +431,7 @@ test("breadcrumb uses recorded project ownership and unlinked terminal state sta
   await expect(unknown.getByTestId("chat-session-status")).toHaveAttribute("aria-label", /Unknown/);
   await showSessionSection(page, "recents");
   await row(page.getByTestId("chat-session-list"), `chat:${HOME.chatB}`)
-    .locator("button")
-    .first()
+    .getByTestId(/^chat-(session-select|resume-thread)$/)
     .click();
   await expect(page.getByTestId("session-project-breadcrumb").filter({ visible: true })).toHaveText(
     "Unknown project",
@@ -572,6 +585,7 @@ for (const width of [1440, 390])
       );
       await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.getByTestId("inventory-grouped").click();
       const links = page.getByTestId("session-inspector-artifacts");
       await expect(links).toBeVisible();
       const issues = links.getByTestId("session-inspector-github-issues");
@@ -645,6 +659,162 @@ for (const width of [1440, 390])
   }
 
 for (const width of [1440, 390]) {
+  test(`outside chat file opens read-only without desktop at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const { chats } = await mockSessionHome(page);
+    const target = "/home/demo/reports/summary.html";
+    chats[0].messages[1].content = `Review the report at \`${target}${width === 390 ? "#L42" : ":42"}\`.`;
+    await page.route(/\/api\/terminals\/[^/]+\/files\/resolve\?/, (route) =>
+      route.fulfill({ status: 400, json: { error: `${target} is outside this checkout` } }),
+    );
+    await page.route(/\/api\/desktop-preview\/file\?/, (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("session_id")).toBe(HOME.chatA);
+      expect(params.get("target")).toBe(target);
+      return route.fulfill({
+        json: {
+          kind: "text",
+          path: target,
+          root: "/home/demo/reports",
+          host: null,
+          editable: false,
+          content: `${"<!-- Daily report -->\n".repeat(41)}<h1>Order summary</h1>`,
+        },
+      });
+    });
+    await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+    await page.getByTestId("chat-file-link").first().click();
+    const viewer = page.getByTestId("outside-file");
+
+    await expect(viewer).toContainText("Read-only");
+    await expect(viewer.getByTestId("preview-filename")).toHaveText("summary.html");
+    await expect(page).toHaveURL(/line=42/);
+    await expect(viewer).toContainText("<h1>Order summary</h1>");
+    await expect(viewer.locator(".cm-activeLine")).toContainText("Order summary");
+    await expect(viewer.getByTestId("code-editor")).toHaveAttribute("data-read-only", "true");
+    await page.screenshot({ path: test.info().outputPath(`outside-${width}.png`) });
+    if (width === 1440) {
+      await page.evaluate(() =>
+        window.dispatchEvent(new StorageEvent("storage", { key: "orc_theme", newValue: "light" })),
+      );
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await page.screenshot({
+        animations: "disabled",
+        path: test.info().outputPath("outside-light.png"),
+      });
+    }
+    await expect(viewer.locator('[contenteditable="true"],iframe')).toHaveCount(0);
+  });
+
+  test(`a comparison file URL opens read-only from the saved chat at ${width}px`, async ({
+    page,
+  }, info) => {
+    const cwd = info.outputPath("workspace");
+    await mkdir(cwd, { recursive: true });
+    execFileSync("git", ["init", "--quiet", cwd], { windowsHide: true, timeout: 10000 });
+    const desktop = info.outputPath("real1440-pair.png");
+    const phone = info.outputPath("Phone #1 %20.png");
+    await copyFile(join(repoRoot(), "packages/web/public/icon-192.png"), desktop);
+    await copyFile(join(repoRoot(), "packages/web/public/icon-512.png"), phone);
+    const target = pathToFileURL(width === 390 ? phone : desktop).href;
+    const id = crypto.randomUUID();
+    const thread = {
+      id,
+      cwd,
+      title: "Visual review",
+      config: ChatSettingsSchema.parse({}),
+      host: null,
+      runtimeId: null,
+      backend: "codex-cli",
+      sourceId: null,
+      updatedAt: Date.now(),
+      messages: [
+        {
+          id: "comparison",
+          role: "assistant",
+          timestamp: Date.now(),
+          content: `[Desktop comparison](${pathToFileURL(desktop)}) · [Phone comparison](${pathToFileURL(phone)})`,
+        },
+      ],
+    };
+    execFileSync(
+      "bun",
+      [
+        "-e",
+        'import {getSqlite} from "./packages/db/src/client.ts";import {ChatStore} from "./packages/db/src/chat.ts";new ChatStore(getSqlite()).save(JSON.parse(process.argv[1]));',
+        JSON.stringify(thread),
+      ],
+      { cwd: repoRoot(), timeout: 10000, windowsHide: true },
+    );
+    await page.addInitScript((secret) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+    }, API_SECRET);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto(`/chat?project=all&chatThread=${id}`);
+    const response = page.waitForResponse((r) =>
+      new URL(r.url()).pathname.endsWith("/files/resolve"),
+    );
+    await page
+      .getByTestId("chat-file-link")
+      .filter({ hasText: width === 390 ? "Phone comparison" : "Desktop comparison" })
+      .click();
+    expect(new URL((await response).url()).searchParams.get("target")).toBe(target);
+    const viewer = page.getByTestId("outside-file");
+    await expect(viewer.getByRole("img")).toHaveJSProperty(
+      "naturalWidth",
+      width === 390 ? 512 : 192,
+    );
+    await expect(viewer).toContainText("Read-only");
+    await expect(page.getByTestId("file-save")).toHaveCount(0);
+    const name = viewer.getByTestId("preview-filename");
+    await expect(name).toHaveText(width === 390 ? "Phone #1 %20.png" : "real1440-pair.png");
+    await expect(viewer).not.toContainText("file://");
+    await page.screenshot({ path: info.outputPath(`comparison-${width}.png`) });
+    if (width === 390) await name.click();
+    else await name.press("Enter");
+    const path = page.getByTestId("preview-full-path");
+    await expect(path).toHaveText((width === 390 ? phone : desktop).replaceAll("\\", "/"));
+    await page.keyboard.press("Escape");
+    await expect(path).toBeHidden();
+    await expect(name).toBeFocused();
+  });
+
+  test(`outside chat file shows images and access errors at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const { chats } = await mockSessionHome(page);
+    const path = "/home/demo/reports/chart.png";
+    chats[0].messages[1].content = `See \`${path}\`.`;
+    await page.route(/\/api\/terminals\/[^/]+\/files\/resolve\?/, (route) =>
+      route.fulfill({ status: 400, json: { error: `${path} is outside this checkout` } }),
+    );
+    let denied = false;
+    await page.route(/\/api\/desktop-preview\/file\?/, (route) =>
+      denied
+        ? route.fulfill({ status: 400, json: { error: "File exceeds preview size limit" } })
+        : route.fulfill({
+            json: {
+              kind: "image",
+              path,
+              content:
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+              editable: false,
+            },
+          }),
+    );
+    const open = async () => {
+      await page.goto(`/chat?project=all&chatThread=${HOME.chatA}`);
+      await page.getByTestId("chat-file-link").first().click();
+    };
+    await open();
+    const viewer = page.getByTestId("outside-file");
+    await expect(viewer.getByRole("img")).toHaveJSProperty("naturalWidth", 1);
+    await viewer.getByRole("button", { name: "Close preview" }).click();
+    await expect(viewer).toBeHidden();
+    denied = true;
+    await open();
+    await expect(viewer.getByRole("alert")).toHaveText("File exceeds preview size limit");
+  });
+
   test(`@sanity a plain chat file path opens the Inspector Files tab at ${width}px`, async ({
     page,
   }) => {
@@ -658,6 +828,11 @@ for (const width of [1440, 390]) {
     const paths = ["readme.md", "./readme.md", `${root}/readme.md`];
     chats[0].messages[1].content = `See ${paths[0]}, ${paths[1]}, or \`${paths[2]}\`.`;
     const opened: string[] = [];
+    const resolved: string[] = [];
+    await page.route(/\/api\/terminals\/[^/]+\/files\/resolve\?/, (route) => {
+      resolved.push(new URL(route.request().url()).searchParams.get("target") ?? "");
+      return route.fulfill({ json: { path: "readme.md", directory: false } });
+    });
     await page.route(/\/api\/terminals\/[^/]+\/files(?:\?|$)/, (route) => {
       const path = new URL(route.request().url()).searchParams.get("path") ?? "";
       if (path) opened.push(path);
@@ -688,6 +863,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/inspector=files/);
       await expect(page.getByTestId("file-preview")).toContainText("Checkout guide");
     }
+    expect(resolved).toEqual(paths);
     expect(opened).toEqual(paths.map(() => "readme.md"));
     const preview = page.getByTestId("file-preview");
     const fileHeader = page.getByTestId("file-preview-header");
@@ -944,6 +1120,7 @@ for (const width of [1440, 390]) {
     );
     await viewer.getByRole("button", { name: "Close viewer" }).click();
     await page.goto(`/chat?project=all&chatThread=${HOME.chatA}&inspector=overview`);
+    await page.getByTestId("inventory-grouped").click();
     const gallery = page.getByTestId("session-inspector-images");
     await expect(gallery).toBeVisible();
     await expect(gallery.getByTestId("session-image-thumbnail").first()).toBeHidden();

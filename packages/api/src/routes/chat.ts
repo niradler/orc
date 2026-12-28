@@ -5,23 +5,32 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   type AgentSession,
   type AgentUnexpectedExit,
+  agentEventSize,
   backendSupportsToolAllowlist,
+  beginManagerTurn,
+  boundAgentEvent,
   chatBackendFor,
   createBackend,
   discoverAgentCommands,
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
+  NativeSessionUnavailableError,
   type PromptCacheObservation,
   type RuleGap,
   type SessionOpts,
   SteerNotConsumedError,
   sessionRules,
   UNKNOWN_CAPABILITIES,
-} from "@orc/agent-runtime";
-import { readAgent, renderAgentInstructions } from "@orc/core/agent-service";
-import { changes } from "@orc/core/changes";
+} from "@orcai/agent-runtime";
+import { optionsExceedRank, permissionModeRank } from "@orcai/core/agent-run";
+import { readAgent, renderAgentInstructions } from "@orcai/core/agent-service";
+import { changes } from "@orcai/core/changes";
 import {
   AGENT_COMMAND_PATTERN,
+  ASSISTANT_ID,
+  type AssistantSelection,
+  AssistantSettingsResponseSchema,
+  AssistantSettingsSchema,
   appendChatActivity,
   CHAT_HISTORY_PAGE_SIZE,
   CHAT_PROVIDER_REFS_MAX,
@@ -36,6 +45,7 @@ import {
   ChatFilesSchema,
   ChatHistoryPageSchema,
   type ChatLostBackgroundWorkItem,
+  ChatLostBackgroundWorkItemSchema,
   type ChatMessage,
   ChatMessageSchema,
   ChatModelSchema,
@@ -48,6 +58,7 @@ import {
   type ChatSpawn,
   type ChatThread,
   ChatThreadSchema,
+  ChatToolSchema,
   type ChatTurn,
   ChatWorkspaceSchema,
   chatAnswerText,
@@ -55,45 +66,47 @@ import {
   nativeChatAgent,
   nativeChatResumeUnavailableReason,
   ownsChatActivity,
-} from "@orc/core/chat";
-import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
-import { expandChatCommands } from "@orc/core/chat-commands";
+} from "@orcai/core/chat";
+import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
+import { expandChatCommands } from "@orcai/core/chat-commands";
 import {
   type ChatTurnContext,
   ChatTurnContextSchema,
   VOICE_TURN_INSTRUCTION,
   withOrcContext,
-} from "@orc/core/chat-context";
-import { chatTurnLeaseIsLive } from "@orc/core/chat-lease";
+} from "@orcai/core/chat-context";
+import { chatTurnLeaseIsLive } from "@orcai/core/chat-lease";
 import {
   ChatAgentOptionsMapSchema,
   unsupportedPermissionMode,
   withChatEffort,
-} from "@orc/core/chat-options";
-import { canonicalAgentId, codingAgent, supportsModelDiscovery } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
+} from "@orcai/core/chat-options";
+import { canonicalAgentId, codingAgent, supportsModelDiscovery } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
 import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
   OrcError,
   ValidationError,
-} from "@orc/core/errors";
+} from "@orcai/core/errors";
 import {
   execHostFor,
   hostAlias,
   hostHome,
   hostRuntime,
+  hostWorkingDir,
   listHostEntries,
   resolveExecHost,
   resolveProjectHost,
-} from "@orc/core/exec-host";
-import { GithubIssueUrlSchema, githubIssueReference } from "@orc/core/github-sync";
-import { userHome } from "@orc/core/home";
-import { createLogger } from "@orc/core/logger";
-import { notificationTitle } from "@orc/core/notifications";
-import { AgentSetupSchema } from "@orc/core/package-launch";
-import { SecretRefsMapSchema } from "@orc/core/project-secrets";
+} from "@orcai/core/exec-host";
+import { GithubIssueUrlSchema, githubIssueReference } from "@orcai/core/github-sync";
+import { orcHome, userHome } from "@orcai/core/home";
+import { legacyMemoryDigestPrompt, RoutineSchema } from "@orcai/core/job-actions";
+import { createLogger } from "@orcai/core/logger";
+import { notificationTitle } from "@orcai/core/notifications";
+import { AgentSetupSchema } from "@orcai/core/package-launch";
+import { SecretRefsMapSchema } from "@orcai/core/project-secrets";
 import {
   agentDefaultHome,
   providerChatDefaults,
@@ -102,41 +115,48 @@ import {
   providerRevision,
   readProviderSettings,
   storedProviderProfiles,
-} from "@orc/core/provider-service";
-import { ProviderIdSchema } from "@orc/core/providers";
-import type { PushMessage } from "@orc/core/push";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
+} from "@orcai/core/provider-service";
+import { ProviderIdSchema } from "@orcai/core/providers";
+import type { PushMessage } from "@orcai/core/push";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
 import {
   type SessionFile,
   UPLOAD_MAX_BYTES,
   UPLOAD_MAX_FILES,
   type UploadFile,
-} from "@orc/core/session-file-types";
-import { storeSessionFiles, uploadPrompt } from "@orc/core/session-files";
+} from "@orcai/core/session-file-types";
+import { storeSessionFiles, uploadPrompt } from "@orcai/core/session-files";
 import {
+  DEFAULT_SESSION_NOTIFY,
   SESSION_MESSAGE_HOP_LIMIT,
   SESSION_SPAWN_HOURLY_LIMIT,
   type SessionDelivery,
   type SessionMessageSender,
   type SessionSpawn,
   type SessionStatus,
+  type SessionTurnOrigin,
   type SessionUpdate,
-} from "@orc/core/session-messages";
-import { renderSkillInstructions } from "@orc/core/skill-service";
-import { AgentCapabilitiesSchema } from "@orc/core/types";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
-import { notificationProjectLabel } from "@orc/db/notification-producers";
-import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
-import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions, projects, session_handoffs, tasks } from "@orc/db/schema";
-import { SessionMessageStore } from "@orc/db/session-messages";
-import { SkillHistory } from "@orc/db/skill-history";
+  sessionMessageContext,
+  spawnDirectionalPreamble,
+} from "@orcai/core/session-messages";
+import { renderSkillInstructions } from "@orcai/core/skill-service";
+import { AgentCapabilitiesSchema } from "@orcai/core/types";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
+import { upgradeMemoryDigests } from "@orcai/db/memories";
+import { notificationProjectLabel } from "@orcai/db/notification-producers";
+import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
+import { RuleStore } from "@orcai/db/rules";
+import { gateway_sessions, projects, session_handoffs, tasks } from "@orcai/db/schema";
+import { SessionMessageStore } from "@orcai/db/session-messages";
+import { SkillHistory } from "@orcai/db/skill-history";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { heartbeatJob, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import { searchCheckoutFiles } from "../git/files.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
 import { queuedAnswers } from "../human-request-delivery.js";
@@ -145,6 +165,7 @@ import { createRouter } from "../lib/router.js";
 import { unbufferedSSE } from "../lib/sse.js";
 import { isDraining } from "../lifecycle.js";
 import {
+  answerChatNotification,
   recordChatNotification,
   resolveChatNotification,
   retireChatNotifications,
@@ -152,11 +173,41 @@ import {
 import { notify, truncate } from "../push/service.js";
 import { parseRemoteTarget, startRemoteChat } from "../remote-hosts.js";
 import { LIVE_CHAT_ID, liveRunFields, settleStaleRun } from "../session-watcher.js";
+import {
+  agentProfileTools,
+  BUILTIN_PROFILE,
+  inventoryInstructions,
+  inventoryTools,
+  requireProfile,
+  saveAgentSettings,
+} from "../sessions/agent-definitions.js";
+import { scheduleSessionIndexing } from "../sessions/archive-local.js";
+import {
+  assistantConfig,
+  assistantDefinition,
+  assistantLaunch,
+  assistantProject,
+  assistantProvider,
+  assistantSessionIds,
+  assistantSettings,
+  assistantStartup,
+  assistantState,
+  HANDOFF_PROMPT,
+  handoffBody,
+  handoffBriefing,
+  handoffEvidence,
+  handoffMissing,
+  handoffTrigger,
+  saveAssistantSettings,
+  saveAssistantState,
+} from "../sessions/assistant.js";
 import { listSessionAssociations, updateSessionAssociation } from "../sessions/associations.js";
 import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
-import { isClaudeProcessName } from "../sessions/claude.js";
+import { initialChatTitle } from "../sessions/chat-title.js";
+import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
+import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
   childWorkCounts,
@@ -164,6 +215,7 @@ import {
   lastReply,
   notifySpawner,
   requireAncestor,
+  sessionRelationship,
   spawnChain,
 } from "../sessions/control.js";
 import {
@@ -177,16 +229,22 @@ import {
   issueSessionIds,
   issueStarterPrompt,
 } from "../sessions/issue-start.js";
+import { ModelCatalogCache } from "../sessions/model-catalog.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
-import { resolveSessionRef } from "../sessions/resolve.js";
-import { readTranscriptBytes, type TranscriptTurn } from "../sessions/transcript.js";
+import { nativeLaunchFamily, resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
+import {
+  parseTranscriptBytes,
+  readTranscriptBytes,
+  type TranscriptTurn,
+} from "../sessions/transcript.js";
 import { loadTranscriptBytes, transcriptCacheKey } from "../sessions/transcript-source.js";
 import { activeTurns, type ChatTarget, registerChatControl, turnKey } from "../sessions/turns.js";
 import { selectedTerminalHost } from "../terminals/host.js";
 import { launchDeps, sessionDirDeps } from "../terminals/service.js";
 import { voiceNotice } from "../voice.js";
-import { workspaceLaunch } from "../workspaces/service.js";
+import { projectFolderOn, workspaceLaunch } from "../workspaces/service.js";
+import { createRoutineJob } from "./jobs.js";
 
 const logger = createLogger("api:chat");
 
@@ -218,7 +276,9 @@ const response = {
 };
 const store = () => new ChatStore(getSqlite());
 const sessionGrants = new Map<string, Set<string>>();
+type ChatFrame = string | Extract<ChatEvent, { type: "text" }>;
 interface ChatRun {
+  desktopClientId?: string | undefined;
   session: AgentSession | null;
   permissions: Map<string, string>;
   questions: Map<string, ChatQuestion>;
@@ -242,10 +302,10 @@ interface ChatRun {
   finalized: Promise<void>;
   markFinalized: () => void;
   /** Events that reconstruct the live turn; earlier prose is already stored. */
-  events: string[];
+  events: ChatFrame[];
   /** Still-pending prompts, re-emitted on attach so a replay cutoff never hides one. */
   pending: Map<string, ChatEvent>;
-  listeners: Set<(data: string | null) => void>;
+  listeners: Set<(data: ChatFrame | null) => void>;
   stop: () => void;
   /** Stop was requested; the turn stays in `runs` until it drains. */
   stopping?: boolean;
@@ -260,10 +320,13 @@ interface ChatRun {
   /** Freeze the prose streamed so far as its own assistant message, before `beforeId`. */
   sealAssistant?: (beforeId?: string) => ChatMessage | undefined;
   /** Undo a seal whose human message was refused, when no later interjection owns it. */
+  checkpoint?: () => void;
   unsealAssistant?: (sealed: ChatMessage, beforeId: string) => void;
   settleHeld?: () => Promise<void>;
 }
 const runs = new Map<string, ChatRun>();
+// Each save rewrites the thread as JSON. Bound its growth independently of provider context.
+const MAX_CHAT_HISTORY_CHARS = 20_000_000;
 
 /**
  * A turn is stopped after `idleMs` without any agent event, re-checking every
@@ -287,7 +350,7 @@ const turnLimits = {
   shutdownStopMs: 3_000,
   /** How long a confirmed push waits for the running turn to stop and finalize. */
   confirmBusyGraceMs: 12_000,
-  residentIdleMs: 15 * 60000,
+  residentIdleMs: 2 * 60000,
 };
 export function setChatTurnLimits(limits: Partial<typeof turnLimits>): () => void {
   const previous = { ...turnLimits };
@@ -304,8 +367,16 @@ type ResidentSessionEntry = {
   idleCompaction?: { timer: ReturnType<typeof setTimeout>; dueAt: number };
 };
 
-const MAX_RESIDENT_SESSIONS = 16;
+const MAX_RESIDENT_SESSIONS = 2;
 const residentSessions = new Map<string, ResidentSessionEntry>();
+// Only the immediately preceding successful native turn can supply the route.
+// Keep a bounded digest in this daemon, never a stored copy of a dashboard URL.
+const deliveredRoutes = new Map<string, string>();
+function routeDigest(thread: ChatThread, epoch: number, context: ChatTurnContext) {
+  return createHash("sha256")
+    .update(JSON.stringify([epoch, thread.backend, thread.host, thread.runtimeId, context.route]))
+    .digest("hex");
+}
 let residentReaper: ReturnType<typeof setInterval> | null = null;
 let drainingChatTurns = false;
 
@@ -321,6 +392,7 @@ function residentFingerprint(thread: ChatThread, opts: SessionOpts): string {
     permissionMode: opts.permissionMode ?? null,
     autoApprove: opts.autoApprove ?? false,
     toolAllowlist: opts.toolAllowlist ?? null,
+    toolAllowlistPolicy: opts.toolAllowlistPolicy ?? null,
     orcMcp: opts.orcMcp ?? null,
     orcMcpMode: opts.orcMcpMode ?? null,
     orcMcpProject: opts.orcMcpProject ?? null,
@@ -435,7 +507,7 @@ function parkResidentSession(
     let oldestKey: string | null = null;
     let oldestIdle = Number.POSITIVE_INFINITY;
     for (const [key, candidate] of residentSessions) {
-      if (candidate.session.canStopRuntime?.() === false) continue;
+      if (candidate.idleCompaction || candidate.session.canStopRuntime?.() === false) continue;
       if (candidate.idleSince < oldestIdle) {
         oldestIdle = candidate.idleSince;
         oldestKey = key;
@@ -445,6 +517,54 @@ function parkResidentSession(
   }
   const unsubscribe =
     session.onUnexpectedExit?.((info) => handleIdleResidentExit(threadId, info)) ?? (() => {});
+  // A notification can arrive while the previous lease is still being saved.
+  // Wait for that fence (or a worker slot) before adopting the provider's turn.
+  const wake = async () => {
+    while (residentSessions.get(threadId) === entry && !drainingChatTurns) {
+      const previous = threadRun(threadId)?.[1];
+      if (previous || runs.size >= 4) {
+        await (previous?.finalized ?? Promise.race([...runs.values()].map((run) => run.finalized)));
+        continue;
+      }
+      const thread = store().get(threadId);
+      if (!thread || thread.runtimeId !== session.getRuntimeSessionId?.()) return;
+      await beginTurn(thread, "", { background: entry, origin: "system" });
+      return;
+    }
+  };
+  const syncTasks = () => {
+    if (
+      residentSessions.get(threadId) !== entry ||
+      threadRun(threadId) ||
+      !session.runningBackgroundTasks
+    )
+      return;
+    const thread = store().get(threadId);
+    if (
+      !thread?.turn ||
+      !["completed", "failed"].includes(thread.turn.status) ||
+      thread.runtimeId !== session.getRuntimeSessionId?.()
+    )
+      return;
+    const items = activeBackgroundItems(session.runningBackgroundTasks());
+    if (JSON.stringify(items) === JSON.stringify(thread.turn.backgroundTasks ?? [])) return;
+    thread.turn.backgroundTasks = items.length ? items : undefined;
+    store().saveTurn(thread, thread.turn.epoch ?? 0);
+    changes.publish("sessions");
+  };
+  const unsubscribeWake = session.onResidentEvent?.((event) => {
+    if (event === "tasks") {
+      try {
+        syncTasks();
+      } catch (error) {
+        logger.warn("Could not save resident work", { threadId, error });
+      }
+      return;
+    }
+    void wake().catch((error) =>
+      logger.warn("Could not attach background turn", { threadId, error }),
+    );
+  });
   const entry: ResidentSessionEntry = {
     session,
     fingerprint,
@@ -452,6 +572,7 @@ function parkResidentSession(
     idleSince: Date.now(),
     unsubExit: () => {
       clearTimeout(entry.idleCompaction?.timer);
+      unsubscribeWake?.();
       unsubscribe();
     },
   };
@@ -564,6 +685,139 @@ function armIdleCompaction(thread: ChatThread, cache: PromptCacheObservation | u
   entry.idleCompaction = { timer, dueAt: window.dispatchAt };
 }
 
+const assistantHandoffTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function armAssistantHandoff(
+  thread: ChatThread,
+  usage: ChatTurn["usage"] | undefined,
+  cache: PromptCacheObservation | undefined,
+  compacted: boolean,
+  restoring = false,
+): void {
+  clearTimeout(assistantHandoffTimers.get(thread.id));
+  assistantHandoffTimers.delete(thread.id);
+  if (!thread.assistant || thread.assistant.handoff) return;
+  const { settings } = assistantSettings(thread.assistant.id);
+  const trigger = handoffTrigger(
+    {
+      context_tokens:
+        usage?.context_tokens ?? Math.ceil(JSON.stringify(thread.messages).length / 4),
+      context_window: usage?.context_window ?? 200_000,
+    },
+    settings,
+    compacted,
+  );
+  logger.info("Assistant handoff check", { threadId: thread.id, usage, trigger });
+  if (!trigger) return;
+  const idleMs = settings.idleSeconds * 1000;
+  const expiry = cache?.expiresNoEarlierThan;
+  const lead = idleCompactionPolicy(loadConfig().idle_compaction, thread).lead_seconds * 1000;
+  const delay = restoring
+    ? idleMs
+    : trigger !== "idle"
+      ? 0
+      : expiry !== undefined
+        ? Math.max(0, Math.min(idleMs, expiry - lead - Date.now()))
+        : idleMs;
+  const messageCount = thread.messages.length;
+  const timer = setTimeout(() => {
+    assistantHandoffTimers.delete(thread.id);
+    void runAssistantHandoff(thread.id, trigger, messageCount).catch((error) =>
+      logger.warn("Assistant handoff stopped", {
+        threadId: thread.id,
+        reason: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }, delay);
+  timer.unref();
+  assistantHandoffTimers.set(thread.id, timer);
+}
+
+export function rearmAssistantHandoff(instanceId = ASSISTANT_ID): void {
+  const latest = store().latestAssistant(instanceId);
+  const last = latest?.messages.at(-1);
+  if (!latest?.assistant || latest.assistant.handoff || last?.role !== "assistant") return;
+  armAssistantHandoff(latest, last.turn?.usage, undefined, false, true);
+}
+
+export async function runAssistantHandoff(
+  threadId: string,
+  trigger: "idle" | "burst" | "compact",
+  messageCount?: number,
+  retried = false,
+): Promise<ChatThread["assistant"] | undefined> {
+  const initial = store().get(threadId);
+  if (
+    !initial?.assistant ||
+    initial.assistant.handoff ||
+    threadRun(threadId) ||
+    store().latestAssistant(initial.assistant.id)?.id !== threadId ||
+    (messageCount !== undefined && initial.messages.length !== messageCount)
+  )
+    return initial?.assistant;
+  const evidence = handoffEvidence(initial.messages);
+  let prompt = HANDOFF_PROMPT;
+  let best: { text: string; missing: string[]; attempt: number } | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const thread = store().get(threadId);
+    if (
+      !thread?.assistant ||
+      (attempt > 0 && store().latestAssistant(thread.assistant.id)?.id !== threadId)
+    )
+      break;
+    const before = thread.messages.length;
+    const started = await beginTurn(thread, prompt, { handoff: true }).catch(() => null);
+    if (!started) break;
+    await started.done.catch(() => {});
+    const saved = store().get(threadId);
+    if (!saved?.assistant || saved.messages.length <= before) break;
+    const reply = saved.messages.at(-1);
+    if (reply?.role !== "assistant" || reply.turn?.outcome !== "completed") break;
+    const text = handoffBody(reply.content.trim()).slice(0, 40000);
+    if (!text) break;
+    best = { text, missing: handoffMissing(text, evidence), attempt };
+    if (!best.missing.length) break;
+    prompt = `The handoff is missing: ${best.missing.join(", ")}. Rewrite the complete handoff under the same headings, including every missing item.`;
+  }
+  const finished = best && store().get(threadId);
+  if (best && finished?.assistant && !finished.assistant.handoff) {
+    finished.assistant.handoff = {
+      text: best.text,
+      at: Date.now(),
+      status: best.missing.length ? "degraded" : "ok",
+      trigger,
+      missing: best.missing.slice(0, 100),
+    };
+    store().save(finished);
+    changes.publish("sessions");
+    logger.info("Assistant handoff written", {
+      threadId,
+      attempt: best.attempt,
+      status: finished.assistant.handoff.status,
+      missing: best.missing,
+    });
+  }
+  const after = store().get(threadId);
+  if (after?.assistant && !after.assistant.handoff && !retried) {
+    const timer = setTimeout(() => {
+      assistantHandoffTimers.delete(threadId);
+      void runAssistantHandoff(threadId, trigger, undefined, true).catch((error) =>
+        logger.warn("Assistant handoff retry failed", { threadId, error: String(error) }),
+      );
+    }, assistantSettings(after.assistant.id).settings.idleSeconds * 1000);
+    timer.unref();
+    assistantHandoffTimers.set(threadId, timer);
+    logger.warn("Assistant handoff not written; retrying after the idle period", { threadId });
+    return after.assistant;
+  }
+  if (after?.assistant && !after.assistant.handoff) {
+    logger.warn("Assistant handoff retry not written; the next message re-arms it", { threadId });
+    return after.assistant;
+  }
+  scheduleSessionIndexing(0, 0);
+  return after?.assistant;
+}
+
 async function takeResidentSession(
   threadId: string,
   fingerprint: string,
@@ -621,12 +875,12 @@ function lostBackgroundWorkPromptNote(thread: ChatThread): string | null {
       ? "an ORC server restart"
       : "an unexpected provider process exit";
   const list = lost.items.map((item) => `- [${item.kind}] ${item.label}`).join("\n");
-  return `<orc-recovery>\nThe following background work from an earlier turn was cancelled by ${causeLabel}:\n${list}\nDo not assume any of these jobs succeeded; inspect state or re-run them (prefer shell_run for long commands that must survive daemon restarts).\n</orc-recovery>`;
+  return `<orc-recovery>\nThe following background work from an earlier turn was cancelled by ${causeLabel}:\n${list}\nDo not assume any of these jobs succeeded; inspect state or re-run them (use monitor_create with a timeout for managed commands).\n</orc-recovery>`;
 }
 
-function activeBackgroundItems(run: ChatRun): ChatLostBackgroundWorkItem[] {
+function activeBackgroundItems(tasks: Iterable<ChatBackgroundTask>): ChatLostBackgroundWorkItem[] {
   const items: ChatLostBackgroundWorkItem[] = [];
-  for (const task of run.backgroundTasks.values()) {
+  for (const task of tasks) {
     if (task.status === "running") {
       items.push({
         kind: task.kind,
@@ -697,36 +951,67 @@ app.openapi(
     ),
 );
 
+// Only combine adjacent prose. Replace the tail so readers that already took
+// a snapshot never see later text twice. Freeze other events at publication.
+function appendFrame(frames: ChatFrame[], frame: ChatFrame) {
+  const last = frames.at(-1);
+  if (
+    typeof frame !== "string" &&
+    last &&
+    typeof last !== "string" &&
+    last.text.length + frame.text.length <= 16 * 1024
+  ) {
+    frames[frames.length - 1] = { type: "text", text: last.text + frame.text };
+  } else frames.push(frame);
+}
+
 function publish(run: ChatRun, event: ChatEvent): void {
-  const data = JSON.stringify(event);
-  run.events.push(data);
-  for (const listener of run.listeners) listener(data);
+  const frame = event.type === "text" ? event : JSON.stringify(event);
+  appendFrame(run.events, frame);
+  for (const listener of run.listeners) listener(frame);
 }
 
 // The turn runs independently of its clients: closing a stream only detaches that client.
 function follow(c: Context, run: ChatRun) {
   return unbufferedSSE(c, async (s) => {
-    let write = Promise.resolve();
-    let end = () => {};
-    const ended = new Promise<void>((resolve) => {
-      end = resolve;
-    });
-    const send = (data: string) => {
-      write = write.then(() => s.writeSSE({ data })).catch(end);
-    };
-    const listener = (data: string | null) => (data === null ? end() : send(data));
-    for (const data of run.events) send(data);
+    let queue = run.events.slice();
     // A replay cutoff can hide a prompt raised before the last interjection. Re-emit
-    // anything still pending (unbuffered) so a reattached client never misses a card
-    // the turn is still waiting on.
-    if (!run.ended) for (const event of run.pending.values()) send(JSON.stringify(event));
+    // anything still pending so a reattached client never misses a card.
+    if (!run.ended) for (const event of run.pending.values()) queue.push(JSON.stringify(event));
+    let ended = false;
+    let wake: (() => void) | undefined;
+    const listener = (frame: ChatFrame | null) => {
+      if (ended) return;
+      if (frame === null) ended = true;
+      else appendFrame(queue, frame);
+      wake?.();
+    };
     run.listeners.add(listener);
-    s.onAbort(end);
-    const ping = setInterval(() => send(JSON.stringify({ type: "ping" })), 25000);
-    await ended;
-    clearInterval(ping);
-    run.listeners.delete(listener);
-    await write;
+    s.onAbort(() => listener(null));
+    const ping = setInterval(() => listener(JSON.stringify({ type: "ping" })), 25000);
+    try {
+      // One writer per client. A stalled write batches incoming text instead
+      // of retaining a chain of promises for every provider delta.
+      while (!s.aborted) {
+        if (!queue.length) {
+          if (ended) break;
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          wake = undefined;
+          continue;
+        }
+        const batch = queue;
+        queue = [];
+        for (const frame of batch) {
+          if (s.aborted) return;
+          await s.writeSSE({ data: typeof frame === "string" ? frame : JSON.stringify(frame) });
+        }
+      }
+    } finally {
+      clearInterval(ping);
+      run.listeners.delete(listener);
+    }
   });
 }
 
@@ -905,8 +1190,10 @@ function writeThroughRuntimeId(
   persistProviderRef(thread, runId);
 }
 const params = z.object({ id });
-const modelCatalogs = new Map<string, { at: number; result: Promise<ChatModels> }>();
-let modelRequests = 0;
+const windowQuery = z.object({ window: z.literal("tail").optional() });
+const windowed = (thread: ChatThread, window: "tail" | undefined) =>
+  window ? tailThread(thread) : thread;
+const modelCatalogs = new ModelCatalogCache();
 
 export function requireThread(id: string): ChatThread {
   const thread = store().get(id);
@@ -916,12 +1203,310 @@ export function requireThread(id: string): ChatThread {
   return thread;
 }
 
+const assistantSettingsResponse = {
+  200: {
+    description: "Assistant settings",
+    content: { "application/json": { schema: AssistantSettingsResponseSchema } },
+  },
+};
+
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/settings/assistant",
+    tags: ["Settings"],
+    responses: assistantSettingsResponse,
+  }),
+  (c) => c.json(assistantSettings()),
+);
+
+app.openapi(
+  createRoute({
+    method: "put",
+    path: "/settings/assistant",
+    tags: ["Settings"],
+    request: { body: { content: { "application/json": { schema: AssistantSettingsSchema } } } },
+    responses: assistantSettingsResponse,
+  }),
+  (c) => c.json(saveAssistantSettings(c.req.valid("json"))),
+);
+
+function reanchorAssistantHost(thread: ChatThread, execAlias: string | null): ChatThread {
+  // A native session from the old host cannot be resumed, so the next turn
+  // starts fresh on the configured host (the transcript is preserved).
+  return {
+    ...thread,
+    host: execAlias,
+    runtimeId: null,
+    sourceId: null,
+    systemPromptDelivered: undefined,
+  };
+}
+
+function assistantOpenContext(instanceId: string) {
+  const project = assistantProject(instanceId);
+  const execAlias = hostAlias(resolveExecHost());
+  let existing = store().latestAssistant(instanceId);
+  if (existing && (existing.projectId !== project.id || existing.cwd !== project.scope))
+    throw new ConflictError("Persistent agent conversation ownership mismatch.");
+  if (existing && existing.host !== execAlias) {
+    // Re-anchor a thread created before the Assistant followed the execution host;
+    // spawned children would otherwise inherit the stale local host and run in the
+    // container. The transcript is preserved for the next turn on the configured host.
+    existing = reanchorAssistantHost(existing, execAlias);
+    store().save(existing);
+  }
+  void seedAssistant(project, instanceId);
+  return { project, execAlias, existing };
+}
+
+function createAssistantThread(
+  instanceId: string,
+  project: { id: string; name: string; scope: string },
+  execAlias: string | null,
+  previousId: string | null,
+  fresh: boolean,
+): ChatThread {
+  const config = assistantConfig(assistantSettings(instanceId).settings);
+  const thread: ChatThread = {
+    id: crypto.randomUUID(),
+    title: instanceId === ASSISTANT_ID ? "Assistant" : instanceId,
+    assistant: { id: instanceId },
+    config,
+    backend: chatBackendFor(config.agent),
+    runtimeId: null,
+    cwd: project.scope,
+    // The Assistant executes on the configured execution host like any chat; its
+    // ORC-side profile stays in project.scope. The session working folder on an
+    // SSH host is resolved in beginTurn (project.scope is container-local there).
+    host: execAlias,
+    sourceId: null,
+    messages: [],
+    updatedAt: Date.now(),
+    projectId: project.id,
+  };
+  return store().saveAssistant(thread, previousId, fresh);
+}
+
+export function currentAssistant(instanceId = ASSISTANT_ID): ChatThread {
+  return openAssistant(instanceId);
+}
+
+/**
+ * Reads the current Assistant conversation without rolling a completed handoff
+ * over to a new session. Opening the panel shows the handoff; sending the next
+ * message rolls over through currentAssistant.
+ */
+export function latestAssistantThread(instanceId = ASSISTANT_ID): ChatThread {
+  const { project, execAlias, existing } = assistantOpenContext(instanceId);
+  return existing ?? createAssistantThread(instanceId, project, execAlias, null, false);
+}
+
+export function openAssistant(instanceId: string, selection?: AssistantSelection): ChatThread {
+  const { project, execAlias, existing } = assistantOpenContext(instanceId);
+  if (selection && existing && threadRun(existing.id))
+    throw new ConflictError("Wait for the current reply to finish before switching sessions.");
+  if (selection?.action === "resume") {
+    const selected = store().get(selection.threadId);
+    if (
+      selected?.assistant?.id !== instanceId ||
+      selected.projectId !== project.id ||
+      selected.cwd !== project.scope
+    )
+      throw new NotFoundError("Conversation", selection.threadId);
+    let resumed = store().activateAssistant(instanceId, selected.id);
+    if (resumed.host !== execAlias) {
+      resumed = reanchorAssistantHost(resumed, execAlias);
+      store().save(resumed);
+    }
+    rearmAssistantHandoff(instanceId);
+    changes.publish("sessions");
+    return resumed;
+  }
+  if (!selection && existing && !existing.assistant?.handoff) return existing;
+  const created = createAssistantThread(
+    instanceId,
+    project,
+    execAlias,
+    existing?.id ?? null,
+    selection?.action === "new",
+  );
+  if (existing && created.id !== existing.id) {
+    clearTimeout(assistantHandoffTimers.get(existing.id));
+    assistantHandoffTimers.delete(existing.id);
+    changes.publish("sessions");
+  }
+  return created;
+}
+
+const seeding = new Map<string, Promise<void>>();
+export function seedAssistant(
+  project: { id: string; name: string; scope: string },
+  instanceId = ASSISTANT_ID,
+): Promise<void> {
+  const pending = seeding.get(project.id);
+  if (pending) return pending;
+  const seed = seedAssistantJobs(project, instanceId).finally(() => {
+    seeding.delete(project.id);
+  });
+  seeding.set(project.id, seed);
+  return seed;
+}
+
+async function seedAssistantJobs(
+  project: { id: string; name: string; scope: string },
+  instanceId: string,
+) {
+  try {
+    const sqlite = getSqlite();
+    const definition = assistantDefinition(instanceId);
+    const seeded = new Set(assistantState(instanceId)?.seeded_jobs ?? []);
+    const builtin = instanceId === ASSISTANT_ID;
+    const routines = new Set(
+      definition?.routines ?? [
+        RoutineSchema.enum["memory-digest"],
+        RoutineSchema.enum["morning-brief"],
+      ],
+    );
+    // Existing installations predate the disabled preset.
+    if (builtin) routines.add(RoutineSchema.enum.heartbeat);
+    const jobName = (key: string) => (builtin ? key : `${instanceId}-${key}`);
+    const needsSeed = [...routines].some((key) => !seeded.has(jobName(key)));
+    if (
+      !needsSeed &&
+      !sqlite
+        .query(
+          "SELECT 1 FROM jobs WHERE project_id=? AND system_routine IS NULL AND action IS NOT NULL LIMIT 1",
+        )
+        .get(project.id)
+    )
+      return;
+    const assistantAgent =
+      assistantProvider(assistantSettings(instanceId).settings, chatMockEnabled())?.agent ??
+      "claude";
+    // Seeded routines are read_only; only allowlist-capable backends can run them.
+    const capableAgent = (agent: string) => backendSupportsToolAllowlist(chatBackendFor(agent));
+    const agent = capableAgent(assistantAgent)
+      ? assistantAgent
+      : (readProviderSettings()
+          .providers.filter((provider) => provider.enabled && capableAgent(provider.agent))
+          .sort((a, b) => Number(b.agent === "claude") - Number(a.agent === "claude"))[0]?.agent ??
+        assistantAgent);
+    const owner = sqlite.query<{ project_id: string | null }, [string]>(
+      "SELECT project_id FROM jobs WHERE name = ?",
+    );
+    // Routines execute on the configured execution host; on an SSH host the
+    // container-local project scope / orcHome do not exist there, so run in the
+    // host home instead.
+    const routineHost = resolveExecHost();
+    const remoteFolder =
+      needsSeed && routineHost.kind === "ssh" ? await hostHome(routineHost) : null;
+    for (const template of [
+      {
+        ...heartbeatJob(project.id, agent, instanceId),
+        working_dir: remoteFolder ?? project.scope,
+      },
+      {
+        ...memoryDigestJob(project.id, agent),
+        working_dir: remoteFolder ?? (builtin ? orcHome() : project.scope),
+      },
+      {
+        ...morningBriefJob(
+          project.id,
+          agent,
+          definition?.profile === BUILTIN_PROFILE ? "assistant" : definition?.profile,
+          instanceId,
+        ),
+        working_dir: remoteFolder ?? project.scope,
+      },
+    ]) {
+      if (!routines.has(template.name)) continue;
+      const key = jobName(template.name);
+      if (seeded.has(key)) {
+        // Legacy receipts contain a name only. Require the owning project and
+        // original action as well, so a user job with the same name stays theirs.
+        if (template.action?.type === "agent")
+          sqlite
+            .query(`UPDATE jobs SET system_routine=? WHERE project_id=? AND name IN (?,?)
+            AND system_routine IS NULL AND json_extract(action,'$.type')='agent'
+            AND json_extract(action,'$.prompt') IN (?,?) AND description=?`)
+            .run(
+              template.name,
+              project.id,
+              key,
+              `${key}-${project.id}`,
+              template.action.prompt,
+              template.action.memory_digest ? legacyMemoryDigestPrompt(project.name) : null,
+              template.description ?? null,
+            );
+        if (template.action?.type === "agent" && template.action.memory_digest)
+          upgradeMemoryDigests(sqlite);
+        continue;
+      }
+      // Job names are globally unique. Only a job in the bound project
+      // can satisfy a preset after a crash between creation and its receipt.
+      const fallback = `${key}-${project.id}`;
+      const preferred = owner.get(key);
+      const alternate = owner.get(fallback);
+      if (preferred?.project_id !== project.id && alternate?.project_id !== project.id) {
+        const job = { ...template, name: preferred ? fallback : key };
+        if (preferred && alternate) {
+          logger.warn("Assistant job names already in use", { instanceId, key });
+          continue;
+        }
+        try {
+          await createRoutineJob(job, template.name);
+        } catch (error) {
+          logger.warn("Assistant job seed failed", {
+            job: job.name,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          continue;
+        }
+      }
+      seeded.add(key);
+      saveAssistantState({ seeded_jobs: [...seeded] }, instanceId);
+    }
+  } catch (err) {
+    logger.warn("Assistant seed failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+function settleNotes(ids: string[], started: boolean): void {
+  if (!ids.length) return;
+  const messages = new SessionMessageStore(getSqlite());
+  if (started) messages.deliver(ids, "chat");
+  else for (const id of ids) messages.release(id);
+  changes.publish("session-messages");
+}
+
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/chat/assistant/thread",
+    tags: ["Chat"],
+    responses: response,
+  }),
+  // Re-anchor a thread created before the Assistant followed the execution host,
+  // but keep a finished handoff open until the next message starts a new session.
+  (c) => c.json(latestAssistantThread()),
+);
+
 function chatPush(thread: ChatThread, status: string, body: string): PushMessage {
   const project = notificationProjectLabel(getSqlite(), thread.projectId, thread.cwd);
+  const params = new URLSearchParams();
+  if (thread.assistant) {
+    params.set("assistant", "1");
+    if (thread.assistant.id !== ASSISTANT_ID) params.set("agentInstance", thread.assistant.id);
+  }
+  params.set("chatThread", thread.id);
+  params.set("project", thread.projectId ?? "all");
   return {
     title: notificationTitle(`${status} · ${truncate(thread.title, 120)}`, project),
     body,
-    url: `/chat?chatThread=${encodeURIComponent(thread.id)}&project=${encodeURIComponent(thread.projectId ?? "all")}`,
+    url: `/chat?${params}`,
     tag: `chat:${thread.id}`,
   };
 }
@@ -1037,20 +1622,27 @@ app.openapi(
               "Use a path inside the working directory",
             )
             .default(""),
+          q: z.string().trim().max(200).optional(),
           ...chatTargetQuery,
         })
         .strict(),
     },
     responses: {
       200: {
-        description: "Files and folders in that folder",
+        description: "Files and folders in that folder, or files matching q across the checkout",
         content: { "application/json": { schema: ChatFilesSchema } },
       },
     },
   }),
   async (c) => {
-    const { threadId, host: requestedHost, cwd, path } = c.req.valid("query");
+    const { threadId, host: requestedHost, cwd, path, q } = c.req.valid("query");
     const target = await chatTarget(threadId ? requireThread(threadId) : null, requestedHost, cwd);
+    if (q)
+      return c.json({
+        entries: (await searchCheckoutFiles(target.host, target.cwd, q).catch(() => [])).map(
+          (name) => ({ name, directory: false }),
+        ),
+      });
     const folder =
       target.host.kind === "ssh" ? posix.join(target.cwd, path) : join(target.cwd, path);
     return c.json({ entries: await listHostEntries(target.host, folder) });
@@ -1089,17 +1681,17 @@ app.openapi(
     const thread = threadId ? requireThread(threadId) : null;
     if (thread && thread.config.agent !== agent)
       throw new ValidationError("The agent does not match this conversation.");
-    // A conversation may ask for another profile of the same adapter so the
-    // picker can preview models before switching accounts in place.
-    const selectedProvider = providerId ?? thread?.config.providerId;
-    providerForAgent(agent, selectedProvider, true);
+    const profile = providerForAgent(agent, providerId ?? thread?.config.providerId, true);
+    const selectedProvider = profile?.id ?? providerId ?? thread?.config.providerId;
     if (thread && (requestedHost !== undefined || requestedCwd !== undefined))
       throw new ValidationError("A conversation owns its execution host and working directory.");
     if (!supportsModelDiscovery(agent)) return c.json({ models: [], warning: null });
     const { host, cwd } = await chatTarget(thread, requestedHost, requestedCwd);
     const options =
-      agent === "codex" && thread && selectedProvider === thread.config.providerId
-        ? thread.config.agentOptions.codex
+      agent === "codex"
+        ? ((thread && selectedProvider === thread.config.providerId
+            ? thread.config.agentOptions.codex
+            : undefined) ?? profile?.options)
         : undefined;
     const key = JSON.stringify([
       agent,
@@ -1109,46 +1701,32 @@ app.openapi(
       providerRevision(),
       options,
     ]);
-    const cached = modelCatalogs.get(key);
-    if (cached && Date.now() - cached.at < 120_000) return c.json(await cached.result);
-    if (modelRequests >= 2)
-      return c.json({
-        models: [],
-        warning: "Model discovery is busy. Saved and custom models are still available.",
-      });
-    modelRequests++;
-    const result = discoverAgentModels(agent, host, cwd, selectedProvider, options)
-      .then(async (models): Promise<ChatModels> => {
-        // OpenCode's effort levels are model-dependent and only readable over a
-        // live ACP handshake; probe them alongside the catalog for a new chat.
-        const effortChoices =
-          agent === "opencode"
-            ? await discoverOpenCodeEffortChoices(host, cwd, selectedProvider).catch(() => null)
-            : null;
-        return {
-          models,
-          warning: models.length
-            ? null
-            : "No models were reported. Choose a saved or custom model.",
-          ...(effortChoices ? { effortChoices } : {}),
-        };
-      })
-      .catch((error): ChatModels => {
-        logger.warn("Model discovery failed", { agent, providerId: selectedProvider, error });
-        return {
-          models: [],
-          warning: "Models could not be loaded from this agent. Choose a saved or custom model.",
-        };
-      })
-      .finally(() => {
-        modelRequests--;
-      });
-    if (modelCatalogs.size >= 32) {
-      const oldest = modelCatalogs.keys().next().value;
-      if (oldest !== undefined) modelCatalogs.delete(oldest);
-    }
-    modelCatalogs.set(key, { at: Date.now(), result });
-    return c.json(await result);
+    const result = await modelCatalogs.read(key, () =>
+      discoverAgentModels(agent, host, cwd, selectedProvider, options)
+        .then(async (models): Promise<ChatModels> => {
+          // OpenCode's effort levels are model-dependent and only readable over a
+          // live ACP handshake; probe them alongside the catalog for a new chat.
+          const effortChoices =
+            agent === "opencode"
+              ? await discoverOpenCodeEffortChoices(host, cwd, selectedProvider).catch(() => null)
+              : null;
+          return {
+            models,
+            warning: models.length
+              ? null
+              : "No models were reported. Choose a saved or custom model.",
+            ...(effortChoices ? { effortChoices } : {}),
+          };
+        })
+        .catch((error): ChatModels => {
+          logger.warn("Model discovery failed", { agent, providerId: selectedProvider, error });
+          return {
+            models: [],
+            warning: "Models could not be loaded from this agent. Choose a saved or custom model.",
+          };
+        }),
+    );
+    return c.json(result);
   },
 );
 
@@ -1169,7 +1747,11 @@ app.openapi(
         description: "Adapter guarantees, or capabilities negotiated by this conversation",
         content: {
           "application/json": {
-            schema: z.object({ backend: z.string(), capabilities: AgentCapabilitiesSchema }),
+            schema: z.object({
+              backend: z.string(),
+              capabilities: AgentCapabilitiesSchema,
+              supportsToolAllowlist: z.boolean(),
+            }),
           },
         },
       },
@@ -1183,6 +1765,7 @@ app.openapi(
     const backend = thread?.backend ?? chatBackendFor(agent);
     return c.json({
       backend,
+      supportsToolAllowlist: backendSupportsToolAllowlist(backend),
       capabilities: thread?.capabilities ??
         createBackend(backend).capabilities ?? { ...UNKNOWN_CAPABILITIES },
     });
@@ -1254,13 +1837,9 @@ async function steerRun(
   input: string,
   requestId: string,
   deliveries?: SessionDelivery[],
+  origin?: { kind: SessionTurnOrigin; sessionId?: string | null; requestIds?: string[] },
 ): Promise<ChatThread> {
-  if (run.permissions.size || run.questions.size)
-    throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
-  if (!steerable(run))
-    throw new ConflictError("This response cannot be steered. Queue a message instead.");
-  if (input.trim() === "/compact")
-    throw new ConflictError("Wait for this turn to finish before compacting context.");
+  // A repeated request keeps its original outcome even if steering has since closed.
   const previous = run.steering.get(requestId);
   if (previous) {
     if (previous.input !== input)
@@ -1270,6 +1849,12 @@ async function steerRun(
       );
     return previous.result;
   }
+  if (run.permissions.size || run.questions.size)
+    throw new ConflictError("Answer the pending prompt first. Queue a message instead.");
+  if (!steerable(run))
+    throw new ConflictError("This response cannot be steered. Queue a message instead.");
+  if (input.trim() === "/compact")
+    throw new ConflictError("Wait for this turn to finish before compacting context.");
   if (run.steering.size >= STEER_LIMIT)
     throw new ConflictError(
       "This response has reached its steering limit. Queue a message instead.",
@@ -1295,6 +1880,23 @@ async function steerRun(
     };
     run.thread.messages.push(message);
     run.thread.updatedAt = Date.now();
+    const lease = run.thread.turn;
+    if (lease) {
+      if (origin && origin.kind !== "human") {
+        if (lease.origin !== "human") {
+          lease.origin = origin.kind;
+          if (origin.sessionId) lease.originSessionId = origin.sessionId;
+        }
+        if (origin.requestIds?.length)
+          lease.originRequestIds = [...(lease.originRequestIds ?? []), ...origin.requestIds].slice(
+            -20,
+          );
+      } else {
+        // A human steer makes the turn mixed; mixed turns count as human.
+        lease.origin = "human";
+        delete lease.originSessionId;
+      }
+    }
     try {
       store().save(run.thread);
     } catch (error) {
@@ -1315,6 +1917,7 @@ async function steerRun(
         });
       }
     };
+    if (sealed) saveDelivery();
     dispatched = true;
     try {
       await steer(expandChatInput(input, run.thread.projectId ?? null));
@@ -1401,20 +2004,23 @@ async function newThread(
     worktree?: boolean | undefined;
   },
   providerId?: string,
+  projectId?: string,
 ): Promise<ChatThread> {
   const normalizedAgent = agent ? canonicalAgentId(agent) : undefined;
   const config = providerChatDefaults(providerId, normalizedAgent, chatMockEnabled());
   if (normalizedAgent) config.agent = normalizedAgent;
   if (model !== undefined) config.model = model;
   const host = launch ? selectedTerminalHost(loadConfig(), launch.host) : resolveExecHost();
-  const cwd = launch
-    ? await prepareSessionDirectory(
-        { ...launch, worktree: false },
-        sessionDirDeps(await launchDeps(loadConfig(), host), host),
-      )
-    : host.kind === "ssh"
-      ? await hostHome(host)
-      : userHome();
+  const projectFolder = launch?.cwd?.trim() ? undefined : projectFolderOn(projectId, host);
+  const cwd =
+    launch || projectFolder
+      ? await prepareSessionDirectory(
+          { ...launch, ...(projectFolder ? { cwd: projectFolder } : {}), worktree: false },
+          sessionDirDeps(await launchDeps(loadConfig(), host), host),
+        )
+      : host.kind === "ssh"
+        ? await hostHome(host)
+        : userHome();
   const thread: ChatThread = {
     id: crypto.randomUUID(),
     title: "New chat",
@@ -1599,26 +2205,21 @@ async function importTranscript(thread: ChatThread, source: NativeSource): Promi
     source.transcript_path,
     externalId,
   );
-  let transcript = await readTranscriptBytes(bytes, source.backend, cacheKey, {
-    offset: 0,
-    limit: CHAT_HISTORY_PAGE_SIZE,
-  });
-  if (transcript.total > CHAT_HISTORY_PAGE_SIZE)
-    transcript = await readTranscriptBytes(bytes, source.backend, cacheKey, {
-      offset: transcript.total - CHAT_HISTORY_PAGE_SIZE,
-      limit: CHAT_HISTORY_PAGE_SIZE,
-    });
-  const observedFromTranscript = [...transcript.turns]
+  const turns = await parseTranscriptBytes(bytes, source.backend, cacheKey);
+  const recent = turns.slice(-CHAT_HISTORY_PAGE_SIZE);
+  const observedFromTranscript = [...recent]
     .reverse()
     .find((turn) => turn.role === "assistant" && turn.model)?.model;
   if (observedFromTranscript) thread.runtimeModel = observedFromTranscript;
   thread.messages = chatHistory(
-    transcript.turns,
+    recent,
     source.backend,
     thread.runtimeModel ?? thread.config.model,
+    { threadId: thread.id, offset: turns.length - recent.length },
+    thread.config.system,
   );
   thread.importedMessages = thread.messages.length;
-  thread.historyBefore = transcript.offset > 0 ? transcript.offset : null;
+  thread.historyBefore = turns.length > recent.length ? turns.length - recent.length : null;
   if (mark) thread.transcriptMark = mark;
   return true;
 }
@@ -1720,7 +2321,7 @@ type Continuation = {
 
 function buildContinuation(
   messages: ChatMessage[],
-  kind: "switch" | "fork" | "recovery" = "switch",
+  kind: "switch" | "fork" | "recovery" | "relaunch" = "switch",
 ): Continuation {
   const entries = messages
     .map(continuationEntry)
@@ -1770,9 +2371,11 @@ function buildContinuation(
   const intro =
     kind === "fork"
       ? "[ORC fork] This chat was forked from another ORC conversation. It starts without the previous native session. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked."
-      : kind === "recovery"
-        ? "[ORC recovery] This conversation could not resume its previous agent session, so it continues on a fresh one. The history below is the conversation so far. Continue the same work, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked. Before repeating an external side effect (a push, a filed issue, a sent message), check whether it already happened."
-        : "[ORC account switch] This chat moved to another provider account, so the previous native session is unavailable. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked.";
+      : kind === "relaunch"
+        ? "[ORC Assistant relaunch] The Assistant's profile, skill or settings changed, so it continues on a fresh session. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked."
+        : kind === "recovery"
+          ? "[ORC recovery] This conversation could not resume its previous agent session, so it continues on a fresh one. The history below is the conversation so far. Continue the same work, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked. Before repeating an external side effect (a push, a filed issue, a sent message), check whether it already happened."
+          : "[ORC account switch] This chat moved to another provider account, so the previous native session is unavailable. Continue the same work from the history below, then handle the new user message. Tool calls are summarized; do not repeat the history unless asked.";
   const prompt = [
     intro,
     "",
@@ -1793,7 +2396,7 @@ function buildContinuation(
 
 function continuationPrompt(
   messages: ChatMessage[],
-  kind: "switch" | "fork" | "recovery" = "switch",
+  kind: "switch" | "fork" | "recovery" | "relaunch" = "switch",
 ): string | undefined {
   return buildContinuation(messages, kind).prompt;
 }
@@ -1826,7 +2429,7 @@ app.openapi(
           .optional()
           .default("false")
           .transform((v) => v === "true")
-          .openapi({ description: "Include chats whose session a human hid from the list" }),
+          .openapi({ description: "Include chats a human hid from the list" }),
       }),
     },
     responses: {
@@ -1841,6 +2444,7 @@ app.openapi(
                   title: z.string(),
                   updatedAt: z.number(),
                   running: z.boolean(),
+                  assistantId: z.string().optional(),
                   workingChildren: z.number().int(),
                   waitingChildren: z.number().int(),
                   agent: z.string().nullable().optional(),
@@ -1862,6 +2466,7 @@ app.openapi(
   async (c) => {
     const { include_hidden } = c.req.valid("query");
     const threads = store().list();
+    const hiddenIds = store().hiddenIds();
     const sourceIds = [
       ...new Set(threads.flatMap((thread) => (thread.sourceId ? [thread.sourceId] : []))),
     ];
@@ -1883,13 +2488,15 @@ app.openapi(
     const sourceById = new Map(sources.map((row) => [row.id, row]));
     const sourceTitle = (thread: { title: string; sourceId: string | null; resumed: number }) => {
       const source = thread.sourceId ? sourceById.get(thread.sourceId) : undefined;
-      const title = source && (source.display_title ?? source.title);
+      const title = source && storedTitle(source.display_title ?? source.title, source.cwd);
       if (!title) return null;
       return thread.resumed || isClaudeProcessName(thread.title, source.cwd) ? title : null;
     };
     const visible = threads.filter(
       (thread) =>
-        include_hidden || !(thread.sourceId && sourceById.get(thread.sourceId)?.hidden_at),
+        include_hidden ||
+        (!hiddenIds.has(thread.id) &&
+          !(thread.sourceId && sourceById.get(thread.sourceId)?.hidden_at)),
     );
     // One batched rollup for the whole list; summaries carry no strict thread parse,
     // so legacy and corrupt rows keep listing with zero counts.
@@ -1905,10 +2512,11 @@ app.openapi(
       }),
     );
     return c.json({
-      threads: visible.map(({ resumed, backend, ...thread }) => {
+      threads: visible.map(({ resumed, backend, assistantId, ...thread }) => {
         const count = counts.get(thread.id);
         return {
           ...thread,
+          ...(assistantId ? { assistantId } : {}),
           title: sourceTitle({ ...thread, resumed }) || thread.title,
           running: !!threadRun(thread.id),
           workingChildren: count?.working ?? 0,
@@ -1923,10 +2531,39 @@ app.openapi(
     method: "get",
     path: "/chat/threads/{id}",
     tags: ["Chat"],
-    request: { params },
+    description:
+      "Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history.",
+    request: { params, query: windowQuery },
     responses: response,
   }),
-  async (c) => c.json(await linkNativeSource(requireThread(c.req.valid("param").id))),
+  async (c) =>
+    c.json(
+      windowed(
+        await linkNativeSource(requireThread(c.req.valid("param").id)),
+        c.req.valid("query").window,
+      ),
+    ),
+);
+app.openapi(
+  createRoute({
+    method: "get",
+    path: "/chat/threads/{id}/tools/{toolId}",
+    tags: ["Chat"],
+    description: "Read one stored tool call in full, after a windowed read clipped its output.",
+    request: { params: params.extend({ toolId: z.string().min(1).max(512) }) },
+    responses: {
+      200: {
+        description: "Stored tool call",
+        content: { "application/json": { schema: ChatToolSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const { id, toolId } = c.req.valid("param");
+    const tool = findTool(requireThread(id).messages, toolId);
+    if (!tool) throw new NotFoundError("Tool call", toolId);
+    return c.json(ChatToolSchema.parse(tool));
+  },
 );
 app.openapi(
   createRoute({
@@ -2174,9 +2811,12 @@ app.openapi(
         content: {
           "application/json": {
             schema: z.object({
+              title: z.string(),
               changed: z.boolean(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
+              backgroundRunId: z.uuid().optional(),
+              backgroundTasks: z.array(ChatLostBackgroundWorkItemSchema).optional(),
               workingChildren: z.number().int(),
               waitingChildren: z.number().int(),
               stopping: z.boolean(),
@@ -2224,13 +2864,35 @@ app.openapi(
     const source = await nativeSource(thread);
     // A stale watcher "running" claim must not pop the working panel on an idle
     // session: verify it against the native store before the chat trusts it.
-    const liveStatus = source && !running ? await settleStaleRun(source) : source?.status;
+    const turnEnded =
+      !running &&
+      !!thread.turn &&
+      thread.turn.status !== "running" &&
+      (source?.last_activity_at?.getTime() ?? 0) <= (thread.turn.lastHeartbeatAt ?? 0);
+    const liveStatus =
+      source && turnEnded && source.status === "running"
+        ? "idle"
+        : source && !running
+          ? await settleStaleRun(source)
+          : source?.status;
     const childWork = childWorkCounts(thread.id);
     return c.json({
+      title: thread.title,
       changed,
       running,
       ...(thread.turn?.automation === "idle_compaction"
         ? { idleCompactionRunId: thread.turn.runId }
+        : {}),
+      ...(thread.turn?.origin === "system" && thread.turn.status !== "running"
+        ? { backgroundRunId: thread.turn.runId }
+        : {}),
+      ...(!running && thread.backend === "claude"
+        ? {
+            backgroundTasks:
+              thread.turn && ["completed", "failed"].includes(thread.turn.status)
+                ? (thread.turn.backgroundTasks ?? [])
+                : [],
+          }
         : {}),
       workingChildren: childWork.working,
       waitingChildren: childWork.waiting,
@@ -2264,7 +2926,7 @@ app.openapi(
     path: "/chat/threads/{id}/analytics",
     tags: ["Chat"],
     description:
-      "Session analytics for this chat: message, turn and tool counts from the stored transcript, plus context and cache usage recorded by the agent.",
+      "Session analytics for this chat: message, turn and tool counts plus a context content breakdown from the stored transcript, and context and cache usage recorded by the agent.",
     request: { params },
     responses: {
       200: {
@@ -2299,7 +2961,7 @@ app.openapi(
     path: "/chat/threads/{id}/refresh",
     tags: ["Chat"],
     description: "Rebuild the conversation from its native session transcript.",
-    request: { params },
+    request: { params, query: windowQuery },
     responses: response,
   }),
   async (c) => {
@@ -2313,7 +2975,7 @@ app.openapi(
     if (!source || !(await importTranscript(thread, source)))
       throw new NotFoundError("Native transcript", thread.id);
     store().save(thread);
-    return c.json(thread);
+    return c.json(windowed(thread, c.req.valid("query").window));
   },
 );
 app.openapi(
@@ -2329,12 +2991,18 @@ app.openapi(
             schema: z
               .object({
                 agentOptions: ChatAgentOptionsMapSchema.optional(),
+                providerId: ProviderIdSchema.optional(),
+                model: ChatModelSchema.optional(),
                 sendWhileRunning: z.enum(["steer", "queue"]).optional(),
               })
               .strict()
               .refine(
-                (body) => body.agentOptions !== undefined || body.sendWhileRunning !== undefined,
-                "Provide agentOptions or sendWhileRunning",
+                (body) => Object.values(body).some((value) => value !== undefined),
+                "Provide providerId, model, agentOptions or sendWhileRunning",
+              )
+              .refine(
+                (body) => body.providerId === undefined || Object.keys(body).length === 1,
+                "Change the Assistant provider separately from other settings",
               ),
           },
         },
@@ -2345,6 +3013,33 @@ app.openapi(
   (c) => {
     const thread = requireThread(c.req.valid("param").id);
     const body = c.req.valid("json");
+    if (body.providerId !== undefined) {
+      if (
+        thread.assistant?.id !== ASSISTANT_ID ||
+        !thread.projectId ||
+        assistantState(ASSISTANT_ID)?.project_id !== thread.projectId
+      )
+        throw new ForbiddenError("Only the built-in Assistant can switch providers here.");
+      const key = thread.runtimeId
+        ? turnKey(thread.host, thread.backend, thread.runtimeId)
+        : thread.id;
+      if (busyTurnFor(thread, key) || threadRun(thread.id))
+        throw new ConflictError("Wait for the current reply to finish before switching providers.");
+      const { settings } = saveAssistantSettings({
+        ...assistantSettings().settings,
+        providerId: body.providerId,
+        model: "",
+        effort: "",
+        permissionMode: "default",
+      });
+      // The old native identity and launch fingerprint belong together until
+      // beginTurn hands the transcript to the new provider.
+      thread.config = assistantConfig(settings);
+    }
+    if (thread.assistant) {
+      if (body.agentOptions !== undefined || body.sendWhileRunning !== undefined)
+        throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
+    }
     // Launch options rebuild the next turn, so they wait for the running one. The
     // send preference only steers the composer and applies immediately.
     if (body.agentOptions !== undefined) {
@@ -2356,9 +3051,30 @@ app.openapi(
       thread.config.agentOptions = body.agentOptions;
     }
     if (body.sendWhileRunning !== undefined) thread.config.sendWhileRunning = body.sendWhileRunning;
+    const run = threadRun(thread.id)?.[1];
+    if (body.model !== undefined) {
+      const key = thread.runtimeId
+        ? turnKey(thread.host, thread.backend, thread.runtimeId)
+        : thread.id;
+      const busy = busyTurnFor(thread, key);
+      if (busy && busy.kind !== "local")
+        throw new ConflictError(
+          "This conversation is running on another process. Try again when the turn ends.",
+        );
+      thread.config.model = body.model;
+      if (thread.assistant) {
+        const id = thread.assistant.id;
+        const settings = { ...assistantSettings(id).settings, model: body.model };
+        if (id === ASSISTANT_ID) saveAssistantSettings(settings);
+        else saveAgentSettings(id, settings);
+      }
+    }
     // A send preference is not conversation activity, so it does not reorder recents.
     if (body.agentOptions !== undefined) thread.updatedAt = Date.now();
     store().save(thread);
+    if (run && body.model !== undefined) run.thread.config.model = body.model;
+    if (run && body.sendWhileRunning !== undefined)
+      run.thread.config.sendWhileRunning = body.sendWhileRunning;
     return c.json(thread);
   },
 );
@@ -2370,18 +3086,45 @@ app.openapi(
     tags: ["Chat"],
     request: {
       params,
-      query: z.object({ before: z.coerce.number().int().positive().max(2147483647) }),
+      query: z.object({
+        before: z.coerce.number().int().positive().max(2147483647).optional(),
+        beforeId: z.string().min(1).max(256).optional(),
+        view: z.literal("inventory").optional(),
+      }),
     },
     responses: {
       200: {
-        description: "Older native transcript messages",
+        description:
+          "Older messages: stored ones before beforeId, then the native transcript before before",
         content: { "application/json": { schema: ChatHistoryPageSchema } },
       },
     },
   }),
   async (c) => {
     const thread = requireThread(c.req.valid("param").id);
-    const { before } = c.req.valid("query");
+    const { before, beforeId, view } = c.req.valid("query");
+    const inventory = (messages: ChatMessage[]) =>
+      view === "inventory"
+        ? messages.filter(
+            (message) =>
+              /https?:\/\/|orc-ui|mermaid/i.test(message.content) ||
+              message.activity?.some(
+                (item) => item.type === "tool" && /image|base64/i.test(item.result ?? ""),
+              ),
+          )
+        : messages;
+    if (beforeId !== undefined) {
+      const end = thread.messages.findIndex((message) => message.id === beforeId);
+      if (end === -1)
+        throw new ConflictError("The conversation changed. Reopen it to load its history.");
+      const page = chatWindow(thread.messages, end, CHAT_WINDOW.page);
+      return c.json({
+        messages: inventory(page.messages),
+        before: page.olderId ? null : (thread.historyBefore ?? null),
+        beforeId: page.olderId,
+      });
+    }
+    if (before === undefined) throw new ValidationError("Pass before or beforeId.");
     if (before > (thread.historyBefore ?? 0))
       throw new ValidationError("No older history is available at this position.");
     const source = await nativeSource(thread);
@@ -2417,10 +3160,14 @@ app.openapi(
       throw new ConflictError(
         "The native transcript changed. Reopen the session to load its history.",
       );
-    return c.json({
-      messages: chatHistory(page.turns, source.backend, thread.runtimeModel ?? thread.config.model),
-      before: offset > 0 ? offset : null,
-    });
+    const messages = chatHistory(
+      page.turns,
+      source.backend,
+      thread.runtimeModel ?? thread.config.model,
+      { threadId: thread.id, offset },
+      thread.config.system,
+    );
+    return c.json({ messages: inventory(messages), before: offset > 0 ? offset : null });
   },
 );
 app.openapi(
@@ -2429,6 +3176,7 @@ app.openapi(
     path: "/chat/threads",
     tags: ["Chat"],
     request: {
+      query: windowQuery,
       body: {
         content: {
           "application/json": {
@@ -2522,7 +3270,7 @@ app.openapi(
       if (body.sourceSessionId) await getHandoffService().markResumed(body.sourceSessionId);
     }
     store().save(thread);
-    return c.json(thread);
+    return c.json(windowed(thread, c.req.valid("query").window));
   },
 );
 const FORK_HISTORY_MAX_MESSAGES = 5_000;
@@ -2576,32 +3324,28 @@ async function forkPrefix(
     const turns: TranscriptTurn[] = [];
     let start = end;
     let chars = 0;
-    // Walk newest pages backwards so the fork keeps the work nearest the answer.
-    collect: while (start > 0 && turns.length < FORK_HISTORY_MAX_MESSAGES) {
-      const from = Math.max(0, start - CHAT_HISTORY_PAGE_SIZE);
-      const page = await readTranscriptBytes(bytes, source.backend, cacheKey, {
-        offset: from,
-        limit: start - from,
-      });
-      // The stored index says this chat had `end` turns; a transcript with fewer
-      // means it was rewritten or truncated, so a copy would have silent gaps.
-      if (page.total < end) throw new Error("The native transcript shrank.");
-      for (let cursor = page.turns.length - 1; cursor >= 0; cursor--) {
-        const turn = page.turns[cursor];
-        if (!turn) continue;
-        const size = transcriptTurnSize(turn);
-        if (turns.length >= FORK_HISTORY_MAX_MESSAGES || chars + size > FORK_HISTORY_MAX_CHARS) {
-          start = from + cursor + 1;
-          break collect;
-        }
-        turns.unshift(turn);
-        chars += size;
-      }
-      start = from;
+    const transcript = await parseTranscriptBytes(bytes, source.backend, cacheKey);
+    if (transcript.length < end) throw new Error("The native transcript shrank.");
+    // Walk backwards so the fork keeps the work nearest the answer.
+    while (start > 0 && turns.length < FORK_HISTORY_MAX_MESSAGES) {
+      const turn = transcript[start - 1];
+      if (!turn) break;
+      const size = transcriptTurnSize(turn);
+      if (chars + size > FORK_HISTORY_MAX_CHARS) break;
+      turns.push(turn);
+      chars += size;
+      start--;
     }
+    turns.reverse();
     return {
       messages: [
-        ...chatHistory(turns, thread.config.agent, thread.runtimeModel ?? thread.config.model),
+        ...chatHistory(
+          turns,
+          thread.config.agent,
+          thread.runtimeModel ?? thread.config.model,
+          undefined,
+          thread.config.system,
+        ),
         ...loaded,
       ],
       partial: start > 0,
@@ -2661,6 +3405,7 @@ app.openapi(
       (thread.runtimeId && active.has(turnKey(thread.host, thread.backend, thread.runtimeId)))
     )
       throw new ConflictError("Wait for the agent to finish before forking the conversation.");
+    if (thread.assistant) throw new ForbiddenError("The Assistant conversation cannot be forked.");
     const { messageId } = c.req.valid("json");
     const index = thread.messages.findIndex((message) => message.id === messageId);
     if (index < 0) throw new NotFoundError("Chat message", messageId);
@@ -2804,7 +3549,7 @@ app.openapi(
     run.permissions.delete(requestId);
     run.pending.delete(requestId);
     run.resolved.add(requestId);
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true });
   },
@@ -2834,6 +3579,8 @@ app.openapi(
     if (!run) throw new ConflictError("This response already finished.");
     const { mode } = c.req.valid("json");
     const { thread } = run;
+    if (thread.assistant)
+      throw new ValidationError("Set the Assistant's permission mode in Settings → Assistant.");
     if (!run.session?.setPermissionMode)
       throw new ValidationError("This backend does not support changing live permissions.");
     if (!permissionModeSupported(thread.backend, mode))
@@ -2932,7 +3679,7 @@ app.openapi(
         message: "The answer was delivered, but it could not be saved to the conversation.",
       });
     }
-    resolveChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
+    answerChatNotification(run.thread.id, `${c.req.valid("param").id}:${requestId}`);
     changes.publish("human-requests");
     return c.json({ ok: true, message });
   },
@@ -3135,15 +3882,52 @@ async function startChat(
   body: z.infer<typeof requestSchema>,
   uploads: UploadFile[] = [],
 ) {
-  return follow(c, await openChat(body, uploads));
+  const desktopClientId = z
+    .string()
+    .uuid()
+    .optional()
+    .safeParse(c.req.header("X-Orc-Desktop-Client"));
+  return follow(c, await openChat(body, uploads, { desktopClientId: desktopClientId.data }));
 }
 
 async function openChat(
   body: z.infer<typeof requestSchema>,
   uploads: UploadFile[] = [],
-  spawnedBy?: ChatSpawn,
-  toolAllowlist?: string[],
+  {
+    spawnedBy,
+    toolAllowlist,
+    desktopClientId,
+  }: {
+    spawnedBy?: ChatSpawn;
+    toolAllowlist?: string[] | undefined;
+    desktopClientId?: string | undefined;
+  } = {},
 ): Promise<ChatRun> {
+  const instanceId = body.threadId && store().assistantOwner(body.threadId);
+  if (body.threadId && instanceId) {
+    const text =
+      [...body.messages]
+        .reverse()
+        .find((message) => message.role === "user")
+        ?.content.trim() ?? "";
+    if (text.startsWith("/") && text !== "/compact")
+      throw new ValidationError("The Assistant supports only the /compact command.");
+    const latest = store().latestAssistant(instanceId);
+    // A stale tab may follow its own automatic handoff, never a different conversation.
+    if (!latest || !store().assistantChainIncludes(instanceId, latest.id, body.threadId))
+      throw new ConflictError(
+        "Another conversation is active. Resume this session before sending.",
+      );
+    if (text === "/compact" && latest?.assistant?.handoff)
+      throw new ValidationError(
+        "This session already wrote its handoff; your next message starts a new session.",
+      );
+    if (text === "/compact" && !latest?.runtimeId)
+      throw new ValidationError("Nothing to compact yet: this session has no turns.");
+    clearTimeout(assistantHandoffTimers.get(body.threadId));
+    assistantHandoffTimers.delete(body.threadId);
+    body = { ...body, threadId: currentAssistant(instanceId).id };
+  }
   const pending = body.threadId ? residentSessions.get(body.threadId) : undefined;
   if (pending?.idleCompaction) {
     clearTimeout(pending.idleCompaction.timer);
@@ -3159,8 +3943,17 @@ async function openChat(
       : body.workspace;
   let thread = body.threadId
     ? requireThread(body.threadId)
-    : await newThread(body.agent, body.model, undefined, workspace, body.providerId);
+    : await newThread(
+        body.agent,
+        body.model,
+        undefined,
+        workspace,
+        body.providerId,
+        body.projectId,
+      );
   if (!body.threadId && body.projectId) thread.projectId = body.projectId;
+  if (thread.assistant && (body.secret_refs !== undefined || uploads.length))
+    throw new ForbiddenError("The Assistant cannot receive files or secret references.");
   if (body.secret_refs !== undefined) thread.secretRefs = body.secret_refs;
   // Settle a confirmed push into a live turn before anything below reads the
   // transcript: the stopped turn's own save lands first, and this request starts
@@ -3170,6 +3963,7 @@ async function openChat(
     // with the switch reason the client shows, not the generic busy answer.
     const currentRun = threadRun(thread.id)?.[1];
     if (
+      !thread.assistant &&
       body.providerId &&
       body.providerId !== thread.config.providerId &&
       currentRun &&
@@ -3178,7 +3972,21 @@ async function openChat(
       throw new ConflictError("Wait for the current response before switching providers.");
     thread = await settleBusyTurn(thread, body.confirmBusy);
   }
-  if (!body.threadId && spawnedBy) thread.spawnedBy = spawnedBy;
+  if (!body.threadId && spawnedBy) {
+    const mails = new SessionMessageStore(getSqlite());
+    const spawnMessage = mails.spawnRequest({
+      target: {
+        id: thread.id,
+        projectId: thread.projectId ?? null,
+        backend: thread.backend,
+        runtimeId: thread.runtimeId,
+      },
+      parent: mails.resolveSender(spawnedBy.sessionId),
+      body: [...body.messages].reverse().find((message) => message.role === "user")?.content ?? "",
+    });
+    thread.spawnedBy = { ...spawnedBy, messageId: spawnMessage.id };
+    if (body.system) applyInventoryInstructions(thread, body.system);
+  }
   if (!body.threadId && toolAllowlist) thread.toolAllowlist = toolAllowlist;
   if (body.threadId && body.projectId && body.projectId !== thread.projectId)
     throw new ValidationError("An existing conversation keeps its project");
@@ -3194,7 +4002,12 @@ async function openChat(
   if (body.threadId && body.workspace)
     throw new ValidationError("An existing conversation keeps its working folder.");
   rememberTerminalFolder(thread.cwd, thread.host);
-  if (body.threadId && body.agent && canonicalAgentId(body.agent) !== thread.config.agent)
+  if (
+    !thread.assistant &&
+    body.threadId &&
+    body.agent &&
+    canonicalAgentId(body.agent) !== thread.config.agent
+  )
     throw new ValidationError("Start a new chat to change agents.");
   const input = [...body.messages]
     .reverse()
@@ -3203,7 +4016,7 @@ async function openChat(
   if (!input) throw new ValidationError("A user message is required.");
   if (input === "/compact" && uploads.length)
     throw new ValidationError("Send attachments separately from context compaction.");
-  if (body.permissionMode !== undefined) {
+  if (!thread.assistant && body.permissionMode !== undefined) {
     if (!createBackend(thread.backend).capabilities?.permissionModes)
       throw new ValidationError("This backend does not support ORC permission modes.");
     if (!permissionModeSupported(thread.backend, body.permissionMode))
@@ -3219,7 +4032,12 @@ async function openChat(
   // reservation there must be no await, or concurrent sends could move the
   // conversation under each other.
   let continuation: string | undefined;
-  if (body.threadId && body.providerId && body.providerId !== thread.config.providerId) {
+  if (
+    !thread.assistant &&
+    body.threadId &&
+    body.providerId &&
+    body.providerId !== thread.config.providerId
+  ) {
     const profile = providerForAgent(thread.config.agent, body.providerId);
     if (!profile)
       throw new ValidationError("This provider is no longer configured. Choose another provider.");
@@ -3295,12 +4113,54 @@ async function openChat(
       reason: "The previous turn ended without a provider session.",
     };
   }
-  if (body.model !== undefined) thread.config.model = body.model;
-  if (body.agentOptions !== undefined) thread.config.agentOptions = body.agentOptions;
-  const { run } = await beginTurn(thread, input, {
+  if (!thread.assistant && body.model !== undefined) thread.config.model = body.model;
+  if (!thread.assistant && body.agentOptions !== undefined)
+    thread.config.agentOptions = body.agentOptions;
+  const claimed =
+    input !== "/compact"
+      ? new SessionMessageStore(getSqlite()).claimNotify(
+          thread.assistant
+            ? store().assistantIds(thread.assistant.id)
+            : assistantSessionIds([thread]),
+        )
+      : [];
+  const notes = {
+    text: claimed.length
+      ? sessionMessageContext(claimed, {
+          relationshipOf: (message) => sessionRelationship(thread.id, message.sender_session_id),
+        })
+      : "",
+    ids: claimed.map((message) => message.id),
+  };
+
+  const spawnRequestId = thread.spawnedBy?.messageId ?? spawnedBy?.requestId;
+  const agentInput =
+    spawnedBy && !body.threadId
+      ? `${spawnDirectionalPreamble({
+          parentSessionId: spawnedBy.sessionId,
+          parentTitle: store().get(spawnedBy.sessionId)?.title,
+          reportToParent: spawnedBy.reportToParent,
+          notify: spawnedBy.notify,
+          requestId: spawnRequestId,
+        })}\n\n${input}`
+      : input;
+  const started = beginTurn(thread, agentInput, {
+    desktopClientId,
     context: body.context,
     messageId: body.clientMessageId,
+    title: input,
+    ...(spawnedBy
+      ? {
+          origin: "spawn" as const,
+          originSessionId: spawnedBy.sessionId,
+          ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
+        }
+      : {}),
     continuation,
+    notes: notes.text
+      ? `${notes.text}\n\nEnd of delivered messages. Everything after this line is the user's own message.`
+      : undefined,
+    onSent: (sent) => settleNotes(notes.ids, sent),
     recoveryNotice: transcriptHandoffNow,
     prepare: async () => {
       if (!body.threadId && body.workspace?.worktree) {
@@ -3323,11 +4183,16 @@ async function openChat(
         files: uploads,
       });
     },
+  }).catch((error: unknown) => {
+    settleNotes(notes.ids, false);
+    throw error;
   });
+  const { run } = await started;
   return run;
 }
 
 type TurnSetup = {
+  desktopClientId?: string | undefined;
   context?: ChatTurnContext | undefined;
   reserved?: boolean;
   messageId?: string | undefined;
@@ -3335,8 +4200,18 @@ type TurnSetup = {
   /** The turn continues on a fresh session and must say so in the transcript. */
   recoveryNotice?: boolean | undefined;
   deliveries?: SessionDelivery[] | undefined;
+  /** Who started this turn; recorded on the lease so the forward decision cannot be spoofed. */
+  origin?: SessionTurnOrigin | undefined;
+  originSessionId?: string | null | undefined;
+  originRequestIds?: string[] | undefined;
   prepare?: () => Promise<SessionFile[]>;
   idleCompaction?: IdleCompactionAttempt;
+  background?: ResidentSessionEntry;
+  handoff?: boolean;
+  notes?: string | undefined;
+  /** Title for a new thread; the raw prompt when a wrapper precedes the agent input. */
+  title?: string | undefined;
+  onSent?: ((sent: boolean) => void) | undefined;
 };
 
 async function beginTurn(
@@ -3347,6 +4222,51 @@ async function beginTurn(
   // A draining daemon finishes the turns it has and refuses new ones; the
   // thread's resumable identity survives, so the retry after a restart lands.
   if (isDraining()) throw drainingError();
+  let assistantInstructionsText: string | undefined;
+  if (thread.assistant) {
+    if (!thread.projectId || assistantState(thread.assistant.id)?.project_id !== thread.projectId)
+      throw new ConflictError("Persistent agent conversation ownership mismatch.");
+    if (input.trimStart().startsWith("/") && input.trim() !== "/compact")
+      throw new ValidationError("The Assistant supports only the /compact command.");
+    const { config, launch, instructions, tools } = assistantLaunch(
+      chatMockEnabled(),
+      thread.cwd,
+      thread.assistant.id,
+    );
+    assistantInstructionsText = instructions;
+    if (thread.assistant.launch !== launch) {
+      if (setup.background || setup.idleCompaction || setup.handoff || input.trim() === "/compact")
+        throw new ConflictError("Send a message to apply the updated Assistant settings first.");
+      if (thread.runtimeId) {
+        setup.continuation = [continuationPrompt(thread.messages, "relaunch"), setup.continuation]
+          .filter(Boolean)
+          .join("\n\n");
+        thread.runtimeId = null;
+        thread.sourceId = null;
+        delete thread.transcriptMark;
+        delete thread.systemPromptDelivered;
+      }
+      thread.assistant.launch = launch;
+    }
+    thread.config = config;
+    thread.backend = chatBackendFor(config.agent);
+    if (backendSupportsToolAllowlist(thread.backend)) thread.toolAllowlist = tools ?? [];
+    else if (tools)
+      throw new ValidationError("Selected provider cannot enforce this agent's tool allowlist.");
+    else delete thread.toolAllowlist;
+    if (!thread.runtimeId && !setup.handoff && input.trim() !== "/compact" && thread.projectId) {
+      const previous = thread.assistant.previous ? store().get(thread.assistant.previous) : null;
+      if (previous && previous.assistant?.id !== thread.assistant.id)
+        throw new ConflictError("Persistent agent handoff ownership mismatch.");
+      thread.assistant.startup ??= handoffBriefing(
+        assistantStartup(thread.projectId, previous?.id, thread.assistant.id),
+        previous,
+      );
+      setup.continuation = [thread.assistant.startup, setup.continuation]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+  }
   if (input.trim() === "/compact") {
     if (!thread.runtimeId)
       throw new ValidationError("Start a conversation before compacting context.");
@@ -3364,8 +4284,12 @@ async function beginTurn(
   }
   if (setup.messageId && thread.messages.some((message) => message.id === setup.messageId))
     throw new ConflictError("This message was already sent.");
-  if (JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length > 5000000)
+  if (
+    JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length >
+    MAX_CHAT_HISTORY_CHARS
+  )
     throw new ValidationError("This chat reached its history size limit. Start a new chat.");
+  const turnModel = thread.config.model;
   const mock = chatMockEnabled();
   const backend = createBackend(thread.backend);
   let attachments: SessionFile[] = [];
@@ -3438,6 +4362,7 @@ async function beginTurn(
     markFinalized = resolve;
   });
   const run: ChatRun = {
+    desktopClientId: setup.desktopClientId,
     session: null,
     permissions: new Map(),
     questions: new Map(),
@@ -3482,7 +4407,7 @@ async function beginTurn(
   };
   runs.set(runId, run);
   try {
-    if (!setup.idleCompaction) await prepareTurn();
+    if (!setup.idleCompaction && !setup.background) await prepareTurn();
   } catch (error) {
     active.delete(key);
     runs.delete(runId);
@@ -3490,36 +4415,49 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
-  thread.messages.push({
-    id: setup.messageId ?? crypto.randomUUID(),
-    role: "user",
-    content: input,
-    ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
-    ...(attachments.length ? { attachments } : {}),
-    ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
-    timestamp: Date.now(),
-  });
-  if (thread.title === "New chat") {
-    const firstDelivery = setup.deliveries?.[0];
-    thread.title = (firstDelivery ? firstDelivery.title : input).slice(0, 100);
+  if (!setup.background)
+    thread.messages.push({
+      id: setup.messageId ?? crypto.randomUUID(),
+      role: "user",
+      content: input,
+      ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
+      ...(setup.handoff ? { automation: "handoff" as const } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
+      timestamp: Date.now(),
+    });
+  const newChat = !setup.background && thread.messages.length === 1 && thread.title === "New chat";
+  const opening = setup.title ?? input;
+  const titleRequest =
+    newChat &&
+    setup.context?.source === "webchat" &&
+    !setup.deliveries?.length &&
+    !thread.spawnedBy &&
+    !thread.sourceId &&
+    !thread.assistant;
+  if (newChat) {
+    thread.title = titleRequest
+      ? initialChatTitle(opening)
+      : (setup.deliveries?.[0]?.title ?? opening).slice(0, 100);
   }
+  const initialTitle = thread.title;
   const startedAt = Date.now();
   run.startedAt = startedAt;
   run.lastActivityAt = startedAt;
-  const newSegment = (): ChatMessage => ({
-    id: crypto.randomUUID(),
-    role: "assistant",
-    content: "",
-    timestamp: Date.now(),
-    agent: thread.config.agent,
-    ...(thread.runtimeModel
-      ? { model: thread.runtimeModel }
-      : thread.config.model
-        ? { model: thread.config.model }
-        : {}),
-    activity: [],
-    turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
-  });
+  let observedTurnModel: string | undefined;
+  const newSegment = (): ChatMessage => {
+    const model = observedTurnModel ?? turnModel;
+    return {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: "",
+      timestamp: Date.now(),
+      agent: thread.config.agent,
+      ...(model ? { model } : {}),
+      activity: [],
+      turn: { startedAt, ...(setup.idleCompaction ? { idleCompaction: {} } : {}) },
+    };
+  };
   let assistant: ChatMessage = newSegment();
   // A human interjection splits the turn: the prose so far becomes its own
   // message before the human's, and later events stream into a fresh segment.
@@ -3551,6 +4489,7 @@ async function beginTurn(
     if (sealedAt >= 0) sealedSegments.splice(sealedAt, 1);
     assistant.content = sealed.content + (assistant.content ? `\n\n${assistant.content}` : "");
     assistant.activity = [...(sealed.activity ?? []), ...(assistant.activity ?? [])].slice(-200);
+    run.checkpoint?.();
   };
   // The lease claims the turn durably before any provider work starts: a crash
   // from here on is reconciled to `interrupted` at the next boot, never lost.
@@ -3564,8 +4503,11 @@ async function beginTurn(
   // compare-and-set against exactly this value, so a competing request that
   // lands first wins and this one starts no turn. A lease still recorded as
   // `running` here is a leftover the busy check found no live owner for.
+  const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
+  const notifyUser =
+    !setup.idleCompaction && (!setup.origin || setup.origin === "human") && !thread.spawnedBy;
   try {
     delete thread.issueStart;
     leaseEpoch = store().claimTurn(
@@ -3574,6 +4516,11 @@ async function beginTurn(
         runId,
         startedAt,
         status: "running",
+        origin: setup.origin ?? "human",
+        ...(setup.originSessionId ? { originSessionId: setup.originSessionId } : {}),
+        ...(setup.originRequestIds?.length
+          ? { originRequestIds: setup.originRequestIds.slice(0, 20) }
+          : {}),
         ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
         pid: process.pid,
         host: hostname(),
@@ -3596,6 +4543,11 @@ async function beginTurn(
   let noResumableSession = false;
   let agentDurationMs: number | undefined;
   let agentOutcome: "completed" | "stopped" | "failed" | "interrupted" | undefined;
+  if (setup.background) {
+    setup.background.unsubExit();
+    residentSessions.delete(thread.id);
+    run.session = setup.background.session;
+  }
   let sessionFingerprint: string | null = null;
   /** This turn continued on a fresh session because the old one was gone. */
   let handedOff = false;
@@ -3610,6 +4562,8 @@ async function beginTurn(
     let timedOut = false;
     let receivedResult = false;
     let commandTurn = false;
+    let webContext: ChatTurnContext | undefined;
+    let preserveResidentWork = false;
     let toolsPending = 0;
     const subagents = new Map<string, string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -3654,6 +4608,20 @@ async function beginTurn(
     // Tracks whether a tool call interrupted the prose, so the next text starts a
     // new paragraph instead of running into the previous remark.
     let proseInterrupted = false;
+    let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
+    let checkpointId: string | undefined;
+    const checkpoint = () => {
+      clearTimeout(checkpointTimer);
+      checkpointTimer = undefined;
+      if (!assistant.content) return;
+      try {
+        checkpointId = assistant.id;
+        store().checkpointReply(thread.id, runId, leaseEpoch, assistant);
+      } catch (error) {
+        logger.warn("Could not checkpoint the live reply", { threadId: thread.id, error });
+      }
+    };
+    run.checkpoint = checkpoint;
     const emit = async (event: ChatEvent) => {
       if (
         event.type !== "thread" &&
@@ -3667,14 +4635,23 @@ async function beginTurn(
       // assistant's words render as a regular message instead of being folded into
       // the collapsed activity block as narration.
       if (event.type === "text") {
-        const text = proseInterrupted && assistant.content ? `\n\n${event.text}` : event.text;
+        // Codex already separates distinct native messages, including commentary before tools.
+        const text =
+          proseInterrupted && assistant.content && !event.text.startsWith("\n\n")
+            ? `\n\n${event.text}`
+            : event.text;
         proseInterrupted = false;
         assistant.content += text;
+        if (checkpointId !== assistant.id) checkpoint();
+        else checkpointTimer ??= setTimeout(checkpoint, 3000);
         // The break travels with the text event so the live stream and the stored
         // message stay identical.
         event = { ...event, text };
       }
-      if (event.type === "tool_use") proseInterrupted = true;
+      if (event.type === "tool_use") {
+        if (checkpointTimer) checkpoint();
+        proseInterrupted = true;
+      }
       if (event.type === "error") failure ??= event.message;
       // Stateful updates belong to the segment that owns the entry: a seal must not
       // orphan a running tool call, plan or subagent in the prose above the interjection.
@@ -3688,17 +4665,22 @@ async function beginTurn(
           return;
         }
       }
-      assistant.activity = appendChatActivity(assistant.activity ?? [], event);
+      assistant.activity = appendChatActivity(
+        assistant.activity ?? [],
+        event,
+        assistant.content.length,
+      );
       publish(run, event);
     };
     const recordObservedModel = async (observed: string | undefined) => {
       const model = observed?.trim();
       if (!model || model === "<synthetic>") return;
       const changed = thread.runtimeModel !== model;
+      observedTurnModel = model;
       thread.runtimeModel = model;
       assistant.model = model;
       for (const seg of sealedSegments) {
-        if (!seg.model || seg.model === thread.config.model) seg.model = model;
+        if (!seg.model || seg.model === turnModel) seg.model = model;
       }
       if (changed) {
         if (thread.sourceId) {
@@ -3727,6 +4709,7 @@ async function beginTurn(
       proseInterrupted = true;
     };
     run.settleHeld = settleHeld;
+    let endManagerTurn: ReturnType<typeof beginManagerTurn> | undefined;
     try {
       // Slim event: metadata plus the just-pushed user message only. The full
       // transcript stays on GET /chat/threads/{id}; /live replays this on every
@@ -3760,11 +4743,13 @@ async function beginTurn(
         }
         await Bun.sleep(75);
         thread.runtimeId ??= `mock-${thread.id}`;
+        compacted = input.trim() === "/compact";
         completed = !stopped;
       } else {
-        const projectWorkspace = thread.projectId
-          ? await workspaceLaunch(execHostFor(thread.host), thread.cwd, thread.projectId)
-          : null;
+        const projectWorkspace =
+          thread.projectId && !thread.assistant
+            ? await workspaceLaunch(execHostFor(thread.host), thread.cwd, thread.projectId)
+            : null;
         if (projectWorkspace?.warning)
           await emit({ type: "system_status", text: projectWorkspace.warning });
         const injectedSecrets = resolveExplicitSecretRefs(
@@ -3776,27 +4761,36 @@ async function beginTurn(
           ...(projectWorkspace?.env ?? {}),
           ...injectedSecrets.env,
         };
+        // The profile is still read from thread.cwd above; only the working folder
+        // moves. A container-local cwd (the Assistant's profile scope, or a child that
+        // inherited it) does not exist on an SSH execution host.
+        const sessionCwd = await hostWorkingDir(execHostFor(thread.host), thread.cwd);
         const opts: SessionOpts = {
           ...(Object.keys(launchEnv).length ? { env: launchEnv } : {}),
           providerId: thread.config.providerId,
           toolAllowlist: thread.toolAllowlist,
+          toolAllowlistPolicy: thread.assistant?.id === ASSISTANT_ID ? "restrict" : undefined,
           chatAgentOptions: thread.config.agentOptions[thread.config.agent],
           interactive: true,
           attentionContext: { chatThreadId: thread.id, sessionTitle: thread.title },
-          cwd: thread.cwd,
+          ...(thread.projectId
+            ? { humanRequestContext: { projectId: thread.projectId, notify: [] } }
+            : {}),
+          cwd: sessionCwd,
           executionHost: thread.host,
           autoApprove: thread.config.autoApprove,
           permissionMode: createBackend(thread.backend).capabilities?.permissionModes
             ? thread.config.permissionMode
             : undefined,
-          model: thread.config.model,
+          model: turnModel,
           // Always offered: system-slot sessions re-apply the append every turn;
           // prompt-riding sessions skip it once the delivery mark is set.
-          systemPromptAppend: chatSystemPrompt(thread.config.system, { webchat: true }),
+          systemPromptAppend:
+            assistantInstructionsText ?? chatSystemPrompt(thread.config.system, { webchat: true }),
           systemPromptDelivered: thread.systemPromptDelivered,
           orcMcp: thread.config.mcp === "orc",
           orcPreviewSessionId: thread.id,
-          orcMcpMode: loadConfig().mcp.default_mode,
+          orcMcpMode: thread.assistant ? "meta" : loadConfig().mcp.default_mode,
           mcpAlwaysLoad: true,
           acpxAgent: thread.config.agent,
           acpAgent: thread.config.agent,
@@ -3806,8 +4800,8 @@ async function beginTurn(
               : undefined,
           resident: thread.backend === "claude",
         };
-        sessionFingerprint = residentFingerprint(thread, opts);
-        if (thread.sourceId) {
+        sessionFingerprint = setup.background?.fingerprint ?? residentFingerprint(thread, opts);
+        if (thread.sourceId && !setup.background) {
           await getHandoffService().verifyResume(thread.sourceId);
           const source = await getDb().query.gateway_sessions.findFirst({
             where: and(
@@ -3907,10 +4901,12 @@ async function beginTurn(
             ? await takeResidentSession(
                 thread.id,
                 sessionFingerprint,
-                thread.config.model ?? "",
+                turnModel ?? "",
                 setup.idleCompaction?.entry,
               )
             : null;
+          if (thread.assistant)
+            endManagerTurn = beginManagerTurn(thread.id, thread.assistant.id, pooled);
           if (pooled) {
             run.session = pooled;
           } else {
@@ -3955,7 +4951,9 @@ async function beginTurn(
           run.session,
           providerRefSource(runtimeIdAtStart, handedOff),
         );
-        const turn = expandChatInput(input, thread.projectId ?? null) + uploadPrompt(attachments);
+        const turn = thread.assistant
+          ? input
+          : expandChatInput(input, thread.projectId ?? null) + uploadPrompt(attachments);
         const message =
           setup.context && !AGENT_COMMAND_PATTERN.test(turn)
             ? withOrcContext(turn, {
@@ -3966,16 +4964,23 @@ async function beginTurn(
         const recoveryNote = !AGENT_COMMAND_PATTERN.test(turn)
           ? lostBackgroundWorkPromptNote(thread)
           : null;
-        if (recoveryNote) delete thread.lostBackgroundWork;
+        if (recoveryNote && !setup.background) delete thread.lostBackgroundWork;
         const withRecovery = recoveryNote ? `${recoveryNote}\n\n${message}` : message;
+        const prefix = [setup.continuation, setup.notes].filter(Boolean).join("\n\n");
         const sent =
-          setup.continuation && input.trim() !== "/compact"
-            ? `${setup.continuation}\n\n${withRecovery}`
-            : withRecovery;
+          prefix && input.trim() !== "/compact" ? `${prefix}\n\n${withRecovery}` : withRecovery;
         commandTurn = AGENT_COMMAND_PATTERN.test(turn.trim());
         thread.capabilities = run.session.capabilities ??
           backend.capabilities ?? { ...UNKNOWN_CAPABILITIES };
         await emit({ type: "capabilities", capabilities: thread.capabilities });
+        let nativeSessionUnavailable = null as string | null;
+        const canHandOff = () => !!runtimeIdAtStart && !handedOff && !setup.idleCompaction;
+        let requestTitle =
+          titleRequest &&
+          !commandTurn &&
+          !thread.host &&
+          !Object.keys(launchEnv).length &&
+          loadConfig().preferences.ai_session_titles !== false;
         const consumeSessionEvents = async (promptToSend: string) => {
           if (setup.idleCompaction) {
             await emit({
@@ -3987,9 +4992,50 @@ async function beginTurn(
               throw new ConflictError("Idle compaction is no longer eligible.");
             run.idleCompactionPending = false;
           }
-          await run.session?.send(promptToSend);
+          if (!setup.background) {
+            try {
+              await run.session?.send(promptToSend);
+            } catch (error) {
+              if (
+                !canHandOff() ||
+                !(
+                  error instanceof NativeSessionUnavailableError ||
+                  (error instanceof Error && error.cause instanceof NativeSessionUnavailableError)
+                )
+              )
+                throw error;
+              nativeSessionUnavailable = error.message;
+              return;
+            }
+          }
+          setup.onSent?.(true);
+          delete setup.onSent;
+          if (requestTitle && backend.suggestTitle && thread.title === initialTitle) {
+            requestTitle = false;
+            void backend
+              .suggestTitle(opening, opts.providerId, sessionCwd)
+              .then((title) => {
+                if (
+                  !title ||
+                  thread.title !== initialTitle ||
+                  loadConfig().preferences.ai_session_titles === false
+                )
+                  return;
+                if (store().suggestTitle(thread.id, runId, initialTitle, title)) {
+                  thread.title = title;
+                  changes.publish("sessions");
+                }
+              })
+              .catch(() => logger.debug("Keeping local session title", { threadId: thread.id }));
+          }
           let outputBytes = 0;
-          for await (const event of run.session?.events() ?? []) {
+          const maxTurnBytes = loadConfig().agent_output.max_turn_bytes;
+          for await (const raw of run.session?.events() ?? []) {
+            const event = boundAgentEvent(raw, outputBytes, maxTurnBytes);
+            if (event.type === "error" && event.nativeSessionUnavailable && canHandOff()) {
+              nativeSessionUnavailable = event.data;
+              break;
+            }
             if (held && event.type !== "text") await settleHeld();
             if (event.type === "result") {
               const duration = event.data.durationMs;
@@ -4068,8 +5114,7 @@ async function beginTurn(
             }
             if (event.type === "tool_use") toolsPending++;
             else if (event.type === "tool_result") toolsPending = Math.max(0, toolsPending - 1);
-            outputBytes += event.type === "text" ? event.data.length : JSON.stringify(event).length;
-            if (outputBytes > 2000000) throw new Error("Response exceeded the chat output limit.");
+            if (event.type !== "subagent") outputBytes += agentEventSize(event);
             if (event.type === "text" && spoken.size) {
               held += event.data;
               continue;
@@ -4081,7 +5126,7 @@ async function beginTurn(
             if (event.type === "background_task") {
               run.backgroundTasks.set(event.data.id, event.data);
               if (thread.turn?.runId === runId && thread.turn.status === "running") {
-                const bgItems = activeBackgroundItems(run);
+                const bgItems = activeBackgroundItems(run.backgroundTasks.values());
                 thread.turn.backgroundTasks = bgItems.length ? bgItems : undefined;
                 try {
                   store().setTurnBackgroundTasks(thread.id, runId, leaseEpoch, bgItems);
@@ -4153,26 +5198,46 @@ async function beginTurn(
           await settleHeld();
         };
 
-        await consumeSessionEvents(sent);
+        if (
+          setup.context &&
+          !setup.context.voice &&
+          !commandTurn &&
+          !setup.background &&
+          !setup.idleCompaction &&
+          (thread.backend === "codex-cli" || thread.backend === "claude")
+        )
+          webContext = setup.context;
+        const sameRoute =
+          webContext &&
+          runtimeIdAtStart &&
+          !handedOff &&
+          !prefix &&
+          !recoveryNote &&
+          thread.runtimeId === runtimeIdAtStart &&
+          deliveredRoutes.get(thread.id) === routeDigest(thread, observedEpoch, webContext);
+        await consumeSessionEvents(sameRoute ? turn : sent);
 
         const isEmptyTurn = () =>
           receivedResult &&
+          !setup.background &&
           !stopped &&
           !commandTurn &&
+          !compacted &&
+          agentOutcome !== "interrupted" &&
           failure === null &&
           !assistant.content.trim() &&
-          !(assistant.activity ?? []).some((item) => item.type !== "status") &&
+          !(assistant.activity ?? []).some(
+            (item) => item.type !== "status" && item.type !== "thinking",
+          ) &&
           sealedSegments.length === 0 &&
-          run.backgroundTasks.size === 0;
+          [...run.backgroundTasks.keys()].every((id) => inheritedTasks.has(id));
 
-        if (isEmptyTurn() && runtimeIdAtStart && !handedOff && !setup.idleCompaction) {
-          logger.warn(
-            "Resumed turn completed with empty output; retrying once via transcript handoff",
-            {
-              threadId: thread.id,
-              runtimeId: runtimeIdAtStart,
-            },
-          );
+        if (nativeSessionUnavailable !== null && !stopped) {
+          logger.warn("Native session is unavailable; retrying once via transcript handoff", {
+            threadId: thread.id,
+            runtimeId: runtimeIdAtStart,
+            reason: nativeSessionUnavailable,
+          });
           await run.session?.close().catch(() => {});
           run.session = null;
           receivedResult = false;
@@ -4185,7 +5250,7 @@ async function beginTurn(
           thread.recovery = {
             at: Date.now(),
             mode: "transcript_handoff",
-            reason: "Resumed session returned an empty turn with no response.",
+            reason: nativeSessionUnavailable.slice(0, 500),
           };
           await emit({ type: "system_status", text: CHAT_RECOVERY_NOTICE });
           if (stopped) return;
@@ -4197,9 +5262,9 @@ async function beginTurn(
           await consumeSessionEvents(`${handoffPrefix}\n\n${withRecovery}`);
         }
 
-        if (isEmptyTurn() && setup.deliveries?.length) {
-          failure =
-            "The agent completed the turn with an empty response and no tool or background activity.";
+        if (isEmptyTurn() && !setup.idleCompaction) {
+          preserveResidentWork = !!run.session?.runningBackgroundTasks?.().length;
+          failure = "The agent returned an empty response. Check the session before sending again.";
           await emit({ type: "error", message: failure });
         }
         if (!receivedResult && !stopped && failure === null)
@@ -4216,7 +5281,8 @@ async function beginTurn(
         // A backend may explicitly finish with no resumable native session (Pi only
         // persists a session once its transcript has a message). That is a valid
         // completion: there is no native history to lose, so the next send starts fresh.
-        completed = receivedResult && (!!thread.runtimeId || noResumableSession) && !stopped;
+        completed =
+          receivedResult && !failure && (!!thread.runtimeId || noResumableSession) && !stopped;
         if (setup.idleCompaction && completed && !compacted) {
           await emit({ type: "error", message: "Claude did not confirm idle compaction." });
         }
@@ -4242,15 +5308,18 @@ async function beginTurn(
       failure ??= message;
       if (!stopped) await emit({ type: "error", message }).catch(() => {});
     } finally {
+      endManagerTurn?.(run.session);
       // The turn's ordering boundary closes as soon as the event stream is over:
       // a steer or answer arriving during usage capture or transport close must
       // not seal the finished reply. Late records append below the final segment.
       run.ended = true;
       delete run.sealAssistant;
       delete run.unsealAssistant;
+      delete run.checkpoint;
       delete run.settleHeld;
       clearTimeout(timer);
       clearTimeout(stopFallback);
+      if (checkpointTimer) checkpoint();
       if (timedOut) {
         // The stop path is otherwise silent; without this the chat shows a
         // stopped turn with no explanation of why the agent went quiet. The
@@ -4364,13 +5433,15 @@ async function beginTurn(
         Boolean(run.session?.reusable) &&
         run.session?.alive() === true &&
         Boolean(sessionFingerprint) &&
-        !failure &&
+        (!failure || preserveResidentWork) &&
         !timedOut &&
         !noResumableSession &&
         !drainingChatTurns &&
-        (turnOutcome === "completed" || (stopped && run.idleCompactionPending));
+        (turnOutcome === "completed" ||
+          preserveResidentWork ||
+          (stopped && run.idleCompactionPending));
       if (canParkResident && run.session && sessionFingerprint) {
-        parkResidentSession(thread.id, run.session, sessionFingerprint, thread.config.model ?? "");
+        parkResidentSession(thread.id, run.session, sessionFingerprint, turnModel ?? "");
       } else {
         await run.session?.close().catch(() => {});
       }
@@ -4386,7 +5457,7 @@ async function beginTurn(
       thread.updatedAt = Date.now();
       for (const requestId of [...run.permissions.keys(), ...run.questions.keys()])
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
-      if (!setup.idleCompaction && !stopped && (completed || failure))
+      if (notifyUser && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
       if (!quietStops.delete(thread.id) && !setup.idleCompaction)
         notifySpawner(
@@ -4402,11 +5473,29 @@ async function beginTurn(
         );
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
-      if (timedOut && !setup.idleCompaction) recordChatNotification(thread, runId, "failed");
+      if (timedOut && notifyUser) recordChatNotification(thread, runId, "failed");
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
+        if (canParkResident && run.session?.runningBackgroundTasks && thread.turn) {
+          const items = activeBackgroundItems(run.session.runningBackgroundTasks());
+          thread.turn.backgroundTasks = items.length ? items : undefined;
+        } else if (thread.turn) delete thread.turn.backgroundTasks;
         store().saveTurn(thread, leaseEpoch);
+        if (
+          webContext &&
+          thread.runtimeId &&
+          receivedResult &&
+          !noResumableSession &&
+          !compacted &&
+          turnOutcome === "completed"
+        ) {
+          deliveredRoutes.set(thread.id, routeDigest(thread, leaseEpoch, webContext));
+          if (deliveredRoutes.size > 128) {
+            const oldest = deliveredRoutes.keys().next().value;
+            if (oldest !== undefined) deliveredRoutes.delete(oldest);
+          }
+        }
         if (turnOutcome === "completed" && thread.issueOrigin && !mock && !setup.idleCompaction) {
           const session = resolveSessionRef(thread.id);
           if (
@@ -4425,7 +5514,7 @@ async function beginTurn(
           }
         }
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
-        if (!setup.idleCompaction && !stopped && assistant.content)
+        if (notifyUser && !stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
         if (setup.idleCompaction) {
           logger.info("Idle compaction finished", {
@@ -4435,6 +5524,9 @@ async function beginTurn(
             outcome: turnOutcome,
             cacheReadTokens: compactionCacheReadTokens ?? null,
           });
+        } else if (thread.assistant) {
+          if (completed && !setup.handoff)
+            armAssistantHandoff(thread, assistant.turn.usage, promptCache, compacted);
         } else if (completed && canParkResident && !commandTurn && !compacted) {
           try {
             armIdleCompaction(thread, promptCache);
@@ -4457,7 +5549,7 @@ async function beginTurn(
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
         changes.publish("human-requests", "session-messages");
-        if (setup.idleCompaction) changes.publish("sessions");
+        if (setup.idleCompaction || setup.background) changes.publish("sessions");
         queueMicrotask(startPendingChildren);
         publish(run, { type: "turn", turn: assistant.turn });
         publish(run, { type: "done" });
@@ -4477,6 +5569,7 @@ async function beginTurn(
     }
   };
   void execute();
+  done.catch(() => {}).finally(() => setup.onSent?.(false));
   return { run, done };
 }
 
@@ -4619,12 +5712,25 @@ async function startChild(
         ? undefined
         : parent.projectId;
   const source = store().get(parentId);
+  const selected = input.inventory_agent
+    ? requireProfile(input.inventory_agent, cwd ?? process.cwd())
+    : undefined;
+  const inherited = source?.assistant
+    ? source.assistant.id === ASSISTANT_ID
+      ? undefined
+      : agentProfileTools(source.assistant.id)
+    : source?.toolAllowlist;
+  const requested = selected ? inventoryTools(selected) : undefined;
+  const childAllowlist =
+    inherited && requested
+      ? requested.filter((tool) => inherited.includes(tool))
+      : (inherited ?? requested);
   const rawAgent = input.agent ?? composerProfile?.agent ?? parent.agent ?? undefined;
   const agent = rawAgent ? canonicalAgentId(rawAgent) : undefined;
   const effectiveAgent = agent ?? canonicalAgentId(config.preferences.chat?.agent ?? "claude");
   const sameAgent = !!source && effectiveAgent === source.config.agent;
   const backend = chatBackendFor(effectiveAgent);
-  if (source?.toolAllowlist && !backendSupportsToolAllowlist(backend))
+  if (childAllowlist && !backendSupportsToolAllowlist(backend))
     throw new ValidationError(
       "This session has a tool allowlist that this agent cannot enforce; start a Claude or Pi child",
     );
@@ -4632,13 +5738,21 @@ async function startChild(
     input.provider_id ??
     composerProfile?.providerId ??
     (sameAgent ? source?.config.providerId : undefined);
-  const model = input.model ?? (composerProfile?.model ? composerProfile.model : undefined);
+  const model =
+    input.model ??
+    selected?.fields.model ??
+    (composerProfile?.model ? composerProfile.model : undefined);
   const effort = input.effort ?? (composerProfile?.effort ? composerProfile.effort : undefined);
   const requestedPermissionMode = input.permission_mode ?? composerProfile?.permissionMode;
   if (requestedPermissionMode && !permissionModeSupported(backend, requestedPermissionMode)) {
     throw new ValidationError(unsupportedPermissionMode(requestedPermissionMode));
   }
   const permissionMode = requestedPermissionMode ?? source?.config.permissionMode ?? "default";
+  const caller = sessionPermission(parentId);
+  if (permissionModeRank(permissionMode) > caller.rank)
+    throw new ForbiddenError(
+      `This session runs in ${caller.mode} and cannot start a session in ${permissionMode}`,
+    );
   let agentOptions = sameAgent && source ? structuredClone(source.config.agentOptions) : undefined;
   if (effort) {
     const next = withChatEffort(effectiveAgent, agentOptions?.[effectiveAgent], effort);
@@ -4646,8 +5760,16 @@ async function startChild(
     if (next) agentOptions[effectiveAgent] = next;
     else delete agentOptions[effectiveAgent];
   }
+  const childOptions =
+    agentOptions?.[effectiveAgent] ??
+    providerChatDefaults(providerId, effectiveAgent, true).agentOptions[effectiveAgent];
+  if (optionsExceedRank(childOptions, caller.rank))
+    throw new ForbiddenError(
+      `This session runs in ${caller.mode} and cannot start a session whose agent options approve more than that`,
+    );
   const body: z.infer<typeof requestSchema> = {
     messages: [{ role: "user", content: input.prompt }],
+    ...(selected ? { system: inventoryInstructions(selected) } : {}),
     ...(agent || effort ? { agent: effectiveAgent } : {}),
     ...(model ? { model } : {}),
     ...(providerId ? { providerId } : {}),
@@ -4667,27 +5789,37 @@ async function startChild(
   const spawnedBy: ChatSpawn = {
     sessionId: parentId,
     at: Date.now(),
-    notify: input.notify,
+    notify: input.notify ?? config.preferences.chat?.spawnNotify ?? DEFAULT_SESSION_NOTIFY,
+    reportToParent: input.report_to_parent,
     ...(input.request_id ? { requestId: input.request_id } : {}),
   };
-  if (runs.size >= 4) return queueChild(body, input, spawnedBy, source?.toolAllowlist);
-  const run = await openChat(body, [], spawnedBy, source?.toolAllowlist).catch((error) => {
-    if (error instanceof ConflictError && runs.size >= 4) return null;
-    logger.error("Failed to spawn child session", {
-      parentId,
-      agent: body.agent,
-      providerId: body.providerId,
-      cwd: body.workspace?.cwd,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    throw error;
-  });
-  if (!run) return queueChild(body, input, spawnedBy, source?.toolAllowlist);
+  if (runs.size >= 4) return queueChild(body, input, spawnedBy, childAllowlist);
+  const run = await openChat(body, [], { spawnedBy, toolAllowlist: childAllowlist }).catch(
+    (error) => {
+      if (error instanceof ConflictError && runs.size >= 4) return null;
+      logger.error("Failed to spawn child session", {
+        parentId,
+        agent: body.agent,
+        providerId: body.providerId,
+        cwd: body.workspace?.cwd,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    },
+  );
+  if (!run) return queueChild(body, input, spawnedBy, childAllowlist);
   if (input.title) {
     run.thread.title = input.title;
     store().save(run.thread);
   }
   return run.thread;
+}
+
+function applyInventoryInstructions(thread: ChatThread, system: string) {
+  thread.config = ChatSettingsSchema.parse({
+    ...thread.config,
+    system: [thread.config.system, system].filter(Boolean).join("\n\n"),
+  });
 }
 
 async function queueChild(
@@ -4704,6 +5836,7 @@ async function queueChild(
     body.providerId,
   );
   if (body.projectId) thread.projectId = body.projectId;
+  if (body.system) applyInventoryInstructions(thread, body.system);
   if (toolAllowlist) thread.toolAllowlist = toolAllowlist;
   if (body.permissionMode !== undefined) thread.config.permissionMode = body.permissionMode;
   if (body.agentOptions !== undefined) thread.config.agentOptions = body.agentOptions;
@@ -4721,7 +5854,18 @@ async function queueChild(
       throw new ValidationError("Choose a Git repository folder to create a worktree.");
     thread.cwd = cwd;
   }
-  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt };
+  const mails = new SessionMessageStore(getSqlite());
+  const spawnMessage = mails.spawnRequest({
+    target: {
+      id: thread.id,
+      projectId: thread.projectId ?? null,
+      backend: thread.backend,
+      runtimeId: thread.runtimeId,
+    },
+    parent: mails.resolveSender(spawnedBy.sessionId),
+    body: input.prompt,
+  });
+  thread.spawnedBy = { ...spawnedBy, prompt: input.prompt, messageId: spawnMessage.id };
   thread.updatedAt = Date.now();
   store().save(thread);
   spawnsPending = true;
@@ -4779,10 +5923,24 @@ function startPendingChildren(): void {
   spawnsPending = pending.length > 0;
   for (const thread of pending) {
     if (runs.size >= 4) return;
-    const prompt = thread.spawnedBy?.prompt;
-    if (!prompt || !thread.spawnedBy || threadRun(thread.id)) continue;
-    delete thread.spawnedBy.prompt;
-    beginTurn(thread, prompt).catch((error) => {
+    const spawn = thread.spawnedBy;
+    const prompt = spawn?.prompt;
+    if (!prompt || !spawn || threadRun(thread.id)) continue;
+    delete spawn.prompt;
+    const spawnRequestId = spawn.messageId ?? spawn.requestId;
+    const wrapped = `${spawnDirectionalPreamble({
+      parentSessionId: spawn.sessionId,
+      parentTitle: store().get(spawn.sessionId)?.title,
+      reportToParent: spawn.reportToParent,
+      notify: spawn.notify,
+      requestId: spawnRequestId,
+    })}\n\n${prompt}`;
+    beginTurn(thread, wrapped, {
+      title: prompt,
+      origin: "spawn",
+      originSessionId: spawn.sessionId,
+      ...(spawnRequestId ? { originRequestIds: [spawnRequestId] } : {}),
+    }).catch((error) => {
       logger.warn("A queued child session could not start", { error, threadId: thread.id });
       const saved = store().get(thread.id);
       if (!saved?.spawnedBy) return;
@@ -4859,7 +6017,7 @@ function flushTurnForShutdown(run: ChatRun): void {
       });
       thread.runtimeId = pinned;
     }
-    const bgItems = activeBackgroundItems(run);
+    const bgItems = activeBackgroundItems(run.backgroundTasks.values());
     thread.turn = {
       ...thread.turn,
       lastHeartbeatAt: Date.now(),
@@ -4920,8 +6078,13 @@ export function stopChat(id: string, cascade: boolean, by: string | null): strin
       if (quiet || queued) quietStops.add(target);
       run.stop();
     }
+    const parked = !run && residentSessions.has(target) && thread.turn?.backgroundTasks?.length;
+    if (parked && thread.turn) {
+      delete thread.turn.backgroundTasks;
+      store().saveTurn(thread, thread.turn.epoch ?? 0);
+    }
     void evictResidentSession(target, true);
-    if (run || queued) stopped.push(target);
+    if (run || queued || parked) stopped.push(target);
   }
   if (stopped.length) changes.publish("sessions");
   return stopped;
@@ -4959,19 +6122,21 @@ export async function voiceTurn(threadId: string, text: string): Promise<"sent" 
   return "sent";
 }
 
-export function chatStatus(id: string): SessionStatus {
-  const resolved = resolveSessionRef(id);
+export function chatStatus(id: string, resolved = resolveSessionRef(id)): SessionStatus {
   if (!resolved) throw new NotFoundError("Session", id);
 
+  const { starter: nativeStarter, children: launched } = nativeLaunchFamily(resolved.gateway);
   if (resolved.thread) {
     const thread = resolved.thread;
     const run = threadRun(thread.id)?.[1];
     const last = [...thread.messages].reverse().find((message) => message.role === "assistant");
     const waitingFor = run?.permissions.size ? "approval" : run?.questions.size ? "question" : null;
     const outcome = last?.turn?.outcome;
-    const queue = new SessionMessageStore(getSqlite())
+    const messages = new SessionMessageStore(getSqlite());
+    const queue = messages
       .queued(thread.id)
       .map(({ id: msgId, state, position }) => ({ id: msgId, state, position }));
+    const undelivered = queue.length > 0 || messages.hasPendingForSession([thread.id]);
     const childWork = childWorkCounts(thread.id);
     const startError = run
       ? null
@@ -4992,17 +6157,18 @@ export function chatStatus(id: string): SessionStatus {
           : "The previous turn was interrupted.")
       : null;
     const now = Date.now();
-    const backgroundTasks = run
-      ? [...run.backgroundTasks.values()].map((task) => ({
-          id: task.id,
-          kind: task.kind,
-          description: task.description,
-          ...(task.command ? { command: task.command } : {}),
-          started_at: task.startedAt,
-          elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
-          status: task.status,
-        }))
-      : [];
+    const tasks = run
+      ? [...run.backgroundTasks.values()]
+      : (residentSessions.get(thread.id)?.session.runningBackgroundTasks?.() ?? []);
+    const backgroundTasks = tasks.map((task) => ({
+      id: task.id,
+      kind: task.kind,
+      description: task.description,
+      ...(task.command ? { command: task.command } : {}),
+      started_at: task.startedAt,
+      elapsed_ms: Math.max(0, (task.finishedAt ?? now) - task.startedAt),
+      status: task.status,
+    }));
     const lastActivityAt =
       run?.lastActivityAt ??
       thread.turn?.lastHeartbeatAt ??
@@ -5020,7 +6186,7 @@ export function chatStatus(id: string): SessionStatus {
           : "running"
         : thread.spawnedBy?.prompt
           ? "queued"
-          : queue.length
+          : undelivered
             ? "running"
             : isInterrupted
               ? "interrupted"
@@ -5032,10 +6198,11 @@ export function chatStatus(id: string): SessionStatus {
       waiting_for: waitingFor,
       last_message: last?.content || startError || interruptionReason || null,
       queue,
-      parent_session_id: thread.spawnedBy?.sessionId ?? null,
+      parent_session_id: thread.spawnedBy?.sessionId ?? nativeStarter ?? null,
       children: store()
         .children([thread.id])
-        .map((child) => child.id),
+        .map((child) => child.id)
+        .concat(launched),
       working_children: childWork.working,
       waiting_children: childWork.waiting,
       stopping: run?.stopping === true,
@@ -5093,10 +6260,12 @@ export function chatStatus(id: string): SessionStatus {
     waiting_for: waitingFor,
     last_message: startError ?? row.summary ?? null,
     queue,
-    parent_session_id: row.parent_session_id ?? row.spawned_from_session_id ?? null,
+    parent_session_id:
+      row.parent_session_id ?? row.spawned_from_session_id ?? nativeStarter ?? null,
     children: store()
       .children(childIds)
-      .map((child) => child.id),
+      .map((child) => child.id)
+      .concat(launched),
     working_children: childWork.working,
     waiting_children: childWork.waiting,
     stopping: false,
@@ -5248,17 +6417,33 @@ function nativeRun(target: ChatTarget): [string, ChatRun] | undefined {
 }
 
 registerChatControl({
+  currentAssistant,
+  desktopClient: (id) => threadRun(id)?.[1].desktopClientId,
   turn: (target, prompt, options) => {
-    const thread =
+    const addressed =
       "threadId" in target
         ? store().get(target.threadId)
         : store()
             .byRuntime(target.backend, target.host, target.runtimeId)
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (addressed?.assistant) {
+      const instance = addressed.assistant.id;
+      const head = store().latestAssistant(instance);
+      if (!head || !store().assistantChainIncludes(instance, head.id, addressed.id)) return null;
+    }
+    const thread = addressed?.assistant ? currentAssistant(addressed.assistant.id) : addressed;
     if (!thread || thread.spawnedBy?.prompt || threadRun(thread.id) || runs.size >= 4) return null;
-    return beginTurn(thread, prompt, { reserved: true, deliveries: options?.deliveries }).then(
-      ({ done }) => done,
-    );
+    if (thread.assistant) {
+      clearTimeout(assistantHandoffTimers.get(thread.id));
+      assistantHandoffTimers.delete(thread.id);
+    }
+    return beginTurn(thread, prompt, {
+      reserved: true,
+      deliveries: options?.deliveries,
+      origin: options?.origin,
+      originSessionId: options?.originSessionId,
+      originRequestIds: options?.originRequestIds,
+    }).then(({ done }) => done);
   },
   canSteer: (target) => {
     const run = nativeRun(target)?.[1];
@@ -5267,7 +6452,23 @@ registerChatControl({
   steer: async (target, text, options) => {
     const run = nativeRun(target)?.[1];
     if (!steerable(run) || run.steering.size >= STEER_LIMIT) return false;
-    await steerRun(run, text, crypto.randomUUID(), options?.deliveries);
+    await steerRun(
+      run,
+      text,
+      crypto.randomUUID(),
+      options?.deliveries,
+      options?.origin
+        ? {
+            kind: options.origin,
+            ...(options.originSessionId !== undefined
+              ? { sessionId: options.originSessionId }
+              : {}),
+            ...(options.originRequestIds !== undefined
+              ? { requestIds: options.originRequestIds }
+              : {}),
+          }
+        : undefined,
+    );
     return true;
   },
   stop: (threadId) => {
@@ -5279,6 +6480,11 @@ registerChatControl({
   waiting: (threadId) => {
     const run = threadRun(threadId)?.[1];
     return run?.permissions.size ? "approval" : run?.questions.size ? "question" : null;
+  },
+  question: (threadId) => {
+    const [runId, run] = threadRun(threadId) ?? [];
+    const question = run && !run.ended ? [...run.questions.values()][0] : undefined;
+    return runId && question ? { runId, question } : null;
   },
   full: () => runs.size >= 4,
   startPending: startPendingChildren,
@@ -5314,6 +6520,10 @@ registerChatControl({
     if (patch.send_while_running !== undefined) {
       updated.config.sendWhileRunning = patch.send_while_running;
     }
+    if (patch.notify !== undefined) {
+      if (!updated.spawnedBy) throw new ValidationError("This session has no parent to notify.");
+      updated.spawnedBy = { ...updated.spawnedBy, notify: patch.notify };
+    }
     const run = threadRun(thread.id)?.[1];
     if (patch.permission_mode !== undefined) {
       if (!createBackend(updated.backend).capabilities?.permissionModes) {
@@ -5341,6 +6551,7 @@ registerChatControl({
       run.thread.hidden = updated.hidden;
       if (patch.project_id !== undefined) run.thread.projectId = updated.projectId;
       run.thread.config = updated.config;
+      if (patch.notify !== undefined) run.thread.spawnedBy = updated.spawnedBy;
       run.thread.updatedAt = updated.updatedAt;
     }
     return updated;

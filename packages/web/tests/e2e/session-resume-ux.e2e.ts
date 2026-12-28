@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { showSessionSection } from "./_chat-ui";
+import { openChatSurface, showSessionSection } from "./_chat-ui";
 import { gotoView } from "./_helpers";
 
 test("history sidebar resizes by dragging and keyboard, persists and resets", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: {
         threads: Array.from({ length: 6 }, (_, index) => ({
@@ -20,13 +20,13 @@ test("history sidebar resizes by dragging and keyboard, persists and resets", as
     }),
   );
   await gotoView(page, "tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-fullscreen-button").click();
   await showSessionSection(page, "recents");
   const handle = page.getByTestId("chat-history-resize");
   const sidebar = page.getByTestId("chat-session-sidebar");
   await expect(sidebar.getByTestId("chat-resume-thread")).toHaveCount(6);
-  await expect(handle).toHaveAttribute("aria-valuenow", "256");
+  await expect(handle).toHaveAttribute("aria-valuenow", "280");
   const bounds = await handle.boundingBox();
   if (!bounds) throw new Error("Missing resize handle");
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -35,21 +35,17 @@ test("history sidebar resizes by dragging and keyboard, persists and resets", as
     steps: 8,
   });
   await page.mouse.up();
-  await expect(sidebar).toHaveCSS("width", "416px");
+  await expect(sidebar).toHaveCSS("width", "440px");
   await handle.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(sidebar).toHaveCSS("width", "432px");
+  await expect(sidebar).toHaveCSS("width", "456px");
   await page.screenshot({ path: testInfo.outputPath("history-expanded-desktop.png") });
   await page.reload();
-  await expect(
-    page.getByTestId("chat-panel").or(page.getByTestId("chat-open-button")).first(),
-  ).toBeVisible();
-  if (!(await page.getByTestId("chat-panel").isVisible()))
-    await page.getByTestId("chat-open-button").click();
+  await expect(page.getByTestId("chat-panel")).toBeVisible();
   if (!(await handle.isVisible())) await page.getByTestId("chat-fullscreen-button").click();
-  await expect(sidebar).toHaveCSS("width", "432px");
+  await expect(sidebar).toHaveCSS("width", "456px");
   await handle.dblclick();
-  await expect(sidebar).toHaveCSS("width", "256px");
+  await expect(sidebar).toHaveCSS("width", "280px");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toHaveCount(0);
   await page.getByTestId("chat-sessions-button").filter({ visible: true }).click();

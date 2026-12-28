@@ -1,12 +1,13 @@
+import type { SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ChatBackgroundTask,
   ChatLostBackgroundWorkItem,
   ChatQuestion,
   ChatSubagentPayload,
   CompactionContext,
-} from "@orc/core/chat";
-import type { ChatAgentOptions } from "@orc/core/chat-options";
-import type { AgentCapabilities } from "@orc/core/types";
+} from "@orcai/core/chat";
+import type { ChatAgentOptions } from "@orcai/core/chat-options";
+import type { AgentCapabilities } from "@orcai/core/types";
 import type { OrcMcpMode } from "./orc-mcp.js";
 import type { RuleGap, SessionRuleGuard } from "./rules.js";
 
@@ -15,6 +16,8 @@ export class NativeSessionUnavailableError extends Error {}
 export type AgentBackendName = "claude" | "acpx" | "a2a" | (string & {});
 
 export type SessionOpts = {
+  /** Frozen workflow assignments cannot silently change providers on a preflight error. */
+  requireSelectedBackend?: boolean | undefined;
   providerId?: string | undefined;
   contextCompactionTokens?: number | undefined;
   providerExecutable?: string | undefined;
@@ -42,6 +45,7 @@ export type SessionOpts = {
   /** Undefined follows the currently selected host; null explicitly means local. */
   executionHost?: string | null | undefined;
   ruleGuard?: SessionRuleGuard;
+  isolation?: "team" | undefined;
   /** Set when a protected workspace cannot be enforced by this backend. */
   ruleGap?: RuleGap;
   env?: Record<string, string> | undefined;
@@ -76,7 +80,10 @@ export type SessionOpts = {
    */
   systemPromptDelivered?: boolean | undefined;
   agentProfile?: string | undefined;
+  startupProjectId?: string | undefined;
   toolAllowlist?: string[] | undefined;
+  /** Claude normally pre-approves profile tools. Restrict only availability for user-selected chat tools. */
+  toolAllowlistPolicy?: "restrict" | "preapprove" | undefined;
   /**
    * The caller accepts a session without its tool whitelist when the backend cannot enforce
    * one: the whitelist is dropped instead of refusing the session. A KB digest sets this —
@@ -86,6 +93,7 @@ export type SessionOpts = {
   mcpAlwaysLoad?: boolean | undefined;
   /** Explicit ORC connection for chat. Undefined preserves the backend default. */
   orcMcp?: boolean | undefined;
+  isolatedTools?: SdkMcpToolDefinition[] | undefined;
   /** Readable project selected for this conversation's injected ORC connection. */
   orcMcpProject?: string | undefined;
   /** Trusted ORC conversation/live-session ID; binds preview discovery and invocation. */
@@ -223,6 +231,9 @@ export interface AgentSession {
   readonly reusable?: boolean | undefined;
   processIds?(): number[];
   canStopRuntime?(): boolean;
+  runningBackgroundTasks?(): ChatBackgroundTask[];
+  /** A resident provider started a turn or updated background work between prompts. */
+  onResidentEvent?(listener: (event: "turn" | "tasks") => void): () => void;
   onUnexpectedExit?(listener: (info: AgentUnexpectedExit) => void): () => void;
   events(): AsyncIterable<AgentEvent>;
   alive(): boolean;
@@ -251,6 +262,14 @@ export type BackendDescription = {
 
 export interface AgentBackend {
   readonly name: AgentBackendName;
+  /** Optional tool-free, non-persistent naming request for a new local chat. */
+  suggestTitle?(
+    opening: string,
+    providerId: string | undefined,
+    cwd: string,
+  ): Promise<string | null>;
+  /** Enforcement belongs to the live backend, never to a saved chat's capabilities. */
+  readonly isolation?: readonly NonNullable<SessionOpts["isolation"]>[];
   readonly capabilities?: AgentCapabilities | undefined;
   readonly profileCapabilities?: { model: boolean; toolAllowlist: boolean };
   startSession(opts: SessionOpts): Promise<AgentSession>;
@@ -281,4 +300,12 @@ export interface AgentBackend {
    * Backends that do not implement it are still reported, just with less detail.
    */
   describe?(): Promise<BackendDescription> | BackendDescription;
+}
+
+/** Only for a confirmed refusal or a steer that never left the adapter. */
+export class SteerNotConsumedError extends Error {
+  constructor(message = "The agent did not consume the steering message.") {
+    super(message);
+    this.name = "SteerNotConsumedError";
+  }
 }

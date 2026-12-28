@@ -4,8 +4,8 @@ import {
   ChannelConnectionSchema,
   type ChannelInbound,
   ChannelRouteSchema,
-} from "@orc/core/channels";
-import { ChannelStore } from "@orc/db/channels";
+} from "@orcai/core/channels";
+import { ChannelStore } from "@orcai/db/channels";
 import { slackInbound } from "./providers/slack.js";
 import { inTimeWindow, routeMessage } from "./routing.js";
 import { ChannelService } from "./service.js";

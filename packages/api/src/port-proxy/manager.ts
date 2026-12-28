@@ -1,14 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
-import { configuredApiSecret, loadConfig } from "@orc/core/config";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
+import { configuredApiSecret, loadConfig } from "@orcai/core/config";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
 import {
   type PortForward,
   type PortForwardInput,
   PortForwardInputSchema,
   type PortForwardPage,
   PortProxyConfigSchema,
-} from "@orc/core/port-proxy";
+} from "@orcai/core/port-proxy";
 
 export interface ProxyIdentity {
   key: string;

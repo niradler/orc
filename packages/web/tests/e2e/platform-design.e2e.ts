@@ -1,6 +1,15 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
-import { chooseChatModel, openChatHistory, settingsSection, waitHistoryClosed } from "./_chat-ui";
+import {
+  chooseChatAgent,
+  chooseChatModel,
+  hideSession,
+  openChatHistory,
+  searchSessions,
+  sessionViewAction,
+  settingsSection,
+  waitHistoryClosed,
+} from "./_chat-ui";
 import { openFinalFormStep, revealFormField } from "./_form-ui";
 import { API_SECRET, AUTH_HEADERS, apiGet, apiPost, gotoView, tid } from "./_helpers";
 
@@ -224,12 +233,12 @@ for (const width of [1440, 390]) {
     await settingsSection(page, "servers");
     await page.getByTestId("api-host-add").click();
     await page.getByTestId("api-host-url").fill("/api/pending-draft");
-    await settingsSection(page, "terminals");
+    await settingsSection(page, "general");
     await page.locator("#settings-terminal-font").fill("Draft Mono");
     await settingsSection(page, "servers");
     await expect(page.getByTestId("api-host-url")).toHaveValue("/api/pending-draft");
     await page.getByRole("button", { name: "Close server editor" }).click();
-    await settingsSection(page, "terminals");
+    await settingsSection(page, "general");
     await expect(page.locator("#settings-terminal-font")).toHaveValue("Draft Mono");
     expect(
       (await apiGet<{ terminal_font?: string }>(request, "/settings")).terminal_font ?? "",
@@ -258,7 +267,12 @@ for (const width of [1440, 390]) {
     await request.patch("/api/settings", {
       headers: { Authorization: `Bearer ${API_SECRET}` },
       data: {
-        chat: ChatSettingsSchema.parse({ models: [{ agent: "codex", id: "retained-model" }] }),
+        chat: ChatSettingsSchema.parse({
+          models: [
+            { agent: "codex", id: "retained-model" },
+            { agent: "codex", id: "next-model" },
+          ],
+        }),
       },
     });
     await page.route("**/api/chat/models?**", (route) =>
@@ -269,6 +283,10 @@ for (const width of [1440, 390]) {
     await page.goto("/tasks?chat=full");
     if (width === 1440) await expect(page.getByTestId("chat-session-sidebar")).toBeVisible();
     const marker = tid("history-draft");
+    if (width === 390) {
+      await chooseChatAgent(page, "claude");
+      await chooseChatAgent(page, "codex");
+    }
     await chooseChatModel(page, "retained-model");
     await page.getByTestId("chat-input").fill(`Reply with exactly: ${marker}.`);
     await page.getByTestId("chat-send-button").click();
@@ -291,11 +309,15 @@ for (const width of [1440, 390]) {
     await expect(pill).toHaveAccessibleName(/retained-model/);
     await page.getByTestId("chat-clear-button").click();
     await openChatHistory(page);
-    await page.getByTestId("chat-session-search").fill(marker);
+    await searchSessions(page, marker);
     await expect(
       page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
     ).toHaveCount(1);
-    await page.getByTestId("chat-session-list").getByTestId("chat-tab-close").click();
+    await hideSession(page, page.getByTestId("chat-session-list").getByTestId("chat-tab"));
+    await expect(
+      page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
+    ).toHaveCount(0);
+    await sessionViewAction(page, "chat-session-hidden");
     await expect(
       page.getByTestId("chat-session-list").getByTestId("chat-session-select"),
     ).toBeVisible();
@@ -303,6 +325,26 @@ for (const width of [1440, 390]) {
     await waitHistoryClosed(page);
     await expect(page.getByTestId("chat-input")).toHaveValue("Keep my unsent follow-up");
     await expect(pill).toHaveAccessibleName(/retained-model/);
+    await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
+    await chooseChatModel(page, "next-model");
+    // Once the draft is gone, closing releases the local copy. Reopen from storage.
+    await page.getByTestId("chat-input").fill("");
+    await page.getByTestId("chat-clear-button").click();
+    await openChatHistory(page);
+    await sessionViewAction(page, "chat-session-hidden");
+    await searchSessions(page, marker);
+    const list = page.getByTestId("chat-session-list");
+    await hideSession(page, list.getByTestId("chat-tab"));
+    await expect(list.getByTestId("chat-tab-close")).toHaveCount(0);
+    await sessionViewAction(page, "chat-session-hidden");
+    const reload = page.waitForResponse(
+      (response) =>
+        /\/api\/chat\/threads\/[^/]+$/.test(new URL(response.url()).pathname) && response.ok(),
+      { timeout: 5000 },
+    );
+    await Promise.all([reload, list.getByTestId("chat-resume-thread").click()]);
+    await waitHistoryClosed(page);
+    await expect(pill).toHaveAccessibleName(/next-model/);
     await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,

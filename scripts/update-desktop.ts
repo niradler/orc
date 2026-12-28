@@ -22,6 +22,17 @@ export function desktopLaunchEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   );
 }
 
+export function windowsDesktopPath(local: string): string {
+  const current = join(local, "Programs/@orcaidesktop/orc.exe");
+  return (
+    [
+      current,
+      join(local, "Programs/@orcdesktop/orc.exe"),
+      join(local, "Programs/orc/orc.exe"),
+    ].find(existsSync) ?? current
+  );
+}
+
 export async function installDesktop(options: {
   version: string;
   installer: string;
@@ -32,11 +43,7 @@ export async function installDesktop(options: {
   if (process.platform === "win32") {
     const local = process.env.LOCALAPPDATA;
     if (!local) throw new Error("LOCALAPPDATA is missing");
-    const candidates = [
-      join(local, "Programs/@orcdesktop/orc.exe"),
-      join(local, "Programs/orc/orc.exe"),
-    ];
-    executable = process.env.ORC_DESKTOP_PATH ?? candidates.find(existsSync) ?? candidates[0] ?? "";
+    executable = process.env.ORC_DESKTOP_PATH ?? windowsDesktopPath(local);
     if (existsSync(executable)) run(executable, ["--quit"], { timeout: 30_000 });
     run(installer, ["/S", `/D=${dirname(executable)}`], { timeout: 5 * 60_000 });
     binary = join(dirname(executable), "resources/orc.exe");
@@ -150,12 +157,8 @@ export async function verifyInstalledDesktop(version: string): Promise<void> {
   if (process.platform === "win32") {
     const local = process.env.LOCALAPPDATA;
     if (!local) throw new Error("LOCALAPPDATA is missing");
-    const candidates = [
-      join(local, "Programs/@orcdesktop/orc.exe"),
-      join(local, "Programs/orc/orc.exe"),
-    ];
-    const app = process.env.ORC_DESKTOP_PATH ?? candidates.find(existsSync);
-    if (!app) throw new Error("Installed desktop is missing");
+    const app = process.env.ORC_DESKTOP_PATH ?? windowsDesktopPath(local);
+    if (!app || !existsSync(app)) throw new Error("Installed desktop is missing");
     const product = run(
       "powershell.exe",
       [

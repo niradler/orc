@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { AuditLog } from "@orc/db/audit";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { projects, tasks } from "@orc/db/schema";
+import { resetConfig } from "@orcai/core/config";
+import { AuditLog } from "@orcai/db/audit";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { projects, tasks } from "@orcai/db/schema";
 import { executeTool } from "../tools.js";
 
 beforeAll(async () => {

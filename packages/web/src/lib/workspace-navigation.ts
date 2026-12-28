@@ -47,6 +47,7 @@ export const WORKSPACE_SECTIONS = [
       { id: "packages", label: "Packages", path: "/packages" },
       { id: "agents", label: "Agents", path: "/packages/agents" },
       { id: "rules", label: "Rules", path: "/rules" },
+      { id: "flows", label: "Flows", path: "/flows" },
     ],
   },
   {
@@ -92,11 +93,12 @@ export function workspaceSection(pathname: string) {
 
 /** Header-reachable pages that are not sidebar destinations (like chat). */
 const STANDALONE_PAGES = [
+  { id: "flow-run", label: "Flow run", path: "/flows/runs" },
   { id: "notifications", label: "Notifications", path: "/notifications" },
 ] as const;
 
 export function workspacePage(pathname: string) {
-  const pages = workspaceSection(pathname)?.pages ?? STANDALONE_PAGES;
+  const pages = [...(workspaceSection(pathname)?.pages ?? []), ...STANDALONE_PAGES];
   return pages
     .slice()
     .reverse()

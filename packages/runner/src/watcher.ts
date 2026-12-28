@@ -1,6 +1,6 @@
-import { createLogger } from "@orc/core/logger";
-import { getDb } from "@orc/db/client";
-import { jobs } from "@orc/db/schema";
+import { createLogger } from "@orcai/core/logger";
+import { getDb } from "@orcai/db/client";
+import { jobs } from "@orcai/db/schema";
 import chokidar from "chokidar";
 import { eq } from "drizzle-orm";
 import { executeJob } from "./executor.js";

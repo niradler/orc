@@ -1,4 +1,4 @@
-export { type AcpEffortChoice, SteerNotConsumedError } from "./acp.js";
+export type { AcpEffortChoice } from "./acp.js";
 export {
   ACPX_MISSING_MESSAGE,
   type AcpxResolution,
@@ -8,14 +8,17 @@ export {
 } from "./acpx.js";
 export { chatBackendFor, UNKNOWN_CAPABILITIES } from "./capabilities.js";
 export { hostClaudeLoggedIn } from "./claude-sdk.js";
+export { agentEventSize, boundAgentEvent } from "./io.js";
 export {
   type AgentModel,
   discoverAgentCommands,
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
 } from "./models.js";
+export { peerRpc, readPeerResponse } from "./peer-rpc.js";
 export { type BackendProbe, probeBackend, probeBackends } from "./probe.js";
 export {
+  backendSupportsIsolation,
   backendSupportsToolAllowlist,
   createBackend,
   hasBackend,
@@ -42,7 +45,7 @@ export type {
   PromptCacheObservation,
   SessionOpts,
 } from "./types.js";
-export { NativeSessionUnavailableError } from "./types.js";
+export { NativeSessionUnavailableError, SteerNotConsumedError } from "./types.js";
 
 // Registration order matters: `claude` is the in-process SDK backend, and
 // claude-cli / codex-cli register under their own names so they are selectable
@@ -56,3 +59,5 @@ import "./pi.js";
 import "./codex.js";
 import "./a2a.js";
 import "./agentapi.js";
+
+export { beginManagerTurn, buildOrcMcpServer, verifiedManager } from "./orc-mcp.js";

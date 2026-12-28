@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { resetConfig } from "@orc/core/config";
-import type { HumanRequest } from "@orc/core/human-requests";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { resetConfig } from "@orcai/core/config";
+import type { HumanRequest } from "@orcai/core/human-requests";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import {
   assertNonSecretElicitSchema,
   createHumanElicit,

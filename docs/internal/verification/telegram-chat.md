@@ -88,9 +88,9 @@ first long test) with line/word-aware chunks. Targeted regressions cover both.
 
 Actual bot reply and controls, cropped to exclude unrelated conversations:
 
-![Native Telegram desktop reply and controls](telegram-chat-desktop.png)
+![Native Telegram desktop reply and controls](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/telegram-chat-desktop.png?raw=true)
 
-![Native Telegram reply and controls at a 390px viewport](telegram-chat-phone.png)
+![Native Telegram reply and controls at a 390px viewport](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/telegram-chat-phone.png?raw=true)
 
 Telegram owns the colors and native component styling. These are native bot
 controls, not a Mini App. Slack has automated coverage only; no live Slack claim.

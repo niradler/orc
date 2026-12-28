@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import {
   browseWorkspace,
@@ -8,6 +8,7 @@ import {
   chooseWorkspaceHost,
   openChatSettings,
   openWorkspaceFolder,
+  searchSessions,
   settingsSection,
   setWorkspaceWorktree,
   showSessionSection,
@@ -145,7 +146,16 @@ test("the chosen folder decides a new chat's project, not the header selection",
   });
   await page.goto("/?chat=open&project=proj-other");
   await expect(page.getByTestId("chat-input")).toBeEnabled();
-  await expect(page.getByTestId("chat-workspace-folder")).toHaveText("application");
+  const chip = page.getByTestId("chat-workspace-folder");
+  // The project selection seeds its folder first; choosing a recent folder
+  // maps that folder back to its own project.
+  await expect(chip).toHaveText("other");
+  await openWorkspaceFolder(page);
+  await page
+    .getByTestId("chat-workspace-recent-option")
+    .filter({ hasText: "/local/projects/a-long-project-name/packages/application" })
+    .click();
+  await expect(chip).toHaveText("application");
   await page.getByTestId("chat-input").fill("Mapped folder");
   await page.getByTestId("chat-send-button").click();
   await expect.poll(() => launches[0]?.projectId).toBe("proj-app");
@@ -163,14 +173,16 @@ test("the chosen folder decides a new chat's project, not the header selection",
 });
 
 test("an unset workspace shows and copies the resolved default folder", async ({ page }) => {
+  let requests = 0;
   await page.route("**/api/ssh", (route) =>
     route.fulfill({ json: { host: null, hosts: [], supported: true } }),
   );
-  await page.route("**/api/terminals/browse?**", (route) =>
-    route.fulfill({
+  await page.route("**/api/terminals/browse?**", (route) => {
+    requests++;
+    return route.fulfill({
       json: { host: null, path: "C:\\Users\\Nir", parent: "C:\\Users", directories: [] },
-    }),
-  );
+    });
+  });
   await page.addInitScript(() => localStorage.removeItem("orc_folder_history"));
   await openChat(page);
   await expect(page.getByTestId("chat-workspace-folder")).toHaveText("Nir");
@@ -181,6 +193,11 @@ test("an unset workspace shows and copies the resolved default folder", async ({
   await page.getByTestId("chat-workspace-folder").click();
   await expect(page.getByTestId("chat-workspace-full-path")).toHaveText("C:\\Users\\Nir");
   await expect(page.getByTestId("chat-workspace-copy-path")).toBeEnabled();
+  await browseWorkspace(page);
+  await expect(page.getByTestId("remote-folder-pick")).toBeEnabled();
+  expect(requests).toBe(1);
+  await page.getByTestId("remote-folder-refresh").click();
+  await expect.poll(() => requests).toBe(2);
 });
 
 test("workspace chips stay inside the composer and preserve draft and host-scoped selections", async ({
@@ -216,6 +233,8 @@ test("workspace chips stay inside the composer and preserve draft and host-scope
       if (width < 640) expect(bounds?.height).toBeGreaterThanOrEqual(44);
     }
     await openWorkspaceFolder(page);
+    await expect(page.getByTestId("chat-workspace-host-option").first()).toBeHidden();
+    await page.getByTestId("chat-workspace-host").click();
     await expect(page.getByTestId("chat-workspace-host-option")).toHaveCount(2);
     await page.screenshot({ path: testInfo.outputPath(`workspace-host-${width}.png`) });
     await page.getByTestId("chat-workspace-host-option").filter({ hasText: "lab" }).click();
@@ -247,6 +266,8 @@ test("workspace chips stay inside the composer and preserve draft and host-scope
     await page.screenshot({ path: testInfo.outputPath(`workspace-toolbar-${width}.png`) });
   }
   await openWorkspaceFolder(page);
+  await expect(page.getByTestId("chat-workspace-cwd")).toBeHidden();
+  await page.getByTestId("chat-workspace-full-path").click();
   await page.getByTestId("chat-workspace-cwd").fill("/local/not-applied-yet");
   await page.keyboard.press("Escape");
   await expect(folder).toHaveAttribute(
@@ -386,6 +407,7 @@ test("a remote ORC host browses folders through that server", async ({ page }) =
   await openChat(page);
   await page.getByTestId("chat-input").fill("Preserve the remote draft");
   await openWorkspaceFolder(page);
+  await page.getByTestId("chat-workspace-host").click();
   const hosts = page.getByRole("menu", { name: "Workspace host" });
   await expect(hosts).toContainText("This server");
   await expect(hosts).toContainText("Remote ORC servers");
@@ -449,7 +471,7 @@ for (const width of [320, 820, 1440]) {
     await expect(page.getByTestId("chat-input")).toBeEnabled();
     await page.getByTestId("chat-sessions-button").click();
     await showSessionSection(page, "recents");
-    await page.getByTestId("chat-session-search").fill(marker);
+    await searchSessions(page, marker);
     await page.getByTestId("chat-session-select").filter({ hasText: marker }).click();
     await expect(page.getByTestId("chat-sessions-dialog")).toHaveCount(0);
     await expect(page.getByTestId("chat-message-content").last()).toContainText(marker);
@@ -532,7 +554,10 @@ test("provider activity is collapsed, readable, safe and retained after completi
 
 test("chat defaults save and reload through Settings", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/settings?settingsSection=chat");
+  await page.goto("/settings?settingsSection=agents&agentsTab=chat");
+  const aiTitles = page.getByTestId("chat-ai-titles");
+  await expect(aiTitles).toBeChecked();
+  await aiTitles.uncheck();
   await page.getByTestId("chat-system-prompt").fill("Saved from the mobile settings form");
   await page
     .getByTestId("chat-model-catalog")
@@ -543,13 +568,14 @@ test("chat defaults save and reload through Settings", async ({ page }) => {
   await page.getByTestId("provider-default").selectOption("codex");
   await page.getByTestId("agent-settings-save").click();
   await expect(page.getByTestId("agent-settings-saved")).toBeVisible();
-  await settingsSection(page, "chat");
+  await settingsSection(page, "agents", { agentsTab: "chat" });
   await expect(page.getByTestId("chat-system-prompt")).toHaveValue(
     "Saved from the mobile settings form",
   );
   await page.getByTestId("chat-settings-save").click();
   await expect(page.getByTestId("chat-settings-feedback")).toContainText("Chat defaults saved");
   await page.reload();
+  await expect(aiTitles).not.toBeChecked();
   await expect(page.getByTestId("chat-system-prompt")).toHaveValue(
     "Saved from the mobile settings form",
   );
@@ -600,7 +626,7 @@ test("coding-session selection opens native history before sending a continuatio
       },
     }),
   );
-  await page.route("**/api/chat/threads", async (route) => {
+  await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
     if (route.request().method() === "POST") {
       expect(route.request().postDataJSON()).toEqual({ sourceSessionId: "discovered-fixture" });
       await route.fulfill({ json: thread });
@@ -609,7 +635,7 @@ test("coding-session selection opens native history before sending a continuatio
   await openChat(page);
   await page.getByTestId("chat-sessions-button").click();
   await showSessionSection(page, "recents");
-  await page.getByTestId("chat-session-search").fill("Imported coding work");
+  await searchSessions(page, "Imported coding work");
   await page.getByTestId("chat-resume-live").filter({ hasText: "Imported coding work" }).click();
   await expect(page.getByTestId("chat-message-content")).toContainText("Earlier native answer");
   await expect(
@@ -662,13 +688,13 @@ test("synced sessions can supply missing checkout details before chat resume", a
     });
     return route.fulfill({ json: { status: "ready", live_session_id: "prepared-live" } });
   });
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.request().method() === "POST" ? route.fulfill({ json: thread }) : route.continue(),
   );
   await openChat(page);
   await page.getByTestId("chat-sessions-button").click();
   await showSessionSection(page, "recents");
-  await page.getByTestId("chat-session-search").fill(source.title);
+  await searchSessions(page, source.title);
   await page.getByTestId("chat-resume-archive").filter({ hasText: source.title }).click();
   await expect(page.getByTestId("chat-archive-prepare")).toBeDisabled();
   await page.getByTestId("chat-archive-repository").fill("https://example.test/fixture.git");

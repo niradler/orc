@@ -615,6 +615,8 @@ export interface paths {
                 query?: {
                     path?: string;
                     host?: "" | string;
+                    offset?: number | null;
+                    filter?: string;
                 };
                 header?: never;
                 path: {
@@ -738,6 +740,821 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Assistant settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            id: "assistant";
+                            settings: {
+                                /** @default null */
+                                providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                                /** @default  */
+                                model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /** @default 300 */
+                                idleSeconds: number;
+                                /** @default 40 */
+                                handoffPercent: number;
+                                /** @default 70 */
+                                burstPercent: number;
+                                /** @default 80000 */
+                                handoffTokens: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @default null */
+                        providerId?: string | null;
+                        /**
+                         * @default [
+                         *       "Bash",
+                         *       "Read",
+                         *       "Glob",
+                         *       "Grep"
+                         *     ]
+                         */
+                        nativeTools?: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                        /** @default  */
+                        model?: string;
+                        /** @default  */
+                        effort?: string;
+                        /** @default {} */
+                        agentOptions?: {
+                            [key: string]: {
+                                /** @enum {string} */
+                                runtime: "opencode";
+                                options: {
+                                    effort?: string;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                runtime: "cursor";
+                                options: Record<string, never>;
+                            } | {
+                                /** @enum {string} */
+                                runtime: "pi";
+                                options: {
+                                    /** @enum {string} */
+                                    thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                    /** @enum {string} */
+                                    steeringMode?: "all" | "one-at-a-time";
+                                    /** @enum {string} */
+                                    followUpMode?: "all" | "one-at-a-time";
+                                    autoCompaction?: boolean;
+                                    autoRetry?: boolean;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                runtime: "claude-sdk";
+                                options: {
+                                    /** @enum {string} */
+                                    permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                    maxTurns?: number;
+                                    maxBudgetUsd?: number;
+                                    /** @enum {string} */
+                                    effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                    thinking?: {
+                                        /** @enum {string} */
+                                        type: "adaptive";
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "disabled";
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "enabled";
+                                        budgetTokens: number;
+                                    };
+                                    fallbackModel?: string;
+                                    extraArgs?: {
+                                        [key: string]: string | null;
+                                    };
+                                };
+                            } | {
+                                /** @enum {string} */
+                                runtime: "codex";
+                                args: string[];
+                            } | {
+                                /** @enum {string} */
+                                runtime: "acpx";
+                                args: string[];
+                            };
+                        };
+                        /** @default 300 */
+                        idleSeconds?: number;
+                        /** @default 40 */
+                        handoffPercent?: number;
+                        /** @default 70 */
+                        burstPercent?: number;
+                        /** @default 80000 */
+                        handoffTokens?: number;
+                        /**
+                         * @default default
+                         * @enum {string}
+                         */
+                        permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                    };
+                };
+            };
+            responses: {
+                /** @description Assistant settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            id: "assistant";
+                            settings: {
+                                /** @default null */
+                                providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                                /** @default  */
+                                model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /** @default 300 */
+                                idleSeconds: number;
+                                /** @default 40 */
+                                handoffPercent: number;
+                                /** @default 70 */
+                                burstPercent: number;
+                                /** @default 80000 */
+                                handoffTokens: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/assistant/thread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Chat conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            config: {
+                                providerId?: string;
+                                /** @default codex */
+                                agent: string;
+                                /** @default  */
+                                model: string;
+                                /** @default [] */
+                                models: {
+                                    agent: string;
+                                    id: string;
+                                }[];
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
+                                system: string;
+                                /** @default false */
+                                autoApprove: boolean;
+                                /** @enum {string} */
+                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                /**
+                                 * @default steer
+                                 * @enum {string}
+                                 */
+                                sendWhileRunning: "steer" | "queue";
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /**
+                                 * @default orc
+                                 * @enum {string}
+                                 */
+                                mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
+                            };
+                            cwd: string;
+                            host: string | null;
+                            runtimeId: string | null;
+                            runtimeModel?: string;
+                            backend: string;
+                            capabilities?: {
+                                /** @enum {number} */
+                                version: 1;
+                                /** @enum {string} */
+                                source: "unknown" | "adapter" | "negotiated";
+                                resume: boolean;
+                                modelSelection: boolean;
+                                images: boolean;
+                                toolOutput: boolean;
+                                approvals: boolean;
+                                questions: boolean;
+                                livePermissions: boolean;
+                                interrupt: boolean;
+                                steering: boolean;
+                                mcp: boolean;
+                                fork: boolean;
+                                rollback: boolean;
+                                subagents?: boolean;
+                                approvalFeedback?: boolean;
+                                permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
+                                permissionLabels?: {
+                                    default?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    plan?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    acceptEdits?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    auto?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    bypassPermissions?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                };
+                                effortChoices?: {
+                                    value: string;
+                                    label: string;
+                                }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
+                            };
+                            sourceId: string | null;
+                            toolAllowlist?: string[];
+                            messages: {
+                                id: string;
+                                /** @enum {string} */
+                                role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction" | "handoff";
+                                content: string;
+                                timestamp: number;
+                                turn?: {
+                                    startedAt: number;
+                                    finishedAt?: number;
+                                    durationMs?: number;
+                                    /** @enum {string} */
+                                    outcome?: "completed" | "stopped" | "failed" | "interrupted";
+                                    error?: string;
+                                    idleCompaction?: {
+                                        preTokens?: number;
+                                        postTokens?: number;
+                                    };
+                                    usage?: {
+                                        input_tokens: number;
+                                        cached_input_tokens: number;
+                                        context_tokens?: number;
+                                        context_window?: number;
+                                    };
+                                };
+                                agent?: string;
+                                model?: string;
+                                activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    type: "thinking";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "tool";
+                                    id: string;
+                                    name: string;
+                                    input: string;
+                                    result?: string;
+                                    resultChars?: number;
+                                    isError?: boolean;
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    background?: "command" | "subagent";
+                                } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    type: "status";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    id: string;
+                                    title?: string;
+                                    entries: {
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "pending" | "in_progress" | "completed" | "failed";
+                                        content: string;
+                                    }[];
+                                    /** @enum {string} */
+                                    type: "plan";
+                                } | {
+                                    id: string;
+                                    parentId?: string;
+                                    title?: string;
+                                    /** @enum {string} */
+                                    status: "running" | "waiting" | "completed" | "failed" | "stopped";
+                                    startedAt?: number;
+                                    durationMs?: number;
+                                    tokens?: number;
+                                    activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        type: "thinking";
+                                        id: string;
+                                        text: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "tool";
+                                        id: string;
+                                        name: string;
+                                        input: string;
+                                        result?: string;
+                                        resultChars?: number;
+                                        isError?: boolean;
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        background?: "command" | "subagent";
+                                    } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        type: "status";
+                                        id: string;
+                                        text: string;
+                                    })[];
+                                    text?: string;
+                                    /** @enum {string} */
+                                    type: "subagent";
+                                })[];
+                                providerActivity?: {
+                                    id: string;
+                                    kind: string;
+                                    data?: {
+                                        [key: string]: unknown;
+                                    };
+                                }[];
+                                attachments?: {
+                                    id: string;
+                                    name: string;
+                                    path: string;
+                                    size: number;
+                                    mimeType: string;
+                                    description?: string;
+                                }[];
+                                deliveries?: {
+                                    id?: string;
+                                    /** @enum {string} */
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
+                                    session_id?: string | null;
+                                    title: string;
+                                    /** @enum {string} */
+                                    outcome?: "finished" | "failed" | "stopped" | "waiting" | "interrupted";
+                                    /** @enum {string} */
+                                    waiting_for?: "question" | "approval";
+                                    summary: string;
+                                    body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
+                                    /** @enum {string} */
+                                    sender_kind?: "session" | "human" | "channel" | "system";
+                                    hop?: number;
+                                    timestamp?: number;
+                                }[];
+                            }[];
+                            historyBefore?: number | null;
+                            olderId?: string | null;
+                            importedMessages?: number;
+                            projectId?: string;
+                            secretRefs?: {
+                                [key: string]: string;
+                            };
+                            transcriptMark?: string;
+                            forkedFrom?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                /** @enum {string} */
+                                mode: "native" | "context";
+                                sourceTitle?: string;
+                                fallbackReason?: string;
+                                partial?: boolean;
+                            };
+                            forkPending?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                sourceRuntimeId: string;
+                                sourceBackend: string;
+                                sourceHost: string | null;
+                                sourceAgent: string;
+                                sourceCwd: string;
+                            };
+                            forkContext?: {
+                                messageCount: number;
+                                truncated: boolean;
+                                includesActivity: boolean;
+                            };
+                            providerSwitch?: {
+                                from: string;
+                            };
+                            systemPromptDelivered?: boolean;
+                            handoffBriefing?: string;
+                            turn?: {
+                                /** Format: uuid */
+                                runId: string;
+                                startedAt: number;
+                                /** @enum {string} */
+                                status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
+                                lastHeartbeatAt?: number;
+                                host?: string;
+                                pid?: number;
+                                epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
+                                backgroundTasks?: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            providerRefs?: {
+                                backend: string;
+                                host: string | null;
+                                runtimeId: string;
+                                cwd: string;
+                                attachedAt: number;
+                                /** @enum {string} */
+                                source: "started" | "resumed";
+                            }[];
+                            recovery?: {
+                                at: number;
+                                /** @enum {string} */
+                                mode: "transcript_handoff";
+                                reason: string;
+                            };
+                            lostBackgroundWork?: {
+                                at: number;
+                                /** @enum {string} */
+                                cause: "server_restart" | "provider_exit";
+                                items: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            spawnedBy?: {
+                                sessionId: string;
+                                requestId?: string;
+                                messageId?: string;
+                                at: number;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
+                                prompt?: string;
+                                cancelled?: boolean;
+                                startError?: string;
+                            };
+                            issueOrigin?: string;
+                            issueStart?: {
+                                prompt: string;
+                                sendAt: number | null;
+                                error?: string;
+                            };
+                            hidden?: boolean;
+                            updatedAt: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/commands": {
         parameters: {
             query?: never;
@@ -802,6 +1619,7 @@ export interface paths {
             parameters: {
                 query?: {
                     path?: string;
+                    q?: string;
                     threadId?: string;
                     host?: string;
                     cwd?: string;
@@ -812,7 +1630,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Files and folders in that folder */
+                /** @description Files and folders in that folder, or files matching q across the checkout */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -870,8 +1688,10 @@ export interface paths {
                                 label: string;
                                 description?: string;
                                 efforts?: string[];
+                                isDefault?: boolean;
                             }[];
                             warning: string | null;
+                            refreshing?: boolean;
                             effortChoices?: {
                                 value: string;
                                 label: string;
@@ -963,7 +1783,16 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
+                            supportsToolAllowlist: boolean;
                         };
                     };
                 };
@@ -1027,7 +1856,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1104,6 +1933,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -1156,6 +2004,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -1164,7 +2020,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -1188,6 +2044,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -1199,11 +2057,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -1229,6 +2091,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -1240,11 +2104,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -1272,7 +2140,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -1281,6 +2149,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -1288,6 +2180,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -1336,6 +2229,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -1372,8 +2269,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -1407,7 +2306,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Include chats whose session a human hid from the list */
+                    /** @description Include chats a human hid from the list */
                     include_hidden?: "true" | "false";
                 };
                 header?: never;
@@ -1429,6 +2328,7 @@ export interface paths {
                                 title: string;
                                 updatedAt: number;
                                 running: boolean;
+                                assistantId?: string;
                                 workingChildren: number;
                                 waitingChildren: number;
                                 agent?: string | null;
@@ -1448,7 +2348,9 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1502,7 +2404,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1579,6 +2481,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -1631,6 +2552,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -1639,7 +2568,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -1663,6 +2592,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -1674,11 +2605,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -1704,6 +2639,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -1715,11 +2652,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -1747,7 +2688,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -1756,6 +2697,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -1763,6 +2728,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -1811,6 +2777,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -1847,8 +2817,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -1879,9 +2851,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -1911,7 +2886,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -1988,6 +2963,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -2040,6 +3034,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2048,7 +3050,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2072,6 +3074,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2083,11 +3087,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -2113,6 +3121,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -2124,11 +3134,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -2156,7 +3170,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -2165,6 +3179,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -2172,6 +3210,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2220,6 +3259,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -2256,8 +3299,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -2270,6 +3315,58 @@ export interface paths {
                             };
                             hidden?: boolean;
                             updatedAt: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/threads/{id}/tools/{toolId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read one stored tool call in full, after a windowed read clipped its output. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    toolId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored tool call */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            type: "tool";
+                            id: string;
+                            name: string;
+                            input: string;
+                            result?: string;
+                            resultChars?: number;
+                            isError?: boolean;
+                            startedAt?: number;
+                            contentOffset?: number;
+                            /** @enum {string} */
+                            background?: "command" | "subagent";
                         };
                     };
                 };
@@ -2323,7 +3420,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2400,6 +3497,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -2452,6 +3568,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2460,7 +3584,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2484,6 +3608,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2495,11 +3621,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -2525,6 +3655,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -2536,11 +3668,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -2568,7 +3704,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -2577,6 +3713,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -2584,6 +3744,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2632,6 +3793,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -2668,8 +3833,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -2794,7 +3961,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -2871,6 +4038,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -2923,6 +4109,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -2931,7 +4125,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2955,6 +4149,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -2966,11 +4162,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -2996,6 +4196,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -3007,11 +4209,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -3039,7 +4245,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -3048,6 +4254,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -3055,6 +4285,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -3103,6 +4334,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3139,8 +4374,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -3212,7 +4449,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3289,6 +4526,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -3341,6 +4597,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -3349,7 +4613,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -3373,6 +4637,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -3384,11 +4650,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -3414,6 +4684,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -3425,11 +4697,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -3457,7 +4733,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -3466,6 +4742,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -3473,6 +4773,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -3521,6 +4822,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3557,8 +4862,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -3608,10 +4915,19 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            title: string;
                             changed: boolean;
                             running: boolean;
                             /** Format: uuid */
                             idleCompactionRunId?: string;
+                            /** Format: uuid */
+                            backgroundRunId?: string;
+                            backgroundTasks?: {
+                                /** @enum {string} */
+                                kind: "shell" | "monitor" | "subagent" | "task";
+                                id: string;
+                                label: string;
+                            }[];
                             workingChildren: number;
                             waitingChildren: number;
                             stopping: boolean;
@@ -3658,7 +4974,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Session analytics for this chat: message, turn and tool counts from the stored transcript, plus context and cache usage recorded by the agent. */
+        /** @description Session analytics for this chat: message, turn and tool counts plus a context content breakdown from the stored transcript, and context and cache usage recorded by the agent. */
         get: {
             parameters: {
                 query?: never;
@@ -3850,6 +5166,28 @@ export interface paths {
                                     }[] | null;
                                 };
                             } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
+                            } | null;
                         };
                     };
                 };
@@ -3882,7 +5220,9 @@ export interface paths {
         /** @description Rebuild the conversation from its native session transcript. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    window?: "tail";
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -3912,7 +5252,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -3989,6 +5329,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -4041,6 +5400,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -4049,7 +5416,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4073,6 +5440,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -4084,11 +5453,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -4114,6 +5487,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -4125,11 +5500,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -4157,7 +5536,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -4166,6 +5545,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -4173,6 +5576,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4221,6 +5625,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -4257,8 +5665,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -4367,6 +5777,8 @@ export interface paths {
                                 args: string[];
                             };
                         };
+                        providerId?: string;
+                        model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
                     };
@@ -4394,7 +5806,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -4471,6 +5883,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -4523,6 +5954,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -4531,7 +5970,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4555,6 +5994,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -4566,11 +6007,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -4596,6 +6041,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -4607,11 +6054,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -4639,7 +6090,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -4648,6 +6099,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -4655,6 +6130,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4703,6 +6179,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -4739,8 +6219,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -4769,8 +6251,10 @@ export interface paths {
         };
         get: {
             parameters: {
-                query: {
-                    before: number;
+                query?: {
+                    before?: number;
+                    beforeId?: string;
+                    view?: "inventory";
                 };
                 header?: never;
                 path: {
@@ -4780,7 +6264,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Older native transcript messages */
+                /** @description Older messages: stored ones before beforeId, then the native transcript before before */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -4792,7 +6276,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4816,6 +6300,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -4827,11 +6313,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -4857,6 +6347,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -4868,11 +6360,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -4900,7 +6396,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -4909,6 +6405,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -4916,6 +6436,7 @@ export interface paths {
                                 }[];
                             }[];
                             before: number | null;
+                            beforeId?: string | null;
                         };
                     };
                 };
@@ -4977,7 +6498,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5054,6 +6575,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -5106,6 +6646,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -5114,7 +6662,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5138,6 +6686,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -5149,11 +6699,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -5179,6 +6733,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -5190,11 +6746,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -5222,7 +6782,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -5231,6 +6791,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -5238,6 +6822,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -5286,6 +6871,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5322,8 +6911,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -5444,7 +7035,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -5521,6 +7112,25 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
                             };
                             cwd: string;
                             host: string | null;
@@ -5573,6 +7183,14 @@ export interface paths {
                                     value: string;
                                     label: string;
                                 }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
                             };
                             sourceId: string | null;
                             toolAllowlist?: string[];
@@ -5581,7 +7199,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5605,6 +7223,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -5616,11 +7236,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -5646,6 +7270,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -5657,11 +7283,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -5689,7 +7319,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -5698,6 +7328,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -5705,6 +7359,7 @@ export interface paths {
                                 }[];
                             }[];
                             historyBefore?: number | null;
+                            olderId?: string | null;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -5753,6 +7408,10 @@ export interface paths {
                                 host?: string;
                                 pid?: number;
                                 epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5789,8 +7448,10 @@ export interface paths {
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
+                                messageId?: string;
                                 at: number;
-                                notify: boolean;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
@@ -5856,7 +7517,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction";
+                                automation?: "idle_compaction" | "handoff";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5880,6 +7541,8 @@ export interface paths {
                                 agent?: string;
                                 model?: string;
                                 activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "thinking";
                                     id: string;
@@ -5891,11 +7554,15 @@ export interface paths {
                                     name: string;
                                     input: string;
                                     result?: string;
+                                    resultChars?: number;
                                     isError?: boolean;
                                     startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     background?: "command" | "subagent";
                                 } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
                                     /** @enum {string} */
                                     type: "status";
                                     id: string;
@@ -5921,6 +7588,8 @@ export interface paths {
                                     durationMs?: number;
                                     tokens?: number;
                                     activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "thinking";
                                         id: string;
@@ -5932,11 +7601,15 @@ export interface paths {
                                         name: string;
                                         input: string;
                                         result?: string;
+                                        resultChars?: number;
                                         isError?: boolean;
                                         startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         background?: "command" | "subagent";
                                     } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
                                         /** @enum {string} */
                                         type: "status";
                                         id: string;
@@ -5964,7 +7637,7 @@ export interface paths {
                                 deliveries?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -5973,6 +7646,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -8333,7 +10030,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preview a bounded file inside a trusted session workspace */
+        /** Preview a bounded file inside a trusted session workspace, or an absolute path the conversation named */
         get: {
             parameters: {
                 query: {
@@ -8400,6 +10097,54 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desktop-preview/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attach a bounded workspace image or prepare a text file link for a chat reply */
+        get: {
+            parameters: {
+                query: {
+                    session_id: string;
+                    target: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Desktop preview result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            type: "image";
+                            mimeType: string;
+                            data: string;
+                        } | {
+                            /** @enum {string} */
+                            type: "file";
+                            markdown: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -8922,6 +10667,476 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read installation identity and Team grants */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Team settings without credentials */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            installation: string;
+                            issuer: {
+                                /** Format: uuid */
+                                issuer: string;
+                                key: string;
+                            } | null;
+                            trust: {
+                                /** Format: uuid */
+                                issuer: string;
+                                key: string;
+                                /** Format: uri */
+                                url: string;
+                            } | null;
+                            tokens: {
+                                id: string;
+                                name: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** @enum {string} */
+                                purpose: "a2a" | "membership";
+                                expires: number;
+                            }[];
+                            connections: {
+                                name: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** Format: uri */
+                                url: string;
+                                /** @enum {string} */
+                                auth: "direct" | "team";
+                            }[];
+                            grants: {
+                                /** Format: uuid */
+                                credentialId?: string;
+                                /** Format: uuid */
+                                peer: string;
+                                /** @enum {string} */
+                                auth: "direct" | "team";
+                                agent: string;
+                                project: string;
+                                /** @enum {string} */
+                                access: "status" | "message" | "full";
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Manage team access, connections and scoped credentials */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        op: "issuer";
+                    } | {
+                        name: string;
+                        /** Format: uuid */
+                        peer: string;
+                        /** @enum {string} */
+                        purpose: "a2a" | "membership";
+                        expires: number;
+                        /** @enum {string} */
+                        op: "mint";
+                    } | {
+                        /** @enum {string} */
+                        op: "revoke";
+                        id: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "trust";
+                        authority: {
+                            /** Format: uuid */
+                            issuer: string;
+                            key: string;
+                            /** Format: uri */
+                            url: string;
+                        };
+                        credential?: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "leave";
+                    } | {
+                        /** @enum {string} */
+                        op: "connect";
+                        connection: {
+                            name: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** Format: uri */
+                            url: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                        };
+                        credential?: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "disconnect";
+                        /** Format: uuid */
+                        peer: string;
+                    } | {
+                        /** @enum {string} */
+                        op: "grant";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            agent: string;
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                    } | {
+                        /** @enum {string} */
+                        op: "grantAgents";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                        agents: (string)[];
+                    } | {
+                        /** @enum {string} */
+                        op: "deny";
+                        grant: {
+                            /** Format: uuid */
+                            credentialId?: string;
+                            /** Format: uuid */
+                            peer: string;
+                            /** @enum {string} */
+                            auth: "direct" | "team";
+                            agent: string;
+                            project: string;
+                            /** @enum {string} */
+                            access: "status" | "message" | "full";
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated settings and any one-time credential */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            settings: {
+                                /** Format: uuid */
+                                installation: string;
+                                issuer: {
+                                    /** Format: uuid */
+                                    issuer: string;
+                                    key: string;
+                                } | null;
+                                trust: {
+                                    /** Format: uuid */
+                                    issuer: string;
+                                    key: string;
+                                    /** Format: uri */
+                                    url: string;
+                                } | null;
+                                tokens: {
+                                    id: string;
+                                    name: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** @enum {string} */
+                                    purpose: "a2a" | "membership";
+                                    expires: number;
+                                }[];
+                                connections: {
+                                    name: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** Format: uri */
+                                    url: string;
+                                    /** @enum {string} */
+                                    auth: "direct" | "team";
+                                }[];
+                                grants: {
+                                    /** Format: uuid */
+                                    credentialId?: string;
+                                    /** Format: uuid */
+                                    peer: string;
+                                    /** @enum {string} */
+                                    auth: "direct" | "team";
+                                    agent: string;
+                                    project: string;
+                                    /** @enum {string} */
+                                    access: "status" | "message" | "full";
+                                }[];
+                            };
+                            credential?: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/a2a/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange enrollment for a destination-bound team JWT */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        destination: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Short-lived peer token */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            token: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/a2a/agent-card.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover granted agents and projects */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Peer-specific agent card */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            name: string;
+                            description: string;
+                            version: string;
+                            /** Format: uuid */
+                            installation: string;
+                            supportedInterfaces: {
+                                url: string;
+                                protocolBinding: string;
+                                protocolVersion: string;
+                            }[];
+                            capabilities: Record<string, never>;
+                            defaultInputModes: string[];
+                            defaultOutputModes: string[];
+                            skills: {
+                                id: string;
+                                name: string;
+                                description: string;
+                                tags: string[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/a2a/jsonrpc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a peer message or read a granted task */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "A2A-Version": "1.0";
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        jsonrpc: "2.0";
+                        id: string;
+                    } & ({
+                        /** @enum {string} */
+                        method: "SendMessage";
+                        params: {
+                            configuration: {
+                                /** @enum {boolean} */
+                                returnImmediately: true;
+                            };
+                            message: {
+                                /** Format: uuid */
+                                messageId: string;
+                                /** @enum {string} */
+                                role: "ROLE_USER";
+                                parts: {
+                                    data: {
+                                        /** @default team */
+                                        agent?: string;
+                                        project: string;
+                                        /**
+                                         * @default status
+                                         * @enum {string}
+                                         */
+                                        action?: "status" | "message";
+                                        message?: string;
+                                        /** Format: uuid */
+                                        source: string;
+                                        /** Format: uuid */
+                                        target: string;
+                                        conversation?: string;
+                                        sender: string;
+                                        /** @enum {number} */
+                                        hop: 1;
+                                    };
+                                }[];
+                            };
+                        };
+                    } | {
+                        /** @enum {string} */
+                        method: "GetTask";
+                        params: {
+                            id: string;
+                        };
+                    });
+                };
+            };
+            responses: {
+                /** @description Peer task or message receipt */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            jsonrpc: "2.0";
+                            id: string;
+                            result: {
+                                id: string;
+                                /** Format: uuid */
+                                contextId: string;
+                                status: {
+                                    /** @enum {string} */
+                                    state: "TASK_STATE_WORKING" | "TASK_STATE_FAILED" | "TASK_STATE_COMPLETED";
+                                };
+                                artifacts?: {
+                                    artifactId?: string;
+                                    parts: {
+                                        text: string;
+                                    }[];
+                                }[];
+                            } | {
+                                task: {
+                                    id: string;
+                                    /** Format: uuid */
+                                    contextId: string;
+                                    status: {
+                                        /** @enum {string} */
+                                        state: "TASK_STATE_WORKING" | "TASK_STATE_FAILED" | "TASK_STATE_COMPLETED";
+                                    };
+                                    artifacts?: {
+                                        artifactId?: string;
+                                        parts: {
+                                            text: string;
+                                        }[];
+                                    }[];
+                                };
+                            };
+                        };
+                    };
                 };
             };
         };
@@ -11151,6 +13366,7 @@ export interface paths {
                     limit?: number;
                     offset?: number | null;
                     unread?: "true" | "false";
+                    action?: "true" | "false";
                     project_id?: string;
                 };
                 header?: never;
@@ -11236,6 +13452,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
+                    session_id?: string;
                     project_id?: string;
                 };
                 header?: never;
@@ -11921,14 +14138,19 @@ export interface paths {
                             theme?: "dark" | "light";
                             terminal_font?: string;
                             attention_retention_hours?: number;
+                            notify_external_sessions?: boolean;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
+                            monitor_retention_days?: number;
+                            monitor_event_limit?: number;
+                            monitor_log_limit_mb?: number;
                             job_history_retention_days?: number;
                             request_retention_days?: number;
                             database_size_limit_mb?: number;
                             /** @enum {string} */
                             database_size_action?: "warn" | "prune";
                             scratchpad_expiry_grace_days?: number;
+                            ai_session_titles?: boolean;
                             chat?: {
                                 providerId?: string;
                                 /** @default codex */
@@ -11940,7 +14162,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -12017,6 +14239,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             idle_compaction?: {
                                 /** @enum {string} */
@@ -12040,6 +14263,7 @@ export interface paths {
                                 effort: string;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                startupMemory?: boolean;
                             }[];
                             /** @description Revision of favorite_models and composer_profiles from the last read; required when saving either. A stale revision returns 409. */
                             composer_revision?: string;
@@ -12083,14 +14307,19 @@ export interface paths {
                         theme?: "dark" | "light";
                         terminal_font?: string;
                         attention_retention_hours?: number;
+                        notify_external_sessions?: boolean;
                         notification_retention_days?: number;
                         audit_retention_days?: number;
+                        monitor_retention_days?: number;
+                        monitor_event_limit?: number;
+                        monitor_log_limit_mb?: number;
                         job_history_retention_days?: number;
                         request_retention_days?: number;
                         database_size_limit_mb?: number;
                         /** @enum {string} */
                         database_size_action?: "warn" | "prune";
                         scratchpad_expiry_grace_days?: number;
+                        ai_session_titles?: boolean;
                         chat?: {
                             providerId?: string;
                             /** @default codex */
@@ -12102,7 +14331,7 @@ export interface paths {
                                 agent: string;
                                 id: string;
                             }[];
-                            /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                            /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                             system?: string;
                             /** @default false */
                             autoApprove?: boolean;
@@ -12179,6 +14408,7 @@ export interface paths {
                              * @enum {string}
                              */
                             mcp?: "orc" | "native";
+                            spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                         };
                         idle_compaction?: {
                             /** @enum {string} */
@@ -12202,6 +14432,7 @@ export interface paths {
                             effort?: string;
                             /** @enum {string} */
                             permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            startupMemory?: boolean;
                         }[];
                         /** @description Revision of favorite_models and composer_profiles from the last read; required when saving either. A stale revision returns 409. */
                         composer_revision?: string;
@@ -12235,14 +14466,19 @@ export interface paths {
                             theme?: "dark" | "light";
                             terminal_font?: string;
                             attention_retention_hours?: number;
+                            notify_external_sessions?: boolean;
                             notification_retention_days?: number;
                             audit_retention_days?: number;
+                            monitor_retention_days?: number;
+                            monitor_event_limit?: number;
+                            monitor_log_limit_mb?: number;
                             job_history_retention_days?: number;
                             request_retention_days?: number;
                             database_size_limit_mb?: number;
                             /** @enum {string} */
                             database_size_action?: "warn" | "prune";
                             scratchpad_expiry_grace_days?: number;
+                            ai_session_titles?: boolean;
                             chat?: {
                                 providerId?: string;
                                 /** @default codex */
@@ -12254,7 +14490,7 @@ export interface paths {
                                     agent: string;
                                     id: string;
                                 }[];
-                                /** @default This chat is hosted by ORC. Reuse existing tasks, link the current session to related tasks or GitHub issues/PRs, and record progress and handoffs for longer work. Read past conversations through session tools and share session links for reading or supported actions for resuming. Use scratchpads for shared plans, diagrams and HTML. Preserve human edits and share the pad link. Attach saved screenshots with session_attach_image. */
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
                                 system: string;
                                 /** @default false */
                                 autoApprove: boolean;
@@ -12331,6 +14567,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
                             };
                             idle_compaction?: {
                                 /** @enum {string} */
@@ -12354,6 +14591,7 @@ export interface paths {
                                 effort: string;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                startupMemory?: boolean;
                             }[];
                             /** @description Revision of favorite_models and composer_profiles from the last read; required when saving either. A stale revision returns 409. */
                             composer_revision?: string;
@@ -12504,7 +14742,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Totals, agent and model distributions, and time buckets for the period */
+                /** @description Totals, agent and model distributions, time buckets, and coverage for the selected filters */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -12800,7 +15038,7 @@ export interface paths {
                             /** @default [] */
                             types?: string[];
                             /** @default [] */
-                            categories?: ("human" | "agent" | "job")[];
+                            categories?: ("human" | "agent" | "job" | "monitor")[];
                             /** @default [] */
                             levels?: ("needs-you" | "done")[];
                             /** @default [] */
@@ -12870,6 +15108,7 @@ export interface paths {
                                 key: string;
                                 label: string;
                                 env: string;
+                                env_set: boolean;
                             }[];
                             documentation: string;
                             capabilities: {
@@ -13020,7 +15259,7 @@ export interface paths {
                                     /** @default [] */
                                     types: string[];
                                     /** @default [] */
-                                    categories: ("human" | "agent" | "job")[];
+                                    categories: ("human" | "agent" | "job" | "monitor")[];
                                     /** @default [] */
                                     levels: ("needs-you" | "done")[];
                                     /** @default [] */
@@ -13108,6 +15347,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                                    instance_id?: string;
                                     project_id: string;
                                     /**
                                      * @default continue
@@ -13205,7 +15445,7 @@ export interface paths {
                                 /** @default [] */
                                 types?: string[];
                                 /** @default [] */
-                                categories?: ("human" | "agent" | "job")[];
+                                categories?: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels?: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -13294,6 +15534,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 permissions?: "ask" | "read_only" | "accept_edits" | "auto";
+                                instance_id?: string;
                                 project_id: string;
                                 /**
                                  * @default continue
@@ -13347,7 +15588,7 @@ export interface paths {
                                     /** @default [] */
                                     types: string[];
                                     /** @default [] */
-                                    categories: ("human" | "agent" | "job")[];
+                                    categories: ("human" | "agent" | "job" | "monitor")[];
                                     /** @default [] */
                                     levels: ("needs-you" | "done")[];
                                     /** @default [] */
@@ -13435,6 +15676,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                                    instance_id?: string;
                                     project_id: string;
                                     /**
                                      * @default continue
@@ -13467,7 +15709,27 @@ export interface paths {
             };
         };
         post?: never;
-        delete?: never;
+        /** Remove a channel connection, its routes and stored credentials */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Connection removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -13520,7 +15782,7 @@ export interface paths {
                                 /** @default [] */
                                 types: string[];
                                 /** @default [] */
-                                categories: ("human" | "agent" | "job")[];
+                                categories: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -13717,7 +15979,7 @@ export interface paths {
                                 /** @default [] */
                                 types: string[];
                                 /** @default [] */
-                                categories: ("human" | "agent" | "job")[];
+                                categories: ("human" | "agent" | "job" | "monitor")[];
                                 /** @default [] */
                                 levels: ("needs-you" | "done")[];
                                 /** @default [] */
@@ -17356,6 +19618,33 @@ export interface paths {
                                                 value: string;
                                                 ignore_case?: boolean;
                                             };
+                                            and?: {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "equals";
+                                                value: string | number | boolean | null;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "in";
+                                                value: (string | number | boolean | null)[];
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "exists";
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "contains" | "starts_with" | "ends_with";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "regex";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            };
                                             negate?: boolean;
                                         }[];
                                     };
@@ -17477,6 +19766,33 @@ export interface paths {
                                             match: "all" | "any";
                                             conditions: {
                                                 predicate: {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "equals";
+                                                    value: string | number | boolean | null;
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "in";
+                                                    value: (string | number | boolean | null)[];
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "exists";
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "contains" | "starts_with" | "ends_with";
+                                                    value: string;
+                                                    ignore_case?: boolean;
+                                                } | {
+                                                    field: string;
+                                                    /** @enum {string} */
+                                                    operator: "regex";
+                                                    value: string;
+                                                    ignore_case?: boolean;
+                                                };
+                                                and?: {
                                                     field: string;
                                                     /** @enum {string} */
                                                     operator: "equals";
@@ -17740,6 +20056,33 @@ export interface paths {
                                             value: string;
                                             ignore_case?: boolean;
                                         };
+                                        and?: {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "equals";
+                                            value: string | number | boolean | null;
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "in";
+                                            value: (string | number | boolean | null)[];
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "exists";
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "contains" | "starts_with" | "ends_with";
+                                            value: string;
+                                            ignore_case?: boolean;
+                                        } | {
+                                            field: string;
+                                            /** @enum {string} */
+                                            operator: "regex";
+                                            value: string;
+                                            ignore_case?: boolean;
+                                        };
                                         negate?: boolean;
                                     }[];
                                 };
@@ -17833,6 +20176,33 @@ export interface paths {
                                         match: "all" | "any";
                                         conditions: {
                                             predicate: {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "equals";
+                                                value: string | number | boolean | null;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "in";
+                                                value: (string | number | boolean | null)[];
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "exists";
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "contains" | "starts_with" | "ends_with";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "regex";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            };
+                                            and?: {
                                                 field: string;
                                                 /** @enum {string} */
                                                 operator: "equals";
@@ -17986,6 +20356,33 @@ export interface paths {
                                         match: "all" | "any";
                                         conditions: {
                                             predicate: {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "equals";
+                                                value: string | number | boolean | null;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "in";
+                                                value: (string | number | boolean | null)[];
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "exists";
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "contains" | "starts_with" | "ends_with";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            } | {
+                                                field: string;
+                                                /** @enum {string} */
+                                                operator: "regex";
+                                                value: string;
+                                                ignore_case?: boolean;
+                                            };
+                                            and?: {
                                                 field: string;
                                                 /** @enum {string} */
                                                 operator: "equals";
@@ -18258,6 +20655,1666 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-instances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Persistent agent inventory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            folders: {
+                                [key: string]: string;
+                            };
+                            instances: {
+                                /**
+                                 * @default 1
+                                 * @enum {number}
+                                 */
+                                version: 1;
+                                id: string;
+                                profile: string;
+                                /** @default {} */
+                                settings: {
+                                    /** @default null */
+                                    providerId: string | null;
+                                    /**
+                                     * @default [
+                                     *       "Bash",
+                                     *       "Read",
+                                     *       "Glob",
+                                     *       "Grep"
+                                     *     ]
+                                     */
+                                    nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                                    /** @default  */
+                                    model: string;
+                                    /** @default  */
+                                    effort: string;
+                                    /** @default {} */
+                                    agentOptions: {
+                                        [key: string]: {
+                                            /** @enum {string} */
+                                            runtime: "opencode";
+                                            options: {
+                                                effort?: string;
+                                            };
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "cursor";
+                                            options: Record<string, never>;
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "pi";
+                                            options: {
+                                                /** @enum {string} */
+                                                thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                                /** @enum {string} */
+                                                steeringMode?: "all" | "one-at-a-time";
+                                                /** @enum {string} */
+                                                followUpMode?: "all" | "one-at-a-time";
+                                                autoCompaction?: boolean;
+                                                autoRetry?: boolean;
+                                            };
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "claude-sdk";
+                                            options: {
+                                                /** @enum {string} */
+                                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                                maxTurns?: number;
+                                                maxBudgetUsd?: number;
+                                                /** @enum {string} */
+                                                effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                                thinking?: {
+                                                    /** @enum {string} */
+                                                    type: "adaptive";
+                                                } | {
+                                                    /** @enum {string} */
+                                                    type: "disabled";
+                                                } | {
+                                                    /** @enum {string} */
+                                                    type: "enabled";
+                                                    budgetTokens: number;
+                                                };
+                                                fallbackModel?: string;
+                                                extraArgs?: {
+                                                    [key: string]: string | null;
+                                                };
+                                            };
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "codex";
+                                            args: string[];
+                                        } | {
+                                            /** @enum {string} */
+                                            runtime: "acpx";
+                                            args: string[];
+                                        };
+                                    };
+                                    /** @default 300 */
+                                    idleSeconds: number;
+                                    /** @default 40 */
+                                    handoffPercent: number;
+                                    /** @default 70 */
+                                    burstPercent: number;
+                                    /** @default 80000 */
+                                    handoffTokens: number;
+                                    /**
+                                     * @default default
+                                     * @enum {string}
+                                     */
+                                    permissionMode: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                };
+                                /** @default [] */
+                                allowedPeers: string[];
+                                /** @default [] */
+                                rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
+                                /** @default [] */
+                                routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
+                            }[];
+                            invalid: string[];
+                            channelSessions: {
+                                [key: string]: {
+                                    id: string;
+                                    title: string;
+                                    status: string;
+                                    platform: string;
+                                }[];
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-instances/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        definition: {
+                            /**
+                             * @default 1
+                             * @enum {number}
+                             */
+                            version?: 1;
+                            id: string;
+                            profile: string;
+                            /** @default {} */
+                            settings?: {
+                                /** @default null */
+                                providerId?: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools?: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                                /** @default  */
+                                model?: string;
+                                /** @default  */
+                                effort?: string;
+                                /** @default {} */
+                                agentOptions?: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /** @default 300 */
+                                idleSeconds?: number;
+                                /** @default 40 */
+                                handoffPercent?: number;
+                                /** @default 70 */
+                                burstPercent?: number;
+                                /** @default 80000 */
+                                handoffTokens?: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            };
+                            /** @default [] */
+                            allowedPeers?: string[];
+                            /** @default [] */
+                            rules?: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
+                            /** @default [] */
+                            routines?: ("morning-brief" | "memory-digest" | "heartbeat")[];
+                        };
+                        previous?: {
+                            /**
+                             * @default 1
+                             * @enum {number}
+                             */
+                            version?: 1;
+                            id: string;
+                            profile: string;
+                            /** @default {} */
+                            settings?: {
+                                /** @default null */
+                                providerId?: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools?: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                                /** @default  */
+                                model?: string;
+                                /** @default  */
+                                effort?: string;
+                                /** @default {} */
+                                agentOptions?: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /** @default 300 */
+                                idleSeconds?: number;
+                                /** @default 40 */
+                                handoffPercent?: number;
+                                /** @default 70 */
+                                burstPercent?: number;
+                                /** @default 80000 */
+                                handoffTokens?: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            };
+                            /** @default [] */
+                            allowedPeers?: string[];
+                            /** @default [] */
+                            rules?: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
+                            /** @default [] */
+                            routines?: ("morning-brief" | "memory-digest" | "heartbeat")[];
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved persistent agent */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @default 1
+                             * @enum {number}
+                             */
+                            version: 1;
+                            id: string;
+                            profile: string;
+                            /** @default {} */
+                            settings: {
+                                /** @default null */
+                                providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                                /** @default  */
+                                model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /** @default 300 */
+                                idleSeconds: number;
+                                /** @default 40 */
+                                handoffPercent: number;
+                                /** @default 70 */
+                                burstPercent: number;
+                                /** @default 80000 */
+                                handoffTokens: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            };
+                            /** @default [] */
+                            allowedPeers: string[];
+                            /** @default [] */
+                            rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
+                            /** @default [] */
+                            routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-instances/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Portable definition without local grants, provider settings or state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @default 1
+                             * @enum {number}
+                             */
+                            version: 1;
+                            id: string;
+                            profile: string;
+                            /** @default {} */
+                            settings: {
+                                /** @default null */
+                                providerId: string | null;
+                                /**
+                                 * @default [
+                                 *       "Bash",
+                                 *       "Read",
+                                 *       "Glob",
+                                 *       "Grep"
+                                 *     ]
+                                 */
+                                nativeTools: ("Bash" | "Read" | "Glob" | "Grep" | "Edit" | "Write")[];
+                                /** @default  */
+                                model: string;
+                                /** @default  */
+                                effort: string;
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /** @default 300 */
+                                idleSeconds: number;
+                                /** @default 40 */
+                                handoffPercent: number;
+                                /** @default 70 */
+                                burstPercent: number;
+                                /** @default 80000 */
+                                handoffTokens: number;
+                                /**
+                                 * @default default
+                                 * @enum {string}
+                                 */
+                                permissionMode: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            };
+                            /** @default [] */
+                            allowedPeers: string[];
+                            /** @default [] */
+                            rules: ("assistant-approve-delete" | "assistant-approve-channel-send" | "assistant-approve-bypass-worker" | "assistant-approve-skill-write" | "assistant-approve-codex")[];
+                            /** @default [] */
+                            routines: ("morning-brief" | "memory-digest" | "heartbeat")[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-instances/{id}/thread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current agent conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            config: {
+                                providerId?: string;
+                                /** @default codex */
+                                agent: string;
+                                /** @default  */
+                                model: string;
+                                /** @default [] */
+                                models: {
+                                    agent: string;
+                                    id: string;
+                                }[];
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
+                                system: string;
+                                /** @default false */
+                                autoApprove: boolean;
+                                /** @enum {string} */
+                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                /**
+                                 * @default steer
+                                 * @enum {string}
+                                 */
+                                sendWhileRunning: "steer" | "queue";
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /**
+                                 * @default orc
+                                 * @enum {string}
+                                 */
+                                mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
+                            };
+                            cwd: string;
+                            host: string | null;
+                            runtimeId: string | null;
+                            runtimeModel?: string;
+                            backend: string;
+                            capabilities?: {
+                                /** @enum {number} */
+                                version: 1;
+                                /** @enum {string} */
+                                source: "unknown" | "adapter" | "negotiated";
+                                resume: boolean;
+                                modelSelection: boolean;
+                                images: boolean;
+                                toolOutput: boolean;
+                                approvals: boolean;
+                                questions: boolean;
+                                livePermissions: boolean;
+                                interrupt: boolean;
+                                steering: boolean;
+                                mcp: boolean;
+                                fork: boolean;
+                                rollback: boolean;
+                                subagents?: boolean;
+                                approvalFeedback?: boolean;
+                                permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
+                                permissionLabels?: {
+                                    default?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    plan?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    acceptEdits?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    auto?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    bypassPermissions?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                };
+                                effortChoices?: {
+                                    value: string;
+                                    label: string;
+                                }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
+                            };
+                            sourceId: string | null;
+                            toolAllowlist?: string[];
+                            messages: {
+                                id: string;
+                                /** @enum {string} */
+                                role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction" | "handoff";
+                                content: string;
+                                timestamp: number;
+                                turn?: {
+                                    startedAt: number;
+                                    finishedAt?: number;
+                                    durationMs?: number;
+                                    /** @enum {string} */
+                                    outcome?: "completed" | "stopped" | "failed" | "interrupted";
+                                    error?: string;
+                                    idleCompaction?: {
+                                        preTokens?: number;
+                                        postTokens?: number;
+                                    };
+                                    usage?: {
+                                        input_tokens: number;
+                                        cached_input_tokens: number;
+                                        context_tokens?: number;
+                                        context_window?: number;
+                                    };
+                                };
+                                agent?: string;
+                                model?: string;
+                                activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    type: "thinking";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "tool";
+                                    id: string;
+                                    name: string;
+                                    input: string;
+                                    result?: string;
+                                    resultChars?: number;
+                                    isError?: boolean;
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    background?: "command" | "subagent";
+                                } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    type: "status";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    id: string;
+                                    title?: string;
+                                    entries: {
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "pending" | "in_progress" | "completed" | "failed";
+                                        content: string;
+                                    }[];
+                                    /** @enum {string} */
+                                    type: "plan";
+                                } | {
+                                    id: string;
+                                    parentId?: string;
+                                    title?: string;
+                                    /** @enum {string} */
+                                    status: "running" | "waiting" | "completed" | "failed" | "stopped";
+                                    startedAt?: number;
+                                    durationMs?: number;
+                                    tokens?: number;
+                                    activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        type: "thinking";
+                                        id: string;
+                                        text: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "tool";
+                                        id: string;
+                                        name: string;
+                                        input: string;
+                                        result?: string;
+                                        resultChars?: number;
+                                        isError?: boolean;
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        background?: "command" | "subagent";
+                                    } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        type: "status";
+                                        id: string;
+                                        text: string;
+                                    })[];
+                                    text?: string;
+                                    /** @enum {string} */
+                                    type: "subagent";
+                                })[];
+                                providerActivity?: {
+                                    id: string;
+                                    kind: string;
+                                    data?: {
+                                        [key: string]: unknown;
+                                    };
+                                }[];
+                                attachments?: {
+                                    id: string;
+                                    name: string;
+                                    path: string;
+                                    size: number;
+                                    mimeType: string;
+                                    description?: string;
+                                }[];
+                                deliveries?: {
+                                    id?: string;
+                                    /** @enum {string} */
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
+                                    session_id?: string | null;
+                                    title: string;
+                                    /** @enum {string} */
+                                    outcome?: "finished" | "failed" | "stopped" | "waiting" | "interrupted";
+                                    /** @enum {string} */
+                                    waiting_for?: "question" | "approval";
+                                    summary: string;
+                                    body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
+                                    /** @enum {string} */
+                                    sender_kind?: "session" | "human" | "channel" | "system";
+                                    hop?: number;
+                                    timestamp?: number;
+                                }[];
+                            }[];
+                            historyBefore?: number | null;
+                            olderId?: string | null;
+                            importedMessages?: number;
+                            projectId?: string;
+                            secretRefs?: {
+                                [key: string]: string;
+                            };
+                            transcriptMark?: string;
+                            forkedFrom?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                /** @enum {string} */
+                                mode: "native" | "context";
+                                sourceTitle?: string;
+                                fallbackReason?: string;
+                                partial?: boolean;
+                            };
+                            forkPending?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                sourceRuntimeId: string;
+                                sourceBackend: string;
+                                sourceHost: string | null;
+                                sourceAgent: string;
+                                sourceCwd: string;
+                            };
+                            forkContext?: {
+                                messageCount: number;
+                                truncated: boolean;
+                                includesActivity: boolean;
+                            };
+                            providerSwitch?: {
+                                from: string;
+                            };
+                            systemPromptDelivered?: boolean;
+                            handoffBriefing?: string;
+                            turn?: {
+                                /** Format: uuid */
+                                runId: string;
+                                startedAt: number;
+                                /** @enum {string} */
+                                status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
+                                lastHeartbeatAt?: number;
+                                host?: string;
+                                pid?: number;
+                                epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
+                                backgroundTasks?: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            providerRefs?: {
+                                backend: string;
+                                host: string | null;
+                                runtimeId: string;
+                                cwd: string;
+                                attachedAt: number;
+                                /** @enum {string} */
+                                source: "started" | "resumed";
+                            }[];
+                            recovery?: {
+                                at: number;
+                                /** @enum {string} */
+                                mode: "transcript_handoff";
+                                reason: string;
+                            };
+                            lostBackgroundWork?: {
+                                at: number;
+                                /** @enum {string} */
+                                cause: "server_restart" | "provider_exit";
+                                items: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            spawnedBy?: {
+                                sessionId: string;
+                                requestId?: string;
+                                messageId?: string;
+                                at: number;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
+                                prompt?: string;
+                                cancelled?: boolean;
+                                startError?: string;
+                            };
+                            issueOrigin?: string;
+                            issueStart?: {
+                                prompt: string;
+                                sendAt: number | null;
+                                error?: string;
+                            };
+                            hidden?: boolean;
+                            updatedAt: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-instances/{id}/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Conversations, newest activity first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            updatedAt: number;
+                        }[];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "new";
+                    } | {
+                        /** @enum {string} */
+                        action: "resume";
+                        /** Format: uuid */
+                        threadId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Selected conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            config: {
+                                providerId?: string;
+                                /** @default codex */
+                                agent: string;
+                                /** @default  */
+                                model: string;
+                                /** @default [] */
+                                models: {
+                                    agent: string;
+                                    id: string;
+                                }[];
+                                /** @default ORC chat. Reuse tasks, link sessions and issues, comment progress. Share session links. Preserve and link pads. Update verified project facts with reasons. Leave separate cited kb_comment entries for wrong docs and confirmed KB gaps. Propose specific skill edits. Keep private notes private. When asked what you can do, give supported examples: save memory, manage KBs, tasks and pads, design guardrail rules together, schedule jobs (morning/evening briefs), build flows, coordinate workers and agents, render webchat components, request decisions via Notifications or configured channels. */
+                                system: string;
+                                /** @default false */
+                                autoApprove: boolean;
+                                /** @enum {string} */
+                                permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                /**
+                                 * @default steer
+                                 * @enum {string}
+                                 */
+                                sendWhileRunning: "steer" | "queue";
+                                /** @default {} */
+                                agentOptions: {
+                                    [key: string]: {
+                                        /** @enum {string} */
+                                        runtime: "opencode";
+                                        options: {
+                                            effort?: string;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "cursor";
+                                        options: Record<string, never>;
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "pi";
+                                        options: {
+                                            /** @enum {string} */
+                                            thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+                                            /** @enum {string} */
+                                            steeringMode?: "all" | "one-at-a-time";
+                                            /** @enum {string} */
+                                            followUpMode?: "all" | "one-at-a-time";
+                                            autoCompaction?: boolean;
+                                            autoRetry?: boolean;
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "claude-sdk";
+                                        options: {
+                                            /** @enum {string} */
+                                            permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                            maxTurns?: number;
+                                            maxBudgetUsd?: number;
+                                            /** @enum {string} */
+                                            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+                                            thinking?: {
+                                                /** @enum {string} */
+                                                type: "adaptive";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "disabled";
+                                            } | {
+                                                /** @enum {string} */
+                                                type: "enabled";
+                                                budgetTokens: number;
+                                            };
+                                            fallbackModel?: string;
+                                            extraArgs?: {
+                                                [key: string]: string | null;
+                                            };
+                                        };
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "codex";
+                                        args: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        runtime: "acpx";
+                                        args: string[];
+                                    };
+                                };
+                                /**
+                                 * @default orc
+                                 * @enum {string}
+                                 */
+                                mcp: "orc" | "native";
+                                spawnNotify?: boolean | ("auto" | "all" | "final" | "none");
+                            };
+                            assistant?: {
+                                id: string;
+                                launch?: string;
+                                startedOrder?: number;
+                                /** Format: uuid */
+                                previous?: string;
+                                startup?: string;
+                                handoff?: {
+                                    text: string;
+                                    at: number;
+                                    /** @enum {string} */
+                                    status: "ok" | "degraded";
+                                    /** @enum {string} */
+                                    trigger: "idle" | "burst" | "compact";
+                                    /** @default [] */
+                                    missing: string[];
+                                };
+                            };
+                            cwd: string;
+                            host: string | null;
+                            runtimeId: string | null;
+                            runtimeModel?: string;
+                            backend: string;
+                            capabilities?: {
+                                /** @enum {number} */
+                                version: 1;
+                                /** @enum {string} */
+                                source: "unknown" | "adapter" | "negotiated";
+                                resume: boolean;
+                                modelSelection: boolean;
+                                images: boolean;
+                                toolOutput: boolean;
+                                approvals: boolean;
+                                questions: boolean;
+                                livePermissions: boolean;
+                                interrupt: boolean;
+                                steering: boolean;
+                                mcp: boolean;
+                                fork: boolean;
+                                rollback: boolean;
+                                subagents?: boolean;
+                                approvalFeedback?: boolean;
+                                permissionModes?: ("default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions")[];
+                                permissionLabels?: {
+                                    default?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    plan?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    acceptEdits?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    auto?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                    bypassPermissions?: {
+                                        label: string;
+                                        description: string;
+                                    };
+                                };
+                                effortChoices?: {
+                                    value: string;
+                                    label: string;
+                                }[];
+                                tools?: {
+                                    builtin?: string[];
+                                    mcp: {
+                                        name: string;
+                                        status?: string;
+                                        tools: string[];
+                                    }[];
+                                };
+                            };
+                            sourceId: string | null;
+                            toolAllowlist?: string[];
+                            messages: {
+                                id: string;
+                                /** @enum {string} */
+                                role: "user" | "assistant";
+                                /** @enum {string} */
+                                automation?: "idle_compaction" | "handoff";
+                                content: string;
+                                timestamp: number;
+                                turn?: {
+                                    startedAt: number;
+                                    finishedAt?: number;
+                                    durationMs?: number;
+                                    /** @enum {string} */
+                                    outcome?: "completed" | "stopped" | "failed" | "interrupted";
+                                    error?: string;
+                                    idleCompaction?: {
+                                        preTokens?: number;
+                                        postTokens?: number;
+                                    };
+                                    usage?: {
+                                        input_tokens: number;
+                                        cached_input_tokens: number;
+                                        context_tokens?: number;
+                                        context_window?: number;
+                                    };
+                                };
+                                agent?: string;
+                                model?: string;
+                                activity?: ({
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    type: "thinking";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "tool";
+                                    id: string;
+                                    name: string;
+                                    input: string;
+                                    result?: string;
+                                    resultChars?: number;
+                                    isError?: boolean;
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    background?: "command" | "subagent";
+                                } | {
+                                    startedAt?: number;
+                                    contentOffset?: number;
+                                    /** @enum {string} */
+                                    type: "status";
+                                    id: string;
+                                    text: string;
+                                } | {
+                                    id: string;
+                                    title?: string;
+                                    entries: {
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "pending" | "in_progress" | "completed" | "failed";
+                                        content: string;
+                                    }[];
+                                    /** @enum {string} */
+                                    type: "plan";
+                                } | {
+                                    id: string;
+                                    parentId?: string;
+                                    title?: string;
+                                    /** @enum {string} */
+                                    status: "running" | "waiting" | "completed" | "failed" | "stopped";
+                                    startedAt?: number;
+                                    durationMs?: number;
+                                    tokens?: number;
+                                    activity: ({
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        type: "thinking";
+                                        id: string;
+                                        text: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        type: "tool";
+                                        id: string;
+                                        name: string;
+                                        input: string;
+                                        result?: string;
+                                        resultChars?: number;
+                                        isError?: boolean;
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        background?: "command" | "subagent";
+                                    } | {
+                                        startedAt?: number;
+                                        contentOffset?: number;
+                                        /** @enum {string} */
+                                        type: "status";
+                                        id: string;
+                                        text: string;
+                                    })[];
+                                    text?: string;
+                                    /** @enum {string} */
+                                    type: "subagent";
+                                })[];
+                                providerActivity?: {
+                                    id: string;
+                                    kind: string;
+                                    data?: {
+                                        [key: string]: unknown;
+                                    };
+                                }[];
+                                attachments?: {
+                                    id: string;
+                                    name: string;
+                                    path: string;
+                                    size: number;
+                                    mimeType: string;
+                                    description?: string;
+                                }[];
+                                deliveries?: {
+                                    id?: string;
+                                    /** @enum {string} */
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
+                                    session_id?: string | null;
+                                    title: string;
+                                    /** @enum {string} */
+                                    outcome?: "finished" | "failed" | "stopped" | "waiting" | "interrupted";
+                                    /** @enum {string} */
+                                    waiting_for?: "question" | "approval";
+                                    summary: string;
+                                    body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
+                                    /** @enum {string} */
+                                    sender_kind?: "session" | "human" | "channel" | "system";
+                                    hop?: number;
+                                    timestamp?: number;
+                                }[];
+                            }[];
+                            historyBefore?: number | null;
+                            olderId?: string | null;
+                            importedMessages?: number;
+                            projectId?: string;
+                            secretRefs?: {
+                                [key: string]: string;
+                            };
+                            transcriptMark?: string;
+                            forkedFrom?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                /** @enum {string} */
+                                mode: "native" | "context";
+                                sourceTitle?: string;
+                                fallbackReason?: string;
+                                partial?: boolean;
+                            };
+                            forkPending?: {
+                                /** Format: uuid */
+                                threadId: string;
+                                messageId: string;
+                                sourceRuntimeId: string;
+                                sourceBackend: string;
+                                sourceHost: string | null;
+                                sourceAgent: string;
+                                sourceCwd: string;
+                            };
+                            forkContext?: {
+                                messageCount: number;
+                                truncated: boolean;
+                                includesActivity: boolean;
+                            };
+                            providerSwitch?: {
+                                from: string;
+                            };
+                            systemPromptDelivered?: boolean;
+                            handoffBriefing?: string;
+                            turn?: {
+                                /** Format: uuid */
+                                runId: string;
+                                startedAt: number;
+                                /** @enum {string} */
+                                status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+                                /** @enum {string} */
+                                automation?: "idle_compaction";
+                                lastHeartbeatAt?: number;
+                                host?: string;
+                                pid?: number;
+                                epoch?: number;
+                                /** @enum {string} */
+                                origin?: "human" | "session" | "spawn" | "system";
+                                originSessionId?: string;
+                                originRequestIds?: string[];
+                                backgroundTasks?: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            providerRefs?: {
+                                backend: string;
+                                host: string | null;
+                                runtimeId: string;
+                                cwd: string;
+                                attachedAt: number;
+                                /** @enum {string} */
+                                source: "started" | "resumed";
+                            }[];
+                            recovery?: {
+                                at: number;
+                                /** @enum {string} */
+                                mode: "transcript_handoff";
+                                reason: string;
+                            };
+                            lostBackgroundWork?: {
+                                at: number;
+                                /** @enum {string} */
+                                cause: "server_restart" | "provider_exit";
+                                items: {
+                                    /** @enum {string} */
+                                    kind: "shell" | "monitor" | "subagent" | "task";
+                                    id: string;
+                                    label: string;
+                                }[];
+                            };
+                            spawnedBy?: {
+                                sessionId: string;
+                                requestId?: string;
+                                messageId?: string;
+                                at: number;
+                                notify?: boolean | ("auto" | "all" | "final" | "none");
+                                reportToParent?: boolean;
+                                prompt?: string;
+                                cancelled?: boolean;
+                                startError?: string;
+                            };
+                            issueOrigin?: string;
+                            issueStart?: {
+                                prompt: string;
+                                sendAt: number | null;
+                                error?: string;
+                            };
+                            hidden?: boolean;
+                            updatedAt: number;
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -19184,6 +23241,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{projectId}/task-flow-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List up to five recent runs per custom task flow in a project */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Custom task flow run history */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            runs: components["schemas"]["TaskFlowRunSummary"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/flows": {
         parameters: {
             query?: never;
@@ -19197,6 +23294,7 @@ export interface paths {
                 query?: {
                     q?: string;
                     source?: "builtin" | "user" | "project";
+                    project_id?: string;
                     reload?: "0" | "1" | "true" | "false";
                 };
                 header?: never;
@@ -19277,7 +23375,9 @@ export interface paths {
         /** Read a flow definition */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    project_id?: string;
+                };
                 header?: never;
                 path: {
                     name: string;
@@ -19362,10 +23462,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a task's most recent flow run and its ledger */
+        /** Get a selected or most recent task flow run and its ledger */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    run_id?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -19383,7 +23485,7 @@ export interface paths {
                         "application/json": components["schemas"]["FlowRun"];
                     };
                 };
-                /** @description No flow run for this task */
+                /** @description That flow run belongs to another task */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -19543,6 +23645,740 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/factory/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse saved project flows */
+        get: {
+            parameters: {
+                query?: {
+                    project_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            flows: {
+                                id: string;
+                                project_id: string;
+                                revision: number;
+                                definition: {
+                                    [key: string]: unknown;
+                                };
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/flows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect saved definition */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review a new definition, revision or project copy */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        project_id: string;
+                        definition: {
+                            [key: string]: unknown;
+                        };
+                        flow_id?: string;
+                        revision?: number;
+                        copy_from?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            errors: string[];
+                            changes: string[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Load review and current capabilities */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            errors: string[];
+                            changes: string[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts/{id}/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit exactly the reviewed draft without triggering it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            revision: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/drafts/{id}/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trace outcomes without dispatching workers */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        outcomes: {
+                            [key: string]: string[];
+                        };
+                        input?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            status: string;
+                            path: string[];
+                            reason: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List runs with their linked tasks and steps */
+        get: {
+            parameters: {
+                query?: {
+                    project_id?: string;
+                    task_id?: string;
+                    flow_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            runs: {
+                                id: string;
+                                project_id: string;
+                                revision: number;
+                                definition: {
+                                    [key: string]: unknown;
+                                };
+                                flow_id: string;
+                                status: string;
+                                task_id: string | null;
+                                task_ids: string[];
+                                parent_id: string | null;
+                                reason: string | null;
+                                tokens: number;
+                                steps: {
+                                    id: string;
+                                    node_id: string;
+                                    status: string;
+                                    attempt: number;
+                                    session_id: string | null;
+                                    activity_at: number | null;
+                                    phase: string | null;
+                                    diagnostic: string | null;
+                                    child_id: string | null;
+                                    job_run_id: string | null;
+                                    due: number | null;
+                                    task_id: string | null;
+                                    tokens: number;
+                                    summary: string | null;
+                                    reason: string | null;
+                                    outcome: string | null;
+                                    evidence: string[];
+                                    started_at: number | null;
+                                    ended_at: number | null;
+                                }[];
+                                elapsed_secs: number;
+                                started_at: number;
+                                ended_at: number | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Start a frozen run using an idempotency key */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        flow_id: string;
+                        project_id: string;
+                        key: string;
+                        input?: {
+                            [key: string]: unknown;
+                        };
+                        task_id?: string;
+                        budget?: {
+                            seconds?: number;
+                            tokens?: number;
+                        };
+                        revision?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read run and step history */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer a human gate or reconcile an interrupted action */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        step_id: string;
+                        outcome: string;
+                        summary?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel the run and its active child flows */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            project_id: string;
+                            revision: number;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                            flow_id: string;
+                            status: string;
+                            task_id: string | null;
+                            task_ids: string[];
+                            parent_id: string | null;
+                            reason: string | null;
+                            tokens: number;
+                            steps: {
+                                id: string;
+                                node_id: string;
+                                status: string;
+                                attempt: number;
+                                session_id: string | null;
+                                activity_at: number | null;
+                                phase: string | null;
+                                diagnostic: string | null;
+                                child_id: string | null;
+                                job_run_id: string | null;
+                                due: number | null;
+                                task_id: string | null;
+                                tokens: number;
+                                summary: string | null;
+                                reason: string | null;
+                                outcome: string | null;
+                                evidence: string[];
+                                started_at: number | null;
+                                ended_at: number | null;
+                            }[];
+                            elapsed_secs: number;
+                            started_at: number;
+                            ended_at: number | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/factory/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit an authenticated correlated delivery */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        project_id: string;
+                        flow_id: string;
+                        event: string;
+                        correlation: string;
+                        key: string;
+                        payload?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accepted: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/goals": {
         parameters: {
             query?: never;
@@ -19597,14 +24433,14 @@ export interface paths {
                         /**
                          * @default {
                          *       "iterations": 30,
-                         *       "hours": 6
+                         *       "hours": 1
                          *     }
                          */
                         budget?: {
                             /** @default 30 */
                             iterations?: number;
                             tokens?: number;
-                            /** @default 6 */
+                            /** @default 1 */
                             hours?: number;
                         };
                         /** @default 3 */
@@ -19745,6 +24581,368 @@ export interface paths {
                     content: {
                         "application/json": {
                             goal: components["schemas"]["Goal"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/monitors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a session's monitors */
+        get: {
+            parameters: {
+                query: {
+                    session_id: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session monitors */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            owner: {
+                                session_id: string;
+                                project_id: string | null;
+                                can_queue: boolean;
+                            };
+                            monitors: {
+                                session_id: string;
+                                timeout_secs: number;
+                                /** @enum {string} */
+                                delivery: "notify" | "queue";
+                                interval_secs: number;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "command";
+                                    match?: string[];
+                                    events?: ("completed" | "failed" | "timeout")[];
+                                    job_id: string;
+                                };
+                                id: string;
+                                label: string | null;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "failed" | "interrupted" | "stop_failed" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Start a managed command or monitor a linked PR or job */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        session_id: string;
+                        timeout_secs: number;
+                        /** @enum {string} */
+                        delivery?: "notify" | "queue";
+                        interval_secs?: number;
+                        source: {
+                            /** @enum {string} */
+                            kind: "github_pr";
+                            url: string;
+                            /** @enum {string} */
+                            wait_for?: "checks";
+                            events?: ("checks_failed" | "review" | "conflict" | "closed")[];
+                        } | {
+                            /** @enum {string} */
+                            kind: "job_run";
+                            run_id: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "command";
+                            command: string;
+                            cwd?: string;
+                            label?: string;
+                            match?: string[];
+                            events?: ("completed" | "failed" | "timeout")[];
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Session monitor */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                timeout_secs: number;
+                                /** @enum {string} */
+                                delivery: "notify" | "queue";
+                                interval_secs: number;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "command";
+                                    match?: string[];
+                                    events?: ("completed" | "failed" | "timeout")[];
+                                    job_id: string;
+                                };
+                                id: string;
+                                label: string | null;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "failed" | "interrupted" | "stop_failed" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/monitors/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect a monitor */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Monitor and optional command output */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                timeout_secs: number;
+                                /** @enum {string} */
+                                delivery: "notify" | "queue";
+                                interval_secs: number;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "command";
+                                    match?: string[];
+                                    events?: ("completed" | "failed" | "timeout")[];
+                                    job_id: string;
+                                };
+                                id: string;
+                                label: string | null;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "failed" | "interrupted" | "stop_failed" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
+                            elapsed_secs: number;
+                            command?: {
+                                status?: string;
+                                exit_code?: number | null;
+                                log_path?: string;
+                                log_tail: string;
+                                log_truncated: boolean;
+                                log_size_bytes: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/monitors/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a monitor and any command it owns */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Session monitor */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            monitor: {
+                                session_id: string;
+                                timeout_secs: number;
+                                /** @enum {string} */
+                                delivery: "notify" | "queue";
+                                interval_secs: number;
+                                source: {
+                                    /** @enum {string} */
+                                    kind: "github_pr";
+                                    url: string;
+                                    /** @enum {string} */
+                                    wait_for?: "checks";
+                                    /**
+                                     * @default [
+                                     *       "checks_failed",
+                                     *       "review",
+                                     *       "conflict",
+                                     *       "closed"
+                                     *     ]
+                                     */
+                                    events: ("checks_failed" | "review" | "conflict" | "closed")[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "job_run";
+                                    run_id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "command";
+                                    match?: string[];
+                                    events?: ("completed" | "failed" | "timeout")[];
+                                    job_id: string;
+                                };
+                                id: string;
+                                label: string | null;
+                                project_id: string | null;
+                                /** @enum {string} */
+                                state: "active" | "failed" | "interrupted" | "stop_failed" | "fired" | "stopped" | "expired";
+                                checks: number;
+                                last_error: string | null;
+                                last_event: string | null;
+                                last_check_at: number | null;
+                                next_check_at: number | null;
+                                expires_at: number;
+                                created_at: number;
+                            };
                         };
                     };
                 };
@@ -20046,6 +25244,42 @@ export interface paths {
                     content: {
                         "application/json": {
                             links: components["schemas"]["TaskLink"][];
+                            attachments: ({
+                                /** @enum {string} */
+                                kind: "pad";
+                                id: string;
+                                label: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                                project_id: string;
+                                label: string;
+                            })[];
+                            watched_task?: {
+                                /** @enum {string} */
+                                kind: "pad";
+                                id: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                                project_id?: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "kb";
+                                kb_id: string;
+                                document_id: string;
+                                label?: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "url";
+                                /** Format: uri */
+                                url: string;
+                                label?: string;
+                            };
                         };
                     };
                 };
@@ -20117,6 +25351,185 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scratchpads/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List tasks attached to a pad */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attached tasks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            attachments: ({
+                                /** @enum {string} */
+                                kind: "pad";
+                                id: string;
+                                label: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "task";
+                                id: string;
+                                project_id: string;
+                                label: string;
+                            })[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{taskId}/links/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Attach a resource to a task */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    kind: "pad";
+                    id: string;
+                    taskId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attachment updated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unavailable endpoint */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Detach a resource from a task */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    kind: "pad";
+                    id: string;
+                    taskId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attachment updated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unavailable endpoint */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory-writers/{instance}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Grant or revoke global memory writes for a named agent */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    instance: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Current grant */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            instance: string;
+                            enabled: boolean;
+                        };
+                    };
+                };
+                /** @description Operator required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -21710,6 +27123,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/bases/{id}/url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a web page by URL as a cited source document (fetch, parse, keep URL, fetch date and content hash); a known URL is refetched */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                        path?: string;
+                        description?: string;
+                        labels?: string[];
+                        note?: string;
+                        url: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kb/bases/{id}/bulk": {
         parameters: {
             query?: never;
@@ -22188,7 +27650,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Delete a document and its stored files */
+        /** Move a document to Trash */
         delete: {
             parameters: {
                 query?: never;
@@ -22247,6 +27709,134 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/kb/bases/{id}/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List deleted document metadata for editors */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Trash */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            path: string;
+                            title: string;
+                            revision: number;
+                            deleted_at: number;
+                            deleted_by: string;
+                            purge_started_at: number | null;
+                            purge_after: number;
+                        }[];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/documents/{id}/undelete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a deleted document and its history */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Restored document */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/documents/{id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Permanently purge a retained document from the signed-in dashboard */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        confirm: string;
+                        deleted_at: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Purged */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/kb/documents/{id}/edit": {
@@ -22634,6 +28224,8 @@ export interface paths {
                             /** @enum {string} */
                             type: "manual";
                         };
+                        min_items?: number;
+                        max_age_minutes?: number;
                         enabled?: boolean;
                         timeout_secs?: number;
                     };
@@ -22897,6 +28489,44 @@ export interface paths {
             requestBody?: never;
             responses: {
                 /** @description Queued */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/documents/{id}/refetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch a URL source again; a changed page becomes a new revision, failures leave a comment */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Refetched */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -23689,6 +29319,9 @@ export interface paths {
                     q?: string;
                     project_id?: string;
                     project_ids?: string;
+                    session?: string;
+                    after?: string;
+                    before?: string;
                     agent?: "pi" | "claude" | "codex" | "cursor" | "gemini" | "copilot" | "opencode" | "qwen" | "droid" | "kimi" | "kiro";
                     mode?: "auto" | "lexical" | "semantic" | "hybrid";
                     limit?: number;
@@ -23992,6 +29625,8 @@ export interface paths {
                     /** @description Also return the subagent sessions of the listed sessions; limit counts top-level sessions only */
                     include_children?: "true" | "false";
                     limit?: number;
+                    /** @description Comma-separated session ids: return only those that match the other filters; not with task_id or include_children */
+                    ids?: string;
                 };
                 header?: never;
                 path?: never;
@@ -24009,6 +29644,13 @@ export interface paths {
                             sessions: components["schemas"]["LiveSession"][];
                         };
                     };
+                };
+                /** @description ids combined with task_id or include_children */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -24237,6 +29879,7 @@ export interface paths {
                         permission_mode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                         /** @enum {string} */
                         send_while_running?: "steer" | "queue";
+                        notify?: boolean | ("auto" | "all" | "final" | "none");
                     };
                 };
             };
@@ -24552,6 +30195,28 @@ export interface paths {
                                     }[] | null;
                                 };
                             } | null;
+                            /** @default null */
+                            contextBreakdown: {
+                                contextTokens: number | null;
+                                estimatedTokens: number;
+                                totalTokens: number;
+                                estimated: boolean;
+                                warning: string | null;
+                                categories: {
+                                    /** @enum {string} */
+                                    id: "baseline" | "files" | "shell" | "skills" | "agents" | "mcp" | "web" | "tools" | "messages" | "reasoning";
+                                    label: string;
+                                    tokens: number;
+                                    share: number;
+                                    count: number;
+                                    items: {
+                                        label: string;
+                                        tokens: number;
+                                        count: number;
+                                    }[];
+                                    itemTotal: number;
+                                }[];
+                            } | null;
                         };
                     };
                 };
@@ -24782,8 +30447,10 @@ export interface paths {
                             turns: {
                                 index: number;
                                 /** @enum {string} */
-                                role: "user" | "assistant" | "tool" | "system";
+                                role: "user" | "assistant" | "tool" | "system" | "compaction";
                                 time: string | null;
+                                /** @enum {string} */
+                                outcome?: "interrupted" | "failed" | "completed";
                                 blocks: ({
                                     /** @enum {string} */
                                     type: "text";
@@ -24799,11 +30466,13 @@ export interface paths {
                                     input: string;
                                     id?: string;
                                     result?: string;
+                                    isError?: boolean;
                                 } | {
                                     /** @enum {string} */
                                     type: "tool_result";
                                     text: string;
                                     forId?: string;
+                                    isError?: boolean;
                                 })[];
                             }[];
                         };
@@ -25025,6 +30694,7 @@ export interface paths {
                                 name: string;
                                 path: string;
                                 directory: boolean;
+                                ignored?: boolean;
                             }[] | null;
                             content: string | null;
                             binary: boolean;
@@ -25531,7 +31201,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -25540,6 +31210,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -25553,6 +31247,8 @@ export interface paths {
                                 delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                                 delivery_error: string | null;
                                 request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
                                 created_at: number;
                                 updated_at: number;
                                 delivered_at: number | null;
@@ -25570,7 +31266,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Queue a message for a live or idle session */
+        /** Send a message to a live or idle session (steers by default, queues as fallback) */
         post: {
             parameters: {
                 query?: never;
@@ -25585,8 +31281,35 @@ export interface paths {
                     "application/json": {
                         body: string;
                         request_id?: string;
+                        reply_to?: string;
                         /** @enum {string} */
-                        mode?: "queue" | "steer" | "interrupt";
+                        mode?: "queue" | "steer" | "interrupt" | "notify";
+                        title?: string;
+                        summary?: string;
+                        links?: ({
+                            /** @enum {string} */
+                            kind: "pad";
+                            id: string;
+                            label?: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "task";
+                            id: string;
+                            project_id?: string;
+                            label?: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "kb";
+                            kb_id: string;
+                            document_id: string;
+                            label?: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "url";
+                            /** Format: uri */
+                            url: string;
+                            label?: string;
+                        })[];
                     };
                 };
             };
@@ -25614,7 +31337,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -25623,6 +31346,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -25636,6 +31383,8 @@ export interface paths {
                                 delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                                 delivery_error: string | null;
                                 request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
                                 created_at: number;
                                 updated_at: number;
                                 delivered_at: number | null;
@@ -25684,6 +31433,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/live/{id}/ui-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report the result of a pressed chat button to the chat that offered it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        press_id: string;
+                        results: {
+                            /** @enum {string} */
+                            action: "task.update" | "task.comment" | "task.delete" | "job.run" | "job.setEnabled";
+                            params: {
+                                [key: string]: unknown;
+                            };
+                            /** @enum {string} */
+                            outcome: "success" | "error" | "cancelled";
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Recorded event and its target; a repeated press_id returns the first one */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: {
+                                id: string;
+                                project_id: string | null;
+                                target_session_id: string;
+                                target_native_id: string | null;
+                                target_backend: string;
+                                /** @enum {string} */
+                                sender_kind: "session" | "human" | "channel" | "system";
+                                sender_session_id: string | null;
+                                sender_native_id: string | null;
+                                sender_backend: string | null;
+                                sender_label: string;
+                                body: string;
+                                delivery?: {
+                                    id?: string;
+                                    /** @enum {string} */
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
+                                    session_id?: string | null;
+                                    title: string;
+                                    /** @enum {string} */
+                                    outcome?: "finished" | "failed" | "stopped" | "waiting" | "interrupted";
+                                    /** @enum {string} */
+                                    waiting_for?: "question" | "approval";
+                                    summary: string;
+                                    body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
+                                    /** @enum {string} */
+                                    sender_kind?: "session" | "human" | "channel" | "system";
+                                    hop?: number;
+                                    timestamp?: number;
+                                } | null;
+                                position: number;
+                                hop: number;
+                                /** @enum {string} */
+                                state: "queued" | "delivering" | "delivered" | "cancelled" | "interrupted" | "failed";
+                                /** @enum {string|null} */
+                                delivered_via: "hook" | "chat" | "resume" | "steer" | null;
+                                delivery_error: string | null;
+                                request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
+                                created_at: number;
+                                updated_at: number;
+                                delivered_at: number | null;
+                            };
+                            target: {
+                                session_id: string;
+                                backend: string;
+                                status: string;
+                                /** @enum {string} */
+                                delivery: "hook" | "resume" | "unsupported" | "chat" | "steer";
+                            };
+                            receipt?: {
+                                /** @enum {string} */
+                                status: "queued" | "steered" | "resumed" | "unsupported" | "failed";
+                                note: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Agent sessions cannot report button presses */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The press_id was already used for a different result */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session-messages": {
         parameters: {
             query?: never;
@@ -25693,7 +31599,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a message from an agent session; pass X-ORC-Session for sender identity */
+        /** Send a message from an agent session (steers by default, queues as fallback); pass X-ORC-Session for sender identity */
         post: {
             parameters: {
                 query?: never;
@@ -25704,11 +31610,38 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        session_id: string;
+                        session_id?: string;
                         body: string;
                         request_id?: string;
+                        reply_to?: string;
                         /** @enum {string} */
-                        mode?: "queue" | "steer" | "interrupt";
+                        mode?: "queue" | "steer" | "interrupt" | "notify";
+                        title?: string;
+                        summary?: string;
+                        links?: ({
+                            /** @enum {string} */
+                            kind: "pad";
+                            id: string;
+                            label?: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "task";
+                            id: string;
+                            project_id?: string;
+                            label?: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "kb";
+                            kb_id: string;
+                            document_id: string;
+                            label?: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "url";
+                            /** Format: uri */
+                            url: string;
+                            label?: string;
+                        })[];
                     };
                 };
             };
@@ -25736,7 +31669,7 @@ export interface paths {
                                 delivery?: {
                                     id?: string;
                                     /** @enum {string} */
-                                    kind: "child_outcome" | "relay";
+                                    kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                     session_id?: string | null;
                                     title: string;
                                     /** @enum {string} */
@@ -25745,6 +31678,30 @@ export interface paths {
                                     waiting_for?: "question" | "approval";
                                     summary: string;
                                     body?: string;
+                                    links?: ({
+                                        /** @enum {string} */
+                                        kind: "pad";
+                                        id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "task";
+                                        id: string;
+                                        project_id?: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "kb";
+                                        kb_id: string;
+                                        document_id: string;
+                                        label?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        kind: "url";
+                                        /** Format: uri */
+                                        url: string;
+                                        label?: string;
+                                    })[];
                                     /** @enum {string} */
                                     sender_kind?: "session" | "human" | "channel" | "system";
                                     hop?: number;
@@ -25758,6 +31715,8 @@ export interface paths {
                                 delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                                 delivery_error: string | null;
                                 request_id: string | null;
+                                /** @default null */
+                                reply_to: string | null;
                                 created_at: number;
                                 updated_at: number;
                                 delivered_at: number | null;
@@ -25849,7 +31808,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -25858,6 +31817,30 @@ export interface paths {
                                 waiting_for?: "question" | "approval";
                                 summary: string;
                                 body?: string;
+                                links?: ({
+                                    /** @enum {string} */
+                                    kind: "pad";
+                                    id: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "task";
+                                    id: string;
+                                    project_id?: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "kb";
+                                    kb_id: string;
+                                    document_id: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "url";
+                                    /** Format: uri */
+                                    url: string;
+                                    label?: string;
+                                })[];
                                 /** @enum {string} */
                                 sender_kind?: "session" | "human" | "channel" | "system";
                                 hop?: number;
@@ -25871,6 +31854,8 @@ export interface paths {
                             delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                             delivery_error: string | null;
                             request_id: string | null;
+                            /** @default null */
+                            reply_to: string | null;
                             created_at: number;
                             updated_at: number;
                             delivered_at: number | null;
@@ -25949,7 +31934,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -25958,6 +31943,30 @@ export interface paths {
                                 waiting_for?: "question" | "approval";
                                 summary: string;
                                 body?: string;
+                                links?: ({
+                                    /** @enum {string} */
+                                    kind: "pad";
+                                    id: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "task";
+                                    id: string;
+                                    project_id?: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "kb";
+                                    kb_id: string;
+                                    document_id: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "url";
+                                    /** Format: uri */
+                                    url: string;
+                                    label?: string;
+                                })[];
                                 /** @enum {string} */
                                 sender_kind?: "session" | "human" | "channel" | "system";
                                 hop?: number;
@@ -25971,6 +31980,8 @@ export interface paths {
                             delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                             delivery_error: string | null;
                             request_id: string | null;
+                            /** @default null */
+                            reply_to: string | null;
                             created_at: number;
                             updated_at: number;
                             delivered_at: number | null;
@@ -26042,7 +32053,7 @@ export interface paths {
                             delivery?: {
                                 id?: string;
                                 /** @enum {string} */
-                                kind: "child_outcome" | "relay";
+                                kind: "child_outcome" | "relay" | "notify" | "ui_action";
                                 session_id?: string | null;
                                 title: string;
                                 /** @enum {string} */
@@ -26051,6 +32062,30 @@ export interface paths {
                                 waiting_for?: "question" | "approval";
                                 summary: string;
                                 body?: string;
+                                links?: ({
+                                    /** @enum {string} */
+                                    kind: "pad";
+                                    id: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "task";
+                                    id: string;
+                                    project_id?: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "kb";
+                                    kb_id: string;
+                                    document_id: string;
+                                    label?: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "url";
+                                    /** Format: uri */
+                                    url: string;
+                                    label?: string;
+                                })[];
                                 /** @enum {string} */
                                 sender_kind?: "session" | "human" | "channel" | "system";
                                 hop?: number;
@@ -26064,6 +32099,8 @@ export interface paths {
                             delivered_via: "hook" | "chat" | "resume" | "steer" | null;
                             delivery_error: string | null;
                             request_id: string | null;
+                            /** @default null */
+                            reply_to: string | null;
                             created_at: number;
                             updated_at: number;
                             delivered_at: number | null;
@@ -26113,6 +32150,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         prompt: string;
+                        /** @description Inventory agent ID for a temporary worker, including package/profile. Use session_send agent:<id> for an established persistent instance. */
+                        inventory_agent?: string;
                         /** @description Composer profile id or name configured in Settings; explicit agent/provider_id/model/effort/permission_mode override it. */
                         profile?: string;
                         agent?: string;
@@ -26144,8 +32183,12 @@ export interface paths {
                         /** @description Branch the new worktree branches from, local (main) or remote-tracking (origin/main); omitted uses the checkout's current HEAD. */
                         base?: string;
                         title?: string;
-                        /** @default true */
-                        notify?: boolean;
+                        notify?: boolean | ("auto" | "all" | "final" | "none");
+                        /**
+                         * @description Allow instructions for a separate requested summary. Set false for human-only replies. Automatic forwarding follows notify independently.
+                         * @default true
+                         */
+                        report_to_parent?: boolean;
                         request_id?: string;
                     };
                 };
@@ -26310,6 +32353,68 @@ export interface paths {
                     };
                 };
                 /** @description Session not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/live/{id}/question": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The question a chat-run session is waiting on; answer it with POST /chat/runs/{run_id}/answer */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pending question */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            session_id: string;
+                            run_id: string;
+                            question: {
+                                requestId: string;
+                                questions: {
+                                    id: string;
+                                    header: string;
+                                    question: string;
+                                    isSecret?: boolean;
+                                    multiSelect?: boolean;
+                                    options?: {
+                                        label: string;
+                                        description: string;
+                                    }[] | null;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Session not found or not waiting on a question */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -26887,62 +32992,7 @@ export interface paths {
             };
         };
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        command: string;
-                        cwd: string;
-                        label?: string;
-                        session_id?: string;
-                        project_id?: string;
-                        env?: {
-                            [key: string]: string;
-                        };
-                    };
-                };
-            };
-            responses: {
-                /** @description Detached background command started */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            /** @default null */
-                            label: string | null;
-                            command: string;
-                            cwd: string;
-                            /** @default null */
-                            session_id: string | null;
-                            /** @default null */
-                            project_id: string | null;
-                            /** @enum {string} */
-                            status: "running" | "completed" | "failed" | "stopped" | "interrupted_by_restart";
-                            pid: number | null;
-                            started_at: number;
-                            /** @default null */
-                            finished_at: number | null;
-                            /** @default null */
-                            exit_code: number | null;
-                            /** @default null */
-                            signal: string | null;
-                            /** @default null */
-                            error: string | null;
-                            log_path: string;
-                        };
-                    };
-                };
-            };
-        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -27860,6 +33910,8 @@ export interface paths {
                 query?: {
                     path?: string;
                     host?: "" | string;
+                    offset?: number | null;
+                    filter?: string;
                 };
                 header?: never;
                 path?: never;
@@ -27878,6 +33930,7 @@ export interface paths {
                             path: string;
                             parent: string | null;
                             directories: string[];
+                            total?: number;
                         };
                     };
                 };
@@ -28481,11 +34534,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Browse or preview files inside a terminal or session checkout */
+        /**
+         * Browse or preview files inside a terminal or session checkout
+         * @description Lists one directory at a time. Dependencies, caches, worktrees and entries matched by .gitignore are left out unless `ignored=1`, which returns them flagged as `ignored`.
+         */
         get: {
             parameters: {
                 query?: {
                     path?: string;
+                    ignored?: "0" | "1";
                 };
                 header?: never;
                 path: {
@@ -28508,6 +34565,7 @@ export interface paths {
                                 name: string;
                                 path: string;
                                 directory: boolean;
+                                ignored?: boolean;
                             }[] | null;
                             content: string | null;
                             binary: boolean;
@@ -28553,6 +34611,59 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminals/{id}/files/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve a mentioned path to an existing file inside a terminal or session checkout
+         * @description Accepts absolute, `~/`, `file://`, working-folder-relative and checkout-relative paths. A relative path that is not found directly falls back to the closest tracked or untracked file ending with it.
+         */
+        get: {
+            parameters: {
+                query: {
+                    target: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Checkout-relative path of the existing entry */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            path: string;
+                            directory: boolean;
+                        };
+                    };
+                };
+                /** @description No matching file in this checkout */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -29978,6 +36089,14 @@ export interface components {
                     value: string;
                     label: string;
                 }[];
+                tools?: {
+                    builtin?: string[];
+                    mcp: {
+                        name: string;
+                        status?: string;
+                        tools: string[];
+                    }[];
+                };
             };
             /**
              * @description How the backend reaches its agent: in-process needs no external tool, cli spawns a binary, http calls a service.
@@ -30050,6 +36169,7 @@ export interface components {
             path: string;
             parent: string | null;
             directories: string[];
+            total?: number;
         };
         HealthResponse: {
             /** @enum {string} */
@@ -30089,6 +36209,7 @@ export interface components {
             id: string;
             type: string;
             source_id: string;
+            session_id?: string | null;
             title: string;
             body: string;
             /** @enum {string} */
@@ -30361,6 +36482,7 @@ export interface components {
             /** @description Execution host for this project: an SSH alias, "local" for this ORC server, or null to inherit Settings default. */
             host: string | null;
             git_remote_url: string | null;
+            learnings_enabled: boolean;
             github_sync: {
                 enabled: boolean;
                 /**
@@ -30429,6 +36551,7 @@ export interface components {
             /** @description Execution host for this project: an SSH alias, "local" for this ORC server, or null to inherit Settings default. */
             host?: string | null;
             git_remote_url?: string | null;
+            learnings_enabled?: boolean;
             github_sync?: {
                 enabled: boolean;
                 /**
@@ -30482,6 +36605,7 @@ export interface components {
             /** @description Execution host for this project: an SSH alias, "local" for this ORC server, or null to inherit Settings default. */
             host?: string | null;
             git_remote_url?: string | null;
+            learnings_enabled?: boolean;
             github_sync?: {
                 enabled: boolean;
                 /**
@@ -30717,6 +36841,15 @@ export interface components {
             }[];
             revision?: string;
         };
+        TaskFlowRunSummary: {
+            id: string;
+            task_id: string;
+            flow_name: string;
+            flow_source: string;
+            status: string;
+            started_at: number;
+            task_title: string;
+        };
         FlowMeta: {
             name: string;
             description: string;
@@ -30778,7 +36911,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             nodes: components["schemas"]["FlowNodeRun"][];
-        };
+        } | null;
         FlowNodeRun: {
             node_id: string;
             node_kind: string;
@@ -30829,14 +36962,14 @@ export interface components {
                 /**
                  * @default {
                  *       "iterations": 30,
-                 *       "hours": 6
+                 *       "hours": 1
                  *     }
                  */
                 budget: {
                     /** @default 30 */
                     iterations: number;
                     tokens?: number;
-                    /** @default 6 */
+                    /** @default 1 */
                     hours: number;
                 };
                 /** @default 3 */
@@ -31215,7 +37348,7 @@ export interface components {
              */
             parent_id: string | null;
             /**
-             * @description Live session id of the session that started this one as an independent session (Claude Desktop start_session)
+             * @description Session that started this independent conversation through ORC or the coding agent. Display only.
              * @default null
              */
             spawned_from_id: string | null;
@@ -31223,6 +37356,8 @@ export interface components {
             summary: string | null;
             tokens_used: number | null;
             tokens_estimated: boolean;
+            /** @description A native session was discovered before its transcript was indexed */
+            transcript_pending?: boolean;
             /** @default null */
             model: string | null;
             /** @default null */
@@ -31258,6 +37393,7 @@ export interface components {
              * @default 0
              */
             waiting_children: number;
+            automatic?: boolean;
             /** @default false */
             hidden: boolean;
             /** @default false */
@@ -31292,9 +37428,17 @@ export interface components {
         };
         SessionArtifacts: {
             chat_thread_id: string | null;
+            flow_runs?: {
+                id: string;
+                task_id: string | null;
+                name: string;
+                started_at?: number;
+                status: string;
+            }[];
             scratchpads: {
                 id: string;
                 title: string;
+                updated_at?: number;
             }[];
             github_pulls: {
                 /** Format: uri */
@@ -31310,6 +37454,7 @@ export interface components {
             tasks: {
                 id: string;
                 title: string;
+                updated_at?: number;
                 /** Format: uri */
                 github_issue: string | null;
                 /** @enum {string} */
@@ -31464,6 +37609,7 @@ export interface components {
             next_offset: number | null;
         };
         Job: {
+            system: boolean;
             id: string;
             name: string;
             description: string | null;
@@ -31494,6 +37640,47 @@ export interface components {
                 /** @enum {string} */
                 type: "command";
                 command: string;
+            } | {
+                /** @enum {string} */
+                type: "flow";
+                learning?: {
+                    revision: number;
+                    /**
+                     * @default suggest
+                     * @enum {string}
+                     */
+                    mode: "suggest" | "approve" | "automatic";
+                    /**
+                     * @default economical
+                     * @enum {string}
+                     */
+                    effort: "economical" | "thorough";
+                    /** @default false */
+                    reuse_session: boolean;
+                    target?: {
+                        /** @enum {string} */
+                        kind: "kb";
+                        document_id?: string;
+                        kb_id: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "memory";
+                        name?: string;
+                    };
+                    /** @default 3 */
+                    min_items: number;
+                    /** @default 60 */
+                    interval_minutes: number;
+                    /** @default 1440 */
+                    max_age_minutes: number;
+                    /** @default false */
+                    on_completion: boolean;
+                };
+                flow_id: string;
+                /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
+                event?: string;
+                /** @description Path to a correlation value in a signed webhook body, for example deployment.id. */
+                correlation?: string;
             } | {
                 /** @enum {string} */
                 type: "agent";
@@ -31565,6 +37752,29 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
+                };
+                /** @enum {string} */
+                mcp?: "none" | "meta" | "full" | "restricted";
             } | {
                 /** @enum {string} */
                 type: "task";
@@ -31583,7 +37793,7 @@ export interface components {
                 actions: string[];
             }[];
             /** @enum {string} */
-            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "task" | "manual" | "bridge-msg";
             cron_expr: string | null;
             enabled: boolean;
             timeout_secs: number;
@@ -31634,6 +37844,47 @@ export interface components {
                 command: string;
             } | {
                 /** @enum {string} */
+                type: "flow";
+                learning?: {
+                    revision: number;
+                    /**
+                     * @default suggest
+                     * @enum {string}
+                     */
+                    mode: "suggest" | "approve" | "automatic";
+                    /**
+                     * @default economical
+                     * @enum {string}
+                     */
+                    effort: "economical" | "thorough";
+                    /** @default false */
+                    reuse_session: boolean;
+                    target?: {
+                        /** @enum {string} */
+                        kind: "kb";
+                        document_id?: string;
+                        kb_id: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "memory";
+                        name?: string;
+                    };
+                    /** @default 3 */
+                    min_items: number;
+                    /** @default 60 */
+                    interval_minutes: number;
+                    /** @default 1440 */
+                    max_age_minutes: number;
+                    /** @default false */
+                    on_completion: boolean;
+                };
+                flow_id: string;
+                /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
+                event?: string;
+                /** @description Path to a correlation value in a signed webhook body, for example deployment.id. */
+                correlation?: string;
+            } | {
+                /** @enum {string} */
                 type: "agent";
                 prompt: string;
                 agent: string;
@@ -31703,6 +37954,29 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
+                };
+                /** @enum {string} */
+                mcp?: "none" | "meta" | "full" | "restricted";
             } | {
                 /** @enum {string} */
                 type: "task";
@@ -31721,7 +37995,7 @@ export interface components {
                 actions: string[];
             }[];
             /** @enum {string} */
-            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+            trigger_type: "one-shot" | "cron" | "watch" | "webhook" | "task" | "manual" | "bridge-msg";
             cron_expr?: string;
             /** @default false */
             enabled: boolean;
@@ -31776,6 +38050,47 @@ export interface components {
                 command: string;
             } | {
                 /** @enum {string} */
+                type: "flow";
+                learning?: {
+                    revision: number;
+                    /**
+                     * @default suggest
+                     * @enum {string}
+                     */
+                    mode: "suggest" | "approve" | "automatic";
+                    /**
+                     * @default economical
+                     * @enum {string}
+                     */
+                    effort: "economical" | "thorough";
+                    /** @default false */
+                    reuse_session: boolean;
+                    target?: {
+                        /** @enum {string} */
+                        kind: "kb";
+                        document_id?: string;
+                        kb_id: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "memory";
+                        name?: string;
+                    };
+                    /** @default 3 */
+                    min_items: number;
+                    /** @default 60 */
+                    interval_minutes: number;
+                    /** @default 1440 */
+                    max_age_minutes: number;
+                    /** @default false */
+                    on_completion: boolean;
+                };
+                flow_id: string;
+                /** @description Signal a waiting run instead of starting a new one. Requires correlation. */
+                event?: string;
+                /** @description Path to a correlation value in a signed webhook body, for example deployment.id. */
+                correlation?: string;
+            } | {
+                /** @enum {string} */
                 type: "agent";
                 prompt: string;
                 agent: string;
@@ -31845,6 +38160,29 @@ export interface components {
                  * @enum {string}
                  */
                 permissions: "ask" | "read_only" | "accept_edits" | "auto";
+                heartbeat?: {
+                    owner: string;
+                    /** @default UTC */
+                    time_zone: string;
+                    /** @default 9 */
+                    start_hour: number;
+                    /** @default 18 */
+                    end_hour: number;
+                    /** @default 3 */
+                    daily_limit: number;
+                    /** @default 24 */
+                    cooldown_hours: number;
+                };
+                memory_digest?: {
+                    stale_days: number;
+                    /**
+                     * @description Project-only native evidence. Omitted or off leaves native files alone. Learn verifies facts. Maintain also corrects supported Claude notes.
+                     * @enum {string}
+                     */
+                    native_mode?: "off" | "learn" | "maintain";
+                };
+                /** @enum {string} */
+                mcp?: "none" | "meta" | "full" | "restricted";
             } | {
                 /** @enum {string} */
                 type: "task";
@@ -31863,7 +38201,7 @@ export interface components {
                 actions: string[];
             }[];
             /** @enum {string} */
-            trigger_type?: "one-shot" | "cron" | "watch" | "webhook" | "manual" | "bridge-msg";
+            trigger_type?: "one-shot" | "cron" | "watch" | "webhook" | "task" | "manual" | "bridge-msg";
             cron_expr?: string;
             watch_path?: string;
             timeout_secs?: number;

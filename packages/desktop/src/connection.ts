@@ -4,7 +4,7 @@ import {
   type OrcConfig,
   resetConfig,
   updateGlobalConfig,
-} from "@orc/core/config";
+} from "@orcai/core/config";
 import type { Daemon } from "./daemon.js";
 
 export function loadDesktopConfig(): OrcConfig {

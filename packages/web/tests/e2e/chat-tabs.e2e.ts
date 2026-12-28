@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatActions, openChatSettings, showSessionSection } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
@@ -28,7 +28,7 @@ test("a run keeps going in its own tab while another conversation runs, and the 
   await showSessionSection(page, "recents");
   await panel
     .getByTestId("chat-input")
-    .fill(`Respond after 2500ms. Reply with exactly: ${background}.`);
+    .fill(`${background}. Respond after 2500ms. Reply with exactly: ${background}.`);
   await panel.getByTestId("chat-send-button").click();
   const tabs = panel.getByTestId("chat-session-list").getByTestId("chat-tab");
   const backgroundTab = tabs.filter({ hasText: background });
@@ -124,15 +124,18 @@ test("stopping a reply before its run is named and closing the tab still stops t
   await panel.getByTestId("chat-clear-button").click();
   const tabs = panel.getByTestId("chat-session-list").getByTestId("chat-tab");
   await expect(tabs).toHaveCount(1);
+  await expect(tabs.first()).toHaveAttribute("data-active", "false");
+  await expect(page).not.toHaveURL(/chatThread=/);
   await panel.getByTestId("chat-input").fill("Respond after 5000ms. Reply with exactly: LATE.");
   await expect(tabs).toHaveCount(2);
   await panel.getByTestId("chat-send-button").click();
   await panel.getByTestId("chat-cancel-button").click();
   await tabs
     .filter({ has: page.locator('[data-testid="chat-session-select"][aria-current="true"]') })
-    .getByTestId("chat-tab-close")
+    .getByTestId("chat-session-actions")
     .click();
-  await expect(panel.getByTestId("chat-tab-close")).toHaveCount(1);
+  await page.getByTestId("chat-tab-close").click();
+  await expect(tabs).toHaveCount(1);
   const cancelled = page.waitForRequest(
     (request) =>
       request.method() === "POST" && /\/api\/chat\/runs\/[^/]+\/cancel$/.test(request.url()),
@@ -149,23 +152,23 @@ test("a reopened tab shows a reply that finished between loading it and attachin
   const panel = page.getByTestId("chat-panel");
   await panel.getByTestId("chat-input").fill(`Reply with exactly: ${reply}.`);
   await panel.getByTestId("chat-send-button").click();
-  await expect(panel.getByTestId("chat-message-content").last()).toContainText(reply);
+  const assistant = page.locator('[data-testid="chat-message"][data-role="assistant"]').last();
+  await expect(assistant).toContainText(reply);
   await expect(page).toHaveURL(/[?&]chatThread=[0-9a-f-]{36}/);
 
   // The first load sees the question still unanswered; by the time the tab attaches, the turn
   // has finished.
-  let first = true;
-  await page.route(/\/api\/chat\/threads\/[0-9a-f-]{36}$/, async (route) => {
-    const response = await route.fetch();
-    const thread = await response.json();
-    if (first) {
-      first = false;
+  await page.route(
+    /\/api\/chat\/threads\/[0-9a-f-]{36}$/,
+    async (route) => {
+      const response = await route.fetch();
+      const thread = await response.json();
+      expect(thread.messages.at(-1).role).toBe("assistant");
       thread.messages = thread.messages.slice(0, -1);
-    }
-    await route.fulfill({ response, json: thread });
-  });
+      await route.fulfill({ response, json: thread });
+    },
+    { times: 1 },
+  );
   await page.reload();
-  await expect(
-    page.getByTestId("chat-panel").getByTestId("chat-message-content").last(),
-  ).toContainText(reply);
+  await expect(assistant).toContainText(reply);
 });

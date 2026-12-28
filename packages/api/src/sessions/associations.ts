@@ -1,8 +1,9 @@
-import { NotFoundError, ValidationError } from "@orc/core/errors";
-import { githubIssueReference, githubPullReference } from "@orc/core/github-sync";
-import type { SessionAssociation } from "@orc/core/session-messages";
-import { getDb, getSqlite } from "@orc/db/client";
-import { session_meta, tasks } from "@orc/db/schema";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { githubIssueReference, githubPullReference } from "@orcai/core/github-sync";
+import type { SessionAssociation } from "@orcai/core/session-messages";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { MonitorStore } from "@orcai/db/monitors";
+import { session_meta, tasks } from "@orcai/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import type { ResolvedSession } from "./resolve.js";
 
@@ -43,6 +44,17 @@ export function updateSessionAssociation(
   getSqlite()
     .transaction(() => {
       if (action === "detach") {
+        if (target.kind === "github_pr") {
+          const monitors = new MonitorStore(getSqlite());
+          for (const monitor of monitors.list(session.canonicalId, session.gateway?.id)) {
+            if (
+              monitor.source.kind === "github_pr" &&
+              monitor.source.url === targetId &&
+              monitor.state === "active"
+            )
+              monitors.stop(monitor.id, "session detach");
+          }
+        }
         db.delete(session_meta).where(matchingAssociation).run();
         return;
       }

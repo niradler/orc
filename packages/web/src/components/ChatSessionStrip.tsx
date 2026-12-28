@@ -1,4 +1,4 @@
-import type { CacheTokenUsage } from "@orc/core/usage";
+import type { CacheTokenUsage } from "@orcai/core/usage";
 import { useQuery } from "@tanstack/react-query";
 import { Gauge } from "lucide-react";
 import { lazy, Suspense } from "react";
@@ -61,7 +61,9 @@ export function ChatContextMeter({
             <ContextRing percent={percent} color={`var(--color-${tone})`} />
           </Suspense>
         )}
-        {percent === null ? formatTokenCount(used, false) : `${percent}%`}
+        <span className="chat-context-value">
+          {percent === null ? formatTokenCount(used, false) : `${percent}%`}
+        </span>
       </PopoverTrigger>
       <PopoverContent
         data-testid="chat-context-meter-popover"

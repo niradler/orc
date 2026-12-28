@@ -237,6 +237,18 @@ test("should split Pi and OpenCode usage and keep their model identity", () => {
     reasoningTokens: 1,
     cacheReadTokens: 9,
   });
+
+  const legacy = parseOpenCodeUsage([
+    {
+      id: "message-3",
+      data: JSON.stringify({
+        modelID: "big-pickle",
+        providerID: "opencode",
+        tokens: { input: 5, output: 2, reasoning: 0, cache: { read: 3, write: 0 } },
+      }),
+    },
+  ]);
+  expect(legacy.model).toBe("opencode/big-pickle");
 });
 
 test("should mark Gemini and unsplit totals as estimated instead of inventing a split", () => {

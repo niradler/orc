@@ -8,12 +8,12 @@ import {
   type AgentSession,
   registerBackend,
   type SessionOpts,
-} from "@orc/agent-runtime";
-import { createFlow, getUserFlowsDir, reloadFlows } from "@orc/core/flow-service";
-import { getDb, getSqlite } from "@orc/db/client";
-import { tasks } from "@orc/db/schema";
-import { executeJob } from "@orc/runner/executor";
-import { startScheduler, stopScheduler } from "@orc/runner/scheduler";
+} from "@orcai/agent-runtime";
+import { createFlow, getUserFlowsDir, reloadFlows } from "@orcai/core/flow-service";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { tasks } from "@orcai/db/schema";
+import { executeJob } from "@orcai/runner/executor";
+import { startScheduler, stopScheduler } from "@orcai/runner/scheduler";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -297,6 +297,33 @@ test("should run an agent through the backend registry, link its session and bou
   expect(await getDb().select().from(tasks)).toHaveLength(1);
 });
 
+test("rejects read-only permissions for a backend that cannot enforce a tool whitelist", async () => {
+  const action = { type: "agent", agent: "codex-cli", prompt: "Look only" };
+  const create = await req(app, "POST", "/jobs", {
+    name: "codex-read-only",
+    trigger_type: "manual",
+    action: { ...action, permissions: "read_only" },
+  });
+  expect(create.status).toBe(400);
+  expect(await create.text()).toContain("Backend codex-cli cannot enforce read-only tools");
+  const job = await (
+    await req(app, "POST", "/jobs", {
+      name: "codex-ask",
+      trigger_type: "manual",
+      action: { ...action, permissions: "ask" },
+    })
+  ).json();
+  const update = await req(app, "PATCH", `/jobs/${job.id}`, {
+    action: { ...action, permissions: "read_only" },
+  });
+  expect(update.status).toBe(400);
+  getSqlite()
+    .query("UPDATE jobs SET action=? WHERE id=?")
+    .run(JSON.stringify({ ...action, permissions: "read_only" }), job.id);
+  const disable = await req(app, "PATCH", `/jobs/${job.id}`, { enabled: false });
+  expect(disable.status).toBe(200);
+});
+
 test("should map agent permissions into the job session and upgrade stored legacy actions", async () => {
   mode = "success";
   const readOnly = await (
@@ -319,7 +346,64 @@ test("should map agent permissions into the job session and upgrade stored legac
     orcMcp: false,
     toolAllowlist: ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch"],
   });
+  expect(lastOptions).not.toHaveProperty("orcMcpMode");
   expect(permission).toBe("denied");
+  for (const [mcp, expected] of [
+    ["none", { orcMcp: false }],
+    ["restricted", { orcMcp: true, orcMcpMode: "restricted" }],
+    ["full", { orcMcp: true, orcMcpMode: "full" }],
+    ["meta", { orcMcp: true, orcMcpMode: "meta" }],
+  ] as const) {
+    const job = await (
+      await req(app, "POST", "/jobs", {
+        name: `mcp-${mcp}`,
+        trigger_type: "manual",
+        action: {
+          type: "agent",
+          agent: "job-fixture",
+          prompt: "Look",
+          permissions: "read_only",
+          mcp,
+        },
+      })
+    ).json();
+    const run = await (await req(app, "POST", `/jobs/${job.id}/trigger`)).json();
+    expect((await waitRun(run.run_id)).status).toBe("success");
+    expect(lastOptions).toMatchObject(expected);
+  }
+  expect(
+    getSqlite()
+      .query<{ permission_mode: string }, [string]>(
+        "SELECT g.permission_mode FROM job_runs r JOIN gateway_sessions g ON g.id = r.session_id WHERE r.id = ?",
+      )
+      .get(trigger.run_id)?.permission_mode,
+  ).toBe("plan");
+  for (const mcp of [undefined, "none"] as const) {
+    const job = await (
+      await req(app, "POST", "/jobs", {
+        name: `ask-mcp-${mcp ?? "unset"}`,
+        trigger_type: "manual",
+        action: {
+          type: "agent",
+          agent: "job-fixture",
+          prompt: "Edit",
+          permissions: "ask",
+          ...(mcp ? { mcp } : {}),
+        },
+      })
+    ).json();
+    const run = await (await req(app, "POST", `/jobs/${job.id}/trigger`)).json();
+    expect((await waitRun(run.run_id)).status).toBe("success");
+    expect(lastOptions).toMatchObject({ orcMcp: false, permissionMode: "default" });
+    expect(lastOptions).not.toHaveProperty("orcMcpMode");
+    expect(
+      getSqlite()
+        .query<{ permission_mode: string }, [string]>(
+          "SELECT g.permission_mode FROM job_runs r JOIN gateway_sessions g ON g.id = r.session_id WHERE r.id = ?",
+        )
+        .get(run.run_id)?.permission_mode,
+    ).toBe("default");
+  }
   expect(
     (
       await req(app, "POST", "/jobs", {

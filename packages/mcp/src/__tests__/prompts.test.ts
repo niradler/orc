@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { DEFAULT_MCP_PROMPTS } from "@orc/core/mcp-prompts";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { DEFAULT_MCP_PROMPTS } from "@orcai/core/mcp-prompts";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { z } from "zod";
 import { createMcpServer } from "../server.js";
 import { toolDefinitions } from "../tools.js";
@@ -90,6 +90,28 @@ test("built-in prompts are seeded into the DB and served with a request argument
   expect(attention).toContain("human_request_get");
   expect(attention).toContain("sudo apt upgrade");
   await client.close();
+});
+
+test("agents discover native HTML styling before creating or editing a pad", async () => {
+  const client = await connect("meta");
+  try {
+    for (const name of ["pad_create", "pad_update"]) {
+      const search = textOf(
+        await client.callTool({ name: "tool_search", arguments: { query: name } }),
+      );
+      expect(search.split("\n").find((line) => line.includes(name))).toContain("HTML kit");
+      const result = await client.callTool({ name: "tool_describe", arguments: { name } });
+      const { description } = JSON.parse(textOf(result));
+      expect(description).toContain("references/html-kit.md");
+      expect(description).toContain("light/dark");
+      expect(description).toContain("rgb(var(--foreground))");
+      expect(description).toContain(name === "pad_create" ? "<orc-page>" : "preserve");
+    }
+    const prompt = await client.getPrompt({ name: "scratchpad" });
+    expect(JSON.stringify(prompt)).toContain("<orc-page>");
+  } finally {
+    await client.close();
+  }
 });
 
 test("built-in prompts only name real tools, arguments and argument values", () => {

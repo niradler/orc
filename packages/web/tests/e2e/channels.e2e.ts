@@ -25,7 +25,7 @@ for (const width of [1440, 390]) {
     });
     try {
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByTestId("channel-add").click();
       const addBounds = await page.getByTestId("channel-add").boundingBox();
       expect(addBounds && addBounds.x + addBounds.width <= width).toBe(true);
@@ -78,7 +78,7 @@ for (const width of [1440, 390]) {
       await editor.getByTestId("channel-save").click();
       await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
       await page.reload();
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
       await expect(
         page.getByTestId("channel-credential-token").filter({ visible: true }),
@@ -144,7 +144,7 @@ for (const width of [1440, 390]) {
         action: { agent: "default", model: "test-model", project_id: project.id },
       });
       await page.reload();
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
       await editor.getByTestId("channel-commands").click();
       await expect(
@@ -218,7 +218,7 @@ for (const width of [1440, 390]) {
         all: [condition.all[0], condition.all[1], { not: { all: condition.all[2]?.any } }],
       });
       await page.reload();
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();
       await editor.getByTestId("channel-routing").click();
       await editor
@@ -253,9 +253,59 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test(`Remove channel connection with confirmation at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await apiPatch(request, "/settings", { theme: "dark" });
+    await gotoView(page, "settings");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
+    await page.getByTestId("channel-add").click();
+    const id = tid("channel-remove");
+    try {
+      await page.getByTestId("channel-id").fill(id);
+      await page.getByTestId("channel-name").fill(`Remove me ${width}`);
+      await page.getByTestId("channel-credential-token").fill("private-remove-token");
+      await page.getByTestId("channel-save").click();
+      await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
+      const editor = page.getByTestId("channel-editor").filter({ visible: true });
+      await editor.getByTestId("channel-remove").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `../../.claude/docs/channels-remove-control-${width}.png` });
+      await editor.getByTestId("channel-remove").click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText("Remove connection");
+      await page.screenshot({ path: `../../.claude/docs/channels-remove-confirm-${width}.png` });
+      await dialog.getByTestId("confirm-dialog-cancel").click();
+      await expect(page.getByTestId(`channel-row-${id}`)).toBeVisible();
+      await toggleThemeInPlace(page);
+      await editor.getByTestId("channel-remove").scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: `../../.claude/docs/channels-remove-control-light-${width}.png`,
+      });
+      await editor.getByTestId("channel-remove").click();
+      await expect(dialog).toContainText("Remove connection");
+      await page.screenshot({
+        path: `../../.claude/docs/channels-remove-confirm-light-${width}.png`,
+      });
+      await dialog.getByTestId("confirm-dialog-cancel").click();
+      await expect(page.getByTestId(`channel-row-${id}`)).toBeVisible();
+      await toggleThemeInPlace(page);
+      await editor.getByTestId("channel-remove").click();
+      await page.getByTestId("confirm-dialog-confirm").click();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Connection removed." }),
+      ).toBeVisible();
+      await expect(page.getByTestId(`channel-row-${id}`)).toHaveCount(0);
+      const remaining = await apiGet<Array<{ id: string }>>(request, "/channels");
+      expect(remaining.some((channel) => channel.id === id)).toBe(false);
+    } finally {
+      await apiDelete(request, `/channels/${encodeURIComponent(id)}`).catch(() => {});
+    }
+  });
+}
+
 test("Slack setup shows its own credentials and native onboarding", async ({ page }) => {
   await gotoView(page, "settings");
-  await settingsSection(page, "channels");
+  await settingsSection(page, "connections", { connectionsTab: "channels" });
   await page.getByRole("combobox", { name: "New channel provider" }).selectOption("slack");
   await page.getByTestId("channel-add").click();
   await expect(page.getByTestId("channel-credential-bot_token")).toBeVisible();
@@ -268,20 +318,51 @@ test("Slack setup shows its own credentials and native onboarding", async ({ pag
 for (const width of [1440, 390]) {
   test(`Slack user session setup shows session credentials and self-pairing guidance at ${width}px`, async ({
     page,
+    request,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "settings");
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByRole("combobox", { name: "New channel provider" }).selectOption("slack-user");
     await page.getByTestId("channel-add").click();
     await expect(page.getByTestId("channel-credential-token")).toBeVisible();
+    await expect(page.getByTestId("channel-credential-token")).toHaveAttribute(
+      "placeholder",
+      "Enter user token (xoxc)",
+    );
     await expect(page.getByTestId("channel-credential-cookie")).toBeVisible();
+    await expect(page.getByTestId("channel-credential-cookie")).toHaveAttribute(
+      "placeholder",
+      "Enter session cookie (d)",
+    );
     await expect(page.getByTestId("channel-slack-user-fill")).toBeVisible();
     await expect(page.getByTestId("channel-slack-user-help")).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy Slack app manifest" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Pair my Slack" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Use ORC_SLACK_USER_TOKEN" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Use ORC_SLACK_USER_COOKIE" })).toBeVisible();
+    const providers = await apiGet<
+      Array<{ id: string; credentials: Array<{ key: string; env: string; env_set: boolean }> }>
+    >(request, "/channels/providers");
+    const slackUser = providers.find((provider) => provider.id === "slack-user");
+    for (const [key, env] of [
+      ["token", "ORC_SLACK_USER_TOKEN"],
+      ["cookie", "ORC_SLACK_USER_COOKIE"],
+    ] as const) {
+      const envSet = slackUser?.credentials.find((field) => field.key === key)?.env_set;
+      if (envSet) {
+        await page.getByRole("button", { name: `Use ${env}` }).click();
+        const input = page.getByTestId(`channel-credential-${key}`);
+        await expect(input).toHaveValue(`env:${env}`);
+        await expect(input).toHaveAttribute("readonly", "");
+        await expect(page.getByRole("button", { name: "Enter a value" }).first()).toBeVisible();
+        if (key === "token")
+          await page.screenshot({
+            path: `../../.claude/docs/channels-slack-user-env-${width}.png`,
+          });
+        await page.getByRole("button", { name: "Enter a value" }).first().click();
+      } else {
+        await expect(page.getByRole("button", { name: `Use ${env}` })).toHaveCount(0);
+      }
+    }
     await page.screenshot({
       path: `../../.claude/docs/channels-slack-user-setup-${width}.png`,
     });
@@ -302,7 +383,7 @@ for (const width of [1440, 390]) {
     const id = tid("slack");
     try {
       await gotoView(page, "settings");
-      await settingsSection(page, "channels");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
       await page.getByLabel("New channel provider").selectOption("slack");
       await page.getByTestId("channel-add").click();
       await page.getByTestId("channel-id").fill(id);
@@ -326,6 +407,8 @@ for (const width of [1440, 390]) {
       await editor.getByTestId("channel-routing").click();
       await editor.getByRole("button", { name: "Add routing rule", exact: true }).click();
       await editor.getByTestId("channel-route-name").fill("Ops deploys in work hours");
+      await expect(editor.getByTestId("channel-route-action")).toHaveValue("assistant:assistant");
+      await editor.getByTestId("channel-route-action").selectOption("agent");
       await editor.getByTestId("channel-route-project").selectOption(project.id);
       const builder = editor.getByTestId("channel-condition-builder");
       await builder.getByRole("button", { name: "Add group", exact: true }).click();
@@ -400,7 +483,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await page.setViewportSize({ width: 1440, height: 900 });
     await apiPatch(request, "/settings", { theme: "dark" });
     await gotoView(page, "settings");
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByTestId("channel-provider").selectOption("github");
     await page.getByTestId("channel-add").click();
     const editor = page.getByTestId("channel-editor");
@@ -438,6 +521,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
     await editor.getByTestId("channel-routing").click();
     await editor.getByTestId("channel-route-add").click();
     await editor.getByTestId("channel-route-name").fill("Summarize review requests");
+    await editor.getByTestId("channel-route-action").selectOption("agent");
     const condition = editor.getByTestId("channel-condition-row").first();
     await condition.getByLabel("Condition field").selectOption("text");
     await condition.getByLabel("Condition comparison").selectOption("starts_with");
@@ -502,12 +586,17 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
     await expect(editor.getByTestId("channel-github-repository")).toHaveValue("demo/workspace");
     await expect(editor.getByTestId("channel-credential-token")).toHaveValue("");
     await setup.click();
+    // The scroll that revealed the button can reach the tooltip after activation.
+    await setup.evaluate((button) => button.ownerDocument.dispatchEvent(new Event("scroll")));
     await expect(instructions).toBeVisible();
+    if (screenshots) {
+      await page.screenshot({ path: `${screenshots}/github-setup-info-phone.png` });
+    }
     await setup.press("Escape");
     await expect(instructions).toBeHidden();
     await editor.getByTestId("channel-connection-tab").focus();
@@ -558,7 +647,7 @@ test("GitHub comments use the shared inbound rules on desktop and phone @sanity"
       { timeout: 5000, windowsHide: true },
     );
     await page.reload();
-    await settingsSection(page, "channels");
+    await settingsSection(page, "connections", { connectionsTab: "channels" });
     await page.getByRole("button", { name: "Edit GitHub comments", exact: true }).click();
     await editor.getByTestId("channel-routing").click();
     await editor.getByTestId("channel-retry-list").press("Enter");

@@ -1,4 +1,4 @@
-import { buildChatItems, type ChatMessage } from "@orc/core/chat";
+import { buildChatItems, type ChatMessage } from "@orcai/core/chat";
 import { useEffect, useRef, useState } from "react";
 import { foldLabel, foldTurn } from "@/lib/chat-activity";
 

@@ -9,6 +9,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { AgentNotifications } from "@/components/AgentNotifications";
+import { AssistantPanel } from "@/components/AssistantPanel";
 import { ChatPanel } from "@/components/ChatPanel";
 import { DesktopPreviewWorkspace } from "@/components/DesktopPreviewWorkspace";
 import { OrcLoader } from "@/components/OrcLoader";
@@ -19,6 +20,7 @@ import {
   ChatProvider,
   ChatSurfaceProvider,
   SIDE_CHAT_THREAD_PARAM,
+  useChat,
   useChatSurfaces,
 } from "@/hooks/useChat";
 import { BREAKPOINTS, useBreakpoint } from "@/hooks/useMediaQuery";
@@ -62,6 +64,8 @@ const IntegrationCallback = lazy(() => import("@/views/IntegrationCallback"));
 const Skills = lazy(() => import("@/views/Skills"));
 
 const Tasks = lazy(() => import("@/views/Tasks"));
+const Flows = lazy(() => import("@/views/Flows"));
+const FlowRun = lazy(() => import("@/views/FlowRun"));
 
 const Notifications = lazy(() => import("@/views/Notifications"));
 
@@ -130,7 +134,8 @@ export default function App() {
   }, [selectableProjects, savedProjectId]);
 
   useEffect(() => {
-    if (searchParams.has("project") || !selectableProjects) return;
+    if (searchParams.has("project") || searchParams.has("padProject") || !selectableProjects)
+      return;
     if (
       savedProjectId !== "all" &&
       savedProjectId !== "unassigned" &&
@@ -177,11 +182,15 @@ function AppShell({
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { pathname, hash } = useLocation();
-  const { side: sideTab, handoff } = useChatSurfaces();
+  const { page: pageTab, side: sideTab, handoff } = useChatSurfaces();
+  const pageChat = useChat("page");
   const sideTabRef = useRef(sideTab);
   sideTabRef.current = sideTab;
   const chatFullscreen = pathname === "/chat" || searchParams.get("chat") === "full";
   const chatRequested = searchParams.get("chat") === "open";
+  const instance = searchParams.get("agentInstance") ?? "assistant";
+  const assistantPage = chatFullscreen && searchParams.get("assistant") === "1";
+  const assistantSide = chatRequested && searchParams.get("assistant") === "side";
   useSessionHomeEntry(chatFullscreen);
   function setChatVisible(open: boolean): void {
     const current = new URLSearchParams(window.location.search);
@@ -189,6 +198,10 @@ function AppShell({
     const next = open || onChatPage ? new URLSearchParams(current) : clearSessionHome(current);
     if (open) next.set("chat", "open");
     else {
+      if (next.get("assistant") === "side") {
+        next.delete("assistant");
+        next.delete("agentInstance");
+      }
       next.delete("chat");
       next.delete(SIDE_CHAT_THREAD_PARAM);
       if (!onChatPage) next.delete(CHAT_THREAD_PARAM);
@@ -197,7 +210,8 @@ function AppShell({
     navigate({ search: next.toString(), hash: window.location.hash });
   }
   function openChatPage(): void {
-    if (chatFullscreen) return;
+    if (chatFullscreen && !assistantPage) return;
+    if (pageTab.thread?.assistant) pageChat.newTab({ fresh: true });
     const current = new URLSearchParams(window.location.search);
     const next = new URLSearchParams();
     const project = current.get("project") ?? projectId;
@@ -205,7 +219,6 @@ function AppShell({
     navigate({ pathname: "/chat", search: next.toString(), hash: window.location.hash });
   }
   function expandSideChat(): void {
-    handoff("side", "page");
     const current = new URLSearchParams(window.location.search);
     const next = new URLSearchParams();
     const project = current.get("project") ?? projectId;
@@ -214,11 +227,57 @@ function AppShell({
       sideTabRef.current.thread?.id ??
       (chatFullscreen ? current.get(SIDE_CHAT_THREAD_PARAM) : current.get(CHAT_THREAD_PARAM));
     if (sideThread) next.set(CHAT_THREAD_PARAM, sideThread);
-    navigate({ pathname: "/chat", search: next.toString(), hash: window.location.hash });
+    if (assistantSide) {
+      next.set("assistant", "1");
+      if (instance !== "assistant") next.set("agentInstance", instance);
+    }
+    handoff("side", "page");
+    const source = clearSessionHome(new URLSearchParams(current));
+    for (const key of [
+      "chat",
+      "assistant",
+      "agentInstance",
+      CHAT_THREAD_PARAM,
+      SIDE_CHAT_THREAD_PARAM,
+    ])
+      source.delete(key);
+    navigate(
+      { pathname: "/chat", search: next.toString(), hash: window.location.hash },
+      assistantSide
+        ? { state: { chatSource: `${window.location.pathname}${source.size ? `?${source}` : ""}` } }
+        : undefined,
+    );
   }
-  function openChat(): void {
-    if (desktopViewport) setChatVisible(!chatRequested);
-    else if (!chatFullscreen) openChatPage();
+  function openAssistant(): void {
+    if ((assistantPage || assistantSide) && instance !== "assistant") {
+      const next = new URLSearchParams(window.location.search);
+      next.delete("agentInstance");
+      next.delete(assistantSide && chatFullscreen ? SIDE_CHAT_THREAD_PARAM : CHAT_THREAD_PARAM);
+      navigate({ search: next.toString(), hash });
+      return;
+    }
+    if (assistantPage) return;
+    if (assistantSide) {
+      setChatVisible(false);
+      return;
+    }
+    const current = new URLSearchParams(window.location.search);
+    if (desktopViewport) {
+      current.set("chat", "open");
+      current.set("assistant", "side");
+      current.delete("agentInstance");
+      current.delete(chatFullscreen ? SIDE_CHAT_THREAD_PARAM : CHAT_THREAD_PARAM);
+      navigate({ search: current.toString(), hash });
+      return;
+    }
+    navigate(
+      {
+        pathname: "/chat",
+        search: new URLSearchParams({ project: projectId, assistant: "1" }).toString(),
+        hash,
+      },
+      { state: { chatSource: `${pathname}${current.size ? `?${current}` : ""}` } },
+    );
   }
   function minimizeChat(): void {
     const state = window.history.state as { usr?: { chatSource?: unknown } } | null;
@@ -233,6 +292,22 @@ function AppShell({
       const search = new URLSearchParams({ project: searchParams.get("project") ?? projectId });
       navigate({ pathname: "/activity", search: search.toString() }, { replace: true });
     }
+  }
+  function sideAssistant(): void {
+    const state = window.history.state as { usr?: { chatSource?: unknown } } | null;
+    const source = state?.usr?.chatSource;
+    const fromSource =
+      typeof source === "string" && source.startsWith("/") && !source.startsWith("/chat");
+    const target = new URL(fromSource ? source : "/activity", window.location.origin);
+    if (!target.searchParams.has("project"))
+      target.searchParams.set("project", searchParams.get("project") ?? projectId);
+    target.searchParams.set("chat", "open");
+    target.searchParams.set("assistant", "side");
+    if (instance !== "assistant") target.searchParams.set("agentInstance", instance);
+    const thread = pageTab.thread?.id;
+    if (thread) target.searchParams.set(CHAT_THREAD_PARAM, thread);
+    handoff("page", "side");
+    navigate({ pathname: target.pathname, search: target.search, hash });
   }
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -263,7 +338,6 @@ function AppShell({
     setSidebarCollapsed((value) => !value);
   }, []);
   const navButtonRef = useRef<HTMLButtonElement>(null);
-  const chatButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const navDesktop = window.matchMedia(`(min-width: ${BREAKPOINTS.md}px)`);
@@ -284,6 +358,7 @@ function AppShell({
     next.delete("chat");
     next.delete(SIDE_CHAT_THREAD_PARAM);
     if (narrow) {
+      if (next.get("assistant") === "side") next.set("assistant", "1");
       handoff("side", "page");
       next.delete(SESSION_VIEW_PARAM);
       next.delete(SESSION_LIVE_PARAM);
@@ -303,6 +378,8 @@ function AppShell({
     }
     const source = clearSessionHome(new URLSearchParams(window.location.search));
     source.delete("chat");
+    source.delete("assistant");
+    source.delete("agentInstance");
     source.delete(CHAT_THREAD_PARAM);
     source.delete(SIDE_CHAT_THREAD_PARAM);
     const query = source.toString();
@@ -346,24 +423,36 @@ function AppShell({
               onShowChat={openChatPage}
               onProjectChange={setProjectId}
               navButtonRef={navButtonRef}
-              chatButtonRef={chatButtonRef}
               projectId={projectId}
               onOpenNav={() => setMobileNavOpen(true)}
-              onOpenChat={openChat}
-              chatPage={homeOpen}
-              chatOpen={chatOpen}
+              onOpenAssistant={openAssistant}
+              assistantOpen={instance === "assistant" && (assistantPage || assistantSide)}
+              assistantPage={assistantPage}
             />
           </div>
           {homeOpen ? (
             <div data-testid="session-home" className="chat-page flex min-h-0 min-w-0 flex-1">
               <ChatSurfaceProvider surface="page">
-                <ChatPanel
-                  open
-                  embedded
-                  fullscreen
-                  onToggle={minimizeChat}
-                  onClose={minimizeChat}
-                />
+                {assistantPage ? (
+                  <AssistantPanel
+                    onBackToChat={openChatPage}
+                    instance={instance}
+                    open
+                    embedded
+                    fullscreen
+                    onToggle={minimizeChat}
+                    onClose={minimizeChat}
+                    {...(desktopViewport ? { onSidePanel: sideAssistant } : {})}
+                  />
+                ) : (
+                  <ChatPanel
+                    open
+                    embedded
+                    fullscreen
+                    onToggle={minimizeChat}
+                    onClose={minimizeChat}
+                  />
+                )}
               </ChatSurfaceProvider>
             </div>
           ) : (
@@ -389,6 +478,12 @@ function AppShell({
                     <Route path="/notifications" element={<Notifications />} />
                     <Route path="/tasks" element={<Tasks projectId={projectId} />} />
                     <Route path="/tasks/:taskId" element={<Tasks projectId={projectId} />} />
+                    <Route
+                      path="/flows"
+                      element={<Flows key={projectId} projectId={projectId} />}
+                    />
+                    <Route path="/flows/tasks/:taskId/runs/:runId" element={<FlowRun />} />
+                    <Route path="/flows/runs/:runId" element={<FlowRun />} />
                     <Route path="/terminals" element={<Terminals />} />
                     <Route path="/terminals/:terminalId" element={<Terminals />} />
                     <Route path="/jobs" element={<Jobs projectId={projectId} />} />
@@ -440,11 +535,20 @@ function AppShell({
         <div data-testid="side-chat" className={cn("hidden xl:flex", !chatOpen && "xl:hidden")}>
           <DesktopPreviewContext.Provider value={null}>
             <ChatSurfaceProvider surface="side">
-              <ChatPanel
-                open={chatOpen}
-                onToggle={() => setChatVisible(false)}
-                onToggleFullscreen={expandSideChat}
-              />
+              {assistantSide ? (
+                <AssistantPanel
+                  instance={instance}
+                  open={chatOpen}
+                  onToggle={() => setChatVisible(false)}
+                  onToggleFullscreen={expandSideChat}
+                />
+              ) : (
+                <ChatPanel
+                  open={chatOpen}
+                  onToggle={() => setChatVisible(false)}
+                  onToggleFullscreen={expandSideChat}
+                />
+              )}
             </ChatSurfaceProvider>
           </DesktopPreviewContext.Provider>
         </div>
@@ -457,8 +561,7 @@ function AppShell({
             data-testid="mobile-nav-drawer"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              if (window.innerWidth < BREAKPOINTS.md) navButtonRef.current?.focus();
-              else chatButtonRef.current?.focus();
+              navButtonRef.current?.focus();
             }}
             className="viewport-sheet md:hidden fixed left-0 z-50 w-72 max-w-[85vw] bg-background border-r border-surface-highest shadow-xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left"
           >

@@ -1,7 +1,11 @@
 import { ArrowLeft, CheckCheck } from "lucide-react";
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { NotificationListBody, useNotificationCenter } from "@/components/AgentNotifications";
+import {
+  NotificationListBody,
+  NotificationSoundToggle,
+  useNotificationCenter,
+} from "@/components/AgentNotifications";
 import { Button } from "@/components/ui/button";
 import { ViewHeader } from "@/components/ViewHeader";
 
@@ -28,7 +32,7 @@ export default function Notifications() {
     const item = center.items.find(
       (entry) => entry.type === "human.request" && entry.source_id === id,
     );
-    if (item && !item.read_at) center.setRead(item.id, true);
+    if (item && !item.read_at) center.setRead([item.id], true);
   };
   return (
     <div
@@ -54,6 +58,7 @@ export default function Notifications() {
             <span className="shrink-0 text-sm text-outline">{center.unread} unread</span>
           )}
           <div className="min-w-0 flex-1" />
+          <NotificationSoundToggle />
           <Button
             variant="ghost"
             size="icon"

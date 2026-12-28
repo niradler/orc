@@ -1,5 +1,5 @@
-import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orc/core/chat-options";
-import { agentLabel } from "@orc/core/coding-agents";
+import { TERMINAL_LAUNCH_SUPPORT, type TerminalLaunchOptions } from "@orcai/core/chat-options";
+import { agentLabel } from "@orcai/core/coding-agents";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -30,6 +30,7 @@ import { useRemoveWorktree, useWorktrees } from "@/hooks/useGit";
 import { useSsh } from "@/hooks/useSsh";
 import { agentEffortChoices, type PermissionMode, permissionText } from "@/lib/composer-chips";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 import { cwdTail, terminalKind } from "@/lib/terminal-kinds";
 import {
   CWD_KEY,
@@ -80,8 +81,7 @@ function LaunchOptions({
   const catalog = useQuery({
     queryKey: ["chat-models", agent, providerId, undefined, host],
     queryFn: () => api.chat.models(agent, undefined, host, undefined, providerId),
-    staleTime: 120_000,
-    retry: false,
+    ...modelCatalogQuery,
   });
   const models = catalog.data?.models ?? [];
   const efforts = TERMINAL_LAUNCH_SUPPORT[agent]?.effort
@@ -186,7 +186,11 @@ function useDebounced(value: string, ms: number): string {
   return debounced;
 }
 
-export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean) {
+export function useTerminalLaunchDraft(
+  defaultHost: string | null,
+  open: boolean,
+  projectFolder?: string,
+) {
   const [prefs] = useState(() => readLaunchPrefs(storage));
   const [host, setHost] = useState<string | null>(defaultHost);
   const [cwd, setCwd] = useState(
@@ -219,6 +223,9 @@ export function useTerminalLaunchDraft(defaultHost: string | null, open: boolean
     setCwd(folders.current.get(defaultHost) ?? folderHistory(defaultHost).last);
     setRemoteBrowsing(false);
   }, [defaultHost]);
+  useEffect(() => {
+    if (open && projectFolder && host === defaultHost) setCwd(projectFolder);
+  }, [open, host, defaultHost, projectFolder]);
   return {
     host,
     setHost,
@@ -598,7 +605,12 @@ export function NewTerminalMenu({
                       <button
                         type="button"
                         data-testid={`terminal-launch-${entry.id}`}
-                        disabled={busy}
+                        disabled={busy || (worktree && kind === "shell")}
+                        title={
+                          worktree && kind === "shell"
+                            ? "Shell can't open in a new worktree"
+                            : undefined
+                        }
                         onClick={() => void launch(kind, entry.providerId, name)}
                         className="flex-1 min-w-0 flex items-center gap-2 min-h-11 px-2 py-1.5 rounded-md font-label text-xs text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-50"
                       >

@@ -1,7 +1,7 @@
-import { shortId } from "@orc/core/ids";
-import { JobActionSchema } from "@orc/core/job-actions";
-import { createOrcClient } from "@orc/sdk/client";
-import type { Job } from "@orc/sdk/types";
+import { shortId } from "@orcai/core/ids";
+import { JobActionSchema } from "@orcai/core/job-actions";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { Job } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { commandError, isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";
@@ -28,8 +28,7 @@ async function findJob(client: OrcClient, nameOrId: string): Promise<Job | null>
   if (byId.data) return byId.data;
   const { jobs, error } = await listAllJobs(client);
   if (error) {
-    console.error("Error:", error);
-    process.exitCode = 1;
+    commandError("Error:", error);
     return null;
   }
   const job = jobs.find((j) => j.name === nameOrId);

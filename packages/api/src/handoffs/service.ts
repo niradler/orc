@@ -1,7 +1,12 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, posix, win32 } from "node:path";
-import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from "@orc/core/errors";
+import {
+  ConflictError,
+  NotFoundError,
+  UnauthorizedError,
+  ValidationError,
+} from "@orcai/core/errors";
 import {
   type ExecHost,
   execHostFor,
@@ -9,19 +14,19 @@ import {
   hostExec,
   hostRuntime,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import {
   HANDOFF_TTL_MS,
   type SessionBundle,
   SessionBundleSchema,
   type SessionHandoff,
   type SessionHandoffRequest,
-} from "@orc/core/session-handoff";
-import { getDb } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, projects, session_handoffs } from "@orc/db/schema";
+} from "@orcai/core/session-handoff";
+import { getDb } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, projects, session_handoffs } from "@orcai/db/schema";
 import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { opencodeDbPath } from "../sessions/opencode.js";

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type OrcConfig, resetConfig } from "@orc/core/config";
+import { loadConfig, type OrcConfig, resetConfig } from "@orcai/core/config";
 import { createTurnDetector, pcm16Wav, type TurnEvent } from "../speech/vad.js";
 import { isFillerOnly, speechSentences, speechToText, textToSpeech } from "../speech.js";
 

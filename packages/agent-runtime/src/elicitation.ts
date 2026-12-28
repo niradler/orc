@@ -2,7 +2,7 @@ import {
   CHAT_QUESTION_DISMISS_ANSWER,
   type ChatQuestion,
   ChatQuestionSchema,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -73,8 +73,16 @@ function uniqueChoices(choices: FormChoice[]): FormChoice[] {
   return choices;
 }
 
-/** ACP form elicitation: generic agent forms, including OpenCode's question schema. */
-export function acpElicitationForm(requestId: string, raw: Record<string, unknown>) {
+/**
+ * ACP form elicitation: generic agent forms, including OpenCode's question schema.
+ * `allowOther` lets a single-choice field take a typed answer as its value even when
+ * it is not one of the offered choices (OpenCode accepts free text there).
+ */
+export function acpElicitationForm(
+  requestId: string,
+  raw: Record<string, unknown>,
+  { allowOther = false }: { allowOther?: boolean } = {},
+) {
   if (raw.mode !== "form")
     throw new Error(
       raw.mode === "url"
@@ -283,10 +291,16 @@ export function acpElicitationForm(requestId: string, raw: Record<string, unknow
           continue;
         }
         if (choices.length) {
-          if (!customKey) throw new Error("Invalid form answer");
-          content[key] = answer;
-          content[customKey] = answer;
-          continue;
+          if (customKey) {
+            content[key] = answer;
+            content[customKey] = answer;
+            continue;
+          }
+          if (allowOther) {
+            content[key] = answer;
+            continue;
+          }
+          throw new Error("Invalid form answer");
         }
         if (type === "boolean") {
           if (answer !== "true" && answer !== "false") throw new Error("Invalid form answer");

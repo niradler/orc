@@ -1,5 +1,5 @@
-import type { HumanRequest, HumanResponse } from "@orc/core/human-requests";
-import type { OrcNotification } from "@orc/core/notifications";
+import type { HumanRequest, HumanResponse } from "@orcai/core/human-requests";
+import type { OrcNotification } from "@orcai/core/notifications";
 import type { Page } from "@playwright/test";
 import { attentionLive, attentionRequests, attentionWaiting } from "./_attention-fixtures";
 

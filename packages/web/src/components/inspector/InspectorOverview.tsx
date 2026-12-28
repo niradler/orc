@@ -1,8 +1,8 @@
-import type { ChatThread } from "@orc/core/chat";
-import { displayPath } from "@orc/core/display-path";
-import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
-import type { SessionArtifacts } from "@orc/sdk/types";
-import { useQuery } from "@tanstack/react-query";
+import type { ChatThread } from "@orcai/core/chat";
+import { displayPath } from "@orcai/core/display-path";
+import { githubIssueReference, githubIssueWebUrl } from "@orcai/core/github-sync";
+import type { SessionArtifacts } from "@orcai/sdk/types";
+import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
   ExternalLink,
@@ -18,6 +18,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type Terminal } from "@/api/client";
 import { ActionHelp } from "@/components/ActionHelp";
 import { ImagePreviews } from "@/components/chat-ui/ImagePreviews";
+import { flowRunPath, RunProgress } from "@/components/flow/RunProgress";
 import { CiStatus, prStateLabel, prStateTone } from "@/components/GithubPullStatus";
 import { SessionActions } from "@/components/SessionActions";
 import type { SessionContext } from "@/components/SessionHome";
@@ -28,15 +29,19 @@ import {
   workspacePortRange,
   workspaceSetupLabel,
 } from "@/components/WorkspaceStatus";
+import { useChat } from "@/hooks/useChat";
+import { useInventoryPins } from "@/hooks/useInventoryPins";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
 import { useSessionArtifacts, useSessionAssociation } from "@/hooks/useSessions";
-import { sessionImages } from "@/lib/chat-tools";
+import { pageCursor, threadCursor } from "@/lib/chat-cursor";
 import { fileChangeState } from "@/lib/git-status";
 import { scratchpadPath } from "@/lib/scratchpad-routes";
 import { pullRequestReviewParams } from "@/lib/session-home";
+import { inventory } from "@/lib/session-inventory";
 import { useTerminals } from "@/lib/terminals";
-import { InspectorPorts } from "./InspectorPorts";
 import { InspectorPullRequests } from "./InspectorPullRequests";
+import { useSessionWatches, WatchRow } from "./InspectorWatches";
+import { InventoryOrigin, SessionInventory } from "./SessionInventory";
 
 /** Git status + the branch's GitHub PR, shared by every inspector surface so
  *  the desktop panel and the phone page read (and cache) the same data. */
@@ -99,10 +104,14 @@ export function InspectorOverview({
     <>
       {context.sourceId && <InspectorSession sessionId={context.sourceId} />}
       {artifactSessionId && (
+        <InspectorWatches key={`watches-${artifactSessionId}`} sessionId={artifactSessionId} />
+      )}
+      {artifactSessionId && (
         <InspectorArtifacts
           home={home}
           key={artifactSessionId}
           sessionId={artifactSessionId}
+          git={context.gitCheckout}
           activeThread={context.artifactThread}
         />
       )}
@@ -124,7 +133,10 @@ function ArtifactSection({
 }) {
   return (
     <details className="group" data-testid={`session-inspector-${kind}`}>
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+      <summary
+        data-testid={`session-inspector-${kind}-toggle`}
+        className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-[13px] hover:bg-surface-high focus-visible:outline focus-visible:outline-primary max-sm:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden"
+      >
         <ChevronRight
           size={14}
           aria-hidden="true"
@@ -138,21 +150,41 @@ function ArtifactSection({
   );
 }
 
+function InspectorWatches({ sessionId }: { sessionId: string }) {
+  const { watches, isError } = useSessionWatches(sessionId);
+  if (!watches.length) return null;
+  return (
+    <div className="px-3 pt-2">
+      <ArtifactSection label="Monitors" kind="watches" count={watches.length}>
+        {isError && <p className="pl-6 text-xs text-warning">Showing last known monitors.</p>}
+        <ul className="pl-6 pr-2">
+          {watches.map((watch) => (
+            <WatchRow key={watch.id} watch={watch} sessionId={sessionId} />
+          ))}
+        </ul>
+      </ArtifactSection>
+    </div>
+  );
+}
+
 function ArtifactLinks({
+  mentions,
   label,
   kind,
   items,
 }: {
   label: string;
   kind: string;
+  mentions: ReactNode[];
   items: { href: string; title: string; githubIssue?: string | null; source?: "orc" | "github" }[];
 }) {
-  if (items.length === 0) return null;
+  if (!items.length && !mentions.length) return null;
   const linkClass =
     "flex min-h-8 items-center gap-1.5 break-words rounded-md px-2 py-1 text-[13px] text-primary [overflow-wrap:anywhere] hover:underline max-sm:min-h-11 pointer-coarse:min-h-11";
   const linkTestId = `session-inspector-${kind}-link`;
   return (
-    <ArtifactSection label={label} kind={kind} count={items.length}>
+    <ArtifactSection label={label} kind={kind} count={items.length + mentions.length}>
+      {mentions.length > 0 && <ul className="ml-3 border-l border-border">{mentions}</ul>}
       <ul className="pl-6">
         {items.map((item) => (
           <li key={item.href} data-task-source={item.source} className="flex items-start">
@@ -182,6 +214,7 @@ function ArtifactLinks({
               )}
               <span className="min-w-0">{item.title}</span>
             </Link>
+            <InventoryOrigin identity={item.href} />
             {item.githubIssue && (
               <a
                 href={item.githubIssue}
@@ -205,7 +238,9 @@ function ArtifactLinks({
 function InspectorIssues({
   sessionId,
   issues,
+  mentions,
 }: {
+  mentions: ReactNode[];
   sessionId: string;
   issues: SessionArtifacts["github_issues"];
 }) {
@@ -244,7 +279,12 @@ function InspectorIssues({
   }
 
   return (
-    <ArtifactSection label="GitHub issues" kind="github-issues" count={issues.length}>
+    <ArtifactSection
+      label="GitHub issues"
+      kind="github-issues"
+      count={issues.length + mentions.length}
+    >
+      {mentions.length > 0 && <ul className="ml-3 border-l border-border">{mentions}</ul>}
       <div className="space-y-1 pl-6 pr-2">
         <ul>
           {issues.map((issue) => (
@@ -260,6 +300,7 @@ function InspectorIssues({
                 >
                   {issue.title ?? issue.reference}
                 </button>
+                <InventoryOrigin identity={issue.url} />
                 <ActionHelp label="Open on GitHub">
                   <a
                     href={issue.url}
@@ -378,12 +419,15 @@ function InspectorArtifacts({
   home,
   sessionId,
   activeThread,
+  git,
 }: {
+  git?: Terminal;
   sessionId: string;
   home: SessionHomeNav;
   activeThread?: ChatThread | null;
 }) {
   const { data, error, refetch } = useSessionArtifacts(sessionId);
+  const { pr, status } = useInspectorGit(git);
   const linkedThreadId = data?.chat_thread_id;
   const linkedThread = useQuery({
     queryKey: ["sessions", "artifact-thread", linkedThreadId],
@@ -392,11 +436,64 @@ function InspectorArtifacts({
     staleTime: 10_000,
   });
   const thread = activeThread ?? linkedThread.data;
-  const messages = thread?.messages;
-  const gallery = useMemo(() => sessionImages(messages ?? []), [messages]);
+  const chat = useChat();
+  const current = !!thread && chat.thread?.id === thread.id;
+  const loaded = current ? chat.messages : thread?.messages;
+  const before = current ? chat.historyBefore : thread && threadCursor(thread);
+  const { pins } = useInventoryPins(thread?.id);
+  const missingPins = pins.some((id) => !loaded?.some((message) => message.id === id));
+  const history = useInfiniteQuery({
+    queryKey: ["sessions", "inventory-history", thread?.id, before, missingPins],
+    enabled: false,
+    initialPageParam: before ?? 0,
+    queryFn: ({ pageParam }) =>
+      api.chat.history(thread?.id ?? "", pageParam, missingPins ? undefined : "inventory"),
+    getNextPageParam: (page) => pageCursor(page) ?? undefined,
+    retry: false,
+    gcTime: 60000,
+  });
+  const messages = useMemo(
+    () => [
+      ...(history.data?.pages
+        .slice()
+        .reverse()
+        .flatMap((page) => page.messages) ?? []),
+      ...(loaded ?? []),
+    ],
+    [history.data, loaded],
+  );
+  const older =
+    before && (!history.data || history.hasNextPage)
+      ? { loading: history.isFetching, failed: history.isError, load: history.fetchNextPage }
+      : undefined;
+  const items = useMemo(() => inventory(messages, data, pins), [messages, data, pins]);
+  const gallery = useMemo(
+    () => ({
+      images: items.flatMap((item) => item.gallery?.images ?? []).reverse(),
+      attachments: items.flatMap((item) => item.gallery?.attachments ?? []).reverse(),
+    }),
+    [items],
+  );
+  const runs = data?.flow_runs ?? [];
+  const refs = items
+    .flatMap((item) => (item.flow && !item.associated ? [{ key: item.key, ref: item.flow }] : []))
+    .slice(0, 20);
+  const resolved = useQueries({
+    queries: refs.map(({ ref }) => ({
+      queryKey: ref.taskId ? ["task-flow", ref.taskId, undefined] : ["factory-run", ref.runId],
+      queryFn: async () =>
+        ref.taskId ? api.tasks.flow(ref.taskId) : api.factory.run(ref.runId ?? ""),
+      retry: false,
+    })),
+  });
+  const extra = resolved.flatMap((query) => (query.data ? [query.data] : []));
+  const resolvedKeys = new Set(refs.filter((_, i) => resolved[i]?.data).map(({ key }) => key));
+  const unresolved = items.filter(
+    (item) => item.kind === "Flows" && !item.associated && !resolvedKeys.has(item.key),
+  );
   const galleryCount = gallery.images.length + gallery.attachments.length;
   const failed = (error && !data) || linkedThread.isError;
-  if (!galleryCount && !data && !failed) return null;
+
   const issues = data?.github_issues ?? [];
   const explicitIssueUrls = new Set(issues.map(({ reference }) => reference));
   return (
@@ -419,42 +516,97 @@ function InspectorArtifacts({
           </Button>
         </div>
       ) : null}
-      {data && (
-        <>
-          <ArtifactLinks
-            label="Scratchpads"
-            kind="scratchpads"
-            items={data.scratchpads.map(({ id, title }) => ({ href: scratchpadPath(id), title }))}
-          />
-          <ArtifactLinks
-            label="Tasks"
-            kind="tasks"
-            items={data.tasks.map(({ id, title, github_issue, source }) => ({
-              source,
-              href: `/tasks/${id}`,
-              title,
-              githubIssue:
-                github_issue && !explicitIssueUrls.has(githubIssueReference(github_issue) ?? "")
-                  ? github_issue
-                  : null,
-            }))}
-          />
-          <InspectorIssues sessionId={sessionId} issues={issues} />
-          <InspectorPullRequests
-            key={sessionId}
-            sessionId={sessionId}
-            pulls={data.github_pulls ?? []}
-            home={home}
-          />
-        </>
-      )}
-      {galleryCount > 0 && (
-        <ArtifactSection label="Images" kind="images" count={galleryCount}>
-          <div className="pl-6 pr-2">
-            <ImagePreviews key={thread?.id} sessionId={thread?.id} {...gallery} compact />
-          </div>
-        </ArtifactSection>
-      )}
+      <SessionInventory
+        key={thread?.id}
+        threadId={thread?.id}
+        items={items}
+        data={data}
+        sessionId={sessionId}
+        branchUrl={pr?.url}
+        branchRow={git && status.data?.root ? <BranchPull git={git} sessionId={sessionId} /> : null}
+        older={older}
+      >
+        {(more, row) => (
+          <>
+            {(runs.length > 0 || extra.length > 0 || unresolved.length > 0) && (
+              <ArtifactSection
+                label="Flow runs"
+                kind="flows"
+                count={runs.length + extra.length + unresolved.length}
+              >
+                {unresolved.length > 0 && (
+                  <ul className="ml-3 border-l border-border">{unresolved.map(row)}</ul>
+                )}
+                {runs.map((run) => (
+                  <div className="flex items-center" key={run.id}>
+                    <Link
+                      to={flowRunPath(run.id, run.task_id)}
+                      className="flex min-w-0 flex-1 min-h-9 items-center gap-2 rounded px-2 text-xs hover:bg-surface-high max-sm:min-h-11"
+                    >
+                      <span className="min-w-0 flex-1 py-1">
+                        <span className="block font-medium [overflow-wrap:anywhere]">
+                          {run.name}
+                        </span>
+                        <span className="block text-muted-foreground">{run.status}</span>
+                      </span>
+                      <span className="shrink-0 font-mono">{run.id}</span>
+                    </Link>
+                    <InventoryOrigin
+                      identity={run.task_id ? `flow:task:${run.task_id}` : `flow:run:${run.id}`}
+                    />
+                  </div>
+                ))}
+                {extra.map((run) => (
+                  <RunProgress key={run.id} run={run} row />
+                ))}
+              </ArtifactSection>
+            )}
+            {data && (
+              <>
+                <ArtifactLinks
+                  label="Scratchpads"
+                  mentions={more("Scratchpads")}
+                  kind="scratchpads"
+                  items={data.scratchpads.map(({ id, title }) => ({
+                    href: scratchpadPath(id),
+                    title,
+                  }))}
+                />
+                <ArtifactLinks
+                  label="Tasks"
+                  mentions={more("Tasks")}
+                  kind="tasks"
+                  items={data.tasks.map(({ id, title, github_issue, source }) => ({
+                    source,
+                    href: `/tasks/${id}`,
+                    title,
+                    githubIssue:
+                      github_issue &&
+                      !explicitIssueUrls.has(githubIssueReference(github_issue) ?? "")
+                        ? github_issue
+                        : null,
+                  }))}
+                />
+                <InspectorIssues sessionId={sessionId} issues={issues} mentions={more("Issues")} />
+                <InspectorPullRequests
+                  key={sessionId}
+                  sessionId={sessionId}
+                  pulls={data.github_pulls ?? []}
+                  mentions={more("Pull requests")}
+                  home={home}
+                />
+              </>
+            )}
+            {galleryCount > 0 && (
+              <ArtifactSection label="Images" kind="images" count={galleryCount}>
+                <div className="pl-6 pr-2">
+                  <ImagePreviews key={thread?.id} sessionId={thread?.id} {...gallery} compact />
+                </div>
+              </ArtifactSection>
+            )}
+          </>
+        )}
+      </SessionInventory>
     </section>
   );
 }
@@ -479,10 +631,7 @@ function InspectorSession({ sessionId }: { sessionId: string }) {
 
 function OverviewBody({ context, home }: { context: SessionContext; home: SessionHomeNav }) {
   const git = context.gitCheckout;
-  const sessionId = context.artifactSessionId ?? context.sourceId;
-  const association = useSessionAssociation();
-  const [, setParams] = useSearchParams();
-  const { status, github, branch, pr } = useInspectorGit(git);
+  const { status, branch } = useInspectorGit(git);
   const files = status.data?.files ?? [];
   const staged = files.filter((file) => fileChangeState(file).staged).length;
   const conflicts = files.filter((file) => fileChangeState(file).conflict).length;
@@ -520,17 +669,15 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
                 : "No folder is available for this session."}
           </p>
         )}
-        {sessionId && <InspectorPorts key={sessionId} sessionId={sessionId} />}
+
         <dl className="mt-4 w-full space-y-3 text-left text-sm">
-          <OverviewRow label="Host" testId="session-inspector-host">
-            {context.host ?? "local"}
-          </OverviewRow>
           <OverviewRow label="Folder" testId="session-inspector-folder">
             {folder}
           </OverviewRow>
         </dl>
       </div>
     );
+  if (!status.data?.root && !status.error && !workspace) return null;
   return (
     <div className="px-3 py-2" data-testid="session-inspector-overview">
       <section className="flex min-h-11 items-start gap-2 border-t border-border px-2 py-2">
@@ -557,11 +704,6 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
               {conflicts > 0 && <span className="text-error">{conflicts} conflicts</span>}
             </div>
           )}
-          {association.error && (
-            <p className="text-xs text-error" role="alert">
-              {association.error.message}
-            </p>
-          )}
         </div>
         <button
           type="button"
@@ -574,6 +716,40 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
           <ChevronRight size={13} aria-hidden="true" />
         </button>
       </section>
+
+      <dl className="space-y-2 border-t border-border px-2 pt-2 text-sm">
+        <OverviewRow label="Workspace ports">{ports}</OverviewRow>
+        <OverviewRow label="Workspace setup">
+          {workspace ? workspaceSetupLabel(workspace) : null}
+        </OverviewRow>
+        <OverviewRow label="Preview">
+          {workspace?.preview_url && (
+            <a
+              className="text-primary hover:underline"
+              href={workspace.preview_url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open preview
+            </a>
+          )}
+        </OverviewRow>
+      </dl>
+    </div>
+  );
+}
+
+function BranchPull({ git, sessionId }: { git: Terminal; sessionId: string }) {
+  const { github, pr } = useInspectorGit(git);
+  const association = useSessionAssociation();
+  const [, setParams] = useSearchParams();
+  return (
+    <>
+      {association.error && (
+        <p role="alert" className="text-xs text-error">
+          {association.error.message}
+        </p>
+      )}
       <section
         className="flex min-h-11 items-start gap-2 border-t border-border px-2 py-2"
         data-testid="session-inspector-pull-request-card"
@@ -698,28 +874,6 @@ function OverviewBody({ context, home }: { context: SessionContext; home: Sessio
           )}
         </div>
       </section>
-      {sessionId && <InspectorPorts key={sessionId} sessionId={sessionId} />}
-      <dl className="space-y-2 border-t border-border px-2 pt-2 text-sm">
-        <OverviewRow label="Host" testId="session-inspector-host">
-          {context.host ?? "local"}
-        </OverviewRow>
-        <OverviewRow label="Workspace ports">{ports}</OverviewRow>
-        <OverviewRow label="Workspace setup">
-          {workspace ? workspaceSetupLabel(workspace) : null}
-        </OverviewRow>
-        <OverviewRow label="Preview">
-          {workspace?.preview_url && (
-            <a
-              className="text-primary hover:underline"
-              href={workspace.preview_url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open preview
-            </a>
-          )}
-        </OverviewRow>
-      </dl>
-    </div>
+    </>
   );
 }

@@ -1,11 +1,11 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ForbiddenError, NotFoundError } from "@orc/core/errors";
+import { ForbiddenError, NotFoundError } from "@orcai/core/errors";
 import {
   PortForwardIdSchema,
   PortForwardInputSchema,
   PortForwardPageSchema,
   PortForwardSchema,
-} from "@orc/core/port-proxy";
+} from "@orcai/core/port-proxy";
 import { recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 import { portProxy } from "../port-proxy/manager.js";

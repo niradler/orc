@@ -5,22 +5,23 @@ import {
   ComposerProfilesSchema,
   FavoriteModelsSchema,
   IdleCompactionPolicySchema,
-} from "@orc/core/chat";
-import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orc/core/coding-agents";
-import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orc/core/config";
-import { ConflictError } from "@orc/core/errors";
-import { McpServerSettingsSchema } from "@orc/core/mcp-prompts";
-import { PortProxySettingsSchema } from "@orc/core/port-proxy";
+} from "@orcai/core/chat";
+import { AGENT_ID_PATTERN, ProviderPathsSchema } from "@orcai/core/coding-agents";
+import { loadConfig, OrcConfigSchema, updateGlobalConfig } from "@orcai/core/config";
+import { ConflictError } from "@orcai/core/errors";
+import { McpServerSettingsSchema } from "@orcai/core/mcp-prompts";
+import { monitorDefaults, monitorPreferenceFields } from "@orcai/core/monitors";
+import { PortProxySettingsSchema } from "@orcai/core/port-proxy";
 import {
   applyProviderPreferencePatch,
   providerChatDefaults,
   readProviderSettings,
   saveProviderSettings,
-} from "@orc/core/provider-service";
-import { ProviderAccountsSchema, ProviderSettingsSchema } from "@orc/core/providers";
-import { ModelPricingMapSchema } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
-import { McpPromptStore } from "@orc/db/mcp-prompts";
+} from "@orcai/core/provider-service";
+import { ProviderAccountsSchema, ProviderSettingsSchema } from "@orcai/core/providers";
+import { ModelPricingMapSchema } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
+import { McpPromptStore } from "@orcai/db/mcp-prompts";
 import { diffSummary, recordAudit } from "../lib/audit-actor.js";
 import { createRouter } from "../lib/router.js";
 import { portProxy } from "../port-proxy/manager.js";
@@ -257,13 +258,16 @@ const PreferencesSchema = z
     theme: z.enum(["dark", "light"]).optional(),
     terminal_font: z.string().trim().max(200).optional(),
     attention_retention_hours: z.number().int().min(1).max(8760).optional(),
+    notify_external_sessions: z.boolean().optional(),
     notification_retention_days: z.number().int().min(1).max(3650).optional(),
     audit_retention_days: z.number().int().min(1).max(3650).optional(),
+    ...monitorPreferenceFields,
     job_history_retention_days: z.number().int().min(1).max(3650).optional(),
     request_retention_days: z.number().int().min(1).max(3650).optional(),
     database_size_limit_mb: z.number().int().min(0).max(1_000_000).optional(),
     database_size_action: z.enum(["warn", "prune"]).optional(),
     scratchpad_expiry_grace_days: z.number().int().min(1).max(3650).optional(),
+    ai_session_titles: OrcConfigSchema.shape.preferences.unwrap().shape.ai_session_titles,
     chat: ChatSettingsSchema.optional(),
     idle_compaction: IdleCompactionPolicySchema.strict().optional(),
     favorite_models: FavoriteModelsSchema.optional(),
@@ -353,6 +357,10 @@ app.openapi(
     const before = {
       notification_retention_days: previous.notification_retention_days ?? 30,
       audit_retention_days: previous.audit_retention_days ?? 90,
+      monitor_retention_days:
+        previous.monitor_retention_days ?? monitorDefaults.monitor_retention_days,
+      monitor_event_limit: previous.monitor_event_limit ?? monitorDefaults.monitor_event_limit,
+      monitor_log_limit_mb: previous.monitor_log_limit_mb ?? monitorDefaults.monitor_log_limit_mb,
       job_history_retention_days: previous.job_history_retention_days ?? 90,
       request_retention_days: previous.request_retention_days ?? 7,
       database_size_limit_mb: previous.database_size_limit_mb ?? 500,
@@ -361,6 +369,12 @@ app.openapi(
     const after = {
       notification_retention_days: config.preferences.notification_retention_days ?? 30,
       audit_retention_days: config.preferences.audit_retention_days ?? 90,
+      monitor_retention_days:
+        config.preferences.monitor_retention_days ?? monitorDefaults.monitor_retention_days,
+      monitor_event_limit:
+        config.preferences.monitor_event_limit ?? monitorDefaults.monitor_event_limit,
+      monitor_log_limit_mb:
+        config.preferences.monitor_log_limit_mb ?? monitorDefaults.monitor_log_limit_mb,
       job_history_retention_days: config.preferences.job_history_retention_days ?? 90,
       request_retention_days: config.preferences.request_retention_days ?? 7,
       database_size_limit_mb: config.preferences.database_size_limit_mb ?? 500,
@@ -369,6 +383,9 @@ app.openapi(
     if (
       before.notification_retention_days !== after.notification_retention_days ||
       before.audit_retention_days !== after.audit_retention_days ||
+      before.monitor_retention_days !== after.monitor_retention_days ||
+      before.monitor_event_limit !== after.monitor_event_limit ||
+      before.monitor_log_limit_mb !== after.monitor_log_limit_mb ||
       before.job_history_retention_days !== after.job_history_retention_days ||
       before.request_retention_days !== after.request_retention_days ||
       before.database_size_limit_mb !== after.database_size_limit_mb ||
@@ -382,6 +399,7 @@ app.openapi(
     const retentionKeys = new Set([
       "notification_retention_days",
       "audit_retention_days",
+      ...Object.keys(monitorPreferenceFields),
       "job_history_retention_days",
       "request_retention_days",
       "database_size_limit_mb",

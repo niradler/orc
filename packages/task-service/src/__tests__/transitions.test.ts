@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { ulid } from "@orc/core/ids";
-import { AuditLog } from "@orc/db/audit";
-import { closeDb, createTestDb, getDb, getSqlite } from "@orc/db/client";
-import { comments, gateway_sessions, task_links, tasks } from "@orc/db/schema";
+import { ulid } from "@orcai/core/ids";
+import { AuditLog } from "@orcai/db/audit";
+import { closeDb, createTestDb, getDb, getSqlite } from "@orcai/db/client";
+import { comments, gateway_sessions, task_links, tasks } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { addTaskComment, updateTaskStatus } from "../transitions.js";
 

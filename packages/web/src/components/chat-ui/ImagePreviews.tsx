@@ -1,4 +1,4 @@
-import type { SessionFile } from "@orc/core/session-file-types";
+import type { SessionFile } from "@orcai/core/session-file-types";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronLeft,

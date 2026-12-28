@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { PreviewImportResult, PreviewImportSource } from "@orc/core/desktop-preview";
-import { previewWebUrl } from "@orc/core/desktop-preview";
+import type { PreviewImportResult, PreviewImportSource } from "@orcai/core/desktop-preview";
+import { previewWebUrl } from "@orcai/core/desktop-preview";
 import type { Session } from "electron";
 import { z } from "zod";
 

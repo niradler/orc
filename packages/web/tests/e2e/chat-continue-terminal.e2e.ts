@@ -1,4 +1,4 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
 import { openChatActions } from "./_chat-ui";
 import { gotoView } from "./_helpers";
@@ -78,7 +78,7 @@ async function mockContinueTerminal(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: {
         threads: [
@@ -93,7 +93,9 @@ async function mockContinueTerminal(
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${THREAD_ID}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${THREAD_ID}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${THREAD_ID}/live`, (route) =>
     route.fulfill({ status: 204 }),
   );

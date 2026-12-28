@@ -1,6 +1,6 @@
-import { ValidationError } from "@orc/core/errors";
-import type { WebhookSubscription } from "@orc/core/job-actions";
-import { getSqlite } from "@orc/db/client";
+import { ValidationError } from "@orcai/core/errors";
+import type { WebhookSubscription } from "@orcai/core/job-actions";
+import { getSqlite } from "@orcai/db/client";
 
 export function validateJobWebhooks(
   bindings: WebhookSubscription[],

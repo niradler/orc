@@ -4,19 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
-import { loadConfig, resetConfig, updateGlobalConfig } from "@orc/core/config";
-import { userHome } from "@orc/core/home";
-import { readProviderSettings, saveProviderSettings } from "@orc/core/provider-service";
-import type { SessionStatus } from "@orc/core/session-messages";
-import { AuditLog } from "@orc/db/audit";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, tasks } from "@orc/db/schema";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
+import { loadConfig, resetConfig, updateGlobalConfig } from "@orcai/core/config";
+import { userHome } from "@orcai/core/home";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
+import type { SessionStatus } from "@orcai/core/session-messages";
+import { AuditLog } from "@orcai/db/audit";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, tasks } from "@orcai/db/schema";
 import { setSpecHome } from "api-spec-cli";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
 import { invalidateProjectFolderCache } from "../sessions/common.js";
-import { coordinatorSessionId, ensureCoordinatorSession } from "../sessions/coordinator.js";
+import {
+  coordinatorSessionId,
+  ensureCoordinatorSession,
+  isCoordinatorThread,
+} from "../sessions/coordinator.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 const originalBase = process.env.ORC_API_BASE;
@@ -215,19 +219,44 @@ describe("MCP coordinator identity", () => {
     expect(issue.isError).toBe(false);
     expect(issue.data).toMatchObject({ session_id: id, action: "attach" });
 
-    const attached = await bound.callTool({
-      name: "session_attach_image",
-      arguments: { path: "cart.png" },
+    const names = (await bound.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("session_attach");
+    expect(names).not.toContain("session_attach_image");
+    writeFileSync(join(repo, "report (1).md"), "private report body");
+    const file = await call(bound, "session_attach", { path: "report (1).md" });
+    expect(file.data).toMatchObject({
+      session_id: id,
+      result: { type: "file", markdown: "[Open file](./report%20%281%29.md)" },
     });
-    expect(attached.isError).toBeFalsy();
-    expect(attached.content).toContainEqual({
-      type: "image",
-      mimeType: "image/png",
-      data: expect.any(String),
-    });
+    expect(file.text).not.toContain("private report body");
+    writeFileSync(join(repo, "too-big.txt"), Buffer.alloc(800001, 65));
+    writeFileSync(join(repo, "binary.bin"), Buffer.from([0, 1, 2]));
+    const oversized = await call(bound, "session_attach", { path: "too-big.txt" });
+    expect(oversized.isError).toBe(true);
+    expect(oversized.text).toContain("800 KB");
+    for (const path of ["../outside.txt", ".git/config", "binary.bin"]) {
+      expect((await call(bound, "session_attach", { path })).isError).toBe(true);
+    }
+    expect(
+      (await call(bound, "session_attach", { path: "cart.png", session_id: "another" })).isError,
+    ).toBe(true);
+    expect((await call(bound, "session_attach_image", { path: "cart.png" })).isError).toBe(true);
+    {
+      const attached = await bound.callTool({
+        name: "session_attach",
+        arguments: { path: "cart.png" },
+      });
+      expect(attached.isError).toBeFalsy();
+      expect(attached.content).toContainEqual({
+        type: "image",
+        mimeType: "image/png",
+        data: expect.any(String),
+      });
+    }
     const coordinator = await connect({ client: "attachment-check" });
+    expect((await call(coordinator, "session_attach", { path: "cart.png" })).isError).toBe(true);
     expect((await coordinator.listTools()).tools.map((tool) => tool.name)).not.toContain(
-      "session_attach_image",
+      "session_attach",
     );
   });
 
@@ -248,7 +277,7 @@ describe("MCP coordinator identity", () => {
       provider_id: "claude",
     });
     // Coordinators have no live turn; notifications default off so notes do not pile up.
-    expect(thread(childId)?.spawnedBy?.notify).toBe(false);
+    expect(thread(childId)?.spawnedBy?.notify).toBe("none");
     expect(thread(coordinatorId)?.title).toBe("MCP coordinator (grok-bot)");
 
     const wait = await call(client, "session_wait", {
@@ -414,6 +443,37 @@ describe("MCP coordinator identity", () => {
     expect(JSON.stringify(invoked.content)).toContain(coordinatorSessionId("grok-bot"));
   });
 
+  test("bound starts inherit the chat policy, explicit overrides win and coordinators stay quiet", async () => {
+    const setPolicy = (spawnNotify: "auto" | "final") =>
+      updateGlobalConfig((raw) => {
+        raw.preferences = {
+          chat: { agent: "claude", model: "fixture", autoApprove: false, spawnNotify },
+        };
+      });
+    setPolicy("final");
+    try {
+      const coordinator = await connect({ client: "custom-policy" });
+      const parent = await call(coordinator, "session_start", {
+        prompt: "Reply with exactly: ready",
+      });
+      const id = parent.data.session_id as string;
+      expect(thread(id)?.spawnedBy?.notify).toBe("none");
+      await call(coordinator, "session_wait", { session_id: id, timeout_s: 15 });
+      const bound = await connect({ session: id });
+      const inherited = await call(bound, "session_start", {
+        prompt: "Reply with exactly: inherited",
+      });
+      expect(thread(inherited.data.session_id as string)?.spawnedBy?.notify).toBe("final");
+      const override = await call(bound, "session_start", {
+        prompt: "Reply with exactly: override",
+        notify: "none",
+      });
+      expect(thread(override.data.session_id as string)?.spawnedBy?.notify).toBe("none");
+    } finally {
+      setPolicy("auto");
+    }
+  });
+
   test("bound ?session= and X-ORC-Session clients behave exactly as before", async () => {
     const coordinator = await connect({ client: "bound-parent" });
     const start = await call(coordinator, "session_start", {
@@ -428,7 +488,7 @@ describe("MCP coordinator identity", () => {
     expect(child.data.parent_session_id).toBe(parentId);
     expect(child.data.coordinator_session_id).toBeUndefined();
     expect(child.data.defaults).toBeUndefined();
-    expect(thread(child.data.session_id as string)?.spawnedBy?.notify).toBe(true);
+    expect(thread(child.data.session_id as string)?.spawnedBy?.notify).toBe("auto");
     const boundList = await call(bound, "session_list");
     expect(boundList.data.coordinator_session_id).toBeUndefined();
     expect((boundList.data.sessions as SessionStatus[]).map((s) => s.session_id)).toContain(
@@ -729,11 +789,16 @@ describe("MCP coordinator identity", () => {
       expect(nativeRead.text).toContain("Native transcript reply ok");
 
       // session_send targeting chat via its linked live_session_id resolves to the chat thread.
-      const viaLive = await call(scoped, "session_send", {
-        session_id: "live-linked-child",
-        prompt: "Message via live id",
-      });
+      const send = () =>
+        call(scoped, "session_send", {
+          session_id: "live-linked-child",
+          prompt: "Message via live id",
+          request_id: "linked-retry",
+        });
+      const viaLive = await send();
       expect(viaLive.isError).toBe(false);
+      const retry = await send();
+      expect(retry.data.message).toMatchObject({ id: (viaLive.data.message as { id: string }).id });
       expect(viaLive.data.target).toMatchObject({ session_id: childId, delivery: "chat" });
 
       // session_send targeting a stopped native session auto-adopts it into an ORC chat thread.
@@ -752,6 +817,35 @@ describe("MCP coordinator identity", () => {
       rmSync(secondRepo, { recursive: true, force: true });
       invalidateProjectFolderCache();
     }
+  });
+
+  test("only a direct parent can change a child's permissions within its own ceiling", async () => {
+    const owner = await connect({ client: "mode-owner" });
+    const peer = await connect({ client: "mode-peer" });
+    const spawn = async (client: Client) => {
+      const result = await call(client, "session_start", {
+        prompt: "Reply with ok",
+        permission_mode: "default",
+      });
+      expect(result.isError).toBe(false);
+      const id = result.data.session_id as string;
+      await statusUntil(client, id, "idle");
+      return id;
+    };
+    const childId = await spawn(owner);
+    const child = await connect({ session: childId });
+    const grandchildId = await spawn(child);
+    const change = async (client: Client, session_id: string, permission_mode: string) =>
+      (await call(client, "session_update", { session_id, permission_mode })).isError;
+    expect(await change(peer, childId, "plan")).toBe(true);
+    expect(await change(child, childId, "plan")).toBe(true);
+    expect(await change(owner, grandchildId, "plan")).toBe(true);
+    expect(await change(owner, childId, "bypassPermissions")).toBe(true);
+    expect(thread(childId)?.config.permissionMode).toBe("default");
+    expect(await change(owner, childId, "plan")).toBe(false);
+    expect(thread(childId)?.config.permissionMode).toBe("plan");
+    expect(await change(child, grandchildId, "default")).toBe(true);
+    expect(await change(owner, childId, "default")).toBe(false);
   });
 
   test("session_update enforces ownership when hiding and removes hidden sessions from default session_list (#580)", async () => {
@@ -856,4 +950,14 @@ describe("MCP coordinator identity", () => {
       invalidateProjectFolderCache();
     }
   });
+});
+
+test("isCoordinatorThread accepts only the coordinator's own id for its client name", () => {
+  const id = coordinatorSessionId("grok");
+  expect(isCoordinatorThread({ id, title: "MCP coordinator (grok)" })).toBe(true);
+  expect(isCoordinatorThread({ id, title: "Renamed" })).toBe(false);
+  expect(isCoordinatorThread({ id: crypto.randomUUID(), title: "MCP coordinator (grok)" })).toBe(
+    false,
+  );
+  expect(isCoordinatorThread({ id, title: "MCP coordinator (claude)" })).toBe(false);
 });

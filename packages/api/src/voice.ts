@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { loadConfig } from "@orc/core/config";
-import { createLogger } from "@orc/core/logger";
+import { loadConfig } from "@orcai/core/config";
+import { createLogger } from "@orcai/core/logger";
 import {
   createTurnDetector,
   isFillerOnly,
@@ -8,7 +8,7 @@ import {
   speechSentences,
   speechToText,
   textToSpeech,
-} from "@orc/gateway";
+} from "@orcai/gateway";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { requireThread, sayInChat, voiceTurn } from "./routes/chat.js";
 

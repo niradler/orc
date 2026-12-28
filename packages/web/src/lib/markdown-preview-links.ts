@@ -1,8 +1,22 @@
-import { previewLink } from "@orc/core/desktop-preview";
+import { previewLink, previewWebUrl } from "@orcai/core/desktop-preview";
+import { workspacePage } from "./workspace-navigation";
 
 const PREFIX = "#orc-preview-file=";
-const appRoute =
-  /^\/(?:activity|tasks|sessions|terminals|knowledge|settings|projects|jobs|scratchpad|rules|skills)(?:[/?#]|$)/;
+const appSection =
+  /^\/(?:tasks|sessions|terminals|knowledge|projects|jobs|scratchpad|skills)(?:\/|$)/;
+
+function isAppRoute(href: string): boolean {
+  if (!href.startsWith("/")) return false;
+  const path = href.split(/[?#]/, 1)[0].replace(/\/$/, "");
+  if (!path) return false;
+  if (appSection.test(path) || workspacePage(path)?.path === path) return true;
+  return (
+    /^\/audit\/[^/]+$/.test(path) ||
+    /^\/flows\/(?:tasks\/[^/]+\/)?runs\/[^/]+$/.test(path) ||
+    /^\/packages\/(?:agents|item)(?:\/[^/]+)?$/.test(path)
+  );
+}
+
 const pathPattern =
   /(?<![\w.:/\\@])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/)?[\w.%~+-][\w.@%~+\\/-]*\.(?=[A-Za-z0-9]{0,11}[A-Za-z])[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)?(?![\w/\\@])/g;
 type MarkdownNode = {
@@ -14,7 +28,7 @@ type MarkdownNode = {
 };
 
 function fileAnchor(path: string): string | null {
-  if (appRoute.test(path) || previewLink(path)?.kind !== "file") return null;
+  if (isAppRoute(path) || previewLink(path)?.kind !== "file") return null;
   try {
     return PREFIX + encodeURIComponent(path);
   } catch {
@@ -39,6 +53,16 @@ function autoLinkText(node: MarkdownNode): MarkdownNode[] {
   return parts;
 }
 
+/** The preview browser has no app auth, so links to the app's own origin belong in the router. */
+export function appRouteDestination(href: string, origin: string): string | null {
+  const web = previewWebUrl(href.startsWith("/") && !href.startsWith("//") ? origin + href : href);
+  if (!web) return null;
+  const url = new URL(web);
+  if (url.origin !== origin) return null;
+  const route = `${url.pathname}${url.search}${url.hash}`;
+  return isAppRoute(route) ? route : null;
+}
+
 export function previewFileDestination(href: string): string | null {
   if (!href.startsWith(PREFIX)) return null;
   try {
@@ -46,38 +70,6 @@ export function previewFileDestination(href: string): string | null {
   } catch {
     return null;
   }
-}
-
-export function checkoutRelativeFile(cwd: string, root: string, target: string): string | null {
-  const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/$/, "");
-  const folder = normalize(cwd);
-  const checkout = normalize(root);
-  let input = normalize(target);
-  if (input.startsWith("file:")) {
-    try {
-      const url = new URL(input);
-      if (url.hostname || url.search || url.hash) return null;
-      input = decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, "");
-    } catch {
-      return null;
-    }
-  }
-  if (input.startsWith("//") || input.includes("\0")) return null;
-  const path = /^(?:[a-z]:)?\//i.test(input) ? input : `${folder}/${input}`;
-  const segments: string[] = [];
-  for (const part of path.split("/")) {
-    if (part === "..") {
-      if (segments.length < 2) return null;
-      segments.pop();
-    } else if (part !== ".") segments.push(part);
-  }
-  const resolved = segments.join("/");
-  const prefix = `${checkout}/`;
-  const windows = /^[a-z]:\//i.test(prefix);
-  const inside = windows
-    ? resolved.toLowerCase().startsWith(prefix.toLowerCase())
-    : resolved.startsWith(prefix);
-  return inside && resolved.length > prefix.length ? resolved.slice(prefix.length) : null;
 }
 
 /** File destinations become inert internal anchors before URL hardening runs. */

@@ -1,10 +1,10 @@
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { expandHostPath, hostBinary, hostExec, hostIsDirectory } from "@orc/core/exec-host";
-import { CommandRunSchema, type HumanRequest } from "@orc/core/human-requests";
-import { getRegisteredSecrets } from "@orc/core/secret-redactor";
-import { getSqlite } from "@orc/db/client";
-import { ProjectSecretStore, resolveProjectSecretEnv } from "@orc/db/project-secrets";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { expandHostPath, hostBinary, hostExec, hostIsDirectory } from "@orcai/core/exec-host";
+import { CommandRunSchema, type HumanRequest } from "@orcai/core/human-requests";
+import { getRegisteredSecrets } from "@orcai/core/secret-redactor";
+import { getSqlite } from "@orcai/db/client";
+import { ProjectSecretStore, resolveProjectSecretEnv } from "@orcai/db/project-secrets";
 import { selectedTerminalHost } from "../terminals/host.js";
 import { launchDeps } from "../terminals/service.js";
 import { commandShell } from "./command-shell.js";

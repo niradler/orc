@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CODING_AGENT_IDS } from "@orc/core/coding-agents";
+import { CODING_AGENT_IDS } from "@orcai/core/coding-agents";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentIcon } from "../../src/components/AgentIcon";
 import { AGENT_MARKS } from "../../src/components/agent-marks";

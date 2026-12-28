@@ -1,4 +1,4 @@
-import type { HostRuntime } from "@orc/core/exec-host";
+import type { HostRuntime } from "@orcai/core/exec-host";
 import { loadTranscriptBytes } from "./transcript-source.js";
 
 type Session = {

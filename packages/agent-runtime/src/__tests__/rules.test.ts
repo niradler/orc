@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { HumanRequestSchema } from "@orc/core/human-requests";
-import { RuleAskUserSchema } from "@orc/core/rule-types";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { SessionMessageStore } from "@orc/db/session-messages";
+import { resetConfig } from "@orcai/core/config";
+import { HumanRequestSchema } from "@orcai/core/human-requests";
+import { RuleAskUserSchema } from "@orcai/core/rule-types";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import { sessionRules } from "../rules.js";
 import {
   createRulesHook,
@@ -223,10 +223,57 @@ test("sessions created before policy activation pick it up; unsupported adapters
   expect((await sessionRules("codex-cli", { cwd: root })).ruleGap).toBeUndefined();
 });
 
+const fakeOpenCodeCache = new Map<string, string>();
+function fakeOpenCode(version: string): string {
+  const cached = fakeOpenCodeCache.get(version);
+  if (cached) return cached;
+  // An extensionless sh script is not executable on Windows; compile a real
+  // binary there, matching the mock-peer fixtures.
+  const source = join(root, `opencode-${version}.ts`);
+  writeFileSync(
+    source,
+    `#!/usr/bin/env bun\nif (process.argv.includes("--version")) console.log(${JSON.stringify(version)});\n`,
+    { mode: 0o755 },
+  );
+  let executable = source;
+  if (process.platform === "win32") {
+    executable = join(root, `opencode-${version}.exe`);
+    Bun.spawnSync([process.execPath, "build", source, "--compile", "--outfile", executable], {
+      timeout: 30_000,
+    });
+  }
+  fakeOpenCodeCache.set(version, executable);
+  return executable;
+}
+
+test("opencode sessions get the baseline in the permission shape of the installed OpenCode", async () => {
+  const workspace = join(root, "opencode-versions");
+  mkdirSync(workspace, { recursive: true });
+  const v1 = await sessionRules("opencode", {
+    cwd: workspace,
+    providerExecutable: fakeOpenCode("1.19.5"),
+  });
+  const v1Content = JSON.parse(v1.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  expect(v1Content.permissions).toBeUndefined();
+  expect(v1Content.permission.bash["sudo *"]).toBe("ask");
+  const v2 = await sessionRules("opencode", {
+    cwd: workspace,
+    providerExecutable: fakeOpenCode("opencode v2.3.0"),
+  });
+  const v2Content = JSON.parse(v2.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  expect(v2Content.permission).toBeUndefined();
+  expect(v2Content.permissions).toContainEqual({
+    action: "shell",
+    resource: "sudo *",
+    effect: "ask",
+  });
+});
+
 test("opencode sessions get ORC's session config and fail loudly when enforcement cannot run", async () => {
   const workspace = join(root, "opencode-session");
   mkdirSync(workspace, { recursive: true });
-  const baseline = await sessionRules("opencode", { cwd: workspace });
+  const providerExecutable = fakeOpenCode("opencode v2.3.0");
+  const baseline = await sessionRules("opencode", { cwd: workspace, providerExecutable });
   expect(baseline.ruleGap).toBeUndefined();
   const content = JSON.parse(baseline.env?.OPENCODE_CONFIG_CONTENT ?? "{}") as {
     permissions?: unknown[];
@@ -264,14 +311,14 @@ test("opencode sessions get ORC's session config and fail loudly when enforcemen
   const previousPlugin = process.env.ORC_OPENCODE_PLUGIN;
   process.env.ORC_OPENCODE_PLUGIN = join(root, "missing-opencode-plugin");
   try {
-    await expect(sessionRules("opencode", { cwd: workspace })).rejects.toThrow(
+    await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
       "ORC_OPENCODE_PLUGIN",
     );
   } finally {
     if (previousPlugin === undefined) delete process.env.ORC_OPENCODE_PLUGIN;
     else process.env.ORC_OPENCODE_PLUGIN = previousPlugin;
   }
-  await expect(sessionRules("opencode", { cwd: workspace })).rejects.toThrow(
+  await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
     "in-memory rule database",
   );
   store.revert(revision.id, "Test cleanup");
@@ -280,12 +327,127 @@ test("opencode sessions get ORC's session config and fail loudly when enforcemen
   // failure must refuse the session instead of returning an advisory gap.
   getSqlite().exec("ALTER TABLE rule_heads RENAME COLUMN revision_id TO broken_head");
   try {
-    await expect(sessionRules("opencode", { cwd: workspace })).rejects.toThrow(
+    await expect(sessionRules("opencode", { cwd: workspace, providerExecutable })).rejects.toThrow(
       "could not read them",
     );
   } finally {
     getSqlite().exec("ALTER TABLE rule_heads RENAME COLUMN broken_head TO revision_id");
   }
+});
+
+test("large Claude batches retain call metadata and report bounded output", async () => {
+  const events: unknown[] = [];
+  const statuses: unknown[] = [];
+  const hook = createRulesHook(
+    {
+      context: "",
+      evaluate(event) {
+        events.push(event);
+        return { decision: "abstain", reasons: [], jobs: [], context: [] };
+      },
+    },
+    root,
+    (e) => statuses.push(e),
+  );
+  const input = {
+    hook_event_name: "PostToolBatch" as const,
+    session_id: "s",
+    cwd: root,
+    transcript_path: "",
+    tool_calls: ["a", "b"].map((id) => ({
+      tool_name: "Read",
+      tool_use_id: id,
+      tool_input: { file_path: `${id}.png` },
+      tool_response: { type: "image", data: "x".repeat(600000) },
+    })),
+  };
+  const result = await hook(input, undefined, { signal: new AbortController().signal });
+  expect(JSON.stringify(events).length).toBeLessThan(1100000);
+  expect(JSON.stringify(events)).toContain("b.png");
+  expect(JSON.stringify(statuses)).toContain("truncated");
+  expect(result).not.toMatchObject({ continue: false });
+});
+
+test("fitting hooks preserve output and oversized errors remain failures", async () => {
+  const events: unknown[] = [];
+  const hook = createRulesHook(
+    {
+      context: "",
+      evaluate(event) {
+        events.push(event);
+        return { decision: "abstain", reasons: [], jobs: [], context: [] };
+      },
+    },
+    root,
+    () => {},
+  );
+  const base = { session_id: "s", cwd: root, transcript_path: "" };
+  const options = { signal: new AbortController().signal };
+  const call = { tool_name: "Read", tool_use_id: "one", tool_input: {} };
+  const stdout = `${"x".repeat(230000)}marker`;
+  await hook(
+    {
+      ...base,
+      hook_event_name: "PostToolBatch",
+      tool_calls: [
+        { ...call, tool_response: { stdout } },
+        { ...call, tool_use_id: "two", tool_response: "ok" },
+      ],
+    },
+    undefined,
+    options,
+  );
+  expect(JSON.stringify(events[0])).toContain("marker");
+  for (const size of [910000, 1200000]) {
+    await hook(
+      {
+        ...base,
+        ...call,
+        hook_event_name: "PostToolUse",
+        tool_response: { error: true, stdout: `${"x".repeat(size)}marker` },
+      },
+      "one",
+      options,
+    );
+    expect(events.at(-1)).toMatchObject({
+      failed: true,
+      payload: { tool_response: { error: true } },
+    });
+    expect(JSON.stringify(events.at(-1)).includes("marker")).toBe(size === 910000);
+  }
+});
+
+test("post-tool evaluation errors notify without stopping continuation", async () => {
+  const statuses: unknown[] = [];
+  const hook = createRulesHook(
+    {
+      context: "",
+      evaluate() {
+        throw new Error("Unavailable");
+      },
+    },
+    root,
+    (e) => statuses.push(e),
+  );
+  const result = await hook(
+    {
+      hook_event_name: "PostToolUse",
+      session_id: "s",
+      cwd: root,
+      transcript_path: "",
+      tool_name: "Read",
+      tool_use_id: "a",
+      tool_input: {},
+      tool_response: "ok",
+    },
+    "a",
+    { signal: new AbortController().signal },
+  );
+  expect(statuses).toContainEqual({
+    type: "system_status",
+    data: expect.stringContaining("Unavailable"),
+  });
+  expect(result).toEqual({});
 });
 
 test("SDK pre-tool callback fails closed on evaluator errors and malformed input", async () => {

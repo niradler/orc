@@ -2,12 +2,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createChannelsRouter } from "@orc/api/channels-router";
-import { ChannelService } from "@orc/channels";
-import type { ChannelTransport } from "@orc/channels/providers/base";
-import { resetConfig } from "@orc/core/config";
-import { ChannelStore } from "@orc/db/channels";
-import { createTestDb, getSqlite } from "@orc/db/client";
+import { createChannelsRouter } from "@orcai/api/channels-router";
+import { ChannelService } from "@orcai/channels";
+import type { ChannelTransport } from "@orcai/channels/providers/base";
+import { resetConfig } from "@orcai/core/config";
+import { ChannelStore } from "@orcai/db/channels";
+import { createTestDb, getSqlite } from "@orcai/db/client";
 import { executeTool } from "../tools.js";
 
 const saved = Object.fromEntries(

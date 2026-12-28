@@ -34,13 +34,17 @@ const parent = realpathSync(mkdtempSync(join(tmpdir(), "orc-update-e2e-")));
 const root = join(parent, "mac");
 const feed = join(root, "feed");
 const identity = `orc-update-fixture-${randomBytes(6).toString("hex")}`;
-const oldVersion = "0.1.61";
-const newVersion = "0.1.62";
+const { version: oldVersion } = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as {
+  version: string;
+};
+const [major, minor, patch] = oldVersion.split(".");
+const newVersion = `${major}.${minor}.${Number(patch) + 1}`;
+const startupDelayMs = 65_000;
 mkdirSync(feed, { recursive: true });
 mkdirSync(join(root, "home/.orc"), { recursive: true });
 writeFileSync(
   join(root, "fixture-owned.json"),
-  JSON.stringify({ identity, oldVersion, newVersion }),
+  JSON.stringify({ identity, oldVersion, newVersion, startupDelayMs }),
 );
 writeFileSync(
   join(root, "home/.orc/config.json"),
@@ -84,11 +88,23 @@ try {
   const baseline = join(repository, "packages/cli/dist/orc-mac-arm64");
   assert(existsSync(baseline), "Build the host CLI with packages/cli/build.ts --only host first");
   const candidate = join(root, "orc-candidate");
+  const candidateEntry = join(root, "candidate.ts");
+  writeFileSync(
+    candidateEntry,
+    `if (process.argv.at(-2) === "daemon" && process.argv.at(-1) === "start" &&
+        process.env.ORC_SUPERVISED_SERVER !== "1") {
+      const exit = () => process.exit(0);
+      process.once("disconnect", exit);
+      await Bun.sleep(${startupDelayMs});
+      process.off("disconnect", exit);
+    }
+    await import(${JSON.stringify(join(repository, "packages/cli/src/bin-entry.ts"))});\n`,
+  );
   await run(
     bun,
     [
       "build",
-      "src/bin-entry.ts",
+      candidateEntry,
       "--compile",
       "--minify",
       "--target",
@@ -115,7 +131,7 @@ try {
         extraMetadata: { main: "dist/update-fixture.js", version },
         files: ["dist/**", "build/icon.png", "package.json"],
         mac: {
-          identity: "-",
+          identity: null,
           target: "dir",
           extraResources: [
             { from: binary, to: "orc" },
@@ -139,6 +155,7 @@ try {
       desktop,
     );
     const app = join(root, "build/mac-arm64/orc.app");
+    await run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app]);
     if (version === oldVersion) await run("/usr/bin/ditto", [app, join(root, "old/orc.app")]);
     else {
       const name = `orc-${newVersion}-mac-arm64.dmg`;

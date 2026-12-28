@@ -1,4 +1,4 @@
-import { CHAT_QUESTION_DISMISS_ANSWER, type ChatQuestion } from "@orc/core/chat";
+import { CHAT_QUESTION_DISMISS_ANSWER, type ChatQuestion } from "@orcai/core/chat";
 import { Check, ChevronDown, MessageCircle } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { HelpPopover } from "@/components/HelpPopover";

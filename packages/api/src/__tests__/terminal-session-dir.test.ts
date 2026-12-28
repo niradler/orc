@@ -10,13 +10,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOCAL_HOST } from "@orc/core/exec-host";
+import { LOCAL_HOST } from "@orcai/core/exec-host";
 import {
   excludeOrcWorktrees,
   type GitResult,
   prepareSessionDirectory,
   REMOTE_EXCLUDE_SCRIPT,
-} from "@orc/core/session-dir";
+} from "@orcai/core/session-dir";
 
 function deps(over: Partial<Parameters<typeof prepareSessionDirectory>[1]> = {}) {
   return {
@@ -182,7 +182,7 @@ describe("prepareSessionDirectory with git", () => {
     await git(["add", "README.md"], repo);
     await git(["commit", "-m", "init"], repo);
 
-    const { runGit } = await import("@orc/core/session-dir");
+    const { runGit } = await import("@orcai/core/session-dir");
     const plainCwd = await prepareSessionDirectory(
       { cwd: plain, worktree: true },
       {

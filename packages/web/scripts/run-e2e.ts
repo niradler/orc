@@ -51,7 +51,8 @@ function shardCount(playwrightArguments: string[]): number {
   ) {
     return 1;
   }
-  return 4;
+  // Leave headroom for loopback connections during concurrent Chromium launches on Windows.
+  return process.platform === "win32" ? 3 : 4;
 }
 
 // Isolate ORC state without hiding the browser installed before this process starts.
@@ -113,6 +114,9 @@ async function createShard(index: number): Promise<Shard> {
     throw error;
   }
   const dbPath = explicitDb ?? join(home, "state.db");
+  const inherited = { ...process.env };
+  for (const key of ["ORC_RELEASE_APP", "ORC_RELEASE_WORKDIR", "ORC_LOG_FILE"])
+    delete inherited[key];
   return {
     reservation,
     port,
@@ -120,7 +124,7 @@ async function createShard(index: number): Promise<Shard> {
     home,
     api: undefined,
     env: {
-      ...process.env,
+      ...inherited,
       [pathKey()]: agentPath(home),
       HOME: home,
       USERPROFILE: home,
@@ -133,9 +137,17 @@ async function createShard(index: number): Promise<Shard> {
       ORC_API_HOST: "127.0.0.1",
       PW_API_PORT: port,
       PW_DB_PATH: dbPath,
+      PW_TERMINAL_ROOT: home,
       ORC_API_PORT: port,
       ORC_DB_PATH: dbPath,
       ORC_KNOWLEDGE_ROOT: join(home, "knowledge"),
+      // The runner can itself be an ORC agent; keep its identity out of the fixture API.
+      ORC_HOME: join(home, ".orc"),
+      ORC_SESSION_ID: "",
+      CLAUDE_CODE_SESSION_ID: "",
+      ORC_API_BASE: `http://127.0.0.1:${port}`,
+      ORC_SUPERVISED_SERVER: "",
+      ORC_DESKTOP_LAUNCH_ID: "",
       ORC_API_SECRET: "dev",
       ORC_E2E_CHAT_MOCK: "1",
       ORC_E2E_GOAL_FIXTURE: "1",
@@ -207,7 +219,12 @@ async function cleanup(): Promise<void> {
         rmSync(path, { recursive: true, force: true });
         return;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt >= 50) throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (
+          (code !== "EBUSY" && !(process.platform === "win32" && code === "EPERM")) ||
+          attempt >= 50
+        )
+          throw error;
         await Bun.sleep(200);
       }
     }

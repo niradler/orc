@@ -22,7 +22,11 @@ afterAll(() => {
     rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
-function fixture(opts: Partial<SessionOpts> = {}, legacyConfig?: { model?: string }) {
+function fixture(
+  opts: Partial<SessionOpts> = {},
+  legacyConfig?: { model?: string },
+  reroute?: string,
+) {
   const cwd = temporaryDirectory(join(tmpdir(), "orc-app-protocol-"));
   const script = join(cwd, "app.ts");
   writeFileSync(
@@ -33,6 +37,7 @@ const emit = value => console.log(JSON.stringify(value));
 const notify = (method, params) => emit({method, params: {threadId:'native-fixture', ...params}});
 let received = {}; let thread = {}; let turn = 0;
 const legacyConfig = ${JSON.stringify(legacyConfig)};
+const reroute = ${JSON.stringify(reroute)};
 let model;
 for await (const line of createInterface({input:process.stdin})) {
  const msg = JSON.parse(line);
@@ -58,12 +63,18 @@ for await (const line of createInterface({input:process.stdin})) {
    notify('turn/completed',{turn:{id:'compact-turn',status:'completed'}});
  }
  if(msg.method === 'turn/start') {
+   if (thread.model && msg.params.model !== thread.model)
+     throw Error("Requested model missing from turn/start");
    model = msg.params.model ?? model;
    if(model === '') {
      emit({id:msg.id,error:{message:"The '' model is not supported when using Codex with a ChatGPT account."}});
      continue;
    }
    turn++; received={}; emit({id:msg.id,result:{turn:{id:'turn-'+turn}}});
+   if (reroute) {
+     notify('model/rerouted',{turnId:'turn-'+turn,fromModel:model,toModel:reroute});
+     model = reroute;
+   }
    emit({id:'approval-'+turn,method:'item/commandExecution/requestApproval',params:{threadId:'native-fixture',turnId:'turn-'+turn,command:'echo harmless',cwd:thread.cwd}});
    emit({id:'question-'+turn,method:'item/tool/requestUserInput',params:{threadId:'native-fixture',turnId:'turn-'+turn,questions:[{id:'color',header:'Color',question:'Choose color',options:[{label:'Blue',description:'Blue color'}]}]}});
  }
@@ -89,8 +100,19 @@ test.each([
   ["resume", { runtimeSessionId: "native-fixture" }, "", "native-default"],
   ["fork", { forkSourceRuntimeId: "fork-source" }, "", "native-default"],
   ["explicit model", {}, "chosen-model", "chosen-model"],
+  [
+    "explicit model on resume",
+    { runtimeSessionId: "native-fixture" },
+    "chosen-model",
+    "chosen-model",
+  ],
+  ["provider reroute", { runtimeSessionId: "native-fixture" }, "chosen-model", "actual-model"],
 ] as const)("uses Codex's effective model on %s", async (_name, source, model, expected) => {
-  const session = fixture({ ...source, model });
+  const session = fixture(
+    { ...source, model },
+    undefined,
+    expected === "actual-model" ? expected : undefined,
+  );
   try {
     await session.send("Say hello");
     const events: AgentEvent[] = [];
@@ -237,7 +259,7 @@ for await (const line of createInterface({input:process.stdin})) {
   emit({id:'cmd',method:'item/commandExecution/requestApproval',params:{threadId:'deny',turnId:'t1',command:'npm test',kind:'network',networkApprovalContext:{host:'registry.npmjs.org',protocol:'https'}}});
  } else if(m.id==='cmd') decision=m.result;
  else if(m.method==='turn/steer') {
-  emit({id:m.id,result:{}});
+  emit({id:m.id,result:{turnId:'t1'}});
   emit({method:'item/agentMessage/delta',params:{threadId:'deny',turnId:'t1',delta:JSON.stringify({decision,steer:m.params.input})}});
   emit({method:'turn/completed',params:{threadId:'deny',turn:{id:'t1',status:'completed'}}});
  }
@@ -543,6 +565,11 @@ for await (const line of createInterface({input:process.stdin})) {
  else if(m.method==='thread/start') emit({id:m.id,result:{thread:{id:'paragraphs'}}});
  else if(m.method==='turn/start') {
   emit({id:m.id,result:{}});
+  for (const [id,action] of [['r',{type:'read',path:'src/a.ts'}],['s',{type:'search',query:'needle',path:'src'}],['l',{type:'listFiles',path:'src'}],['u',{type:'unknown'}]]) {
+   const item={type:'commandExecution',id,command:'example',commandActions:[action]};
+   emit({method:'item/started',params:{threadId:'paragraphs',item}});
+   emit({method:'item/completed',params:{threadId:'paragraphs',item}});
+  }
   delta('first', 'Here is the '); delta('first', 'prompt.');
   emit({method:'item/completed',params:{threadId:'paragraphs',item:{type:'commandExecution',id:'cmd'}}});
   delta('second', '\`\`\`text\\nbody\\n\`\`\`');
@@ -559,7 +586,12 @@ for await (const line of createInterface({input:process.stdin})) {
     for (const prompt of ["One", "Two"]) {
       text = "";
       await session.send(prompt);
-      for await (const event of session.events()) if (event.type === "text") text += event.data;
+      const tools = [];
+      for await (const event of session.events()) {
+        if (event.type === "text") text += event.data;
+        if (event.type === "tool_use") tools.push(event.data.name);
+      }
+      expect(tools).toEqual(["read_file", "search", "list_directory", "commandExecution"]);
     }
     // A later turn starts fresh rather than with a leading break.
     expect(text).toBe("Here is the prompt.\n\n```text\nbody\n```");

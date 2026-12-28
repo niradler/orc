@@ -2,8 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOCAL_HOST } from "@orc/core/exec-host";
-import { excludeOrcWorktrees, prepareSessionDirectory, runGit } from "@orc/core/session-dir";
+import { LOCAL_HOST } from "@orcai/core/exec-host";
+import { excludeOrcWorktrees, prepareSessionDirectory, runGit } from "@orcai/core/session-dir";
 import { gitBranches } from "../git/panel.js";
 import {
   isInside,

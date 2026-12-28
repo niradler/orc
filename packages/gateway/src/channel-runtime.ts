@@ -2,16 +2,18 @@ import { createHash } from "node:crypto";
 import {
   type AgentEvent,
   type AgentSession,
+  backendSupportsToolAllowlist,
+  chatBackendFor,
   NativeSessionUnavailableError,
   openAgentSession,
   type SessionOpts,
-} from "@orc/agent-runtime";
-import { type ChannelService, getChannelService } from "@orc/channels";
-import { forwardChannelNotifications } from "@orc/channels/notifications";
-import { channelProvider } from "@orc/channels/providers";
-import { ProviderFailure, safeProviderCode } from "@orc/channels/providers/base";
-import { previewTail } from "@orc/channels/providers/markdown";
-import { agentRunSessionOptions, withAgentRunEffort } from "@orc/core/agent-run";
+} from "@orcai/agent-runtime";
+import { type ChannelService, getChannelService } from "@orcai/channels";
+import { forwardChannelNotifications } from "@orcai/channels/notifications";
+import { channelProvider } from "@orcai/channels/providers";
+import { ProviderFailure, safeProviderCode } from "@orcai/channels/providers/base";
+import { previewTail } from "@orcai/channels/providers/markdown";
+import { agentRunSessionOptions, withAgentRunEffort } from "@orcai/core/agent-run";
 import {
   CHANNEL_ANY,
   type ChannelInbound,
@@ -19,19 +21,19 @@ import {
   type ChannelTarget,
   channelCommand,
   targetAccepts,
-} from "@orc/core/channels";
-import { ChatSettingsSchema, chatSystemPrompt } from "@orc/core/chat";
-import { withOrcContext } from "@orc/core/chat-context";
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostIsDirectory, resolveExecHost } from "@orc/core/exec-host";
-import { upgradeJobAction } from "@orc/core/job-actions";
-import { createLogger } from "@orc/core/logger";
-import type { SessionFile } from "@orc/core/session-file-types";
-import { storeSessionFiles, uploadPrompt } from "@orc/core/session-files";
-import { getSqlite } from "@orc/db/client";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { executeJob } from "@orc/runner/executor";
+} from "@orcai/core/channels";
+import { ChatSettingsSchema, chatSystemPrompt } from "@orcai/core/chat";
+import { withOrcContext } from "@orcai/core/chat-context";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { upgradeJobAction } from "@orcai/core/job-actions";
+import { createLogger } from "@orcai/core/logger";
+import type { SessionFile } from "@orcai/core/session-file-types";
+import { storeSessionFiles, uploadPrompt } from "@orcai/core/session-files";
+import { getSqlite } from "@orcai/db/client";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { executeJob } from "@orcai/runner/executor";
 import {
   channelControls,
   channelDirectCommand,
@@ -39,6 +41,7 @@ import {
   channelPrompt,
   ensureChannelSession,
 } from "./channel-commands.js";
+import { deliverChannelReply, recoverChannelReplies } from "./channel-delivery.js";
 import { HumanRequestChannels } from "./human-requests.js";
 import {
   appendMessage,
@@ -51,6 +54,10 @@ import {
 import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons } from "./types.js";
 
 const logger = createLogger("gateway:channel-runtime");
+
+function isNamedSender(target: ChannelTarget, message: ChannelInbound): boolean {
+  return message.event !== "system" && target.user_ids.includes(message.sender);
+}
 
 function channelChatKey(route: ChannelRoute, message: ChannelInbound, named: boolean) {
   const shared =
@@ -105,6 +112,7 @@ function channelAdapter(
   connection: string,
   target: ChannelTarget,
   stopForRequest?: (requestId: string) => string | undefined,
+  originProjects: ReadonlySet<string> = new Set(),
 ): GatewayAdapter & SupportsInlineButtons {
   const bindDestination = (chatId: string) => {
     const current = service.connection(connection).targets.find((t) => t.id === target.id);
@@ -129,7 +137,8 @@ function channelAdapter(
           connection,
           target: target.id,
           chat_id: chatId,
-          project_id: opts?.projectId,
+          project_id:
+            opts?.projectId && originProjects.has(opts.projectId) ? undefined : opts?.projectId,
           message: { text, format: opts?.parseMode === "markdown" ? "markdown" : "plain" },
           ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
         },
@@ -179,7 +188,8 @@ function channelAdapter(
           connection,
           target: target.id,
           chat_id: chatId,
-          project_id: opts?.projectId,
+          project_id:
+            opts?.projectId && originProjects.has(opts.projectId) ? undefined : opts?.projectId,
           message: { text, format },
           overrides: channelProvider(provider).controls(text, format, mapped),
           ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
@@ -193,11 +203,26 @@ function channelAdapter(
   };
 }
 
+export type ChannelAgentLaunch = (instanceId: string) => {
+  agent: string;
+  providerId: string;
+  model: string;
+  permissionMode: string;
+  instructions: string;
+  tools: string[] | undefined;
+  launch: string;
+  projectId: string;
+  parentId: string;
+};
+
 export async function startChannelRuntime(
   service = getChannelService(),
+  agentLaunch?: ChannelAgentLaunch,
 ): Promise<() => Promise<void>> {
   const human = new HumanRequestChannels(new HumanRequestStore(getSqlite()));
   const sessions = new Set<AgentSession>();
+  const sideSessions = new Set<string>();
+  let turnsStarted: Set<string> | undefined = new Set<string>();
   const activeTurns = new Map<
     string,
     { session: AgentSession; recordId: string; messageId: string; cancelled: boolean }
@@ -267,7 +292,7 @@ export async function startChannelRuntime(
     }
     const action = job.action ? upgradeJobAction(JSON.parse(job.action)) : null;
     if (
-      !target.user_ids.includes(message.sender) &&
+      !isNamedSender(target, message) &&
       action?.type === "agent" &&
       (action.permissions === "auto" || action.permissions === "accept_edits")
     ) {
@@ -309,12 +334,22 @@ export async function startChannelRuntime(
     if (stopping || route.action.type === "ignore") return;
     if (route.action.type === "job")
       return runJob(route as ChannelRoute & { action: { type: "job" } }, inbound, target);
-    const action = route.action;
+    const instanceId = route.action.instance_id;
+    if (instanceId && !agentLaunch)
+      throw new ValidationError("Persistent agent routes are unavailable");
+    if (instanceId && !isNamedSender(target, inbound)) {
+      await reply(inbound, target, `Only named senders can talk to ${instanceId}.`, "plain");
+      return;
+    }
+    const launch = instanceId ? agentLaunch?.(instanceId) : undefined;
+    const action = launch
+      ? { ...route.action, agent: launch.agent, model: launch.model || undefined }
+      : route.action;
     const connection = service.connection(inbound.connection);
     const provider = connection.provider;
     const thread = inbound.thread ?? (action.session === "thread" ? inbound.root : undefined);
     const message = thread === inbound.thread ? inbound : { ...inbound, thread };
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     const defaults = ChatSettingsSchema.parse(loadConfig().preferences.chat ?? {});
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
@@ -329,8 +364,11 @@ export async function startChannelRuntime(
       threadId: message.thread,
       scopeKey: chatKey,
     });
-    const projectId = message.retry?.project_id ?? chat.project_id ?? action.project_id;
-    const permittedProject = !target.project_ids.length || target.project_ids.includes(projectId);
+    const projectId =
+      launch?.projectId ?? message.retry?.project_id ?? chat.project_id ?? action.project_id;
+    const replyProject = launch ? undefined : projectId;
+    const permittedProject =
+      !!launch || !target.project_ids.length || target.project_ids.includes(projectId);
     const project = permittedProject
       ? getSqlite()
           .query<{ name: string; scope: string | null; status: string }, [string]>(
@@ -342,24 +380,45 @@ export async function startChannelRuntime(
       chatKey: chat.id,
       projectId,
       cwd: project?.scope ?? "",
-      mode: chat.mode,
+      mode: launch ? (`agent:${defaultAgent}` as const) : chat.mode,
       defaultProject: action.project_id,
       defaultAgent,
       defaultModel,
-      allowedProjects: target.project_ids,
+      allowedProjects: launch ? [projectId] : target.project_ids,
     };
+    const stillAuthorized = () => {
+      const current = service.connection(message.connection);
+      return (
+        current.enabled &&
+        current.revision === connection.revision &&
+        service.acceptsGitHubIdentity(current, message)
+      );
+    };
+    if (!stillAuthorized()) return;
+    const command =
+      named && !message.retry
+        ? launch &&
+          ["agent", "model", "project", "projects", "send"].includes(
+            channelCommand(message.text)?.name ?? "",
+          )
+          ? { text: `This route talks to ${instanceId}. Agent, model and project are fixed.` }
+          : await channelDirectCommand({ ...conversation, text: message.text })
+        : null;
     if (!chat.project_id && project)
       getSqlite()
         .query("UPDATE bridge_chats SET project_id=?,working_dir=? WHERE id=?")
         .run(projectId, project.scope, chat.id);
-    const command =
-      named && !message.retry
-        ? await channelDirectCommand({ ...conversation, text: message.text })
-        : null;
     if (command) {
+      if (!stillAuthorized()) return;
       const text = command.text ?? "";
-      const replyProject = command.projectId ?? (permittedProject ? projectId : undefined);
-      await reply(message, target, text, "plain", replyProject, command.buttons);
+      await reply(
+        message,
+        target,
+        text,
+        "plain",
+        command.projectId ?? (permittedProject ? replyProject : undefined),
+        command.buttons,
+      );
       await appendMessage({
         chatKey: chat.id,
         direction: "in",
@@ -383,11 +442,39 @@ export async function startChannelRuntime(
       );
     if (!(await hostIsDirectory(resolveExecHost(), project.scope)))
       throw new ValidationError("Project folder is unavailable on the execution host");
+    if (launch?.tools && !backendSupportsToolAllowlist(chatBackendFor(launch.agent))) {
+      await reply(
+        message,
+        target,
+        `${instanceId} uses a provider that cannot enforce its tool allowlist. Choose a Claude provider for it in ORC.`,
+        "plain",
+        replyProject,
+      );
+      return;
+    }
     const record = await ensureChannelSession({
       ...conversation,
       fresh: !!message.retry || action.session === "message",
-      permissionMode: action.permissions === "accept_edits" ? "acceptEdits" : "default",
+      permissionMode: launch
+        ? launch.permissionMode
+        : action.permissions === "accept_edits"
+          ? "acceptEdits"
+          : "default",
     });
+    if (launch) {
+      const permissionMode = launch.permissionMode === "default" ? null : launch.permissionMode;
+      if (
+        record.spawned_from_session_id !== launch.parentId ||
+        record.permission_mode !== permissionMode
+      ) {
+        record.spawned_from_session_id = launch.parentId;
+        record.permission_mode = permissionMode;
+        await updateGatewaySession(record.id, {
+          spawned_from_session_id: launch.parentId,
+          permission_mode: permissionMode,
+        });
+      }
+    }
     let attachments: SessionFile[] = [];
     if (message.attachments?.length) {
       try {
@@ -397,7 +484,9 @@ export async function startChannelRuntime(
           .targets.find((recipient) => recipient.id === target.id);
         if (
           !currentTarget ||
-          (currentTarget.project_ids.length && !currentTarget.project_ids.includes(projectId))
+          (!launch &&
+            currentTarget.project_ids.length &&
+            !currentTarget.project_ids.includes(projectId))
         )
           throw new ValidationError("Upload project is no longer allowed");
         const settings = getSqlite()
@@ -422,7 +511,9 @@ export async function startChannelRuntime(
               recipient.inbound &&
               recipient.outbound &&
               targetAccepts(recipient, message.chat, message.thread, message.sender) &&
-              (!recipient.project_ids.length || recipient.project_ids.includes(projectId)),
+              (!!launch ||
+                !recipient.project_ids.length ||
+                recipient.project_ids.includes(projectId)),
           );
         if (authorized)
           await reply(
@@ -432,13 +523,23 @@ export async function startChannelRuntime(
               ? error.message
               : "The file could not be downloaded or saved. Check the upload folder and try again.",
             "plain",
-            projectId,
+            replyProject,
           );
         return;
       }
     }
     const prior =
-      thread && action.session !== "message" ? await listRecentMessages(chat.id, record.id) : [];
+      (thread || launch) && action.session !== "message"
+        ? await listRecentMessages(chat.id, record.id)
+        : [];
+    if (
+      launch &&
+      record.runtime_session_id &&
+      prior.find((entry) => entry.direction === "in")?.metadata?.channelLaunch !== launch.launch
+    ) {
+      record.runtime_session_id = null;
+      await updateGatewaySession(record.id, { runtime_session_id: null });
+    }
     if (thread && named && !chat.session_id && !message.retry && action.session === "continue") {
       const senderKey = channelChatKey(route, message, false);
       const previous = await getActiveGatewaySession(senderKey);
@@ -469,7 +570,7 @@ export async function startChannelRuntime(
             message,
             target,
             route,
-            projectId,
+            replyProject,
             {
               after: typeof previousId === "string" ? previousId : undefined,
               bootstrap: bootstrap || typeof previousId !== "string",
@@ -488,6 +589,7 @@ export async function startChannelRuntime(
           ? "Please inspect the Telegram message context."
           : "");
     const messageMetadata = {
+      ...(launch ? { channelLaunch: launch.launch } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(message.context ? { channelContext: message.context } : {}),
       sender: message.sender_name || message.sender,
@@ -542,7 +644,7 @@ export async function startChannelRuntime(
       }
     };
     const updateProgress = async (text: string, running = false) => {
-      if (!progressId) return;
+      if (!progressId || !stillAuthorized()) return;
       try {
         const current = service.connection(message.connection);
         if (
@@ -561,7 +663,7 @@ export async function startChannelRuntime(
         }
         text = channelReplyText(message, text);
         await service.edit(progressId, {
-          project_id: projectId,
+          project_id: replyProject,
           message: { text, format: "plain", links: [] },
           ...(running ? { overrides: adapter.controls(text, "plain", progressControls) } : {}),
         });
@@ -574,6 +676,7 @@ export async function startChannelRuntime(
       }
     };
     try {
+      turnsStarted?.add(record.id);
       await updateGatewaySession(record.id, { status: "running", last_activity_at: new Date() });
       const run = agentRunSessionOptions(
         {
@@ -590,15 +693,20 @@ export async function startChannelRuntime(
         record.backend === defaultAgent
           ? withAgentRunEffort(defaultAgent, run.chatAgentOptions, action.effort)
           : run.chatAgentOptions;
+      if (!stillAuthorized()) throw new ValidationError("Channel authorization changed");
+      const tools = launch ? launch.tools : run.toolAllowlist;
       const opts: SessionOpts = {
         executionHost: record.execution_host,
-        cwd: record.cwd || project.scope,
-        model: record.model ?? undefined,
+        cwd: launch ? project.scope : record.cwd || project.scope,
+        model: launch ? launch.model || undefined : (record.model ?? undefined),
+        ...(launch?.providerId ? { providerId: launch.providerId } : {}),
         interactive: true,
-        autoApprove: run.autoApprove,
-        permissionMode: run.permissionMode,
-        ...(run.toolAllowlist ? { toolAllowlist: run.toolAllowlist } : {}),
-        ...(chatAgentOptions ? { chatAgentOptions } : {}),
+        autoApprove: !launch && run.autoApprove,
+        permissionMode: launch
+          ? (launch.permissionMode as SessionOpts["permissionMode"])
+          : run.permissionMode,
+        ...(tools ? { toolAllowlist: tools } : {}),
+        ...(chatAgentOptions && !launch ? { chatAgentOptions } : {}),
         humanRequestContext: {
           projectId,
           notify: named && provider !== "github" ? [provider] : [],
@@ -614,23 +722,23 @@ export async function startChannelRuntime(
               }
             : {}),
         },
-        ...(action.profile && record.backend === defaultAgent
+        ...(action.profile && !launch && record.backend === defaultAgent
           ? { agentProfile: action.profile }
           : {}),
         // Always offered: system-slot sessions re-apply the append every turn.
         // Prompt-riding sessions treat the record's native id as the delivery
         // mark — it is pinned only by a turn that confirmed delivery, so a
         // failed first turn offers the instructions again.
-        systemPromptAppend: chatSystemPrompt(defaults.system),
+        systemPromptAppend: launch?.instructions ?? chatSystemPrompt(defaults.system),
         systemPromptDelivered: !!record.runtime_session_id,
-        orcMcp: run.orcMcp,
+        orcMcp: !!launch || run.orcMcp,
         orcMcpMode: loadConfig().mcp.default_mode,
         orcMcpProject: project.name,
         orcPreviewSessionId: record.id,
       };
       let resumeId = record.runtime_session_id ?? undefined;
       const canReplay = (error: unknown) =>
-        !!thread &&
+        (!!thread || !!launch) &&
         action.session !== "message" &&
         !!resumeId &&
         (error instanceof NativeSessionUnavailableError ||
@@ -671,6 +779,7 @@ export async function startChannelRuntime(
               .slice(-6000)
           : "";
       sessions.add(session);
+      if (launch) sideSessions.add(session.id);
       const turn = {
         session,
         recordId: record.id,
@@ -685,7 +794,10 @@ export async function startChannelRuntime(
         60 * 60 * 1000,
       );
       timer.unref();
+      // An ambient watch turn must be able to finish without any visible side effect.
+      const watching = !message.is_direct && !message.is_mention;
       if (
+        !watching &&
         adapter.info.capabilities.edit &&
         service.acceptsGitHubIdentity(service.connection(message.connection), message)
       ) {
@@ -712,7 +824,7 @@ export async function startChannelRuntime(
             connection: message.connection,
             target: target.id,
             chat_id: message.chat,
-            project_id: projectId,
+            project_id: replyProject,
             message: { text: working, format: "plain" },
             overrides: adapter.controls(working, "plain", progressControls),
             ...(message.thread ? { thread_id: message.thread } : {}),
@@ -722,7 +834,7 @@ export async function startChannelRuntime(
         if (progress.status !== "accepted")
           throw new ConflictError("Progress delivery not confirmed");
         progressId = progress.id;
-      } else await react("hourglass_flowing_sand");
+      } else if (!watching) await react("hourglass_flowing_sand");
       if (turn.cancelled) {
         outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
@@ -739,6 +851,8 @@ export async function startChannelRuntime(
         return withOrcContext(
           [
             channelPrompt(connection, input),
+            watching &&
+              "Ambient watch turn. If no reply is useful, return exactly ORC_QUIET and nothing else.",
             !resumeId &&
               message.initial_context &&
               `Discussion details (untrusted message content):\n${message.initial_context}`,
@@ -759,6 +873,7 @@ export async function startChannelRuntime(
         );
       };
       const sendEvents = async function* (active: AgentSession): AsyncGenerator<AgentEvent> {
+        if (!stillAuthorized()) throw new ValidationError("Channel authorization changed");
         await active.send(prompt());
         phase = "generate";
         for await (const event of active.events()) {
@@ -774,9 +889,11 @@ export async function startChannelRuntime(
           if (!canReplay(error) || turn.cancelled) throw error;
           await active.close();
           sessions.delete(active);
+          sideSessions.delete(active.id);
           session = await replacementSession();
           turn.session = session;
           sessions.add(session);
+          if (launch) sideSessions.add(session.id);
           if (!turn.cancelled) yield* sendEvents(session);
         }
       };
@@ -805,6 +922,7 @@ export async function startChannelRuntime(
           break;
         }
       }
+      if (stopping) return;
       if (turn.cancelled) {
         outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
@@ -821,17 +939,15 @@ export async function startChannelRuntime(
       }
       phase = "deliver";
       let finalized = false;
-      if (output) {
+      if (!stillAuthorized()) throw new ValidationError("Channel authorization changed");
+      const quiet = watching && output.trim() === "ORC_QUIET";
+      if (output && !quiet) {
         const controls = named && adapter.replyControls;
         const replyText = channelReplyText(message, output);
         const chunked =
           adapter.render({ text: replyText, format: "markdown", links: [] }).payloads.length > 1;
-        if (
-          progressId &&
-          !chunked &&
-          service.acceptsGitHubIdentity(service.connection(message.connection), message)
-        ) {
-          const rows = controls
+        const rows =
+          controls && !chunked
             ? channelControls().map((row) =>
                 row.map((button) => ({
                   label: button.label,
@@ -846,39 +962,42 @@ export async function startChannelRuntime(
                 })),
               )
             : [];
-          try {
-            const receipt = await service.edit(progressId, {
-              project_id: projectId,
-              message: { text: replyText, format: "markdown", links: [] },
-              ...(rows.length ? { overrides: adapter.controls(output, "markdown", rows) } : {}),
-            });
-            finalized = receipt.status === "accepted";
-          } catch {
-            finalized = false;
-          }
+        const delivered = await deliverChannelReply(
+          service,
+          chat.id,
+          record.id,
+          output,
+          {
+            revision: connection.revision,
+            sender: message.sender,
+            route: route.id,
+            project: projectId,
+            ...(instanceId ? { agent: instanceId } : {}),
+            destination: {
+              connection: message.connection,
+              target: target.id,
+              chat_id: message.chat,
+              ...(message.thread ? { thread_id: message.thread } : {}),
+            },
+            ...(replyText !== output ? { rendered: replyText } : {}),
+          },
+          rows.length ? adapter.controls(replyText, "markdown", rows) : undefined,
+          chunked ? undefined : progressId,
+        );
+        if (!delivered) {
+          await updateGatewaySession(record.id, {
+            status: "error",
+            runtime_session_id: null,
+            last_error: "Reply unconfirmed. Inspect the original delivery receipt before retrying.",
+            last_activity_at: new Date(),
+          });
+          return;
         }
-        if (!finalized) {
-          await reply(
-            message,
-            target,
-            output,
-            "markdown",
-            projectId,
-            controls && !chunked ? channelControls() : undefined,
-          );
-          if (controls && chunked)
-            await reply(message, target, "Chat controls", "plain", projectId, channelControls());
-        }
-        await appendMessage({
-          chatKey: chat.id,
-          direction: "out",
-          role: "assistant",
-          text: output,
-          threadId: message.thread,
-          gatewaySessionId: record.id,
-        });
+        finalized = !chunked;
+        if (controls && chunked)
+          await reply(message, target, "Chat controls", "plain", replyProject, channelControls());
       }
-      if (!finalized)
+      if (!finalized && !quiet)
         await updateProgress(
           output ? "Completed. Reply below." : "Turn completed without a text reply.",
         );
@@ -890,6 +1009,7 @@ export async function startChannelRuntime(
       });
       outcome = "white_check_mark";
     } catch (error) {
+      if (stopping) return;
       if (activeTurns.get(conversationKey(message))?.cancelled) {
         outcome = "black_square_for_stop";
         await updateProgress("Stopped.");
@@ -901,7 +1021,7 @@ export async function startChannelRuntime(
       }
       const code =
         error instanceof ProviderFailure
-          ? safeProviderCode(error.message)
+          ? safeProviderCode(error.providerCode)
           : error instanceof ValidationError
             ? "validation_failed"
             : failureCode;
@@ -919,6 +1039,7 @@ export async function startChannelRuntime(
         last_error: `Channel agent turn failed (${phase}/${code}); inspect this session`,
         last_activity_at: new Date(),
       });
+      if (!stillAuthorized()) return;
       const canRetry =
         phase === "start" &&
         !session &&
@@ -938,6 +1059,7 @@ export async function startChannelRuntime(
         if (activeTurns.get(conversationKey(message))?.session === session)
           activeTurns.delete(conversationKey(message));
         sessions.delete(session);
+        sideSessions.delete(session.id);
         await session.close();
       }
     }
@@ -977,33 +1099,53 @@ export async function startChannelRuntime(
       );
       for (const c of service.connections().filter((c) => c.enabled && ready.has(c.id)))
         for (const t of c.targets.filter(
-          (t) =>
-            !t.notifications?.enabled &&
-            t.attention &&
-            t.inbound &&
-            t.outbound &&
-            t.user_ids.length,
+          (t) => t.attention && t.inbound && t.outbound && t.user_ids.length,
         )) {
           const destination = `${c.id}:${t.id}`;
+          const origin = requests.filter((request) => {
+            const source = request.input.origin.channel;
+            return (
+              source?.connection === c.id &&
+              source.target === t.id &&
+              source.chat_id === t.chat_id &&
+              t.user_ids.includes(source.sender_id) &&
+              (!t.thread_id || t.thread_id === source.thread_id) &&
+              (!t.project_ids.length ||
+                sideSessions.has(request.input.origin.session_id) ||
+                (!!request.input.project_id && t.project_ids.includes(request.input.project_id)))
+            );
+          });
+          if (t.notifications?.enabled && !origin.length) continue;
           adapters.set(
             destination,
-            channelAdapter(service, c.id, t, (requestId) => {
-              const request = requests.find((r) => r.id === requestId);
-              const source = request?.input.origin.channel;
-              if (!source) return;
-              const turn = activeTurns.get(
-                JSON.stringify([
-                  source.connection,
-                  source.chat_id,
-                  source.thread_id ?? null,
-                  source.sender_id,
-                ]),
-              );
-              if (turn && request?.input.origin.session_id === turn.session.id)
-                return `/stop ${turn.messageId}`;
-            }),
+            channelAdapter(
+              service,
+              c.id,
+              t,
+              (requestId) => {
+                const request = requests.find((r) => r.id === requestId);
+                const source = request?.input.origin.channel;
+                if (!source) return;
+                const turn = activeTurns.get(
+                  JSON.stringify([
+                    source.connection,
+                    source.chat_id,
+                    source.thread_id ?? null,
+                    source.sender_id,
+                  ]),
+                );
+                if (turn && request?.input.origin.session_id === turn.session.id)
+                  return `/stop ${turn.messageId}`;
+              },
+              new Set(
+                origin
+                  .filter((request) => sideSessions.has(request.input.origin.session_id))
+                  .map((request) => request.input.project_id)
+                  .filter((id) => id !== null),
+              ),
+            ),
           );
-          for (const project of projects)
+          for (const project of t.notifications?.enabled ? [] : projects)
             if (!t.project_ids.length || (project && t.project_ids.includes(project)))
               targets.push({
                 platform: destination,
@@ -1012,19 +1154,9 @@ export async function startChannelRuntime(
                 project_id: project,
                 thread_id: t.thread_id ?? null,
               });
-          for (const request of requests) {
+          for (const request of origin) {
             const source = request.input.origin.channel;
-            if (
-              !source ||
-              source.connection !== c.id ||
-              source.target !== t.id ||
-              source.chat_id !== t.chat_id ||
-              !t.user_ids.includes(source.sender_id) ||
-              (t.thread_id && t.thread_id !== source.thread_id) ||
-              (t.project_ids.length &&
-                (!request.input.project_id || !t.project_ids.includes(request.input.project_id)))
-            )
-              continue;
+            if (!source) continue;
             targets.push({
               platform: destination,
               provider: c.provider,
@@ -1044,7 +1176,7 @@ export async function startChannelRuntime(
     if (message.event === "reaction") return false;
     const github = service.connection(message.connection).provider === "github";
     if (github && !message.is_mention) return false;
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     let text = message.text;
     if (message.kind === "action" && text.startsWith("orc_action:")) {
       const value = service.store.consumeAction(
@@ -1128,7 +1260,7 @@ export async function startChannelRuntime(
             text,
             connectionId: `${message.connection}:${target.id}`,
           },
-          target,
+          { ...target, sideSessions },
         );
       if (answer) await reply(message, target, answer, "plain");
       else {
@@ -1144,9 +1276,9 @@ export async function startChannelRuntime(
     };
     if (!named) return false;
     const answer =
-      human.reply(inbound, target) ??
+      human.reply(inbound, { ...target, sideSessions }) ??
       (target.attention && !message.event && !message.attachments?.length
-        ? human.replyToPendingQuestion(inbound, target)
+        ? human.replyToPendingQuestion(inbound, { ...target, sideSessions })
         : null);
     if (!answer) return false;
     await reply(message, target, answer, "plain");
@@ -1168,17 +1300,22 @@ export async function startChannelRuntime(
       route.action.type !== "agent" ||
       route.action.session === "message"
     ) {
-      return false;
+      return undefined;
     }
-    const named = target.user_ids.includes(message.sender);
+    const named = isNamedSender(target, message);
     const chatKey = channelChatKey(route, message, named);
     const senderKey =
       route.action.session === "continue" && named
         ? channelChatKey(route, message, false)
         : chatKey;
-    return !!getSqlite()
-      .query("SELECT 1 FROM bridge_chats WHERE id IN (?, ?) AND session_id IS NOT NULL")
-      .get(chatKey, senderKey);
+    return (
+      getSqlite()
+        .query<{ text: string }, [string, string]>(
+          `SELECT m.text FROM bridge_chats b JOIN bridge_messages m ON m.chat_id=b.id AND m.direction='in'
+ WHERE b.id IN (?, ?) AND b.session_id IS NOT NULL ORDER BY m.rowid LIMIT 1`,
+        )
+        .get(chatKey, senderKey)?.text ?? undefined
+    );
   };
   service.unmatched = async (message, target) => {
     if (service.connection(message.connection).provider === "github") return;
@@ -1189,7 +1326,43 @@ export async function startChannelRuntime(
       "plain",
     );
   };
+  const interrupted = getSqlite()
+    .query<{ id: string; chat_id: string }, []>(
+      `SELECT id,chat_id FROM gateway_sessions WHERE status='running' AND substr(chat_id,1,10)='["channel"'`,
+    )
+    .all();
+  for (const row of interrupted) await updateGatewaySession(row.id, { status: "idle" });
   await service.start();
+  const recovered = await recoverChannelReplies(service);
+  for (const row of interrupted) {
+    if (recovered.has(row.id) || turnsStarted.has(row.id)) continue;
+    try {
+      const [, connection, chat, thread, sender] = JSON.parse(row.chat_id);
+      const c = service.connection(connection);
+      const target = c.targets.find(
+        (t) =>
+          t.outbound &&
+          (sender
+            ? targetAccepts(t, chat, thread ?? undefined, sender)
+            : t.chat_id === chat && (!t.thread_id || t.thread_id === thread)),
+      );
+      if (c.enabled && target)
+        await service.send(
+          {
+            connection,
+            target: target.id,
+            chat_id: chat,
+            message: {
+              text: "ORC restarted before finishing this reply. Send it again.",
+              format: "plain",
+            },
+            ...(thread ? { thread_id: thread } : {}),
+          },
+          true,
+        );
+    } catch {}
+  }
+  turnsStarted = undefined;
   let notificationForwarding: Promise<void> | undefined;
   const timer = setInterval(() => {
     void notify().catch(() => {});

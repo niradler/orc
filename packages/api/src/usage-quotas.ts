@@ -1,14 +1,22 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { join } from "node:path";
-import { userHome } from "@orc/core/home";
-import { providerEffectiveHome, storedProviderProfiles } from "@orc/core/provider-service";
-import type { UsageQuota } from "@orc/core/usage";
+import { localAgentBinary } from "@orcai/core/config";
+import { userHome } from "@orcai/core/home";
+import {
+  expandAgentHome,
+  providerConfiguredHome,
+  providerProcessEnvironment,
+  storedProviderProfiles,
+} from "@orcai/core/provider-service";
+import type { UsageQuota } from "@orcai/core/usage";
 import { z } from "zod";
 
 const Percent = z.number().finite().min(0).max(100);
 const CodexWindow = z.object({
-  used_percent: Percent,
-  limit_window_seconds: z.number().positive().optional(),
+  used_percent: Percent.nullish(),
+  limit_window_seconds: z.number().positive().nullish(),
   reset_at: z.number().nonnegative().nullable().optional(),
 });
 const CodexLimits = z.object({
@@ -20,7 +28,8 @@ const CodexResponse = z.object({
   additional_rate_limits: z
     .array(
       z.object({
-        limit_name: z.string().min(1).max(200),
+        limit_name: z.string().max(200).nullish(),
+        metered_feature: z.string().max(200).nullish(),
         rate_limit: CodexLimits.nullish(),
       }),
     )
@@ -74,13 +83,19 @@ const AlibabaResponse = z
 
 type QuotaProcess = { exitCode: number; stdout: string; stderr: string };
 
+type QuotaCommandOptions = { env?: Record<string, string>; timeoutMs?: number };
+
+type ClaudeRenewals = Map<string, { retryAt: number; finished: Promise<void> }>;
+
 type QuotaDependencies = {
   read: (path: string) => Promise<string>;
   fetch: (url: string, options: RequestInit) => Promise<Response>;
   home: string;
   codexHome?: string | undefined;
   claudeHome?: string | undefined;
-  run?: (command: string, args: string[]) => Promise<QuotaProcess>;
+  claudeSecureStorageHome?: string | undefined;
+  platform?: NodeJS.Platform;
+  run?: (command: string, args: string[], options?: QuotaCommandOptions) => Promise<QuotaProcess>;
 };
 
 function resetTime(seconds: number | null | undefined): string | null {
@@ -98,14 +113,14 @@ export function decodeCodexQuota(body: unknown): UsageQuota["windows"] {
   const response = CodexResponse.parse(body);
   const groups = [
     { name: "", limits: response.rate_limit },
-    ...(response.additional_rate_limits ?? []).map((limit) => ({
-      name: limit.limit_name,
-      limits: limit.rate_limit,
-    })),
+    ...(response.additional_rate_limits ?? []).flatMap((limit) => {
+      const name = limit.limit_name || limit.metered_feature;
+      return name ? [{ name, limits: limit.rate_limit }] : [];
+    }),
   ];
   return groups.flatMap(({ name, limits }) =>
     [limits?.primary_window, limits?.secondary_window].flatMap((window, index) => {
-      if (!window) return [];
+      if (window?.used_percent == null) return [];
       let label = index === 0 ? "Primary window" : "Secondary window";
       if (window.limit_window_seconds) {
         const hours = window.limit_window_seconds / 3600;
@@ -296,9 +311,58 @@ async function readAlibabaQuota(
   }
 }
 
+async function readClaudeAccessToken(
+  dependencies: QuotaDependencies,
+  directory: string | undefined,
+): Promise<string> {
+  const home = directory ?? dependencies.claudeHome ?? join(dependencies.home, ".claude");
+  try {
+    const raw = await dependencies.read(join(home, ".credentials.json"));
+    return ClaudeCredentials.parse(JSON.parse(raw)).claudeAiOauth.accessToken;
+  } catch (error) {
+    if (dependencies.platform !== "darwin" || !dependencies.run) throw error;
+  }
+  // Claude scopes its Keychain service to the configured directory when one is set.
+  const secureHome = directory ?? dependencies.claudeSecureStorageHome ?? dependencies.claudeHome;
+  const suffix = secureHome
+    ? `-${createHash("sha256").update(secureHome.normalize("NFC")).digest("hex").slice(0, 8)}`
+    : "";
+  const { exitCode, stdout } = await dependencies.run("/usr/bin/security", [
+    "find-generic-password",
+    "-a",
+    userInfo().username,
+    "-s",
+    `Claude Code-credentials${suffix}`,
+    "-w",
+  ]);
+  if (exitCode !== 0) throw new Error("Claude Keychain login not found");
+  return ClaudeCredentials.parse(JSON.parse(stdout)).claudeAiOauth.accessToken;
+}
+
+async function renewClaudeAccessToken(
+  dependencies: QuotaDependencies,
+  directory: string | undefined,
+): Promise<void> {
+  try {
+    await dependencies.run?.(
+      "claude",
+      ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
+      {
+        timeoutMs: 30_000,
+        ...(directory
+          ? { env: { CLAUDE_CONFIG_DIR: directory, CLAUDE_SECURESTORAGE_CONFIG_DIR: directory } }
+          : {}),
+      },
+    );
+  } catch {
+    // The CLI can time out after saving credentials. The caller checks the store.
+  }
+}
+
 async function readQuota(
   dependencies: QuotaDependencies,
   target: QuotaTarget,
+  renewals: ClaudeRenewals,
 ): Promise<UsageQuota> {
   const result = quotaResult(target);
   if (target.provider === "alibaba") return readAlibabaQuota(dependencies, result);
@@ -315,15 +379,9 @@ async function readQuota(
       headers = { Authorization: `Bearer ${tokens.access_token}` };
       if (tokens.account_id) headers["ChatGPT-Account-Id"] = tokens.account_id;
     } else {
-      const raw = await dependencies.read(
-        join(
-          target.home ?? dependencies.claudeHome ?? join(dependencies.home, ".claude"),
-          ".credentials.json",
-        ),
-      );
-      const { claudeAiOauth } = ClaudeCredentials.parse(JSON.parse(raw));
+      const token = await readClaudeAccessToken(dependencies, target.home);
       headers = {
-        Authorization: `Bearer ${claudeAiOauth.accessToken}`,
+        Authorization: `Bearer ${token}`,
         "anthropic-beta": "oauth-2025-04-20",
       };
     }
@@ -331,8 +389,7 @@ async function readQuota(
     return {
       ...result,
       status: "signed_out",
-      message:
-        "No readable local account login in this provider's config directory. Sign in with this provider’s CLI on the API host. Keychain-only and API-key logins are not supported.",
+      message: "No readable subscription login. Sign in with this provider’s CLI on the API host.",
     };
   }
   try {
@@ -340,11 +397,31 @@ async function readQuota(
       target.provider === "codex"
         ? "https://chatgpt.com/backend-api/wham/usage"
         : "https://api.anthropic.com/api/oauth/usage";
-    const response = await dependencies.fetch(url, {
-      headers,
-      signal: AbortSignal.timeout(8000),
-      redirect: "error",
-    });
+    const request = () =>
+      dependencies.fetch(url, {
+        headers: { Accept: "application/json", ...headers },
+        signal: AbortSignal.timeout(8000),
+        redirect: "error",
+      });
+    let response = await request();
+    if (response.status === 401 && target.provider === "claude") {
+      const key = target.home ?? "";
+      let renewal = renewals.get(key);
+      if (!renewal || renewal.retryAt <= Date.now()) {
+        renewal = {
+          retryAt: Date.now() + 15 * 60_000,
+          finished: renewClaudeAccessToken(dependencies, target.home),
+        };
+        renewals.set(key, renewal);
+      }
+      await renewal.finished;
+      // A different account can occupy the same directory during the cooldown.
+      const token = await readClaudeAccessToken(dependencies, target.home).catch(() => null);
+      if (token && headers.Authorization !== `Bearer ${token}`) {
+        headers.Authorization = `Bearer ${token}`;
+        response = await request();
+      }
+    }
     if (!response.ok) {
       const message =
         response.status === 401 || response.status === 403
@@ -372,6 +449,7 @@ export function createTargetQuotaReader(
 ): (refresh?: boolean) => Promise<UsageQuota[]> {
   let snapshot: { key: string; expires: number; accounts: UsageQuota[] } | undefined;
   let pending: { key: string; promise: Promise<UsageQuota[]> } | undefined;
+  const renewals: ClaudeRenewals = new Map();
   return async (refresh = false) => {
     const list = targets();
     const key = JSON.stringify(
@@ -385,7 +463,8 @@ export function createTargetQuotaReader(
     if (pending?.key === key) return pending.promise;
     if (!refresh && snapshot?.key === key && snapshot.expires > Date.now())
       return snapshot.accounts;
-    const promise = Promise.all(list.map((target) => readQuota(dependencies, target)))
+    if (refresh) renewals.clear();
+    const promise = Promise.all(list.map((target) => readQuota(dependencies, target, renewals)))
       .then((accounts) => {
         snapshot = { key, accounts, expires: Date.now() + 60_000 };
         return accounts;
@@ -412,23 +491,34 @@ function configuredTargets(): QuotaTarget[] {
       provider: profile.agent as QuotaTarget["provider"],
       providerId: profile.id,
       name: profile.name,
-      home: providerEffectiveHome(profile),
+      home: providerConfiguredHome(profile),
     }));
   if (Bun.which("bl", { PATH: process.env.PATH ?? "" })) targets.push({ provider: "alibaba" });
   return targets;
 }
 
-async function runQuotaCommand(command: string, args: string[]): Promise<QuotaProcess> {
-  const child = Bun.spawn([command, ...args], {
+export async function runQuotaCommand(
+  command: string,
+  args: string[],
+  { env, timeoutMs = 8000 }: QuotaCommandOptions = {},
+): Promise<QuotaProcess> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const child = Bun.spawn([localAgentBinary(command) ?? command, ...args], {
+    env: providerProcessEnvironment(env),
     stdout: "pipe",
     stderr: "pipe",
-    signal: AbortSignal.timeout(8000),
+    signal,
     windowsHide: true,
   });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
+  const [stdout, stderr, exitCode] = await Promise.race([
+    Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]),
+    new Promise<never>((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason)),
+    ),
   ]);
   return { exitCode, stdout, stderr };
 }
@@ -438,8 +528,10 @@ export const readUsageQuotas = createTargetQuotaReader(
     read: (path) => readFile(path, "utf8"),
     fetch: globalThis.fetch,
     home: userHome(),
-    codexHome: process.env.CODEX_HOME,
-    claudeHome: process.env.CLAUDE_CONFIG_DIR,
+    codexHome: expandAgentHome(process.env.CODEX_HOME),
+    claudeHome: expandAgentHome(process.env.CLAUDE_CONFIG_DIR),
+    claudeSecureStorageHome: process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR,
+    platform: process.platform,
     run: runQuotaCommand,
   },
   configuredTargets,

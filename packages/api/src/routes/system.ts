@@ -1,9 +1,9 @@
 import { release } from "node:os";
 import { dirname } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { globalConfigPath } from "@orc/core/config";
-import { readRecentLogs } from "@orc/core/logger";
-import { ORC_VERSION } from "@orc/core/version";
+import { globalConfigPath } from "@orcai/core/config";
+import { readRecentLogs } from "@orcai/core/logger";
+import { ORC_VERSION } from "@orcai/core/version";
 import { createRouter } from "../lib/router.js";
 import { instanceId, requestRestart, requestShutdown } from "../lifecycle.js";
 

@@ -6,7 +6,7 @@ How to run ORC from source with hot reload.
 
 | Tool | Version |
 | --- | --- |
-| [Bun](https://bun.sh) | >= 1.4.4 |
+| [Bun](https://bun.sh) | >= 1.4.5 |
 | Git | any recent |
 | [GitHub CLI](https://cli.github.com) | for issues and PRs |
 
@@ -23,7 +23,7 @@ cp .env.example .env
 
 The dev ports in `.env` keep source servers away from an installed ORC on `7700`:
 
-```env
+```text
 ORC_API_PORT=7701
 ORC_WEB_PORT=3077
 ```
@@ -42,9 +42,9 @@ bun dev
 Run one piece at a time:
 
 ```bash
-bun run --filter @orc/api dev
-bun run --filter @orc/web dev
-bun run --filter @orc/desktop dev             # desktop app (Electron)
+bun run --filter @orcai/api dev
+bun run --filter @orcai/web dev
+bun run --filter @orcai/desktop dev             # desktop app (Electron)
 cd packages/cli && bun --env-file ../../.env src/index.ts task list   # CLI from source
 ```
 

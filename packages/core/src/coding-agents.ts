@@ -21,7 +21,7 @@ export const ProviderPathsSchema = z
 export type ProviderPaths = z.infer<typeof ProviderPathsSchema>;
 
 export function supportsManualCompaction(agent: string): boolean {
-  return agent === "claude" || agent === "codex" || agent === "pi";
+  return agent === "claude" || agent === "codex" || agent === "opencode" || agent === "pi";
 }
 
 /**

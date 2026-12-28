@@ -29,6 +29,7 @@ const meta = JSON.parse(readFileSync(join(root, "fixture-owned.json"), "utf8")) 
   identity: string;
   oldVersion: string;
   newVersion: string;
+  startupDelayMs?: number;
 };
 assert(basename(dirname(root)).startsWith("orc-update-e2e-"));
 assert(/^orc-update-fixture-[a-f0-9]+$/.test(meta.identity));
@@ -389,11 +390,18 @@ try {
   );
   await identity(meta.oldVersion);
   queue(meta.oldVersion, "install");
-  await until(
+  const ready = await until(
     "new packaged window",
     () => events().find((e) => e.event === "window-ready" && e.version === meta.newVersion),
     180_000,
   );
+  let startupMs: number | undefined;
+  if (meta.startupDelayMs) {
+    const started = events().find((e) => e.event === "started" && e.version === meta.newVersion);
+    assert(started, "Candidate launch was not recorded");
+    startupMs = Number(ready.at) - Number(started.at);
+    assert(startupMs >= meta.startupDelayMs, "The delayed daemon startup was not exercised");
+  }
   const next = await identity(meta.newVersion);
   if (process.platform === "darwin") {
     await until(
@@ -431,6 +439,7 @@ try {
     from: meta.oldVersion,
     to: meta.newVersion,
     realPackagedInstaller: true,
+    startupMs,
     explicitInstallRequired: true,
     ...(process.platform === "darwin"
       ? { windowCloseKeepsDaemon: true, activationShowsWindow: true }

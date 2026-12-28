@@ -1,4 +1,4 @@
-import { agentForSessionBackend } from "@orc/core/coding-agents";
+import { agentForSessionBackend } from "@orcai/core/coding-agents";
 import type { LiveSession } from "@/api/client";
 import { formatTokenCount } from "./token-count";
 

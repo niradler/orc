@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { OrcConfig } from "@orc/core/config";
+import type { OrcConfig } from "@orcai/core/config";
 import { validateVector } from "./vector.js";
 
 export type EmbeddingConfig = OrcConfig["knowledge"]["embedding"];

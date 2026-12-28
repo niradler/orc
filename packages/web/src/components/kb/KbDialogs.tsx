@@ -6,7 +6,7 @@ import {
   type KbDigestSchedule,
   type KbDocument,
   type KnowledgeBase,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileText, FolderOpen, Trash2, Upload, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -412,7 +412,7 @@ export function KbSettingsDialog({
       <ConfirmDialog
         open={confirming}
         title="Delete knowledge base"
-        description={`Delete "${kb.name}" with its ${kb.document_count} documents, revisions and uploaded files? Registered folders on disk are not touched.`}
+        description={`Delete "${kb.name}" permanently, including ${kb.document_count} active documents, all Trash, revisions and uploaded files? Registered folders on disk are not touched.`}
         isPending={action.pending}
         onCancel={() => setConfirming(false)}
         onConfirm={async () => {
@@ -1073,6 +1073,8 @@ export function DigestDialog({
   const [schedule, setSchedule] = useState(() =>
     scheduleForm(digest?.schedule ?? { type: "cron", cron: KB_DIGEST_DEFAULT_CRON }),
   );
+  const [minItems, setMinItems] = useState(String(digest?.min_items ?? 1));
+  const [maxAge, setMaxAge] = useState(String(digest?.max_age_minutes ?? 1440));
   useEffect(() => {
     if (instructions === null && template.data) setInstructions(template.data.instructions);
   }, [instructions, template.data]);
@@ -1088,6 +1090,7 @@ export function DigestDialog({
         instructions: instructions?.trim() ?? "",
         ...(chosen ? { backend: chosen } : {}),
         schedule: cron ? { type: "cron", cron } : { type: "manual" },
+        ...(cron ? { min_items: Number(minItems), max_age_minutes: Number(maxAge) } : {}),
       }),
     );
     if (!saved) return;
@@ -1105,6 +1108,42 @@ export function DigestDialog({
           </p>
         )}
         <ScheduleFields value={schedule} onChange={setSchedule} />
+        {schedule.plan !== "manual" && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label="Minimum items"
+              help="Count new session summaries and memory changes together. A pending comment always qualifies at the next check. Manual runs ignore these limits."
+              helpTestId="kb-digest-min-help"
+            >
+              <Input
+                type="number"
+                required
+                min={1}
+                max={30}
+                aria-label="Minimum items"
+                data-testid="kb-digest-min-items"
+                value={minItems}
+                onChange={(e) => setMinItems(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Max age (min)"
+              help="At the next scheduled check, run even with fewer items if the oldest has reached this age. 1,440 minutes is one day."
+              helpTestId="kb-digest-age-help"
+            >
+              <Input
+                type="number"
+                required
+                min={1}
+                max={10080}
+                aria-label="Maximum age in minutes"
+                data-testid="kb-digest-max-age"
+                value={maxAge}
+                onChange={(e) => setMaxAge(e.target.value)}
+              />
+            </Field>
+          </div>
+        )}
         <BackendPicker
           value={backend}
           onChange={setChosenBackend}

@@ -1,4 +1,4 @@
-import type { HumanRequestSnoozeInput } from "@orc/core/human-requests";
+import type { HumanRequestSnoozeInput } from "@orcai/core/human-requests";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ArrowLeft, BellRing, Clock, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";

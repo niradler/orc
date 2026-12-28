@@ -1,5 +1,6 @@
-import type { PreviewBrowserState } from "@orc/core/desktop-preview";
+import type { PreviewBrowserState } from "@orcai/core/desktop-preview";
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 import { mockPreviewBridge } from "./_preview-demo";
 import { HOME, mockSessionHome } from "./_session-home-demo";
@@ -192,6 +193,54 @@ test("recording remains available without file-opening controls", async ({ page 
   await page.screenshot({ path: info.outputPath("browser-recording-status.png") });
 });
 
+test("browser data dialog imports non-cookie data and fills saved logins", async ({
+  page,
+}, info) => {
+  await mockSessionHome(page);
+  await mockPreviewBridge(page, browserPage);
+  await page.goto(`${CHAT_PAGE}&inspector=browser`);
+  const dialog = page.getByTestId("browser-data-dialog");
+  await page.getByTestId("preview-browser-options").click();
+  await page.getByTestId("preview-browser-import").click();
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId("preview-display-settings")).toHaveCount(0);
+  await dialog.getByTestId("browser-import-stores").click();
+  await dialog.getByLabel("Source browser profile").selectOption({ label: "Chrome · Default" });
+  await expect(dialog.getByTestId("browser-import-store-blocked")).toBeVisible();
+  await expect(dialog.getByTestId("browser-import-data-bookmarks")).toBeChecked();
+  await expect(dialog.getByTestId("browser-import-data-history")).toBeChecked();
+  await expect(dialog.getByTestId("browser-import-data-passwords")).toBeChecked();
+  await dialog.getByTestId("browser-import-data-transfer").click();
+  await expect(
+    dialog
+      .getByTestId("browser-import-panel")
+      .getByRole("status")
+      .filter({ hasText: "Imported 1 bookmarks" }),
+  ).toContainText("Imported 1 bookmarks, 1 history entries, 1 saved passwords; skipped 0.");
+  await dialog.getByTestId("browser-data-tab-bookmarks").click();
+  await expect(dialog.getByTestId("browser-data-bookmark-open")).toContainText("Docs");
+  await dialog.getByTestId("browser-data-bookmark-open").click();
+  await expect(dialog).toHaveCount(0);
+  const commands = () =>
+    page.evaluate(
+      () => (window as Window & { __previewCommands?: unknown[][] }).__previewCommands ?? [],
+    );
+  await expect
+    .poll(commands)
+    .toContainEqual(["open", expect.any(String), "https://docs.example.com/"]);
+  await page.getByTestId("preview-browser-options").click();
+  await page.getByTestId("preview-browser-import").click();
+  await dialog.getByTestId("browser-data-tab-logins").click();
+  await expect(dialog.getByTestId("browser-data-logins")).toContainText("https://docs.example.com");
+  await expect(dialog.getByTestId("browser-data-logins")).not.toContainText("plain-secret");
+  await page.screenshot({ path: info.outputPath("browser-data-dialog.png") });
+  await dialog.getByTestId("browser-data-fill").click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(commands)
+    .toContainEqual(["fillLogin", HOME.chatA, "55555555-5555-4555-8555-555555555555"]);
+});
+
 test.describe("one chat panel at 1440px", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -307,7 +356,7 @@ test.describe("side chat scope", () => {
     // which has no inspector and no Browser entry point.
     for (let i = 0; i < 6 && new URL(page.url()).pathname === "/chat"; i++) await page.goBack();
     await expect(page).toHaveURL(/\/activity\?project=all$/);
-    await page.getByTestId("chat-open-button").click();
+    await openChatSurface(page);
     await expect(page.getByTestId("chat-panel")).toBeVisible();
     await expect(page.getByTestId("session-inspector")).toHaveCount(0);
     await expect(page.getByTestId("chat-preview-toggle")).toHaveCount(0);

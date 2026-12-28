@@ -54,7 +54,6 @@ export function CreateTaskDialog({
   const createTask = useCreateTask();
   const queryClient = useQueryClient();
   const { data: backends } = useBackends();
-  const { data: flows } = useFlows();
   const [savedId, setSavedId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [launchError, setLaunchError] = useState("");
@@ -66,6 +65,7 @@ export function CreateTaskDialog({
   const [dueAt, setDueAt] = useState("");
   const [tags, setTags] = useState("");
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
+  const { data: flows } = useFlows(projectId ? { project_id: projectId } : undefined);
   const [author, setAuthor] = useState("");
   const [skillName, setSkillName] = useState("");
   const [agentBackend, setAgentBackend] = useState(USE_DEFAULT_BACKEND);
@@ -329,7 +329,12 @@ export function CreateTaskDialog({
                       onChange={setAgentBackend}
                       testId="new-task-backend"
                     />
-                    <FlowPicker value={flowName} onChange={setFlowName} testId="new-task-flow" />
+                    <FlowPicker
+                      value={flowName}
+                      onChange={setFlowName}
+                      testId="new-task-flow"
+                      projectId={projectId || undefined}
+                    />
                   </fieldset>
                 </FormStepPanel>
                 <FormStepPanel steps={steps} id="advanced" className="space-y-4">

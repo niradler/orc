@@ -1,9 +1,9 @@
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { type ExecHost, execHostFor, resolveExecHost } from "@orc/core/exec-host";
-import { githubIssueWebUrl, githubPullReference } from "@orc/core/github-sync";
-import { gitRunner } from "@orc/core/session-dir";
-import { getSqlite } from "@orc/db/client";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { type ExecHost, execHostFor, resolveExecHost } from "@orcai/core/exec-host";
+import { githubIssueWebUrl, githubPullReference } from "@orcai/core/github-sync";
+import { gitRunner } from "@orcai/core/session-dir";
+import { getSqlite } from "@orcai/db/client";
 import { branchPulls, githubAuth, githubRemote } from "../git/github.js";
 import { knownWorktrees } from "../git/registry.js";
 

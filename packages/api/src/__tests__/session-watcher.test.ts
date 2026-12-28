@@ -3,9 +3,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostRuntime, LOCAL_HOST, SshError } from "@orc/core/exec-host";
-import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orc/core/usage";
-import { getSqlite } from "@orc/db/client";
+import { hostRuntime, LOCAL_HOST, SshError } from "@orcai/core/exec-host";
+import { sessionTitlePrefix } from "@orcai/core/home";
+import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, startSessionWatcher, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter, registryRecord } from "../sessions/claude.js";
@@ -33,6 +34,23 @@ let app: ReturnType<typeof createApp>;
 const root = mkdtempSync(join(tmpdir(), "orc-sessions-"));
 const registry = join(root, "registry");
 mkdirSync(registry);
+
+test("Claude discovery excludes ephemeral title helpers while they are live", async () => {
+  const dir = join(root, "title-registry");
+  mkdirSync(dir);
+  for (const [sessionId, cwd] of [
+    ["helper", `${sessionTitlePrefix()}Abcd12`],
+    ["interactive", join(root, "orc-session-title-Abcd12")],
+  ]) {
+    writeFileSync(
+      join(dir, `${sessionId}.json`),
+      JSON.stringify({ sessionId, cwd, pid: process.pid, status: "running" }),
+    );
+  }
+  const adapter = claudeAdapter({ registry: dir, desktop: null, projects: null });
+  expect((await adapter.list(new Map())).map((entry) => entry.externalId)).toEqual(["interactive"]);
+});
+
 const SESSION_ID = "33583f12-72b3-4edf-a18d-8616b7d10723";
 const DEAD_PID = 2_000_000_000;
 const claude = () => claudeAdapter({ registry, desktop: null, projects: null });
@@ -59,8 +77,8 @@ const storedStatus = (sessionId: string) =>
     )
     .get(sessionId)?.status;
 
-async function live(opts: { active?: boolean; agent?: string } = {}) {
-  const q = `active=${opts.active ?? true}${opts.agent ? `&agent=${opts.agent}` : ""}&limit=1000`;
+async function live(opts: { active?: boolean; agent?: string; children?: boolean } = {}) {
+  const q = `active=${opts.active ?? true}${opts.agent ? `&agent=${opts.agent}` : ""}${opts.children ? "&include_children=true" : ""}&limit=1000`;
   const res = await req(app, "GET", `/sessions/live?${q}`);
   expect(res.status).toBe(200);
   return (await res.json()).sessions as Row[];
@@ -89,6 +107,79 @@ afterAll(async () => {
 }, 25_000);
 
 describe("claude adapter: live registry", () => {
+  test("should wait for a transcript before discovering an sdk-cli session", async () => {
+    const dir = join(root, "sdk-registry");
+    const projects = join(root, "sdk-projects");
+    mkdirSync(dir);
+    mkdirSync(projects);
+    for (const sessionId of ["one-shot", "persistent"]) {
+      writeFileSync(
+        join(dir, `${sessionId}.json`),
+        JSON.stringify({
+          sessionId,
+          cwd: root,
+          pid: process.pid,
+          entrypoint: "sdk-cli",
+          status: "busy",
+        }),
+      );
+    }
+    const adapter = claudeAdapter({ registry: dir, desktop: null, projects });
+    await runSync([adapter], { force: true });
+    expect(storedStatus("one-shot")).toBeUndefined();
+    expect(storedStatus("persistent")).toBeUndefined();
+    const known = new Map([["persistent", { lastActivityMs: 0, tokensUsed: null }]]);
+    expect((await adapter.list(known)).map((row) => row.externalId)).toEqual(["persistent"]);
+    writeFileSync(
+      join(projects, "persistent.jsonl"),
+      `${JSON.stringify({ type: "user", message: { content: "Hello" } })}\n`,
+    );
+    const rows = await adapter.list(new Map());
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      externalId: "persistent",
+      status: "running",
+      transcriptPath: join(projects, "persistent.jsonl"),
+    });
+  });
+
+  test("should recover a saved SDK conversation after its registry entry disappears", async () => {
+    const dir = join(root, "short-sdk-registry");
+    const projects = join(root, "short-sdk-projects");
+    mkdirSync(dir);
+    mkdirSync(projects);
+    const adapter = claudeAdapter({ registry: dir, desktop: null, projects });
+    const registryPath = join(dir, "short.json");
+    writeFileSync(
+      registryPath,
+      JSON.stringify({
+        sessionId: "short",
+        cwd: root,
+        pid: process.pid,
+        entrypoint: "sdk-cli",
+        status: "busy",
+      }),
+    );
+    expect(await adapter.list(new Map())).toEqual([]);
+    unlinkSync(registryPath);
+    expect(await adapter.list(new Map(), new Set([registryPath]))).toEqual([]);
+    const saved = join(projects, "short.jsonl");
+    const unrelated = join(projects, "unrelated.jsonl");
+    const line = `${JSON.stringify({ type: "user", message: { content: "Saved conversation" } })}\n`;
+    writeFileSync(saved, line);
+    writeFileSync(unrelated, line);
+    const rows = await adapter.list(new Map(), new Set([saved, unrelated]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      externalId: "short",
+      status: "stopped",
+      title: "Saved conversation",
+      cwd: root,
+      transcriptPath: saved,
+    });
+    expect(rows[0]?.pid).toBeUndefined();
+  });
+
   test("a busy registry file becomes a running session", async () => {
     writeEntry(process.pid, SESSION_ID, "busy");
     await runSync([claude()], { force: true });
@@ -237,16 +328,115 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
       { force: true },
     );
 
-    const all = await live({ active: false });
+    const all = await live({ active: false, children: true });
     const idOf = (cliId: string) => all.find((r) => r.session_id === cliId)?.id;
+    const nativeParent = (cliId: string) => all.find((r) => r.session_id === cliId)?.parent_id;
     const spawnedFrom = (cliId: string) => all.find((r) => r.session_id === cliId)?.spawned_from_id;
     expect(idOf("spawn-root")).toBeDefined();
-    expect(spawnedFrom("spawn-root")).toBeNull();
+    // A provider launch is an independent conversation. It grants no ORC control.
+    expect(nativeParent("spawn-root")).toBeNull();
+    expect(nativeParent("spawn-child")).toBeNull();
+    expect(nativeParent("spawn-grand")).toBeNull();
+    expect(nativeParent("spawn-orphan")).toBeNull();
+    expect(nativeParent("spawn-bad")).toBeNull();
     expect(spawnedFrom("spawn-child")).toBe(idOf("spawn-root"));
     expect(spawnedFrom("spawn-grand")).toBe(idOf("spawn-child"));
     expect(spawnedFrom("spawn-orphan")).toBeNull();
     expect(spawnedFrom("spawn-bad")).toBeNull();
-    expect(all.find((r) => r.session_id === "spawn-child")?.parent_id).toBeNull();
+    const starter = idOf("spawn-root")!;
+    const child = idOf("spawn-child")!;
+    const get = async (path: string) => {
+      const res = await req(app, "GET", "/sessions/live/" + path);
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    expect((await live({ active: false })).find((s) => s.id === child)?.spawned_from_id).toBe(
+      starter,
+    );
+    expect((await get("list?scope=native")).sessions).toContainEqual(
+      expect.objectContaining({ session_id: child, parent_session_id: starter }),
+    );
+    expect((await get(child + "/status")).parent_session_id).toBe(starter);
+    expect((await get(starter + "/status")).children).toContain(child);
+    expect((await get(starter + "/children")).sessions).toContainEqual(
+      expect.objectContaining({ session_id: child }),
+    );
+    expect((await get(starter + "/subagents")).subagents).toHaveLength(0);
+    expect((await get(child + "/lineage")).parent.id).toBe(starter);
+    expect((await get(starter + "/lineage")).children).toContainEqual(
+      expect.objectContaining({ id: child }),
+    );
+    expect(
+      (
+        await req(app, "POST", `/sessions/live/${child}/stop`, undefined, {
+          "X-ORC-Session": starter,
+        })
+      ).status,
+    ).toBe(403);
+    const db = getSqlite();
+    expect(
+      db.query("SELECT spawned_from_session_id FROM gateway_sessions WHERE id=?").get(child),
+    ).toEqual({ spawned_from_session_id: null });
+    db.query(`INSERT INTO gateway_sessions(id,chat_id,backend,mode,status,execution_host,runtime_session_id)
+      SELECT 'other-spawn-root',chat_id,backend,mode,status,'other-host',runtime_session_id FROM gateway_sessions WHERE id=?`).run(
+      starter,
+    );
+    expect((await get("list?parent=other-spawn-root")).sessions).toHaveLength(0);
+    expect((await get("list?parent=" + starter)).sessions).toContainEqual(
+      expect.objectContaining({ session_id: child }),
+    );
+    expect((await get(child + "/status")).parent_session_id).toBe(starter);
+    db.query("UPDATE gateway_sessions SET display_title='Renamed' WHERE id=?").run(starter);
+    expect((await get(child + "/lineage")).parent).toMatchObject({ id: starter, title: "Renamed" });
+    db.query(
+      "UPDATE gateway_sessions SET native_starter_id=NULL, parent_session_id='spawn-root' WHERE id=?",
+    ).run(child);
+    const adapter = claudeAdapter({
+      registry: join(root, "empty-registry"),
+      desktop: join(root, "desktop-spawn"),
+      projects: join(root, "desktop-spawn-projects"),
+    });
+    await runSync([adapter], { force: true });
+    await runSync([adapter], { force: true });
+    expect((await live({ active: false })).find((s) => s.id === child)).toMatchObject({
+      parent_id: null,
+      spawned_from_id: starter,
+    });
+    db.exec(
+      "INSERT INTO projects(id,name) VALUES ('locked-demo','Desktop demo'); INSERT INTO assistant_bindings(instance_id,project_id) VALUES('fixture','locked-demo')",
+    );
+    db.query("UPDATE gateway_sessions SET status='running' WHERE id=?").run(child);
+    expect((await get(starter + "/status")).working_children).toBe(1);
+    db.query("UPDATE gateway_sessions SET hidden_at=unixepoch() WHERE id=?").run(child);
+    expect((await get(starter + "/status")).working_children).toBe(0);
+    db.query("UPDATE gateway_sessions SET hidden_at=NULL,project_id='locked-demo' WHERE id=?").run(
+      child,
+    );
+    expect((await get(starter + "/status")).working_children).toBe(0);
+    db.query("UPDATE gateway_sessions SET project_id='locked-demo' WHERE id=?").run(starter);
+    const blocked = { "X-ORC-Session": "other-spawn-root" };
+    for (const path of ["?active=false", "/list", "/search?q=Renamed"]) {
+      const response = await req(app, "GET", "/sessions/live" + path, undefined, blocked);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body.includes(starter) || body.includes(child)).toBe(false);
+    }
+    expect((await req(app, "GET", "/sessions/live/" + child, undefined, blocked)).status).toBe(403);
+    for (const path of [
+      child + "/lineage",
+      starter + "/lineage",
+      child + "/status",
+      starter + "/children",
+    ]) {
+      const response = await req(app, "GET", "/sessions/live/" + path, undefined, blocked);
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("Renamed");
+    }
+    expect((await get(child + "/lineage")).parent.id).toBe(starter);
+    db.query("UPDATE gateway_sessions SET hidden_at=unixepoch() WHERE id=?").run(starter);
+    expect((await get(child + "/lineage")).parent).toBeNull();
+    expect((await get(child + "/status")).parent_session_id).toBeNull();
+    expect((await live({ active: false })).find((s) => s.id === child)?.spawned_from_id).toBeNull();
   });
 
   test("desktop metadata becomes an ended session with summary and de-duplicated tokens", async () => {
@@ -645,7 +835,7 @@ describe("claude adapter: missing transcript", () => {
 });
 
 describe("usage indexing backlog", () => {
-  test("drains more than one queue batch through follow-up syncs", async () => {
+  test("drains more than one queue batch through follow-up syncs of that backend only", async () => {
     const total = 45;
     const base = Math.floor(Date.now() / 1000) * 1000;
     const adapter: SessionAdapter = {
@@ -689,7 +879,16 @@ describe("usage indexing backlog", () => {
           };
         }),
     };
-    const stop = startSessionWatcher({ adapters: [adapter], registryDir: null });
+    let idleLists = 0;
+    const idle: SessionAdapter = {
+      backend: "opencode",
+      minIntervalMs: 60_000,
+      list: async () => {
+        idleLists++;
+        return [];
+      },
+    };
+    const stop = startSessionWatcher({ adapters: [adapter, idle], registryDir: null });
     let indexed = 0;
     try {
       for (let attempt = 0; attempt < 100 && indexed < total; attempt++) {
@@ -707,6 +906,7 @@ describe("usage indexing backlog", () => {
       stop();
     }
     expect(indexed).toBe(total);
+    expect(idleLists).toBe(1);
   }, 15_000);
 });
 
@@ -1059,4 +1259,140 @@ test("duplicate thread ids across Codex homes keep the first home's record", asy
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+describe("incremental discovery", () => {
+  test("a change to one transcript re-reads only that file", async () => {
+    const base = join(root, "incremental");
+    const projects = join(base, "projects");
+    const sessions = join(base, "sessions");
+    mkdirSync(join(projects, "-repo"), { recursive: true });
+    mkdirSync(sessions);
+    const ids = ["0f2b1c3e-1111-4a1a-9a1a-000000000001", "0f2b1c3e-2222-4a1a-9a1a-000000000002"];
+    const transcript = (id: string) => join(projects, "-repo", `${id}.jsonl`);
+    const title = (id: string, value: string) =>
+      writeFileSync(
+        transcript(id),
+        `${JSON.stringify({ type: "custom-title", customTitle: value })}\n`,
+        {
+          flag: "a",
+        },
+      );
+    ids.forEach((id, index) => {
+      writeFileSync(
+        join(sessions, `${DEAD_PID + index}.json`),
+        JSON.stringify({ pid: DEAD_PID + index, sessionId: id, cwd: "/tmp/repo" }),
+      );
+      title(id, `first ${index}`);
+    });
+    const local = hostRuntime(LOCAL_HOST);
+    const calls = { listFiles: 0, stat: [] as string[] };
+    const runtime = Object.assign(Object.create(local), {
+      listFiles: (path: string, max?: number) => {
+        calls.listFiles++;
+        return local.listFiles(path, max);
+      },
+      stat: (path: string) => {
+        calls.stat.push(path);
+        return local.stat(path);
+      },
+    });
+    const adapter = claudeAdapter({ registry: sessions, desktop: null, projects }, runtime);
+    const titles = async (changed?: ReadonlySet<string>) =>
+      Object.fromEntries(
+        (await adapter.list(new Map(), changed)).map((record) => [record.externalId, record.title]),
+      );
+    expect(await titles()).toEqual({
+      [ids[0] as string]: "first 0",
+      [ids[1] as string]: "first 1",
+    });
+    await Bun.sleep(20);
+    for (const [index, id] of ids.entries()) title(id, `second ${index}`);
+    calls.listFiles = 0;
+    calls.stat = [];
+    expect(await titles(new Set([transcript(ids[0] as string)]))).toEqual({
+      [ids[0] as string]: "second 0",
+      [ids[1] as string]: "first 1",
+    });
+    expect(calls).toEqual({ listFiles: 0, stat: [transcript(ids[0] as string)] });
+    expect(await titles()).toEqual({
+      [ids[0] as string]: "second 0",
+      [ids[1] as string]: "second 1",
+    });
+  });
+
+  test("a Cursor change finds the workspace folder of a composer created after the last full pass", async () => {
+    const user = join(root, "cursor-incremental", "User");
+    const stateDb = join(user, "globalStorage", "state.vscdb");
+    mkdirSync(join(user, "globalStorage"), { recursive: true });
+    const global = new Database(stateDb);
+    global.exec("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)");
+    const workspace = (hash: string, folder: string, id: string) => {
+      const dir = join(user, "workspaceStorage", hash);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "workspace.json"), JSON.stringify({ folder: `file://${folder}` }));
+      const db = new Database(join(dir, "state.vscdb"));
+      db.exec("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)");
+      db.prepare("INSERT INTO ItemTable VALUES (?, ?)").run(
+        "composer.composerData",
+        JSON.stringify({ allComposers: [{ composerId: id }] }),
+      );
+      db.close();
+      global
+        .prepare("INSERT INTO cursorDiskKV VALUES (?, ?)")
+        .run(`composerData:${id}`, JSON.stringify({ name: id, createdAt: 1, lastUpdatedAt: 1 }));
+    };
+    workspace("first", "/tmp/cursor-first", "composer-first");
+    const adapter = cursorAdapter({ projects: null, stateDb });
+    const folders = async (changed?: ReadonlySet<string>) =>
+      Object.fromEntries(
+        (await adapter.list(new Map(), changed)).map((record) => [record.externalId, record.cwd]),
+      );
+    expect(await folders()).toEqual({ "composer-first": "/tmp/cursor-first" });
+    workspace("second", "/tmp/cursor-second", "composer-second");
+    global.close();
+    expect(await folders(new Set([stateDb]))).toEqual({
+      "composer-first": "/tmp/cursor-first",
+      "composer-second": "/tmp/cursor-second",
+    });
+  });
+
+  test("the watcher hands changed paths to the adapter that owns them", async () => {
+    const watched = join(root, "routed");
+    mkdirSync(watched);
+    const seen: { backend: string; changed: string[] | null }[] = [];
+    const recording = (backend: string): SessionAdapter => ({
+      backend,
+      minIntervalMs: 0,
+      list: async (_known, changed) => {
+        const paths = changed && [...changed].filter((path) => path !== watched).sort();
+        if (!paths || paths.length) seen.push({ backend, changed: paths ?? null });
+        return [];
+      },
+    });
+    const files = ["a.json", "b.json", "c.json"].map((name) => join(watched, name));
+    const stop = startSessionWatcher({
+      adapters: [recording("claude"), recording("codex")],
+      registryDir: watched,
+    });
+    try {
+      for (let i = 0; i < 50 && seen.length < 2; i++) await Bun.sleep(50);
+      expect(seen).toEqual([
+        { backend: "claude", changed: null },
+        { backend: "codex", changed: null },
+      ]);
+      await Bun.sleep(300);
+      seen.length = 0;
+      for (const file of files) writeFileSync(file, "{}");
+      for (let i = 0; i < 60; i++) {
+        await Bun.sleep(50);
+        if (new Set(seen.flatMap((entry) => entry.changed ?? [])).size === files.length) break;
+      }
+    } finally {
+      stop();
+    }
+    expect(seen.every((entry) => entry.backend === "claude" && entry.changed !== null)).toBe(true);
+    expect(new Set(seen.flatMap((entry) => entry.changed ?? []))).toEqual(new Set(files));
+    expect(seen.length).toBeLessThanOrEqual(2);
+  });
 });

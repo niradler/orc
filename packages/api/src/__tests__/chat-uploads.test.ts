@@ -7,9 +7,9 @@ import {
   type AgentSession,
   createBackend,
   registerBackend,
-} from "@orc/agent-runtime";
-import type { ChatEvent, ChatThread } from "@orc/core/chat";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/agent-runtime";
+import type { ChatEvent, ChatThread } from "@orcai/core/chat";
+import { getSqlite } from "@orcai/db/client";
 import { setupTestApp, teardownTestApp } from "./helpers";
 
 const home = mkdtempSync(join(tmpdir(), "orc-upload-api-"));

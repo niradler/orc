@@ -1,6 +1,6 @@
 # porc: ORC inside Pi
 
-`@orc/pi` is a [Pi](https://pi.dev) package that makes [ORC](https://github.com/niradler/orc)
+`@orcai/pi` is a [Pi](https://pi.dev) package that makes [ORC](https://github.com/niradler/orc)
 the engine of a Pi setup. Install it once to get:
 
 - Memories, skills and project context, read from and written to ORC.
@@ -43,7 +43,7 @@ skills, prompts and extensions keep loading as usual.
 ## Install
 
 ```bash
-pi install npm:@orc/pi      # or, from a checkout: pi install ./packages/pi
+pi install npm:@orcai/pi      # or, from a checkout: pi install ./packages/pi
 ```
 
 Start Pi in a repository and run `/orc`.

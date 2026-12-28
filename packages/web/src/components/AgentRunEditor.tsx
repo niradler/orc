@@ -1,5 +1,5 @@
-import type { AgentPermission, AgentRun } from "@orc/core/agent-run";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import type { AgentPermission, AgentRun } from "@orcai/core/agent-run";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { api } from "@/api/client";
@@ -7,6 +7,7 @@ import { HelpPopover } from "@/components/HelpPopover";
 import { useEnabledAgents } from "@/hooks/useAgents";
 import { useBackends } from "@/hooks/useBackends";
 import { agentEffortChoices, agentEffortValue, withAgentEffort } from "@/lib/composer-chips";
+import { modelCatalogQuery } from "@/lib/model-catalog-query";
 
 type Run = Pick<AgentRun, "agent" | "model" | "profile" | "options" | "permissions">;
 
@@ -51,7 +52,7 @@ export function AgentRunEditor<T extends Run>({
     queryKey: ["chat-models", value.agent],
     queryFn: () => api.chat.models(value.agent),
     enabled: custom,
-    staleTime: 60_000,
+    ...modelCatalogQuery,
   });
   const settings = ChatSettingsSchema.parse({
     agent: custom ? value.agent : "codex",
@@ -144,12 +145,17 @@ export function AgentRunAccessFields({
   testId,
   help,
 }: {
-  value: Pick<Run, "profile" | "permissions">;
+  value: Pick<Run, "agent" | "profile" | "permissions">;
   onChange: (patch: Partial<Run>) => void;
   testId: string;
   help: string;
 }) {
   const profiles = useQuery({ queryKey: ["agents"], queryFn: () => api.agents.list() });
+  const { data: backends } = useBackends();
+  const backendName = value.agent === "default" ? backends?.default_backend : value.agent;
+  const readOnlyUnsupported =
+    !!backends &&
+    !backends.backends.find((backend) => backend.name === backendName)?.tool_allowlist;
   return (
     <>
       <Field label="Persona (agent profile)" id={`${testId}-profile`}>
@@ -186,8 +192,8 @@ export function AgentRunAccessFields({
           onChange={(e) => onChange({ permissions: e.target.value as AgentPermission })}
         >
           {Object.entries(permissionLabels).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
+            <option key={key} value={key} disabled={key === "read_only" && readOnlyUnsupported}>
+              {key === "read_only" && readOnlyUnsupported ? `${label} (unsupported)` : label}
             </option>
           ))}
         </select>

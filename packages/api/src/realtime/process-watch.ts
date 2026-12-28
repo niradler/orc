@@ -1,5 +1,5 @@
-import { type ExecHost, hostSpawn } from "@orc/core/exec-host";
-import { createLogger } from "@orc/core/logger";
+import { type ExecHost, hostSpawn } from "@orcai/core/exec-host";
+import { createLogger } from "@orcai/core/logger";
 
 const logger = createLogger("api:process-watch");
 const WAIT_PROCESS = `
@@ -20,7 +20,7 @@ except ProcessLookupError:
     pass
 `;
 
-const WINDOWS_POLL_MS = 1_000;
+const LOCAL_POLL_MS = 1_000;
 
 export function localProcessAlive(pid: number): boolean {
   try {
@@ -36,16 +36,15 @@ function pollLocalProcessExit(pid: number, onExit: () => void): () => void {
     if (localProcessAlive(pid)) return;
     clearInterval(timer);
     onExit();
-  }, WINDOWS_POLL_MS);
+  }, LOCAL_POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);
 }
 
 export function watchProcessExit(host: ExecHost, pid: number, onExit: () => void): () => void {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new RangeError("Invalid process id");
-  // Windows has no pidfd/kqueue and a watcher process per session would open a console window.
-  if (host.kind === "local" && process.platform === "win32")
-    return pollLocalProcessExit(pid, onExit);
+  // A signal-zero check avoids keeping a Python interpreter per local session.
+  if (host.kind === "local") return pollLocalProcessExit(pid, onExit);
   let stopped = false;
   let stop: (() => void) | undefined;
   const run = async (): Promise<void> => {

@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { ORC_HANDOFF_PREAMBLE } from "@orcai/core/chat-context";
 import {
   type HostRuntime,
   hostAlias,
@@ -8,10 +9,10 @@ import {
   LOCAL_HOST,
   projectHostKey,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { projectForFolder } from "@orc/core/project-path";
-import { getDb, getSqlite } from "@orc/db/client";
-import { projects } from "@orc/db/schema";
+} from "@orcai/core/exec-host";
+import { projectForFolder } from "@orcai/core/project-path";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { projects } from "@orcai/db/schema";
 import type { KnownSession, SessionRecord, SessionStatus } from "./types.js";
 
 export const LIVE_CHAT_ID = "__live-sessions__";
@@ -66,6 +67,7 @@ export function oneLine(text: string, max: number): string {
 
 export function promptText(text: string | null | undefined): string {
   const plain = stripVTControlCharacters(text ?? "")
+    .replace(ORC_HANDOFF_PREAMBLE, "")
     .replace(
       /<(system-reminder|ide_opened_file|ide_selection|local-command-stdout|local-command-stderr|local-command-caveat|command-message)>[\s\S]*?<\/\1>/g,
       "",
@@ -104,6 +106,16 @@ let cachedFoldersHost: string | null = null;
 let foldersInFlight: Promise<FolderRow[]> | null = null;
 let cachedProjectsAt = 0;
 const PROJECT_ROWS_TTL_MS = 30_000;
+const MAX_FOLDER_LOOKUPS = 4096;
+
+// Sessions can visit new worktrees indefinitely without a project edit.
+function rememberFolder(cache: Map<string, string | null>, key: string, value: string | null) {
+  cache.set(key, value);
+  if (cache.size > MAX_FOLDER_LOOKUPS) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
 
 /** Project folders, remotes and worktree roots change together; drop every derived lookup. */
 export function invalidateProjectFolderCache(): void {
@@ -225,7 +237,7 @@ export async function repoRootFor(cwd: string, runtime: HostRuntime): Promise<st
   } catch {
     root = null;
   }
-  repoRootByCwd.set(key, root);
+  rememberFolder(repoRootByCwd, key, root);
   return root;
 }
 
@@ -277,6 +289,12 @@ export async function projectIdFor(
   if (!rows.length) return null;
   const folders = await projectFolders(rows, runtime, defaultHost);
   let id = projectForFolder(cwd, folders)?.id ?? null;
+  // Historical sessions outlive their worktrees. Direct scope matches still
+  // apply, but neither Git lookup can run in a missing local directory.
+  if (!id && runtime.host.kind === "local" && !(await runtime.isDirectory(cwd))) {
+    rememberFolder(projectByCwd, key, null);
+    return null;
+  }
   if (!id && folders.length > 0) {
     const root = await repoRootFor(cwd, runtime);
     if (root) id = projectForFolder(root, folders)?.id ?? null;
@@ -292,6 +310,6 @@ export async function projectIdFor(
       id = null;
     }
   }
-  projectByCwd.set(key, id);
+  rememberFolder(projectByCwd, key, id);
   return id;
 }

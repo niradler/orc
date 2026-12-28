@@ -1,4 +1,4 @@
-import type { IntegrationToolResult } from "@orc/sdk/types";
+import type { IntegrationToolResult } from "@orcai/sdk/types";
 import { useId, useState } from "react";
 import {
   Availability,

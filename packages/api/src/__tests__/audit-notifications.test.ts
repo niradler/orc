@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { AuditLog, cleanupAuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
-import { NotificationStore } from "@orc/db/notifications";
+import { AuditLog, cleanupAuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
+import { NotificationStore } from "@orcai/db/notifications";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;

@@ -38,6 +38,11 @@ describe("daemon install binary path guard", () => {
 });
 
 describe("macOS launchd agent", () => {
+  test("escapes XML characters in the executable path", () => {
+    const plist = launchdPlist("/Applications/R&D <Tools>/orc");
+    expect(plist).toContain("<string>/Applications/R&amp;D &lt;Tools&gt;/orc</string>");
+  });
+
   test("restarts a crash but stays stopped after a clean daemon stop", () => {
     const plist = launchdPlist("/usr/local/bin/orc");
     // KeepAlive: true would respawn the daemon the moment `orc daemon stop`

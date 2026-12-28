@@ -20,8 +20,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { changes } from "@orc/core/changes";
-import type { KbDoclingState } from "@orc/core/kb";
+import { changes } from "@orcai/core/changes";
+import type { KbDoclingState } from "@orcai/core/kb";
 import script from "./docling_parse.py" with { type: "text" };
 
 export const DOCLING_PARSER_ID = "docling";

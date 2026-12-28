@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getSqlite } from "@orc/db/client";
+import { getSqlite } from "@orcai/db/client";
 import {
   readSetupAgents,
   type SetupAgentStatus,

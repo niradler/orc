@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { OrcConfig } from "@orc/core/config";
-import { type KbParserInfo, type ParsedDocument, ParsedDocumentSchema } from "@orc/core/kb";
+import type { OrcConfig } from "@orcai/core/config";
+import { type KbParserInfo, type ParsedDocument, ParsedDocumentSchema } from "@orcai/core/kb";
 import { markdownToBlocks } from "../markdown.js";
 import { BASIC_FORMATS, BASIC_PARSER_ID, BASIC_PARSER_VERSION } from "./basic.js";
 import {

@@ -1,4 +1,4 @@
-import { MCP_MODES, type McpSettings } from "@orc/core/mcp-settings";
+import { MCP_MODES, type McpSettings } from "@orcai/core/mcp-settings";
 import { z } from "zod";
 import {
   discoverSpecTools,
@@ -9,7 +9,7 @@ import {
   specSignpost,
 } from "./spec-discovery.js";
 import type { specToolDefinitions } from "./spec-tools.js";
-import type { toolDefinitions } from "./tools.js";
+import type { desktopToolDefinitions } from "./tools.js";
 
 export { MCP_MODES };
 export type McpMode = McpSettings["default_mode"];
@@ -20,7 +20,9 @@ export function parseMcpMode(value: string | null | undefined): McpMode {
   throw new Error(`Invalid mcp mode "${value}". Valid modes: ${MCP_MODES.join(", ")}`);
 }
 
-export type ServedTool = (typeof toolDefinitions)[number] | (typeof specToolDefinitions)[number];
+export type ServedTool =
+  | (typeof desktopToolDefinitions)[number]
+  | (typeof specToolDefinitions)[number];
 
 export type ToolErrorCode =
   | "NOT_FOUND"

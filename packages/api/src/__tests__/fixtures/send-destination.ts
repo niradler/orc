@@ -1,7 +1,7 @@
 // A second ORC installation for send-to tests: the real routes and database,
 // without the watcher, terminals or channel runtime. The parent test owns the
 // environment (isolated ORC_HOME, DB, agent home, secret) and the lifecycle.
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import { createApp } from "../../server.js";
 
 const config = loadConfig();

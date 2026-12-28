@@ -1,5 +1,5 @@
-import { agentLabel } from "@orc/core/coding-agents";
-import { pathLabel } from "@orc/core/display-path";
+import { agentLabel } from "@orcai/core/coding-agents";
+import { pathLabel } from "@orcai/core/display-path";
 import { Bot, MousePointer2, SquareTerminal } from "lucide-react";
 import type { ElementType } from "react";
 

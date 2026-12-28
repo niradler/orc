@@ -1,5 +1,5 @@
-import type { SecretField } from "@orc/core/human-requests";
-import { defaultProjectSecretName, parseProjectSecretRef } from "@orc/core/project-secrets";
+import type { SecretField } from "@orcai/core/human-requests";
+import { defaultProjectSecretName, parseProjectSecretRef } from "@orcai/core/project-secrets";
 
 export const COMMAND_ARGUMENT_MANUAL = "__manual__";
 

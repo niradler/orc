@@ -1,14 +1,14 @@
 import type { Database } from "bun:sqlite";
-import { NotFoundError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { notificationTitle } from "@orc/core/notifications";
+import { NotFoundError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { notificationTitle } from "@orcai/core/notifications";
 import {
   PUSH_TOPICS,
   type PushDevice,
   type PushSubscriptionInput,
   type PushTopic,
   PushTopicSchema,
-} from "@orc/core/push";
+} from "@orcai/core/push";
 import { NotificationStore } from "./notifications.js";
 
 export type VapidKeys = { publicKey: string; privateKey: string };

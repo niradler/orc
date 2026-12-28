@@ -1,7 +1,7 @@
-import { type ExecHost, hostExec } from "@orc/core/exec-host";
-import type { JobSettings } from "@orc/core/job-settings";
-import { getSqlite } from "@orc/db/client";
-import { deleteWorkspaceEnvironment } from "@orc/db/workspaces";
+import { type ExecHost, hostExec } from "@orcai/core/exec-host";
+import type { JobSettings } from "@orcai/core/job-settings";
+import { getSqlite } from "@orcai/db/client";
+import { deleteWorkspaceEnvironment } from "@orcai/db/workspaces";
 
 export type JobWorkspace = {
   cwd: string;

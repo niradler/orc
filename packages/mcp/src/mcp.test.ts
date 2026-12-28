@@ -9,12 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getUserAgentsDir } from "@orc/core/agent-service";
-import { globalConfigPath, loadConfig, resetConfig } from "@orc/core/config";
-import { ConflictError } from "@orc/core/errors";
-import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
-import { shortId, ulid } from "@orc/core/ids";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { getUserAgentsDir } from "@orcai/core/agent-service";
+import { globalConfigPath, loadConfig, resetConfig } from "@orcai/core/config";
+import { ConflictError } from "@orcai/core/errors";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
+import { shortId, ulid } from "@orcai/core/ids";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { toolListing } from "./server.js";
 import { executeTool, toolDefinitions } from "./tools.js";
 
@@ -174,9 +174,9 @@ describe("MCP job tools", () => {
   });
 
   test("job_run triggers and executes a job", async () => {
-    const { getDb } = await import("@orc/db/client");
-    const { jobs } = await import("@orc/db/schema");
-    const { ulid } = await import("@orc/core/ids");
+    const { getDb } = await import("@orcai/db/client");
+    const { jobs } = await import("@orcai/db/schema");
+    const { ulid } = await import("@orcai/core/ids");
     const db = getDb();
     const jobId = ulid();
     const now = new Date();
@@ -225,6 +225,7 @@ describe("MCP agent and package tools", () => {
   const originalEnv = {
     HOME: process.env.HOME,
     USERPROFILE: process.env.USERPROFILE,
+    ORC_HOME: process.env.ORC_HOME,
     ORC_PACKAGES_DIR: process.env.ORC_PACKAGES_DIR,
   };
   let home: string;
@@ -233,6 +234,7 @@ describe("MCP agent and package tools", () => {
     home = realpathSync(mkdtempSync(join(tmpdir(), "orc-mcp-agents-")));
     process.env.HOME = home;
     process.env.USERPROFILE = home;
+    process.env.ORC_HOME = join(home, ".orc");
     process.env.ORC_PACKAGES_DIR = join(home, "packages");
     expect(getUserAgentsDir().startsWith(home)).toBe(true);
   });
@@ -370,8 +372,8 @@ describe("MCP project_create tool", () => {
 
   afterAll(async () => {
     if (created.length === 0) return;
-    const { getDb } = await import("@orc/db/client");
-    const { projects } = await import("@orc/db/schema");
+    const { getDb } = await import("@orcai/db/client");
+    const { projects } = await import("@orcai/db/schema");
     const { inArray } = await import("drizzle-orm");
     await getDb().delete(projects).where(inArray(projects.name, created));
   });
@@ -388,8 +390,8 @@ describe("MCP project_create tool", () => {
     expect(result).toContain(`Created project ${name}`);
     expect(id).toBeDefined();
     expect(result).toContain(`link: https://orc.example/tasks?project=${name}`);
-    const { getDb } = await import("@orc/db/client");
-    const { projects } = await import("@orc/db/schema");
+    const { getDb } = await import("@orcai/db/client");
+    const { projects } = await import("@orcai/db/schema");
     const { eq } = await import("drizzle-orm");
     const row = await getDb().query.projects.findFirst({ where: eq(projects.name, name) });
     expect(row?.id).toBe(id);
@@ -431,7 +433,7 @@ describe("MCP project_create tool", () => {
       expect((error as ConflictError).message).toContain(`[id: ${id}]`);
       expect((error as ConflictError).message).toContain("no duplicate was created");
     }
-    const { getSqlite } = await import("@orc/db/client");
+    const { getSqlite } = await import("@orcai/db/client");
     const count = getSqlite()
       .query<{ n: number }, [string]>(
         "SELECT COUNT(*) AS n FROM projects WHERE name = ? COLLATE NOCASE",
@@ -516,13 +518,13 @@ describe("MCP /mcp/tool HTTP endpoint", () => {
   };
 
   beforeAll(async () => {
-    const { createApp } = await import("@orc/api/server");
+    const { createApp } = await import("@orcai/api/server");
     app = createApp();
   });
 
   test("POST /mcp/tool executes memory_create via API", async () => {
-    const { getDb } = await import("@orc/db/client");
-    const { projects } = await import("@orc/db/schema");
+    const { getDb } = await import("@orcai/db/client");
+    const { projects } = await import("@orcai/db/schema");
     await getDb().insert(projects).values({ id: "mcp-http-project", name: "mcp-http-project" });
     const res = await app.request("/api/mcp/tool", {
       method: "POST",
@@ -599,101 +601,17 @@ describe("MCP tool schemas", () => {
     expect(schema?.properties).toHaveProperty("limit");
     expect(schema?.required ?? []).not.toContain("limit");
   });
-});
-
-// Commands run through the host shell (sh on POSIX, cmd on Windows).
-const detachedEcho = (text: string): string =>
-  process.platform === "win32"
-    ? `echo "${text}" & ping -n 21 127.0.0.1 >nul`
-    : `echo "${text}"; sleep 20`;
-
-describe("MCP detached shell tools", () => {
-  test("shell_run starts detached command, shell_status reads output, shell_list lists it, and shell_stop stops it", async () => {
-    const started = JSON.parse(
-      await executeTool("shell_run", {
-        command: detachedEcho("mcp-shell-ok"),
-        cwd: process.cwd(),
-        label: "mcp-shell-test",
-      }),
-    ) as { id: string; status: string };
-    expect(started.status).toBe("running");
-    try {
-      let statusBody: { status: string; log_tail?: string } = { status: "running" };
-      for (let i = 0; i < 40; i++) {
-        statusBody = JSON.parse(
-          await executeTool("shell_status", { job_id: started.id, logs: true, tail_lines: 20 }),
-        ) as { status: string; log_tail?: string };
-        if (statusBody.log_tail?.includes("mcp-shell-ok")) break;
-        await Bun.sleep(25);
-      }
-      expect(statusBody.log_tail).toContain("mcp-shell-ok");
-
-      const listed = JSON.parse(await executeTool("shell_list", { limit: 20 })) as {
-        jobs: { id: string }[];
-      };
-      expect(listed.jobs.some((j) => j.id === started.id)).toBe(true);
-
-      const stopped = JSON.parse(await executeTool("shell_stop", { job_id: started.id })) as {
-        status: string;
-      };
-      expect(stopped.status).toBe("stopped");
-    } finally {
-      await executeTool("shell_stop", { job_id: started.id }).catch(() => undefined);
-    }
-  });
-
-  test("shell_* tools default to the connection projects without blocking others", async () => {
-    const db = getSqlite();
-    const now = Math.floor(Date.now() / 1000);
-    db.query(
-      "INSERT OR IGNORE INTO projects (id, name, description, status, created_at, updated_at) VALUES (?, ?, '', 'active', ?, ?)",
-    ).run("proj-shell-a", "shell-proj-a", now, now);
-    db.query(
-      "INSERT OR IGNORE INTO projects (id, name, description, status, created_at, updated_at) VALUES (?, ?, '', 'active', ?, ?)",
-    ).run("proj-shell-b", "shell-proj-b", now, now);
-
-    const scopeA = { projectScopes: [{ id: "proj-shell-a", name: "shell-proj-a" }] };
-    const scopeB = { projectScopes: [{ id: "proj-shell-b", name: "shell-proj-b" }] };
-
-    const jobA = JSON.parse(
-      await executeTool(
-        "shell_run",
-        { command: detachedEcho("secret-a"), cwd: process.cwd(), label: "job-a" },
-        scopeA,
-      ),
-    ) as { id: string; project_id: string | null };
-    expect(jobA.project_id).toBe("proj-shell-a");
-
-    let jobBId: string | undefined;
-    try {
-      const jobB = JSON.parse(
-        await executeTool(
-          "shell_run",
-          { command: "echo nope", cwd: process.cwd(), project: "shell-proj-b" },
-          scopeA,
-        ),
-      ) as { id: string; project_id: string | null };
-      jobBId = jobB.id;
-      expect(jobB.project_id).toBe("proj-shell-b");
-
-      // Direct ids are reachable from any connection; only list defaults filter.
-      expect(JSON.parse(await executeTool("shell_status", { job_id: jobA.id }, scopeB)).id).toBe(
-        jobA.id,
-      );
-
-      const listB = JSON.parse(await executeTool("shell_list", { limit: 50 }, scopeB)) as {
-        jobs: { id: string }[];
-      };
-      expect(listB.jobs.some((j) => j.id === jobA.id)).toBe(false);
-
-      const listA = JSON.parse(await executeTool("shell_list", { limit: 50 }, scopeA)) as {
-        jobs: { id: string }[];
-      };
-      expect(listA.jobs.some((j) => j.id === jobA.id)).toBe(true);
-    } finally {
-      await executeTool("shell_stop", { job_id: jobA.id }, scopeA).catch(() => undefined);
-      if (jobBId)
-        await executeTool("shell_stop", { job_id: jobBId }, scopeA).catch(() => undefined);
-    }
+  test("managed monitors replace all detached shell tools and require a timeout", () => {
+    const tools = advertised();
+    expect(tools.filter((t) => t.name.startsWith("shell_"))).toHaveLength(0);
+    expect(
+      tools
+        .filter((t) => t.name.startsWith("monitor_"))
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(["monitor_create", "monitor_status", "monitor_stop"]);
+    expect(tools.find((t) => t.name === "monitor_create")?.schema.required).toEqual(
+      expect.arrayContaining(["type", "timeout_secs"]),
+    );
   });
 });

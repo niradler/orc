@@ -1,3 +1,4 @@
+import type { AgentDefinition, AgentInventory } from "@orcai/core/agent-instances";
 import type {
   ChannelConnection,
   ChannelPairingView,
@@ -5,16 +6,15 @@ import type {
   ChannelReceipt,
   ChannelSend,
   ChannelView,
-} from "@orc/core/channels";
-import { loadConfig, resolveApiBase } from "@orc/core/config";
-import type { GithubSyncState } from "@orc/core/github-sync";
+} from "@orcai/core/channels";
+import type { GithubSyncState } from "@orcai/core/github-sync";
 import type {
   HumanRequest,
   HumanRequestInput,
   HumanRequestSnoozeInput,
   HumanRespondPayload,
   SecretClaimResult,
-} from "@orc/core/human-requests";
+} from "@orcai/core/human-requests";
 import type {
   KbCallSource,
   KbComment,
@@ -47,9 +47,10 @@ import type {
   KbSourceScan,
   KbStatus,
   KbUpdate,
+  KbUrlAdd,
   KbUsageStats,
   KnowledgeBase,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 import type {
   NotificationDelivery,
   NotificationFilter,
@@ -57,38 +58,38 @@ import type {
   NotificationPage,
   NotificationUpdate,
   OrcNotification,
-} from "@orc/core/notifications";
+} from "@orcai/core/notifications";
 import type {
   PortForward,
   PortForwardInput,
   PortForwardPage,
   PortProxySettings,
-} from "@orc/core/port-proxy";
-import type { PackageDiscovery } from "@orc/core/primitive-types";
+} from "@orcai/core/port-proxy";
+import type { PackageDiscovery } from "@orcai/core/primitive-types";
 import type {
   ProjectSecretCheck,
   ProjectSecretCheckResult,
   ProjectSecretMetadata,
   ProjectSecretRotate,
   ProjectSecretUpsert,
-} from "@orc/core/project-secrets";
-import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orc/core/push";
-import type { RuleTemplate } from "@orc/core/rule-catalog";
-import type { RuleEventCapability, RuleHookBackend } from "@orc/core/rule-events";
-import type { RuleDecision, RuleEvent, RulePolicy, RuleRevision } from "@orc/core/rule-types";
+} from "@orcai/core/project-secrets";
+import type { PushConfig, PushDevice, PushSubscriptionInput, PushTopic } from "@orcai/core/push";
+import type { RuleTemplate } from "@orcai/core/rule-catalog";
+import type { RuleEventCapability, RuleHookBackend } from "@orcai/core/rule-events";
+import type { RuleDecision, RuleEvent, RulePolicy, RuleRevision } from "@orcai/core/rule-types";
 import type {
   ArchiveSearchResult,
   ArchiveSession,
   ArchiveUploadInput,
-} from "@orc/core/session-archive";
+} from "@orcai/core/session-archive";
 import type {
   SessionHandoff,
   SessionHandoffInput,
   SessionHandoffUpload,
-} from "@orc/core/session-handoff";
-import type { SessionAssociation } from "@orc/core/session-messages";
-import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orc/core/session-send";
-import type { SkillDownload } from "@orc/core/skill-download";
+} from "@orcai/core/session-handoff";
+import type { SessionAssociation } from "@orcai/core/session-messages";
+import type { SessionSend, SessionSendInput, SessionSendPreview } from "@orcai/core/session-send";
+import type { SkillDownload } from "@orcai/core/skill-download";
 import type {
   LocalSkillAgentListing,
   LocalSkillImportItem,
@@ -101,8 +102,9 @@ import type {
   SkillImportOrigin,
   SkillSyncInput,
   SkillSyncResult,
-} from "@orc/core/skill-import-types";
-import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orc/core/usage";
+} from "@orcai/core/skill-import-types";
+import type { SessionCacheUsage, UsageHistory, UsageQuota, UsageReport } from "@orcai/core/usage";
+import { resolveApiBase, resolveApiSecret } from "./config.js";
 import type {
   AgentBackendInfo,
   AgentFull,
@@ -169,6 +171,7 @@ import type {
   SkillVisibility,
   SystemAbout,
   Task,
+  TaskFlowRunSummary,
   TaskLink,
   TranscriptPage,
   UpdateJobInput,
@@ -178,6 +181,7 @@ import type {
 } from "./types.js";
 
 export type OrcClientOptions = {
+  memoryOperator?: string | undefined;
   baseUrl?: string;
   secret?: string;
   /**
@@ -187,6 +191,8 @@ export type OrcClientOptions = {
   source?: KbCallSource;
   /** Attribution for knowledge writes and reads. Defaults to ORC_AGENT / ORC_SESSION_ID when set. */
   actor?: { name?: string; session_id?: string };
+  /** Require exact KB ownership on targeted calls. null selects global only. */
+  kbOwner?: string | null;
   /** Active project for knowledge scope: its KBs plus global ones. */
   project_id?: string;
 };
@@ -202,6 +208,7 @@ function identityHeaders(options?: OrcClientOptions): Record<string, string> {
     ...(options?.source ? { "X-Orc-Source": options.source } : {}),
     ...(actor.name ? { "X-Orc-Actor-Name": actor.name } : {}),
     ...(actor.session_id ? { "X-Orc-Session-Id": actor.session_id } : {}),
+    ...(options?.kbOwner !== undefined ? { "X-Orc-Kb-Owner": options.kbOwner ?? "global" } : {}),
     ...(options?.project_id ? { "X-Orc-Project-Id": options.project_id } : {}),
   };
 }
@@ -247,6 +254,7 @@ async function call<T>(
     const res = await fetch(url, {
       method,
       headers,
+      ...(headers["X-ORC-Memory-Operator"] ? { redirect: "error" as const } : {}),
       ...(body !== undefined ? { body: form ? body : JSON.stringify(body) } : {}),
     });
 
@@ -271,9 +279,8 @@ async function call<T>(
 }
 
 export function createOrcClient(options?: OrcClientOptions) {
-  const config = loadConfig();
-  const baseUrl = options?.baseUrl ?? resolveApiBase(config);
-  const secret = options?.secret ?? config.api.secret;
+  const baseUrl = options?.baseUrl ?? resolveApiBase();
+  const secret = options?.secret ?? resolveApiSecret();
   const headers = {
     ...identityHeaders(options),
     ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
@@ -283,7 +290,22 @@ export function createOrcClient(options?: OrcClientOptions) {
     path: string,
     body?: unknown,
     query?: Record<string, string | number | boolean | undefined>,
-  ) => call<T>(baseUrl, headers, method, `/api${path}`, body, query);
+  ) => {
+    const operator =
+      options?.memoryOperator &&
+      method !== "GET" &&
+      /^\/(memories|memory-writers|memory-transfer\/import)(\/|$)/.test(path)
+        ? options.memoryOperator
+        : undefined;
+    return call<T>(
+      baseUrl,
+      operator ? { ...headers, "X-ORC-Memory-Operator": operator } : headers,
+      method,
+      `/api${path}`,
+      body,
+      query,
+    );
+  };
   const e = encodeURIComponent;
 
   return {
@@ -350,6 +372,7 @@ export function createOrcClient(options?: OrcClientOptions) {
       providers: () => c<ChannelProviderInfo[]>("GET", "/channels/providers"),
       save: (input: ChannelConnection) =>
         c<ChannelView>("PUT", `/channels/${encodeURIComponent(input.id)}`, input),
+      remove: (id: string) => c<void>("DELETE", `/channels/${encodeURIComponent(id)}`),
       verify: (id: string) =>
         c<{ id: string; name: string }>("POST", `/channels/${encodeURIComponent(id)}/verify`),
       targets: (id: string, project_id?: string) =>
@@ -538,14 +561,29 @@ export function createOrcClient(options?: OrcClientOptions) {
           }[];
         }>("GET", `/tasks/${id}/comments`),
 
-      listLinks: (id: string) => c<{ links: TaskLink[] }>("GET", `/tasks/${id}/links`),
+      listLinks: (id: string) =>
+        c<{
+          links: TaskLink[];
+          watched_task?: import("@orcai/core/session-messages").SessionDeliveryLink;
+          attachments: import("@orcai/core/session-messages").AttachmentLink[];
+        }>("GET", `/tasks/${id}/links`),
 
+      setAttachment: (
+        taskId: string,
+        target: import("@orcai/core/session-messages").AttachmentTarget,
+        attached: boolean,
+      ) =>
+        c<null>(
+          attached ? "PUT" : "DELETE",
+          `/tasks/${encodeURIComponent(taskId)}/links/${target.kind}/${encodeURIComponent(target.id)}`,
+        ),
       addLink: (id: string, input: CreateTaskLinkInput) =>
         c<TaskLink>("POST", `/tasks/${id}/links`, input),
 
       deleteLink: (id: string, linkId: string) => c<null>("DELETE", `/tasks/${id}/links/${linkId}`),
 
-      flow: (id: string) => c<FlowRun>("GET", `/tasks/${id}/flow`),
+      flow: (id: string, runId?: string) =>
+        c<FlowRun>("GET", `/tasks/${id}/flow`, undefined, { run_id: runId }),
 
       attachFlow: (id: string, input: AttachFlowInput) =>
         c<{
@@ -563,6 +601,12 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     memories: {
+      setWriter: (instance: string, enabled: boolean) =>
+        c<{ instance: string; enabled: boolean }>(
+          "PUT",
+          `/memory-writers/${encodeURIComponent(instance)}`,
+          { enabled },
+        ),
       list: (params?: {
         project_id?: string | undefined;
         q?: string | undefined;
@@ -644,6 +688,11 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     scratchpads: {
+      listLinks: (id: string) =>
+        c<{ attachments: import("@orcai/core/session-messages").AttachmentLink[] }>(
+          "GET",
+          `/scratchpads/${encodeURIComponent(id)}/links`,
+        ),
       list: (params?: {
         kind?: ScratchpadKind | undefined;
         project_id?: string | undefined;
@@ -846,6 +895,21 @@ export function createOrcClient(options?: OrcClientOptions) {
       read: (id: string) => c<AgentFull>("GET", `/agents/${encodeURIComponent(id)}`),
       create: (input: { id: string; content: string }) => c<AgentFull>("POST", "/agents", input),
     },
+    agentInstances: {
+      list: () => c<AgentInventory>("GET", "/agent-instances"),
+      save: (definition: AgentDefinition, previous?: AgentDefinition) =>
+        c<AgentDefinition>("PUT", `/agent-instances/${encodeURIComponent(definition.id)}`, {
+          definition,
+          previous,
+        }),
+      thread: (id: string) =>
+        c<import("@orcai/core/chat").ChatThread>(
+          "POST",
+          `/agent-instances/${encodeURIComponent(id)}/thread`,
+        ),
+      export: (id: string) =>
+        c<AgentDefinition>("GET", `/agent-instances/${encodeURIComponent(id)}/export`),
+    },
     agentPackages: {
       delete: (name: string, expectedRevision: string) =>
         c<null>("DELETE", `/agent-packages/${encodeURIComponent(name)}`, { expectedRevision }),
@@ -899,12 +963,12 @@ export function createOrcClient(options?: OrcClientOptions) {
 
     chat: {
       capabilities: (agent: string, threadId?: string) =>
-        c<{ backend: string; capabilities: import("@orc/core/types").AgentCapabilities }>(
+        c<{ backend: string; capabilities: import("@orcai/core/types").AgentCapabilities }>(
           "GET",
           `/chat/capabilities?${new URLSearchParams({ agent, ...(threadId ? { threadId } : {}) })}`,
         ),
       steer: (runId: string, input: string, requestId: string = crypto.randomUUID()) =>
-        c<import("@orc/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
+        c<import("@orcai/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
           input,
           requestId,
         }),
@@ -914,7 +978,13 @@ export function createOrcClient(options?: OrcClientOptions) {
     },
 
     flows: {
-      list: (params?: { q?: string; source?: FlowSource; reload?: boolean }) =>
+      taskRuns: (projectId: string) =>
+        c<{ runs: TaskFlowRunSummary[] }>(
+          "GET",
+          `/projects/${encodeURIComponent(projectId)}/task-flow-runs`,
+        ),
+
+      list: (params?: { q?: string; source?: FlowSource; reload?: boolean; project_id?: string }) =>
         c<{ flows: FlowMeta[]; broken: BrokenFlow[]; default_flow: string }>(
           "GET",
           "/flows",
@@ -922,7 +992,8 @@ export function createOrcClient(options?: OrcClientOptions) {
           params as Record<string, string | number | boolean | undefined>,
         ),
 
-      read: (name: string) => c<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`),
+      read: (name: string, project_id?: string) =>
+        c<FlowFull>("GET", `/flows/${encodeURIComponent(name)}`, undefined, { project_id }),
 
       create: (input: CreateFlowInput) => c<FlowFull>("POST", "/flows", input),
 
@@ -1007,6 +1078,9 @@ export function createOrcClient(options?: OrcClientOptions) {
           projects: { id: string; name: string; git_remote_url: string | null }[];
         }>("POST", "/sessions/archive/sync", { projects }),
       archiveSearch: (params: {
+        session?: string;
+        after?: string;
+        before?: string;
         q?: string;
         project_id?: string;
         project_ids?: string;
@@ -1155,6 +1229,8 @@ export function createOrcClient(options?: OrcClientOptions) {
         for (const [k, v] of Object.entries(fields)) if (v !== undefined) form.set(k, v);
         return c<KbDocument>("POST", `/kb/bases/${e(kbId)}/upload`, form);
       },
+      addUrl: (kbId: string, input: KbUrlAdd) =>
+        c<KbDocument>("POST", `/kb/bases/${e(kbId)}/url`, input),
       document: (id: string, opts: { heading?: string; ordinal?: number; record?: boolean } = {}) =>
         c<KbDocumentWithContent>("GET", `/kb/documents/${e(id)}`, undefined, {
           heading: opts.heading,
@@ -1188,6 +1264,7 @@ export function createOrcClient(options?: OrcClientOptions) {
       originalUrl: (id: string, revision?: number) =>
         `${baseUrl}/api/kb/documents/${e(id)}/original${revision ? `?revision=${revision}` : ""}`,
       reparse: (id: string) => c<KbDocument>("POST", `/kb/documents/${e(id)}/reparse`),
+      refetch: (id: string) => c<KbDocument>("POST", `/kb/documents/${e(id)}/refetch`),
       documentUsage: (id: string) => c<KbUsageStats>("GET", `/kb/documents/${e(id)}/usage`),
       citation: (handle: string) => c<KbDocumentWithContent>("GET", `/kb/citations/${e(handle)}`),
 

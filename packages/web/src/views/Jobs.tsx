@@ -1,3 +1,4 @@
+import { PICKUP_COMMAND } from "@orcai/core/job-actions";
 import { Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { Job, JobTriggerType } from "@/api/client";
@@ -38,9 +39,18 @@ const TRIGGER_TYPES: JobTriggerType[] = [
   "cron",
   "watch",
   "webhook",
+  "task",
   "manual",
   "bridge-msg",
 ];
+
+function SystemLabel({ job }: { job: Job }) {
+  return job.system ? (
+    <span data-testid="job-system" className="ms-2 text-xs font-normal text-on-surface-variant">
+      System
+    </span>
+  ) : null;
+}
 
 export default function Jobs({ projectId: savedProjectId }: { projectId: string }) {
   const desktop = useBreakpoint("xl");
@@ -269,6 +279,7 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                   onClick={() => openJobDetail(job.id)}
                 >
                   {job.name}
+                  <SystemLabel job={job} />
                 </button>
                 <Button
                   type="button"
@@ -291,7 +302,11 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                   ? `Agent: ${job.action.agent}`
                   : job.action?.type === "task"
                     ? `Task: ${job.action.title}`
-                    : job.command}
+                    : job.action?.type === "flow"
+                      ? `Flow · ${job.action.flow_id}`
+                      : job.command === PICKUP_COMMAND
+                        ? "Automatic task pickup"
+                        : job.command}
               </code>
               <p className="text-xs text-outline">
                 {job.trigger_type} · {job.run_count} runs
@@ -307,27 +322,31 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                   <Pencil />
                   Edit
                 </Button>
-                <Button
-                  data-testid="job-trigger"
-                  variant="ghost"
-                  size="sm"
-                  disabled={triggerJob.isPending}
-                  onClick={() =>
-                    triggerJob.mutate(job.id, { onSuccess: () => openJobDetail(job.id) })
-                  }
-                >
-                  <Play />
-                  {triggerJob.isPending && triggerJob.variables === job.id ? "Starting…" : "Run"}
-                </Button>
-                <Button
-                  data-testid="job-delete"
-                  aria-label={`Delete ${job.name}`}
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setDeleting(job)}
-                >
-                  <Trash2 />
-                </Button>
+                {job.trigger_type !== "task" && (
+                  <Button
+                    data-testid="job-trigger"
+                    variant="ghost"
+                    size="sm"
+                    disabled={triggerJob.isPending}
+                    onClick={() =>
+                      triggerJob.mutate(job.id, { onSuccess: () => openJobDetail(job.id) })
+                    }
+                  >
+                    <Play />
+                    {triggerJob.isPending && triggerJob.variables === job.id ? "Starting…" : "Run"}
+                  </Button>
+                )}
+                {!job.system && job.command !== PICKUP_COMMAND && (
+                  <Button
+                    data-testid="job-delete"
+                    aria-label={`Delete ${job.name}`}
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setDeleting(job)}
+                  >
+                    <Trash2 />
+                  </Button>
+                )}
               </div>
             </article>
           ))}
@@ -395,6 +414,7 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                       }}
                     >
                       {job.name}
+                      <SystemLabel job={job} />
                     </button>
                     {job.description && (
                       <div className="font-body text-sm text-outline mt-0.5 truncate max-w-[200px]">
@@ -413,7 +433,11 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                         ? `Agent: ${job.action.agent}`
                         : job.action?.type === "task"
                           ? `Task: ${job.action.title}`
-                          : job.command}
+                          : job.action?.type === "flow"
+                            ? `Flow · ${job.action.flow_id}`
+                            : job.command === PICKUP_COMMAND
+                              ? "Automatic task pickup"
+                              : job.command}
                     </code>
                   </TableCell>
                   <TableCell>
@@ -444,21 +468,23 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                     {/* biome-ignore lint/a11y/noStaticElementInteractions: stop propagation wrapper around action buttons */}
                     {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard events bubble to the child buttons */}
                     <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                      <Button
-                        variant="ghost"
-                        data-testid="job-trigger"
-                        size="sm"
-                        disabled={triggerJob.isPending}
-                        onClick={() =>
-                          triggerJob.mutate(job.id, { onSuccess: () => openJobDetail(job.id) })
-                        }
-                        className="font-label text-sm min-h-8 px-3 bg-transparent text-on-surface border border-border hover:bg-surface-high"
-                      >
-                        <Play size={10} className="mr-1" />
-                        {triggerJob.isPending && triggerJob.variables === job.id
-                          ? "Starting…"
-                          : "Run"}
-                      </Button>
+                      {job.trigger_type !== "task" && (
+                        <Button
+                          variant="ghost"
+                          data-testid="job-trigger"
+                          size="sm"
+                          disabled={triggerJob.isPending}
+                          onClick={() =>
+                            triggerJob.mutate(job.id, { onSuccess: () => openJobDetail(job.id) })
+                          }
+                          className="font-label text-sm min-h-8 px-3 bg-transparent text-on-surface border border-border hover:bg-surface-high"
+                        >
+                          <Play size={10} className="mr-1" />
+                          {triggerJob.isPending && triggerJob.variables === job.id
+                            ? "Starting…"
+                            : "Run"}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         data-testid="job-edit"
@@ -470,17 +496,19 @@ export default function Jobs({ projectId: savedProjectId }: { projectId: string 
                       >
                         <Pencil size={16} />
                       </Button>
-                      <Button
-                        type="button"
-                        data-testid="job-delete"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Delete ${job.name}`}
-                        onClick={() => setDeleting(job)}
-                        className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-outline hover:text-error hover:bg-error/10"
-                      >
-                        <Trash2 size={12} />
-                      </Button>
+                      {!job.system && job.command !== PICKUP_COMMAND && (
+                        <Button
+                          type="button"
+                          data-testid="job-delete"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Delete ${job.name}`}
+                          onClick={() => setDeleting(job)}
+                          className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-outline hover:text-error hover:bg-error/10"
+                        >
+                          <Trash2 size={12} />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HumanRequestSchema, parseSnoozeDurationSeconds } from "@orc/core/human-requests";
+import { HumanRequestSchema, parseSnoozeDurationSeconds } from "@orcai/core/human-requests";
 import {
   formatSnoozeUntil,
   isRequestSnoozed,

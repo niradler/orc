@@ -1,4 +1,4 @@
-import type { ChannelMessage } from "@orc/core/channels";
+import type { ChannelMessage } from "@orcai/core/channels";
 import { Lexer, type Token, type Tokens } from "marked";
 
 export const escapeText = (text: string) =>

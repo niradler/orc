@@ -13,11 +13,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { CODING_AGENTS } from "./coding-agents.js";
 import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
 import { ConflictError, OrcError, ValidationError } from "./errors.js";
-import { userHome } from "./home.js";
+import { orcHome, userHome } from "./home.js";
 import { ulid } from "./ids.js";
 import { createLogger } from "./logger.js";
 
@@ -85,6 +86,8 @@ export interface HostSpawnOptions {
 }
 
 export interface HostExecOptions {
+  /** Stop the local process or transport. The remote command may still have effects. */
+  signal?: AbortSignal | undefined;
   passEnv?: readonly string[] | undefined;
   cwd?: string | undefined;
   env?: Record<string, string> | undefined;
@@ -893,6 +896,7 @@ export async function hostExec(
   argv: readonly string[],
   opts: HostExecOptions = {},
 ): Promise<ExecResult> {
+  opts.signal?.throwIfAborted();
   const input =
     opts.input === undefined
       ? "ignore"
@@ -902,6 +906,7 @@ export async function hostExec(
   if (host.kind === "local") {
     return collect(
       Bun.spawn([...argv], {
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
         env: { ...process.env, ...opts.env },
         stdin: input,
@@ -915,7 +920,9 @@ export async function hostExec(
   if (opts.passEnv !== undefined) {
     const prepared = await prepareSshSpawn(host, opts);
     try {
+      opts.signal?.throwIfAborted();
       const proc = Bun.spawn(prepared.argv(argv, opts.cwd), {
+        ...(opts.signal ? { signal: opts.signal } : {}),
         env: process.env,
         stdin: input,
         stdout: "pipe",
@@ -934,6 +941,7 @@ export async function hostExec(
   try {
     for (let attempt = 1; ; attempt++) {
       await commandSetup(host, deadline);
+      opts.signal?.throwIfAborted();
       const generation = masterGenerations.get(host.alias);
       const withEnv = opts.env
         ? ["env", ...Object.entries(opts.env).map(([k, v]) => `${k}=${v}`), ...argv]
@@ -954,6 +962,7 @@ export async function hostExec(
         command.splice(1, 0, "-E", diagnosticsPath);
         result = await collect(
           Bun.spawn(command, {
+            ...(opts.signal ? { signal: opts.signal } : {}),
             env: process.env,
             stdin: input,
             stdout: "pipe",
@@ -962,6 +971,7 @@ export async function hostExec(
             ...(remainingTimeoutMs !== undefined ? { timeout: remainingTimeoutMs } : {}),
           }),
         );
+        opts.signal?.throwIfAborted();
         diagnostics = readFileSync(diagnosticsPath, "utf8");
       } finally {
         unlinkSync(diagnosticsPath);
@@ -1179,6 +1189,23 @@ export async function expandHostPath(host: ExecHost, path: string): Promise<stri
 
 export async function hostHome(host: ExecHost): Promise<string> {
   return host.kind === "local" ? userHome() : (await probeHost(host)).home;
+}
+
+/**
+ * A working folder that exists on the execution host. ORC's data home is
+ * container-local when ORC runs in Docker, so an SSH host cannot cd into a folder
+ * there (the Assistant's profile scope, or a job/digest pointed at it); such a
+ * folder resolves to the host home instead. The prefix heuristic cannot tell Docker
+ * from a native install, but the blast radius is confined to ORC's own data home.
+ */
+export async function hostWorkingDir(host: ExecHost, cwd: string): Promise<string> {
+  if (host.kind !== "ssh") return cwd;
+  const normalize = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const target = normalize(cwd);
+  const home = normalize(orcHome());
+  const containerLocal =
+    target === home || target.startsWith(`${home}/`) || target.startsWith(`${home}\\`);
+  return containerLocal ? hostHome(host) : cwd;
 }
 
 function pathCheckResult(host: SshExecHost, result: ExecResult): boolean {
@@ -1526,45 +1553,60 @@ export interface DirectoryListing {
   path: string;
   parent: string | null;
   directories: string[];
+  total: number;
 }
 
-export async function listHostDirectories(host: ExecHost, path: string): Promise<DirectoryListing> {
-  const target = await expandHostPath(host, path || "~");
-  if (!isAbsolute(target)) throw new ValidationError("Choose an absolute folder path");
+export async function listHostDirectories(
+  host: ExecHost,
+  path: string,
+  { offset = 0, filter = "" }: { offset?: number; filter?: string } = {},
+): Promise<DirectoryListing> {
   let canonical: string;
   let directories: string[];
   if (host.kind === "local") {
+    const target = await expandHostPath(host, path || "~");
+    if (!isAbsolute(target)) throw new ValidationError("Choose an absolute folder path");
     canonical = target;
     try {
-      directories = readdirSync(target, { withFileTypes: true })
+      directories = (await readdir(target, { withFileTypes: true }))
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
         .map((entry) => entry.name);
     } catch {
       throw new ValidationError(`Not a readable folder: ${target}`);
     }
   } else {
+    const target = path || "~";
+    const home = target === "~" || target.startsWith("~/");
+    if (!home && !posix.isAbsolute(target))
+      throw new ValidationError("Choose an absolute folder path");
+    // Resolve home in the listing command so a cold browse does not need a separate SSH probe.
+    const script = [
+      home ? 'dir="$HOME/$1"' : 'dir="$1"',
+      'cd -P -- "$dir" 2>/dev/null || exit 3',
+      'printf "%s\\0" "$PWD"',
+      `for f in */; do f=\${f%/}; if [ -d "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; fi; done`,
+    ].join("; ");
     const result = await hostExec(
       host,
-      [
-        "/bin/sh",
-        "-c",
-        'cd -P -- "$1" 2>/dev/null || exit 3; pwd -P; for f in *; do if [ -d "$f" ] && [ ! -L "$f" ]; then printf "%s\\n" "$f"; fi; done',
-        "sh",
-        target,
-      ],
+      ["/bin/sh", "-c", script, "sh", home ? target.slice(2) : target],
       { login: false },
     );
     if (result.code !== 0) throw new ValidationError(`Not a readable folder: ${target}`);
-    const [first = target, ...rest] = result.stdout.split("\n");
+    const [first, ...rest] = result.stdout.split("\0");
+    if (!first || !posix.isAbsolute(first))
+      throw new ValidationError(`Not a readable folder: ${target}`);
     canonical = first;
     directories = rest.filter(Boolean);
   }
-  directories.sort((a, b) => a.localeCompare(b));
-  const parent = dirname(canonical);
+  const needle = filter.toLowerCase();
+  if (needle) directories = directories.filter((name) => name.toLowerCase().includes(needle));
+  directories.sort((a, b) => a.localeCompare(b) || (a < b ? -1 : a > b ? 1 : 0));
+  const parent = host.kind === "local" ? dirname(canonical) : posix.dirname(canonical);
   return {
     path: canonical,
     parent: parent === canonical ? null : parent,
-    directories: directories.slice(0, 1000),
+    directories: directories.slice(offset, offset + 1000),
+    total: directories.length,
   };
 }
 

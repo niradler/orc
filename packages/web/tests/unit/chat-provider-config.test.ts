@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { ChatSettingsSchema } from "@orc/core/chat";
-import { ProviderProfileSchema } from "@orc/core/providers";
+import { ChatSettingsSchema } from "@orcai/core/chat";
+import { ProviderProfileSchema } from "@orcai/core/providers";
 import { withPreferences } from "../../src/hooks/chat-contract";
 import { providerSelection } from "../../src/hooks/chat-provider-config";
 

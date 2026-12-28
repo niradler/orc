@@ -1,4 +1,4 @@
-import { SessionFileSchema } from "@orc/core/session-file-types";
+import { SessionFileSchema } from "@orcai/core/session-file-types";
 import { Paperclip } from "lucide-react";
 import { useDesktopPreview } from "@/lib/desktop-preview-context";
 

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import { setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -51,6 +51,26 @@ test("files lists one folder under the working directory and rejects paths that 
 test("files follows a folder link the user placed inside the working directory", async () => {
   expect(await (await files("path=escape")).json()).toEqual({
     entries: [{ name: "secret.txt", directory: false }],
+  });
+});
+
+test("files with q searches file names across the checkout, skipping .git and ignored files", async () => {
+  const repo = join(root, "search-repo");
+  mkdirSync(join(repo, "src", "deep"), { recursive: true });
+  mkdirSync(join(repo, "dist"), { recursive: true });
+  writeFileSync(join(repo, "src", "deep", "math.ts"), "");
+  writeFileSync(join(repo, "README.md"), "");
+  writeFileSync(join(repo, "dist", "math.js"), "");
+  writeFileSync(join(repo, ".gitignore"), "dist/\n");
+  Bun.spawnSync(["git", "init", "-q"], { cwd: repo });
+  const search = (q: string, dir = repo) =>
+    get(`/chat/files?host=__local__&cwd=${encodeURIComponent(dir)}&q=${encodeURIComponent(q)}`);
+  expect(await (await search("math")).json()).toEqual({
+    entries: [{ name: "src/deep/math.ts", directory: false }],
+  });
+  expect(await (await search("HEAD")).json()).toEqual({ entries: [] });
+  expect(await (await search("math", join(repo, "src"))).json()).toEqual({
+    entries: [{ name: "deep/math.ts", directory: false }],
   });
 });
 

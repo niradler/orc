@@ -130,7 +130,7 @@ for (const width of [1440, 390]) {
       await gotoView(page, "tasks");
       await page.goto("/tasks?chat=full");
       await page.getByTestId("chat-agent-model-button").filter({ visible: true }).click();
-      if (width < 640) await page.getByTestId("chat-picker-tab-agent").click();
+      await page.getByTestId("chat-picker-tab-agent").click();
       await expect(page.getByTestId("chat-agent-option-copilot")).toHaveText("GitHub Copilot");
       await expect(
         page.getByRole("menuitemradio", { name: "Qoder work", exact: true }),
@@ -191,7 +191,7 @@ for (const width of [1440, 390]) {
         await page.getByTestId("provider-binary").fill("C:\\Agent Tools\\codex.exe");
         await page.getByTestId("provider-select-claude").click();
         await page.getByTestId("provider-binary").fill("~/bin/claude");
-        await settingsSection(page, "appearance");
+        await settingsSection(page, "general");
         await settingsSection(page, "agents");
         await expect(page.getByTestId("provider-binary")).toHaveValue("~/bin/claude");
         await page.getByTestId("provider-select-codex").click();
@@ -249,14 +249,14 @@ for (const width of [1440, 390]) {
     );
     await page.goto("/tasks?chat=full");
     await expect(page.getByTestId("chat-input")).toBeEnabled();
-    await openChatActions(page);
+    await openChatActions(page, "chat-compact-button");
     await expect(page.getByTestId("chat-compact-button")).toBeDisabled();
     await page.keyboard.press("Escape");
     await page.getByTestId("chat-input").fill("Reply with exactly: compact ready");
     await page.getByTestId("chat-input").press("Enter");
     await expect(page.getByTestId("chat-messages")).toContainText("compact ready");
     await page.getByTestId("chat-input").fill("Keep this draft");
-    await openChatActions(page);
+    await openChatActions(page, "chat-compact-button");
     await expect(page.getByTestId("chat-compact-button")).toBeEnabled();
     await page.getByTestId("chat-compact-button").hover();
     await page.screenshot({ path: testInfo.outputPath(`compaction-menu-${width}.png`) });
@@ -438,7 +438,7 @@ for (const width of [1440, 390])
         });
         await expect(page.getByTestId("chat-messages")).toContainText("profile ready");
         await page.getByTestId("chat-agent-model-button").filter({ visible: true }).click();
-        if (width < 640) await page.getByTestId("chat-picker-tab-agent").click();
+        await page.getByTestId("chat-picker-tab-agent").click();
         await page.getByTestId("chat-agent-option-claude").click();
         await expect(
           page.getByTestId("chat-agent-model-button").filter({ visible: true }),

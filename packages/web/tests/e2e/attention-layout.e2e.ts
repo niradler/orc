@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { attentionRequests } from "./_attention-fixtures";
 import { attentionState } from "./_attention-state";
 import { captureState } from "./_capture-state";
+import { openChatSurface } from "./_chat-ui";
 import { AUTH_HEADERS, gotoView, notificationInbox, reviewAttentionRequest } from "./_helpers";
 
 for (const [width, height, theme] of [
@@ -285,7 +286,7 @@ test("attention responds to its available pane width and keeps an unsent draft w
   expect(wide.width).toBeGreaterThan(200);
   expect(wide.contained).toBe(true);
   await page.getByRole("button", { name: "Close notifications", exact: true }).click();
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await expect(page.getByTestId("chat-input")).toBeVisible();
   await expect(page.getByTestId("notification-menu")).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 700 });

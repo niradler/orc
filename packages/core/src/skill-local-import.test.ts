@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { userHome } from "./home.js";
+import { orcHome } from "./home.js";
 import {
   folderSkillSource,
   importLocalAgentSkills,
@@ -99,7 +99,7 @@ beforeAll(() => {
 afterAll(() => {
   for (const name of created) {
     rmSync(join(getUserSkillsDir(), name), { recursive: true, force: true });
-    rmSync(join(userHome(), ".orc", "skill-local-imports", `${name}.json`), { force: true });
+    rmSync(join(orcHome(), "skill-local-imports", `${name}.json`), { force: true });
   }
   rmSync(root, { recursive: true, force: true });
   reloadCache();

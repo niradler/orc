@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -10,8 +10,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { userInfo } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
-import { userHome } from "@orc/core/home";
+import { basename, dirname, join } from "node:path";
+import { userHome } from "@orcai/core/home";
 
 export function installCli(opts: {
   bin: string;
@@ -56,82 +56,6 @@ export function loginShell(env: NodeJS.ProcessEnv = process.env): string {
   return process.platform === "darwin" ? "zsh" : "bash";
 }
 
-const PATH_MARK = "__ORC_PATH__";
-
-export function mergePaths(first: string, second: string, separator = delimiter): string {
-  const seen = new Set<string>();
-  const merged: string[] = [];
-  for (const entry of [...first.split(separator), ...second.split(separator)]) {
-    if (!entry || seen.has(entry)) continue;
-    seen.add(entry);
-    merged.push(entry);
-  }
-  return merged.join(separator);
-}
-
-export type ShellRunner = (shell: string, args: string[], timeoutMs: number) => Promise<string>;
-
-const runShell: ShellRunner = (shell, args, timeoutMs) =>
-  new Promise((resolve, reject) => {
-    const child = execFile(
-      shell,
-      args,
-      { timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, encoding: "utf-8" },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
-    );
-    child.stdin?.end();
-  });
-
-function shellExecutable(env: NodeJS.ProcessEnv): string {
-  if (env.SHELL && isAbsolute(env.SHELL)) return env.SHELL;
-  try {
-    const shell = userInfo().shell;
-    if (shell && isAbsolute(shell)) return shell;
-  } catch {}
-  return loginShell(env);
-}
-
-export async function resolveLoginShellPath(
-  opts: {
-    env?: NodeJS.ProcessEnv;
-    platform?: NodeJS.Platform;
-    run?: ShellRunner;
-    timeoutMs?: number;
-  } = {},
-): Promise<string | null> {
-  if ((opts.platform ?? process.platform) === "win32") return null;
-  try {
-    const stdout = await (opts.run ?? runShell)(
-      shellExecutable(opts.env ?? process.env),
-      ["-ilc", `printf '${PATH_MARK}%s${PATH_MARK}' "$PATH"`],
-      opts.timeoutMs ?? 8000,
-    );
-    return new RegExp(`${PATH_MARK}(.*)${PATH_MARK}`, "s").exec(stdout)?.[1] || null;
-  } catch {
-    return null;
-  }
-}
-
-let cachedLoginPath: Promise<string | null> | undefined;
-
-export function loginShellPath(): Promise<string | null> {
-  cachedLoginPath ??= resolveLoginShellPath()
-    .then((path) => path ?? resolveLoginShellPath({ timeoutMs: 20000 }))
-    .then((path) => {
-      if (path === null) cachedLoginPath = undefined;
-      return path;
-    });
-  return cachedLoginPath;
-}
-
-export async function daemonPath(
-  current: string | undefined = process.env.PATH,
-  login: Promise<string | null> = loginShellPath(),
-): Promise<string | undefined> {
-  const resolved = await login;
-  return resolved ? mergePaths(resolved, current ?? "") : undefined;
-}
-
 export function ensureOnPath(opts: {
   home?: string;
   platform?: NodeJS.Platform;
@@ -172,7 +96,7 @@ export function ensureOnPath(opts: {
   return changed;
 }
 
-export function ensureOnWindowsUserPath(binDir: string): boolean {
+export function ensureOnWindowsUserPath(binDir: string): Promise<boolean> {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     `$dir = '${binDir.replaceAll("'", "''")}'`,
@@ -198,12 +122,15 @@ public static class OrcEnvironmentNotification {
     "$result = [UIntPtr]::Zero",
     "[void][OrcEnvironmentNotification]::SendMessageTimeoutW([IntPtr]0xffff, 0x001a, [UIntPtr]::Zero, 'Environment', 0x22, 100, [ref]$result)",
   ].join("\n");
-  const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    stdio: "ignore",
-    windowsHide: true,
-    timeout: 15000,
+  // Windows can take seconds to start PowerShell. Keep the first window responsive.
+  return new Promise((resolve) => {
+    execFile(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 15000 },
+      (error) => resolve(!error),
+    );
   });
-  return result.status === 0;
 }
 
 export function setLinuxAutostart(opts: { enabled: boolean; exec: string; home?: string }): void {

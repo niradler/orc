@@ -1,4 +1,4 @@
-import type { OrcConfig } from "@orc/core/config";
+import type { OrcConfig } from "@orcai/core/config";
 import { whisperSpeechToText } from "./openai.js";
 
 export const groqSpeechToText = (config: OrcConfig) =>

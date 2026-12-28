@@ -1,4 +1,4 @@
-import type { SetupAgent, SetupProjectSuggestion } from "@orc/sdk/types";
+import type { SetupAgent, SetupProjectSuggestion } from "@orcai/sdk/types";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Circle, Copy, Smartphone, X } from "lucide-react";
 import { useState } from "react";
@@ -390,7 +390,7 @@ export function FirstRunSetup({ onHoldChange }: { onHoldChange?: (hold: boolean)
           Away from this machine? Connect a channel to reach ORC from your phone.
         </span>
         <Link
-          to="/settings?settingsSection=channels"
+          to="/settings?settingsSection=connections&connectionsTab=channels"
           className="underline"
           data-testid="first-run-phone-link"
         >

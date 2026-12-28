@@ -3,6 +3,9 @@ import { z } from "zod";
 /** Wrapper for per-turn context ORC gives the agent. Chat and transcript views hide it. */
 export const ORC_CONTEXT_TAG = "orc-context";
 
+export const ORC_HANDOFF_PREAMBLE =
+  /^\[ORC [^\]\n]+\][\s\S]*?\n--- End of prior conversation ---\s*/;
+
 export const ChatTurnContextSchema = z
   .object({
     source: z.literal("webchat"),

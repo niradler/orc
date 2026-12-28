@@ -1,14 +1,18 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { changes } from "@orc/core/changes";
-import { OrcError } from "@orc/core/errors";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { changes } from "@orcai/core/changes";
+import { OrcError } from "@orcai/core/errors";
 import {
   CLAUDE_TOKENS_VERSION,
   USAGE_EVENT_VERSION,
   USAGE_RAW_RETENTION_DAYS,
   UsageHistorySchema,
   UsageReportSchema,
-} from "@orc/core/usage";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+} from "@orcai/core/usage";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { Hono } from "hono";
 import { bearerAuth } from "../middleware/auth";
 import { usageRouter } from "../routes/usage";
@@ -23,6 +27,7 @@ import {
   decodeClaudeQuota,
   decodeCodexQuota,
   parseAlibabaOutput,
+  runQuotaCommand,
 } from "../usage-quotas";
 
 const app = new Hono();
@@ -179,8 +184,14 @@ test("should report request totals, model facets and time buckets with filters",
   expect(data.buckets[0]?.bucket.endsWith(":00Z")).toBe(true);
   expect(data.agents.map((row) => row.agent)).toEqual(["codex"]);
   expect(data.models.map((row) => row.model).sort()).toEqual(["model-a", "model-b"]);
-  expect(data.coverage.unindexed_sessions).toBeGreaterThanOrEqual(1);
-  expect(data.coverage.unknown_sessions).toBeGreaterThanOrEqual(1);
+  expect(data.coverage).toEqual({
+    indexed_sessions: 1,
+    unindexed_sessions: 0,
+    unknown_sessions: 0,
+    unsupported_sessions: 0,
+    unindexed_tokens: 0,
+    estimated_sessions: 0,
+  });
   const baselineCoverage = UsageReportSchema.parse(
     await (await app.request("/api/usage/report?days=30", { headers })).json(),
   ).coverage;
@@ -193,7 +204,7 @@ test("should report request totals, model facets and time buckets with filters",
   ).coverage;
   // An attempted session with no requests is no longer pending; it stays unknowable.
   expect(attemptedCoverage.unindexed_sessions).toBe(baselineCoverage.unindexed_sessions - 1);
-  expect(attemptedCoverage.unknown_sessions).toBe(baselineCoverage.unknown_sessions);
+  expect(attemptedCoverage.unknown_sessions).toBe(baselineCoverage.unknown_sessions + 1);
 
   const unknown = UsageReportSchema.parse(
     await (
@@ -202,6 +213,7 @@ test("should report request totals, model facets and time buckets with filters",
   );
   expect(unknown.totals.total_tokens).toBe(30);
   expect(unknown.totals.estimated_requests).toBe(1);
+  expect(unknown.coverage.estimated_sessions).toBe(1);
   expect(unknown.models[0]?.model).toBeNull();
 
   const all = UsageReportSchema.parse(
@@ -721,6 +733,68 @@ test("should cache concurrent reads, use only fixed HTTPS endpoints, and never r
   expect(JSON.stringify(first)).not.toContain("private-");
 });
 
+test("should read Claude Keychain logins without mixing config directories", async () => {
+  const calls: string[][] = [];
+  const reader = createTargetQuotaReader(
+    {
+      home: "/fixture",
+      platform: "darwin",
+      read: async () => {
+        throw new Error("no credential file");
+      },
+      run: async (command, args) => {
+        expect(command).toBe("/usr/bin/security");
+        calls.push(args);
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ claudeAiOauth: { accessToken: "private-keychain-token" } }),
+          stderr: "",
+        };
+      },
+      fetch: async (_url, { headers }) => {
+        expect(new Headers(headers).get("Authorization")).toBe("Bearer private-keychain-token");
+        return Response.json({ seven_day: { utilization: 37.5 } });
+      },
+    },
+    () => [{ provider: "claude" }, { provider: "claude", home: "/accounts/work" }],
+  );
+  const quotas = await reader();
+  expect(calls.map((args) => args[args.indexOf("-s") + 1])).toEqual([
+    "Claude Code-credentials",
+    "Claude Code-credentials-" +
+      new Bun.CryptoHasher("sha256").update("/accounts/work").digest("hex").slice(0, 8),
+  ]);
+  expect(quotas.map(({ status, windows }) => [status, windows[0]?.used_percent])).toEqual([
+    ["available", 37.5],
+    ["available", 37.5],
+  ]);
+  expect(JSON.stringify(quotas)).not.toContain("private-keychain-token");
+});
+
+test("should keep real Codex windows when optional limits lack a name or duration", () => {
+  expect(
+    decodeCodexQuota({
+      rate_limit: { primary_window: { used_percent: 17.5, limit_window_seconds: 604800 } },
+      additional_rate_limits: [
+        {
+          metered_feature: "Model preview",
+          rate_limit: {
+            primary_window: {
+              used_percent: 0,
+              limit_window_seconds: null,
+            },
+          },
+        },
+        { rate_limit: { primary_window: { used_percent: 42 } } },
+        { limit_name: "Optional limit", rate_limit: { primary_window: { used_percent: null } } },
+      ],
+    }),
+  ).toEqual([
+    { label: "7-day window", used_percent: 17.5, resets_at: null },
+    { label: "Model preview · Primary window", used_percent: 0, resets_at: null },
+  ]);
+});
+
 test("should bypass a cached quota on explicit refresh and coalesce concurrent refreshes", async () => {
   let calls = 0;
   const reader = createTargetQuotaReader(
@@ -767,6 +841,238 @@ test("should handle absent logins without network calls and isolate failed provi
   });
   expect((await failed()).map((a) => a.status)).toEqual(["unavailable", "available"]);
 });
+
+type ClaudeRenewalRun = NonNullable<Parameters<typeof createTargetQuotaReader>[0]["run"]>;
+
+function claudeRenewalFixture(
+  tokens: Record<string, string>,
+  accepted: string[],
+  onRenew: (home: string) => void,
+  targets: Parameters<typeof createTargetQuotaReader>[1] = () => [{ provider: "claude" }],
+) {
+  const commands: Parameters<ClaudeRenewalRun>[] = [];
+  const requests: (string | null)[] = [];
+  const read = createTargetQuotaReader(
+    {
+      home: "/fixture",
+      read: async (path) =>
+        JSON.stringify({
+          claudeAiOauth: { accessToken: tokens[dirname(path).replaceAll("\\", "/")] },
+        }),
+      run: async (...call) => {
+        commands.push(call);
+        onRenew(call[2]?.env?.CLAUDE_CONFIG_DIR ?? "/fixture/.claude");
+        return { exitCode: 0, stdout: "private-output", stderr: "" };
+      },
+      fetch: async (_url, { headers }) => {
+        const token = new Headers(headers).get("Authorization")?.replace("Bearer ", "") ?? null;
+        requests.push(token);
+        return token && accepted.includes(token)
+          ? Response.json({ five_hour: { utilization: 30 } })
+          : new Response("private-upstream-error", { status: 401 });
+      },
+    },
+    targets,
+  );
+  return { read, commands, requests };
+}
+
+test("should renew an expired Claude login once through the CLI and retry the quota request", async () => {
+  const tokens = { "/fixture/.claude": "private-old" };
+  const { read, commands, requests } = claudeRenewalFixture(tokens, ["private-new"], (home) => {
+    expect(home).toBe("/fixture/.claude");
+    tokens["/fixture/.claude"] = "private-new";
+  });
+  const quotas = await read();
+  expect(quotas.map(({ status, windows }) => [status, windows[0]?.used_percent])).toEqual([
+    ["available", 30],
+  ]);
+  expect(requests).toEqual(["private-old", "private-new"]);
+  expect(commands.map(([command, args]) => [command, ...args])).toEqual([
+    [
+      "claude",
+      "-p",
+      "/usage",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "",
+    ],
+  ]);
+  expect(commands[0]?.[2]?.env).toBeUndefined();
+  expect(JSON.stringify(quotas)).not.toContain("private-");
+  await read(true);
+  expect(commands).toHaveLength(1);
+});
+
+test("should never retry a replacement login with the previous account's renewed token", async () => {
+  const tokens = { "/fixture/.claude": "first-expired" };
+  const { read, commands, requests } = claudeRenewalFixture(tokens, ["first-renewed"], () => {
+    tokens["/fixture/.claude"] = "first-renewed";
+  });
+  try {
+    const now = Date.now();
+    setSystemTime(new Date(now));
+    expect((await read())[0]?.status).toBe("available");
+    tokens["/fixture/.claude"] = "second-expired";
+    setSystemTime(new Date(now + 70_000));
+    expect((await read())[0]).toMatchObject({ status: "signed_out", windows: [] });
+    expect(requests).toEqual(["first-expired", "first-renewed", "second-expired"]);
+    expect(commands).toHaveLength(1);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("should keep Claude signed out when renewal fails without starting the CLI on every poll", async () => {
+  const outcomes: (() => void)[] = [
+    () => {},
+    () => {
+      throw new Error("private missing binary");
+    },
+  ];
+  try {
+    for (const onRenew of outcomes) {
+      setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      const { read, commands, requests } = claudeRenewalFixture(
+        { "/fixture/.claude": "private-old" },
+        [],
+        onRenew,
+      );
+      const [quota] = await read();
+      expect([quota?.status, quota?.windows]).toEqual(["signed_out", []]);
+      expect(JSON.stringify(quota)).not.toContain("private");
+      expect(requests).toEqual(["private-old"]);
+      for (let minute = 2; minute <= 10; minute += 2) {
+        setSystemTime(new Date(Date.UTC(2026, 0, 1, 0, minute)));
+        expect((await read())[0]?.status).toBe("signed_out");
+      }
+      expect(requests).toHaveLength(6);
+      expect(commands).toHaveLength(1);
+      await read(true);
+      expect(commands).toHaveLength(2);
+      setSystemTime(new Date(Date.UTC(2026, 0, 1, 0, 30)));
+      await read();
+      expect(commands).toHaveLength(3);
+    }
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("should renew each Claude profile in its own directory and share one renewal per login", async () => {
+  const tokens: Record<string, string> = {
+    "/fixture/.claude": "private-default-old",
+    "/accounts/work": "private-work-old",
+    "/accounts/valid": "private-valid",
+  };
+  const { read, commands } = claudeRenewalFixture(
+    tokens,
+    ["private-default-new", "private-work-new", "private-valid"],
+    (home) => {
+      tokens[home] = tokens[home]?.replace("old", "new") ?? "";
+    },
+    () => [
+      { provider: "claude", providerId: "default" },
+      { provider: "claude", providerId: "same-login" },
+      { provider: "claude", providerId: "work", home: "/accounts/work" },
+      { provider: "claude", providerId: "valid", home: "/accounts/valid" },
+    ],
+  );
+  expect((await read()).map(({ provider_id, status }) => [provider_id, status])).toEqual([
+    ["default", "available"],
+    ["same-login", "available"],
+    ["work", "available"],
+    ["valid", "available"],
+  ]);
+  expect(commands.map(([, , options]) => options?.env)).toEqual([
+    undefined,
+    {
+      CLAUDE_CONFIG_DIR: "/accounts/work",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/accounts/work",
+    },
+  ]);
+});
+
+test("should not share a renewal between logins kept in different Claude Keychain entries", async () => {
+  const service = (home: string) =>
+    `Claude Code-credentials-${new Bun.CryptoHasher("sha256").update(home).digest("hex").slice(0, 8)}`;
+  const tokens: Record<string, string> = { [service("/a")]: "a-old", [service("/b")]: "b-old" };
+  const read = createTargetQuotaReader(
+    {
+      home: "/fixture",
+      claudeHome: "/a",
+      claudeSecureStorageHome: "/b",
+      platform: "darwin",
+      read: async () => {
+        throw new Error("no credential file");
+      },
+      run: async (command, args, options) => {
+        if (command === "claude") {
+          const entry = service(options?.env?.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? "/b");
+          tokens[entry] = tokens[entry]?.replace("old", "new") ?? "";
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }
+        const accessToken = tokens[args[args.indexOf("-s") + 1] ?? ""];
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ claudeAiOauth: { accessToken } }),
+          stderr: "",
+        };
+      },
+      fetch: async (_url, { headers }) => {
+        const token = new Headers(headers).get("Authorization");
+        if (token === "Bearer a-new") return Response.json({ five_hour: { utilization: 11 } });
+        if (token === "Bearer b-new") return Response.json({ five_hour: { utilization: 77 } });
+        return new Response(null, { status: 401 });
+      },
+    },
+    () => [{ provider: "claude" }, { provider: "claude", home: "/a" }],
+  );
+  expect((await read()).map(({ windows }) => windows[0]?.used_percent)).toEqual([77, 11]);
+});
+
+test.skipIf(process.platform === "win32")(
+  "should renew through the real Claude command in the profile directory and stop waiting at the timeout",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "orc-quota-renewal-"));
+    const path = process.env.PATH;
+    try {
+      const home = join(root, "work");
+      mkdirSync(home);
+      const credentials = (accessToken: string) =>
+        JSON.stringify({ claudeAiOauth: { accessToken } });
+      writeFileSync(join(home, ".credentials.json"), credentials("old"));
+      writeFileSync(
+        join(root, "claude"),
+        `#!/bin/sh\nprintf '%s' '${credentials("new")}' > "$CLAUDE_CONFIG_DIR/.credentials.json"\n`,
+        { mode: 0o755 },
+      );
+      process.env.PATH = `${root}:${path}`;
+      const read = createTargetQuotaReader(
+        {
+          home: root,
+          read: (file) => readFile(file, "utf8"),
+          run: runQuotaCommand,
+          fetch: async (_url, { headers }) =>
+            new Headers(headers).get("Authorization") === "Bearer new"
+              ? Response.json({ five_hour: { utilization: 30 } })
+              : new Response(null, { status: 401 }),
+        },
+        () => [{ provider: "claude", home }],
+      );
+      expect((await read())[0]?.status).toBe("available");
+      const started = performance.now();
+      await expect(
+        runQuotaCommand("sh", ["-c", "sleep 3; echo done"], { timeoutMs: 100 }),
+      ).rejects.toThrow();
+      expect(performance.now() - started).toBeLessThan(2000);
+    } finally {
+      process.env.PATH = path;
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("should read each configured provider from its own directory", async () => {
   const paths: string[] = [];

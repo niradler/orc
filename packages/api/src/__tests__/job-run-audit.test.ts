@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
-import { ulid } from "@orc/core/ids";
-import { AuditLog } from "@orc/db/audit";
-import { getSqlite } from "@orc/db/client";
-import { executeJob } from "@orc/runner/executor";
+import { ulid } from "@orcai/core/ids";
+import { AuditLog } from "@orcai/db/audit";
+import { getSqlite } from "@orcai/db/client";
+import { executeJob } from "@orcai/runner/executor";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;

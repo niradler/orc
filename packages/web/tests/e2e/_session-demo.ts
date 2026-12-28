@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import type { APIRequestContext, Page, Route } from "@playwright/test";
 import { API_SECRET, apiPost, tid } from "./_helpers";
 
@@ -97,7 +97,7 @@ export function liveRows(projects: string[], now = Date.now()) {
     cwd: `/home/demo/${["acme-shop", "billing-api", "docs-site"][s.project]}`,
     host: null,
     project_id: projects[s.project] ?? null,
-    task_id: null,
+    task_id: null as string | null,
     task: null,
     handoff: null,
     summary: null,
@@ -139,7 +139,7 @@ export async function mockDemo(
     r.fulfill({ json: { models: [], warning: null } }),
   );
   const resumed: string[] = [];
-  await page.route("**/api/chat/threads", (r) => {
+  await page.route("**/api/chat/threads{,?window=tail}", (r) => {
     if (r.request().method() !== "POST") return r.fulfill({ json: { threads: [] } });
     const { sourceSessionId } = r.request().postDataJSON() as { sourceSessionId: string };
     resumed.push(sourceSessionId);

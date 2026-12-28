@@ -1,4 +1,4 @@
-import type { AuditEntry } from "@orc/sdk/types";
+import type { AuditEntry } from "@orcai/sdk/types";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { useState } from "react";

@@ -16,6 +16,7 @@ export function useSessionHome() {
       const current = new URLSearchParams(window.location.search);
       const next = patchSessionHome(current, patch);
       if (options.chatThread) next.set(CHAT_THREAD_PARAM, options.chatThread);
+      else if (options.chatThread === null) next.delete(CHAT_THREAD_PARAM);
       if (next.toString() === current.toString()) return;
       navigate(
         { search: next.toString(), hash: window.location.hash },

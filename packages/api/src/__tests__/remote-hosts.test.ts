@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath } from "@orc/core/config";
+import { globalConfigPath } from "@orcai/core/config";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -203,6 +203,15 @@ describe("remote ORC hosts", () => {
       await req(app, "GET", `/remote-hosts/${id}/browse?path=${encodeURIComponent(destHome)}`)
     ).json<{ directories: string[] }>();
     expect(after.directories).toContain("picked-here");
+    const filtered = `/remote-hosts/${id}/browse?path=${encodeURIComponent(destHome)}&host=&filter=PICKED-HERE`;
+    expect(await (await req(app, "GET", filtered)).json()).toMatchObject({
+      total: 1,
+      directories: ["picked-here"],
+    });
+    expect(await (await req(app, "GET", `${filtered}&offset=1`)).json()).toMatchObject({
+      total: 1,
+      directories: [],
+    });
   });
 
   test("forwards the requested host, including an empty one, to the remote server", async () => {

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { DAEMON_READY_TIMEOUT_MS } from "./daemon.js";
 
 type Snapshot = {
   pid: number;
@@ -20,7 +21,7 @@ type Snapshot = {
   ready: boolean;
   secondInstances: number;
   action: string;
-  windows: { visible: boolean; minimized: boolean }[];
+  windows: { visible: boolean; minimized: boolean; focused: boolean }[];
   loginChecked: boolean;
 };
 
@@ -110,7 +111,7 @@ setInterval(() => {
  }
  writeFileSync(${JSON.stringify(report)}, JSON.stringify({
  pid: process.pid, launchId: process.env.ORC_LAUNCH_TEST_ID, ready: globalThis.launchReady === true, secondInstances, action,
- windows: BrowserWindow.getAllWindows().map(w => ({visible:w.isVisible(),minimized:w.isMinimized()})),
+ windows: BrowserWindow.getAllWindows().map(w => ({visible:w.isVisible(),minimized:w.isMinimized(),focused:w.isFocused()})),
  loginChecked: Menu.getApplicationMenu()?.getMenuItemById("start-at-login")?.checked ?? false
 }));
 }, 50).unref();
@@ -138,6 +139,7 @@ await import(${JSON.stringify(main)});
 import {existsSync,writeFileSync} from "node:fs";
 import {setTimeout as sleep} from "node:timers/promises";
 import {app} from "electron";
+export const DAEMON_READY_TIMEOUT_MS = ${DAEMON_READY_TIMEOUT_MS};
 export async function ensureDaemon() {
  app.emit("activate", {}, false);
  writeFileSync(${JSON.stringify(pending)}, "pending");
@@ -218,7 +220,10 @@ export async function ensureDaemon() {
       await relaunch(["--hidden"]);
       expect(snapshot().windows.every((w) => !w.visible)).toBe(true);
       await relaunch([]);
-      await until("reopen hidden window", () => snapshot().windows.some((w) => w.visible));
+      // On Windows show precedes activation. A pending focus can undo a minimize.
+      await until("reopen hidden window", () =>
+        snapshot().windows.some((w) => w.visible && (process.platform !== "win32" || w.focused)),
+      );
       expect(snapshot().windows).toHaveLength(1);
       await act("minimize");
       await until("minimized", () => snapshot().windows.some((w) => w.minimized));

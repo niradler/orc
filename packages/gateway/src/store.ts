@@ -1,14 +1,14 @@
-import { hostAlias, resolveExecHost } from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import type { GatewayMode, GatewayPlatform } from "@orc/core/types";
-import { getDb } from "@orc/db/client";
+import { hostAlias, resolveExecHost } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import type { GatewayMode, GatewayPlatform } from "@orcai/core/types";
+import { getDb } from "@orcai/db/client";
 import {
   bridge_chats,
   bridge_messages,
   bridge_permissions,
   gateway_sessions,
   job_runs,
-} from "@orc/db/schema";
+} from "@orcai/db/schema";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 export async function getOrCreateChat(input: {
@@ -165,7 +165,7 @@ export async function getActiveGatewaySession(chatKey: string) {
     const current = await db.query.gateway_sessions.findFirst({
       where: eq(gateway_sessions.id, chat.session_id),
     });
-    if (current) return current;
+    if (current?.chat_id === chatKey) return current;
   }
   return db.query.gateway_sessions.findFirst({
     where: eq(gateway_sessions.chat_id, chatKey),

@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
-import { execHostFor, hostHome } from "@orc/core/exec-host";
-import { HumanRequestStore } from "@orc/db/human-requests";
+import { execHostFor, hostHome } from "@orcai/core/exec-host";
+import { HumanRequestStore } from "@orcai/db/human-requests";
 import { prepareCommand } from "../src/lib/command-request.js";
 
 // Run only against an explicitly selected SSH test fixture, using its existing SSH config.

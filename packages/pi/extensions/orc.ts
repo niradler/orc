@@ -659,7 +659,7 @@ export async function mcpAction(
         throw new Error(status.statusMessage || `ORC task ${taskId} was cancelled`);
       if (status.status !== "completed")
         return `task ${taskId} is ${status.status}; call task_result again after polling.`;
-      const result = await client.taskResult(taskId, opts);
+      const result = status.output ?? (await client.taskResult(taskId, opts));
       if (result.isError) throw new Error(result.text || "Task failed");
       return result.text || "Task completed with no output.";
     }

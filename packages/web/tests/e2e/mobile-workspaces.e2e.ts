@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { openChatSurface } from "./_chat-ui";
 import { API_SECRET, apiPost, gotoView, openTerminalOptions, tid } from "./_helpers";
 
 import { test } from "./_terminal-fixture";
@@ -58,7 +59,7 @@ for (const viewport of [
         });
       });
       await page.goto("/knowledge/base?sentinel=keep");
-      await page.getByTestId("chat-open-button").tap();
+      await openChatSurface(page);
       const sheet = page.getByTestId("session-home");
       await expect(sheet).toBeVisible();
       await fitsViewport(page, sheet);
@@ -77,7 +78,7 @@ for (const viewport of [
       await page.goBack();
       await expect(page.getByTestId("session-home")).toHaveCount(0);
       expect(new URL(page.url()).searchParams.get("sentinel")).toBe("keep");
-      await page.getByTestId("chat-open-button").tap();
+      await openChatSurface(page);
       await expect(sheet).toContainText("Mobile streaming response ✓");
       await page.screenshot({ path: testInfo.outputPath("chat-touch.png") });
     });
@@ -260,7 +261,7 @@ test("desktop full-screen chat keeps its messages when returning to the panel", 
   page,
 }) => {
   await gotoView(page, "tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.getByTestId("chat-input").fill("Reply with exactly: FULLSCREEN-CONTINUITY.");
   await page.getByTestId("chat-send-button").click();
   await expect(page.getByTestId("chat-message-content").last()).toContainText(
@@ -292,7 +293,7 @@ test("chat composer follows the visual viewport when a software keyboard opens",
     });
   });
   await gotoView(page, "tasks");
-  await page.getByTestId("chat-open-button").click();
+  await openChatSurface(page);
   await page.evaluate(() =>
     (window as unknown as { resizeKeyboardViewport: () => void }).resizeKeyboardViewport(),
   );

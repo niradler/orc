@@ -5,7 +5,7 @@ import {
   type ChannelTimeWindow,
   channelCommand,
   validChannelCondition,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -66,23 +66,15 @@ export function routeMessage(
   routes: ChannelRoute[],
   message: ChannelInbound,
   now = new Date(),
-  continues?: (route: ChannelRoute) => boolean,
+  opener?: (route: ChannelRoute) => string | undefined,
 ): ChannelRoute | undefined {
-  return (
-    routes.find(
-      (route) =>
-        route.enabled &&
-        validChannelCondition(route.condition) &&
-        matchesCondition(route.condition, message, now),
-    ) ??
-    (!message.is_mention && continues
-      ? routes.find(
-          (route) =>
-            route.enabled &&
-            validChannelCondition(route.condition) &&
-            matchesCondition(route.condition, { ...message, is_mention: true }, now) &&
-            continues(route),
-        )
-      : undefined)
-  );
+  return routes.find((route) => {
+    if (!route.enabled || !validChannelCondition(route.condition)) return false;
+    if (matchesCondition(route.condition, message, now)) return true;
+    const text = opener?.(route);
+    return (
+      text !== undefined &&
+      matchesCondition(route.condition, { ...message, text, is_mention: true }, now)
+    );
+  });
 }

@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { PortForward } from "@orc/core/port-proxy";
+import type { PortForward } from "@orcai/core/port-proxy";
 import { expect, type Page, request as playwrightRequest, test } from "@playwright/test";
 import { API_SECRET, toggleThemeInPlace } from "./_helpers";
 
@@ -88,7 +88,18 @@ async function inspector(page: Page): Promise<void> {
   await page.getByTestId("proxy-enabled").uncheck();
   await page.getByTestId("proxy-enabled").check();
   await page.getByTestId("proxy-dashboard_origin").fill(fixture.origin);
-  await page.getByTestId("proxy-allowed_ports").fill(`${fixture.rootPort}, ${fixture.pathPort}`);
+  const ports = page.getByTestId("proxy-allowed_ports");
+  const chips = page.getByTestId("port-proxy-settings").getByTestId("tag-input-tag");
+  const expected = [String(fixture.rootPort), String(fixture.pathPort)];
+  for (const port of expected) {
+    await ports.fill(port);
+    await ports.press("Space");
+    await expect(ports).toHaveValue("");
+  }
+  await expect(chips).toHaveText(expected);
+  await ports.press("Backspace");
+  await expect(chips).toHaveText(expected.slice(0, 1));
+  await ports.fill(expected.join(", "));
   await page.getByTestId("proxy-max_ttl_minutes").fill("60");
   await page.getByTestId("proxy-hostname-options").locator("summary").click();
   await page
@@ -98,11 +109,9 @@ async function inspector(page: Page): Promise<void> {
   await expect(page.getByTestId("proxy-saved")).toBeVisible();
   await page.reload();
   await expect(page.getByTestId("proxy-enabled")).toBeChecked();
-  await expect(page.getByTestId("proxy-allowed_ports")).toHaveValue(
-    `${fixture.rootPort}, ${fixture.pathPort}`,
-  );
+  await expect(chips).toHaveText(expected);
   await page.goto(`${fixture.origin}/chat?chatThread=${fixture.sessionId}&inspector=overview`);
-  await page.getByTestId("inspector-ports-toggle").click();
+  await page.getByTestId("inventory-ports").click();
   await expect(page.getByTestId("inspector-ports-add")).toBeEnabled();
 }
 
@@ -148,6 +157,12 @@ test("@sanity proxy Settings: desktop and phone save, reload, retain drafts and 
       });
       await settingsPage.goto(`${fixture.origin}/settings?settingsSection=port-proxy`);
       await expect(settingsPage.getByTestId("proxy-enabled")).toBeChecked();
+      const chips = settingsPage.getByTestId("port-proxy-settings").getByTestId("tag-input-tag");
+      await expect(chips).toHaveCount(2);
+      await chips.last().locator("button").click();
+      await expect(chips).toHaveCount(1);
+      await settingsPage.getByTestId("proxy-allowed_ports").fill(`${fixture.pathPort} `);
+      await expect(chips).toHaveCount(2);
       const lifetime = phone ? "120" : "90";
       await settingsPage.getByTestId("proxy-max_ttl_minutes").fill(lifetime);
       if (phone) {
@@ -220,7 +235,7 @@ for (const mode of ["hostname", "path"] as const) {
     browser,
   }) => {
     await inspector(page);
-    await page.getByTestId("inspector-ports-toggle").click();
+    await expect(page.getByTestId("inventory-ports")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("inspector-ports-add")).toBeVisible();
     const created = await forward(page, mode);
     if (mode === "path") {
@@ -277,7 +292,11 @@ for (const mode of ["hostname", "path"] as const) {
     expect(upstreamHeaders.cookie).not.toContain("orc_");
     await preview.getByTestId("proof-nested").click();
     await expect(preview).toHaveURL(`${created.preview_url}hello/world?x=1`);
-    await preview.reload();
+    // React can render before the reloaded page subscribes to Vite updates.
+    await Promise.all([
+      preview.waitForEvent("console", (message) => message.text() === "[vite] connected."),
+      preview.reload(),
+    ]);
     await expect(preview.getByTestId("proof-heading")).toHaveText("Hello through ORC");
     await preview.getByTestId("proof-count").click();
     const sourcePath = join(home, `${mode}-app`, "App.tsx");

@@ -1,4 +1,4 @@
-import type { Job, Task } from "@orc/sdk/types";
+import type { Job, Task } from "@orcai/sdk/types";
 import { useQuery } from "@tanstack/react-query";
 import { StickyNote } from "lucide-react";
 import { api, type TaskStatus } from "@/api/client";
@@ -192,15 +192,17 @@ export function JobCard({ id }: { id: string }) {
         <ProjectName id={job.project_id} />
       </Meta>
       <div className="flex flex-wrap gap-2">
-        <Button
-          data-testid="chat-ui-job-run"
-          size="sm"
-          variant="outline"
-          disabled={pending.has(`job.run:${id}`)}
-          onClick={() => run("job.run", { id })}
-        >
-          Run now
-        </Button>
+        {job.trigger_type !== "task" && (
+          <Button
+            data-testid="chat-ui-job-run"
+            size="sm"
+            variant="outline"
+            disabled={pending.has(`job.run:${id}`)}
+            onClick={() => run("job.run", { id })}
+          >
+            Run now
+          </Button>
+        )}
         <Button
           data-testid="chat-ui-job-toggle"
           size="sm"

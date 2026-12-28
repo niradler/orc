@@ -57,7 +57,7 @@ export function Metric({
 
 export function Progress({ value, label }: { value: number; label?: string }) {
   return (
-    <div data-testid="chat-ui-progress" className="min-w-0 max-w-md">
+    <div data-testid="chat-ui-progress" className="min-w-0 w-full">
       <ProgressBar value={value} label={label} />
     </div>
   );

@@ -17,7 +17,7 @@
  * Refuses to run without the explicit opt-in; never point it at a real workspace.
  */
 import { Database } from "bun:sqlite";
-import { NotificationStore } from "@orc/db/notifications";
+import { NotificationStore } from "@orcai/db/notifications";
 
 const API = `${process.env.PREVIEW_API ?? "http://127.0.0.1:7711"}/api`;
 const dbPath = process.env.ORC_DB_PATH;

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { createAgent, getUserAgentsDir } from "@orc/core/agent-service";
+import { createAgent, getUserAgentsDir } from "@orcai/core/agent-service";
 import { createBackend, registerBackend } from "../index.js";
 import {
   applyAgentProfile,

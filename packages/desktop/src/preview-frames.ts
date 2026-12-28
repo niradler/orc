@@ -1,4 +1,4 @@
-import type { BrowserAction } from "@orc/core/desktop-preview";
+import type { BrowserAction } from "@orcai/core/desktop-preview";
 import type { WebContents, WebFrameMain } from "electron";
 import { z } from "zod";
 

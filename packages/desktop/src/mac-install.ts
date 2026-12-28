@@ -11,8 +11,10 @@ import {
 import { access, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { DAEMON_READY_TIMEOUT_MS } from "./daemon.js";
 
 const execute = promisify(execFile);
+const UPDATE_READY_TIMEOUT_SECONDS = (DAEMON_READY_TIMEOUT_MS + 30_000) / 1000;
 
 export type MacInstall = {
   installedApp: string;
@@ -22,13 +24,21 @@ export type MacInstall = {
   executable: string;
 };
 
-export function acknowledgeMacInstall(installedApp: string, version: string): void {
+export function reportMacInstall(
+  installedApp: string,
+  version: string,
+  outcome: "ready" | "failed",
+): boolean {
   const workspace = join(dirname(installedApp), `.${basename(installedApp)}.orc-update`);
   try {
-    if (readFileSync(join(workspace, "owner"), "utf8") !== installedApp) return;
-    if (readFileSync(join(workspace, "result"), "utf8").trim() !== `launching:${version}`) return;
-    writeFileSync(join(workspace, "result"), `ready:${version}\n`, { mode: 0o600 });
-  } catch {}
+    if (readFileSync(join(workspace, "owner"), "utf8") !== installedApp) return false;
+    const result = join(workspace, "result");
+    if (readFileSync(result, "utf8").trim() !== `launching:${version}`) return false;
+    writeFileSync(result, `${outcome}:${version}\n`, { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function plist(bundle: string, key: string): Promise<string> {
@@ -194,8 +204,8 @@ finish() {
       if [ -e "$target" ]; then /bin/mv "$target" "$workspace/failed.app"; fi
       /bin/mv "$previous" "$target"
     fi
-    "$target/Contents/MacOS/$executable" &
     printf 'error\\n' > "$workspace/result"
+    "$target/Contents/MacOS/$executable" &
   fi
   exit "$status"
 }
@@ -216,10 +226,16 @@ printf 'launching:%s\\n' "$version" > "$workspace/result"
 "$target/Contents/MacOS/$executable" &
 launched=$!
 attempt=0
-while [ "$(/bin/cat "$workspace/result")" != "ready:$version" ]; do
+while :; do
+  result="$(/bin/cat "$workspace/result")"
+  if [ "$result" = "ready:$version" ]; then break; fi
+  if [ "$result" = "failed:$version" ]; then exit 1; fi
   if ! /bin/kill -0 "$launched" 2>/dev/null; then exit 1; fi
   attempt=$((attempt + 1))
-  if [ "$attempt" -ge 60 ]; then exit 1; fi
+  if [ "$attempt" -ge ${UPDATE_READY_TIMEOUT_SECONDS} ]; then
+    printf 'ORC %s did not confirm startup within %s seconds.\\n' "$version" "${UPDATE_READY_TIMEOUT_SECONDS}" >&2
+    exit 1
+  fi
   /bin/sleep 1
 done
 if ! /bin/kill -0 "$launched" 2>/dev/null; then exit 1; fi

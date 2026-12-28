@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { dirname, extname } from "node:path";
-import type { PreviewFile } from "@orc/core/desktop-preview";
+import type { PreviewFile } from "@orcai/core/desktop-preview";
 import { type BrowserWindow, dialog, nativeImage } from "electron";
 import { decodeText, MAX_IMAGE_BYTES, MAX_TEXT_BYTES } from "./viewer-policy.js";
 

@@ -24,3 +24,32 @@ export function waitToReconnect(
     if (signal.aborted) done();
   });
 }
+
+// Browser timers can pause through sleep while a fetch still looks open.
+// Compare wall time on resume, and leave recently active streams alone.
+export function watchStream(controller: AbortController) {
+  let lastActivity = Date.now();
+  let timer: ReturnType<typeof setTimeout>;
+  const abort = () => controller.abort();
+  const activity = () => {
+    if (controller.signal.aborted) return;
+    lastActivity = Date.now();
+    clearTimeout(timer);
+    timer = setTimeout(abort, 65_000);
+  };
+  const resume = () => {
+    if (document.visibilityState === "visible" && Date.now() - lastActivity >= 25_000) abort();
+  };
+  const restore = (event: PageTransitionEvent) => {
+    if (event.persisted) abort();
+  };
+  const options = { signal: controller.signal };
+  window.addEventListener("online", abort, options);
+  window.addEventListener("offline", abort, options);
+  window.addEventListener("focus", resume, options);
+  window.addEventListener("pageshow", restore, options);
+  document.addEventListener("visibilitychange", resume, options);
+  controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  activity();
+  return activity;
+}

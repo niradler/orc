@@ -1,6 +1,7 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
-import type { AgentCapabilities } from "@orc/core/types";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
+import type { AgentCapabilities } from "@orcai/core/types";
 import { expect, type Page, test } from "@playwright/test";
+import { openChatSettings } from "./_chat-ui";
 import { API_SECRET, gotoView } from "./_helpers";
 
 const capabilities: AgentCapabilities = {
@@ -85,11 +86,6 @@ async function installSteeringFixture(
               timestamp: Date.now(),
             });
           }
-          if (failFirst && state.requests.length === 1)
-            return Response.json(
-              { error: "fixture response lost", code: "FIXTURE" },
-              { status: 503 },
-            );
           setTimeout(() => {
             emit({ type: "text", text: " Updated focus accepted." });
             emit({ type: "session", runtimeId: thread.runtimeId });
@@ -102,12 +98,21 @@ async function installSteeringFixture(
               timestamp: Date.now(),
             });
           }, 100);
+          if (failFirst && state.requests.length === 1)
+            return Response.json(
+              { error: "fixture response lost", code: "FIXTURE" },
+              { status: 503 },
+            );
           return Response.json(thread);
         }
         if (url.pathname === `/api/chat/threads/${thread.id}/config`) {
           const patch = JSON.parse(String(init?.body));
           thread.config = { ...thread.config, ...patch };
-          return Response.json(thread);
+          // The stored conversation can predate the live capabilities event.
+          return Response.json({
+            ...thread,
+            capabilities: { ...thread.capabilities, steering: false },
+          });
         }
         if (url.pathname === `/api/chat/threads/${thread.id}`) return Response.json(thread);
         if (url.pathname === `/api/chat/threads/${thread.id}/session`)
@@ -136,12 +141,36 @@ for (const width of [390, 1440]) {
       backend: "codex-cli",
       capabilities,
       runtimeId: "native-steer",
-      sourceId: null,
+      sourceId: "steer-demo",
       cwd: "/fixture",
       host: null,
       messages: [],
       updatedAt: Date.now(),
     };
+    await page.route("**/api/git/worktrees?**", (r) =>
+      r.fulfill({
+        json: { root: thread.cwd, worktrees: [{ path: thread.cwd, branch: "main", main: true }] },
+      }),
+    );
+    await page.route("**/api/sessions/live/steer-demo/cache", (r) =>
+      r.fulfill({
+        json: {
+          latest: {
+            input_tokens: 12000,
+            cached_input_tokens: 0,
+            cache_write_tokens: null,
+            recorded_at: new Date().toISOString(),
+            may_be_cold_after: null,
+            context_tokens: 12000,
+            context_window: 64000,
+          },
+          totals: null,
+          output_tokens: null,
+          requests: 1,
+          compactions: [],
+        },
+      }),
+    );
     await installSteeringFixture(page, thread, { failFirst: width === 390 });
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
@@ -161,7 +190,18 @@ for (const width of [390, 1440]) {
     await expect(queue).toBeVisible();
     await expect(queue).toBeDisabled();
     await expect(page.getByTestId("chat-steer-button")).toHaveCount(0);
-    await expect(page.getByTestId("chat-send-outcome")).toHaveText("Sends steer this turn");
+    if (width === 1440) {
+      await openChatSettings(page, "customize");
+      const mode = page.getByTestId("chat-send-mode");
+      for (const choice of ["queue", "steer"]) {
+        await mode.selectOption(choice);
+        await expect(
+          page.getByTestId("chat-send-button").filter({ visible: true }),
+        ).toHaveAttribute("aria-label", choice === "queue" ? "Queue message" : "Send now");
+      }
+      await page.keyboard.press("Escape");
+      await expect(queue).toBeVisible();
+    }
     await input.fill("Focus on tests");
     await expect(queue).toBeEnabled();
     await expect(page.getByTestId("chat-send-button").filter({ visible: true })).toHaveAttribute(
@@ -171,6 +211,19 @@ for (const width of [390, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    for (const id of ["chat-workspace-branch", "chat-context-meter", "chat-send-button"]) {
+      const control = page.getByTestId(id).filter({ visible: true });
+      await expect(control).toBeInViewport({ ratio: 1 });
+      // Sample both positions in one frame while the composer is moving.
+      const offset = await control.evaluate((el) => {
+        const target = el
+          .closest(".chat-composer-row")
+          ?.querySelector('[data-testid="chat-queue-button"]');
+        if (!target) throw new Error("Queue button missing from composer");
+        return Math.abs(el.getBoundingClientRect().y - target.getBoundingClientRect().y);
+      });
+      expect(offset).toBeLessThanOrEqual(2);
+    }
     await page.screenshot({ path: testInfo.outputPath(`steering-${width}.png`) });
     if (process.env.ORC_SCREENSHOT_DIR) {
       await page
@@ -182,11 +235,7 @@ for (const width of [390, 1440]) {
     }
     const send = page.getByTestId("chat-send-button").filter({ visible: true });
     await send.click();
-    if (width === 390) {
-      await expect(page.getByRole("alert")).toContainText("fixture response lost");
-      await expect(input).toHaveValue("Focus on tests");
-      await send.click();
-    }
+    // A lost response with an acknowledged request ID is recovered without a second POST.
     await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-streaming", "false");
     await expect(input).toHaveValue("");
     await expect(queue).toHaveCount(0);
@@ -199,8 +248,8 @@ for (const width of [390, 1440]) {
       const ids = await page.evaluate(
         () => (Reflect.get(window, "steeringTest") as { requests: string[] }).requests,
       );
-      expect(ids).toHaveLength(2);
-      expect(new Set(ids).size).toBe(1);
+      expect(ids).toHaveLength(1);
+      await expect(page.getByTestId("chat-error")).toHaveCount(0);
     }
     await expect(
       page.locator('[data-testid="chat-message"][data-role="user"]').last(),
@@ -266,6 +315,13 @@ test("a refused steer queues the message and an unconfirmed one is never resent"
   await expect(input).toHaveValue("Unconfirmed text.");
   await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending");
 
+  // The run can disappear while the provider acknowledgement is in flight.
+  await conflict({ error: "Run ended", code: "CONFLICT" });
+  await send.click();
+  await expect(panel.getByTestId("chat-error")).toContainText("Delivery could not be confirmed");
+  await expect(input).toHaveValue("Unconfirmed text.");
+  await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending");
+
   // Clearing the refusal lets the same draft steer with the same request ID.
   await conflict(undefined);
   await send.click();
@@ -281,7 +337,12 @@ test("a refused steer queues the message and an unconfirmed one is never resent"
       },
   );
   expect(state.nativeSteers).toBe(1);
-  expect(state.inputs).toEqual(["Queue this one.", "Unconfirmed text.", "Unconfirmed text."]);
+  expect(state.inputs).toEqual([
+    "Queue this one.",
+    "Unconfirmed text.",
+    "Unconfirmed text.",
+    "Unconfirmed text.",
+  ]);
   // Retrying the same text reuses its request ID, so a recovery can never send twice.
-  expect(state.requests[1]).toBe(state.requests[2]);
+  expect(new Set(state.requests.slice(1)).size).toBe(1);
 });

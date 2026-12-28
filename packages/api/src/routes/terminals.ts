@@ -1,26 +1,26 @@
 import { basename, dirname } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { ChatModelSchema, ChatPermissionModeSchema } from "@orc/core/chat";
-import { TERMINAL_LAUNCH_SUPPORT, terminalLaunchArgs } from "@orc/core/chat-options";
-import { agentForSessionBackend } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { ChatModelSchema, ChatPermissionModeSchema } from "@orcai/core/chat";
+import { TERMINAL_LAUNCH_SUPPORT } from "@orcai/core/chat-options";
+import { agentForSessionBackend } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
 import {
   createHostFolder,
   execHostFor,
   LOCAL_HOST,
   listHostDirectories,
-} from "@orc/core/exec-host";
-import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
-import { jobShellArgv } from "@orc/core/job-settings";
-import { AgentSetupSchema } from "@orc/core/package-launch";
-import { SecretRefsMapSchema } from "@orc/core/project-secrets";
-import { ProviderIdSchema } from "@orc/core/providers";
-import { prepareSessionDirectory } from "@orc/core/session-dir";
-import { getDb, getSqlite } from "@orc/db/client";
-import { resolveExplicitSecretRefs } from "@orc/db/project-secrets";
-import { RuleStore } from "@orc/db/rules";
-import { gateway_sessions } from "@orc/db/schema";
+} from "@orcai/core/exec-host";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
+import { jobShellArgv } from "@orcai/core/job-settings";
+import { AgentSetupSchema } from "@orcai/core/package-launch";
+import { SecretRefsMapSchema } from "@orcai/core/project-secrets";
+import { ProviderIdSchema } from "@orcai/core/providers";
+import { prepareSessionDirectory } from "@orcai/core/session-dir";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { resolveExplicitSecretRefs } from "@orcai/db/project-secrets";
+import { RuleStore } from "@orcai/db/rules";
+import { gateway_sessions } from "@orcai/db/schema";
 import { and, eq } from "drizzle-orm";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
@@ -29,6 +29,8 @@ import { preparePackageLaunch } from "../lib/package-launch.js";
 import { createRouter } from "../lib/router.js";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
 import {
+  BrowseListingSchema,
+  BrowseQuerySchema,
   selectedTerminalHost,
   TerminalHostQuerySchema,
   TerminalHostSchema,
@@ -51,6 +53,7 @@ import {
 } from "../terminals/service.js";
 import {
   projectById,
+  projectFolderOn,
   projectWorkspaceConfig,
   resolveProjectForPath,
   workspaceLaunch,
@@ -207,19 +210,14 @@ const browseRoute = createRoute({
   tags: ["Terminals"],
   summary: "List the folders inside a folder on the machine where terminals run",
   request: {
-    query: z.object({ path: z.string().max(4096).default(""), host: TerminalHostQuerySchema }),
+    query: BrowseQuerySchema,
   },
   responses: {
     200: {
       description: "Folders",
       content: {
         "application/json": {
-          schema: z.object({
-            host: z.string().nullable(),
-            path: z.string(),
-            parent: z.string().nullable(),
-            directories: z.array(z.string()),
-          }),
+          schema: BrowseListingSchema,
         },
       },
     },
@@ -483,11 +481,13 @@ app.openapi(createTerminalRoute, async (c) => {
     const movedMode = handoff
       ? ChatPermissionModeSchema.safeParse(row.permission_mode).data
       : undefined;
-    if (movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode))
-      launch.argv.push(...terminalLaunchArgs(launch.kind, { permissionMode: movedMode }));
+    const permissionMode =
+      movedMode && TERMINAL_LAUNCH_SUPPORT[launch.kind]?.modes.includes(movedMode)
+        ? movedMode
+        : undefined;
     const resumedLaunch = await launchOnHost(
       host,
-      configureProviderLaunch(launch, body.providerId ?? launch.kind, true),
+      configureProviderLaunch(launch, body.providerId ?? launch.kind, true, { permissionMode }),
     );
     const concurrent = forking ? null : manager.findByLiveSession(row.id);
     if (concurrent) {
@@ -531,8 +531,9 @@ app.openapi(createTerminalRoute, async (c) => {
     deps,
     host.kind === "ssh",
   );
+  const requestedCwd = body.cwd?.trim() ? body.cwd : projectFolderOn(body.project_id, host);
   const launch = configureProviderLaunch(
-    await buildLaunch({ kind, cwd: body.cwd }, deps),
+    await buildLaunch({ kind, cwd: requestedCwd }, deps),
     body.dev ? undefined : body.providerId,
     false,
     options,
@@ -543,7 +544,7 @@ app.openapi(createTerminalRoute, async (c) => {
   }
   manager.assertCapacity();
   const cwd = await prepareSessionDirectory(
-    { cwd: body.cwd, worktree: body.worktree },
+    { cwd: requestedCwd, worktree: body.worktree },
     { ...sessionDirDeps(deps, host), validateDirectory: checkPlannedRules },
   );
   if (launch.kind !== "shell") checkRules(cwd);
@@ -612,7 +613,8 @@ app.openapi(browseRoute, async (c) => {
   requireTerminals(config);
   const requested = c.req.valid("query").host;
   const host = selectedTerminalHost(config, requested === "" ? null : requested);
-  const listing = await listHostDirectories(host, c.req.valid("query").path);
+  const { path, offset = 0, filter = "" } = c.req.valid("query");
+  const listing = await listHostDirectories(host, path, { offset, filter });
   return c.json({ host: host.kind === "ssh" ? host.alias : null, ...listing }, 200);
 });
 

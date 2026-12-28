@@ -5,15 +5,14 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { loadConfig, OrcConfigSchema, resetConfig } from "@orc/core/config";
-import { getDb, getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
-import { bridge_chats, gateway_sessions } from "@orc/db/schema";
+import { loadConfig, OrcConfigSchema, resetConfig } from "@orcai/core/config";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
+import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { z } from "zod";
 import { createApp } from "../server.js";
 import { LIVE_CHAT_ID } from "../session-watcher.js";
@@ -31,7 +30,7 @@ import {
   terminalSocketTarget,
   terminalWebsocket,
 } from "../terminals/ws.js";
-import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 class FakePty implements PtyHandle {
   pid = 7;
@@ -129,14 +128,16 @@ beforeAll(async () => {
   );
 });
 
-afterAll(() => {
+afterAll(async () => {
   getTerminalManager().shutdown();
   setTerminalManager(null);
   process.env.PATH = originalPath;
   delete process.env.ORC_TERMINALS_ENABLED;
   teardownTestApp();
   resetConfig();
-  rmSync(root, { recursive: true, force: true });
+  // Executed probe binaries can keep Windows handles open past exit under
+  // load; Bun ignores rmSync maxRetries, so retry EBUSY explicitly.
+  await removeTempTree(root);
 });
 
 describe("per-terminal hosts", () => {
@@ -225,6 +226,32 @@ describe("per-terminal hosts", () => {
       ).toBe(400);
     }
     expect(ptys).toHaveLength(before);
+  });
+
+  test("browse filters before paging and keeps folders beyond the first thousand reachable", async () => {
+    const parent = join(root, "large-listing");
+    mkdirSync(parent);
+    for (let i = 0; i < 1001; i++) mkdirSync(join(parent, `project-${String(i).padStart(4, "0")}`));
+    mkdirSync(join(parent, ".hidden"));
+    writeFileSync(join(parent, "project-file"), "");
+    const url = `/terminals/browse?host=&path=${encodeURIComponent(parent)}`;
+    const first = await (await req(app, "GET", url)).json<{
+      directories: string[];
+      total: number;
+    }>();
+    expect(first.total).toBe(1001);
+    expect(first.directories).toHaveLength(1000);
+    expect(first.directories.at(-1)).toBe("project-0999");
+    expect(await (await req(app, "GET", `${url}&offset=1000`)).json()).toMatchObject({
+      total: 1001,
+      directories: ["project-1000"],
+    });
+    expect(await (await req(app, "GET", `${url}&filter=JECT-1000`)).json()).toMatchObject({
+      total: 1,
+      directories: ["project-1000"],
+    });
+    for (const invalid of ["offset=-1", "offset=0.5", "offset=abc", `filter=${"a".repeat(256)}`])
+      expect((await req(app, "GET", `${url}&${invalid}`)).status).toBe(400);
   });
 
   test("should create one new folder in the browsed folder and reject bad names and duplicates", async () => {
@@ -517,6 +544,19 @@ describe("POST /terminals", () => {
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(body).toMatchObject({ kind: "shell", cwd: root, status: "running" });
+    await req(app, "DELETE", `/terminals/${body.id}`);
+  });
+
+  test("starts in the project's folder when only the project is given", async () => {
+    const scope = join(root, "project-default");
+    mkdirSync(scope, { recursive: true });
+    const project = await (
+      await req(app, "POST", "/projects", { name: "terminal-default", scope })
+    ).json();
+    const res = await req(app, "POST", "/terminals", { kind: "shell", project_id: project.id });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body).toMatchObject({ cwd: scope, project_id: project.id });
     await req(app, "DELETE", `/terminals/${body.id}`);
   });
 
@@ -837,6 +877,7 @@ describe("terminal WebSocket", () => {
 
     const one = connect(info.id, manager.mintTicket(info.id).ticket);
     expect(await one.opened).toBe(true);
+    await until(() => one.text.includes('{"type":"replay-end"}'));
     pty.emit("prompt> ");
     await until(() => one.binary.join("") === "prompt> ");
     expect(one.text.map((frame) => JSON.parse(frame))).toEqual([
@@ -861,13 +902,14 @@ describe("terminal WebSocket", () => {
     // A text frame that is not a control message is dropped, not written to the shell.
     one.ws.send("ls -la\r");
     one.ws.send('{"type":"resize","cols":"wide","rows":25}');
-    await new Promise((r) => setTimeout(r, 50));
+    // A pong confirms the server has processed both preceding frames.
+    one.ws.send('{"type":"ping"}');
+    await until(() => one.text.includes('{"type":"pong"}'));
     expect(pty.written).toHaveLength(2);
     expect(pty.sizes).toEqual([[90, 25]]);
 
     one.ws.close();
     await one.closed;
-    await new Promise((r) => setTimeout(r, 30));
     expect(pty.killed).toBe(0);
     expect(manager.get(info.id).status).toBe("running");
 
@@ -1288,6 +1330,43 @@ test("native terminal provider environment and model stay out of metadata and pl
     ).toBe(400);
   } finally {
     loadConfig(previous);
+  }
+});
+
+test("should apply OpenCode 2 terminal options in a private server without changing defaults", async () => {
+  const binary = join(binDir, process.platform === "win32" ? "opencode.cmd" : "opencode");
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  try {
+    writeFileSync(
+      binary,
+      process.platform === "win32"
+        ? "@echo opencode v2.4.1\r\n"
+        : "#!/bin/sh\necho 'opencode v2.4.1'\n",
+    );
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ theme: "dark", model: "old/model" });
+    const input = {
+      kind: "opencode",
+      host: null,
+      cwd: root,
+      model: "provider/new",
+      permissionMode: "plan",
+    };
+    const response = await req(app, "POST", "/terminals", input);
+    expect(response.status).toBe(201);
+    await req(app, "DELETE", `/terminals/${(await response.json()).id}`);
+    const pty = ptys.at(-1);
+    expect(pty?.argv.slice(1)).toEqual(["--standalone"]);
+    expect(JSON.parse(pty?.options.env.OPENCODE_CONFIG_CONTENT ?? "{}")).toEqual({
+      theme: "dark",
+      model: "provider/new",
+      default_agent: "plan",
+    });
+    process.env.OPENCODE_CONFIG_CONTENT = "invalid";
+    expect((await req(app, "POST", "/terminals", input)).status).toBe(400);
+  } finally {
+    installFakeBinary("opencode");
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
   }
 });
 

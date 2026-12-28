@@ -22,6 +22,7 @@ if (typeof window !== "undefined") {
 export function FileEditor({
   terminalId,
   path,
+  line,
   content,
   readOnly,
   reader = false,
@@ -30,6 +31,7 @@ export function FileEditor({
 }: {
   terminalId: string;
   path: string;
+  line?: number | undefined;
   content: string;
   readOnly: boolean;
   reader?: boolean;
@@ -241,6 +243,7 @@ export function FileEditor({
             defaultWrap={reader}
             height="100%"
             testId="file-editor-input"
+            {...(line ? { line } : {})}
           />
         )}
       </div>

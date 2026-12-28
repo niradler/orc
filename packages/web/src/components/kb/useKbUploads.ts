@@ -1,4 +1,4 @@
-import type { KbDocument } from "@orc/core/kb";
+import type { KbDocument } from "@orcai/core/kb";
 import { useRef, useState } from "react";
 import { api } from "@/api/client";
 import { useInvalidateKb } from "@/hooks/useKnowledge";

@@ -1,5 +1,5 @@
-import { loadConfig, type RemoteHost } from "@orc/core/config";
-import { NotFoundError, ValidationError } from "@orc/core/errors";
+import { loadConfig, type RemoteHost } from "@orcai/core/config";
+import { NotFoundError, ValidationError } from "@orcai/core/errors";
 
 export function findRemoteHost(id: string): RemoteHost {
   const host = loadConfig().remote_hosts.find((item) => item.id === id);

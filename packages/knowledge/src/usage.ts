@@ -6,7 +6,7 @@ import {
   type KbReadKind,
   type KbUsageCounts,
   type KbUsageStats,
-} from "@orc/core/kb";
+} from "@orcai/core/kb";
 
 const DAY = 86_400_000;
 

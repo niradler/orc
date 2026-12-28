@@ -1,14 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { userHome } from "@orc/core/home";
+import { userHome } from "@orcai/core/home";
 import {
   agentHomeVariable,
   expandAgentHome,
   providerConfiguredHome,
   providerEffectiveHome,
   storedProviderProfiles,
-} from "@orc/core/provider-service";
-import type { ProviderAccount, ProviderProfile } from "@orc/core/providers";
+} from "@orcai/core/provider-service";
+import type { ProviderAccount, ProviderProfile } from "@orcai/core/providers";
 
 type Identity = {
   status: ProviderAccount["status"];

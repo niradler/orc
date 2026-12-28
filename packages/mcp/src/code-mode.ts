@@ -33,8 +33,7 @@ const readable: ReadonlySet<ToolName> = new Set<ToolName>([
   "pad_get",
   "job_list",
   "job_status",
-  "shell_list",
-  "shell_status",
+  "monitor_status",
   "session_list",
   "proxy_list",
   "session_options",
@@ -89,7 +88,7 @@ const outputHints: Partial<Record<ToolName, string>> = {
   flow_read:
     "Structured data: { name, source, version, description, path, definition }; text has header + JSON.",
   job_list:
-    "Structured data: { jobs: [{ id, name, enabled, trigger_type, run_count, project_id }] }; text has one job per line.",
+    "Structured data: { jobs: [{ id, name, system, enabled, trigger_type, run_count, project_id }] }; text has one job per line.",
   memory_list:
     "Structured data: { memories, total }; text has one memory per line. Use memory_read with its name to fetch content.",
   memory_read:
@@ -322,6 +321,10 @@ export async function runCodeMode(
   signal: AbortSignal,
   callTool: (name: string, args: unknown) => Promise<CallToolOutcome>,
   elicit?: ElicitFn | undefined,
+  checkTarget?: (
+    name: string,
+    args: Record<string, unknown>,
+  ) => ((signal: AbortSignal) => Promise<void>) | undefined,
 ): Promise<ToolResult> {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success || Buffer.byteLength(parsed.data.code) > CODE_LIMITS.sourceBytes) {
@@ -381,6 +384,12 @@ export async function runCodeMode(
           ...(request.operation === "call"
             ? {
                 toolName: "spec_invoke",
+                authorize: () =>
+                  checkTarget?.("spec_invoke", {
+                    connection,
+                    tool: request.name,
+                    args: request.args,
+                  }),
                 timeoutMs: clampCallTimeout(request.timeout_ms, execTimeoutMs),
               }
             : {}),
@@ -416,7 +425,9 @@ export async function runCodeMode(
         envelope: request.operation === "call",
         ...(request.operation === "call"
           ? {
-              ...(tool ? { toolName: tool.name } : {}),
+              ...(tool
+                ? { toolName: tool.name, authorize: () => checkTarget?.(tool.name, request.args) }
+                : {}),
               timeoutMs: clampCallTimeout(request.timeout_ms, execTimeoutMs),
             }
           : {}),

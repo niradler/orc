@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ORC_VERSION } from "@orc/core/version";
+import { loadConfig } from "@orcai/core/config";
+import { ORC_VERSION } from "@orcai/core/version";
 import { createRouter } from "../lib/router.js";
 import { canRestart, instanceId } from "../lifecycle.js";
 

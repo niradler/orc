@@ -3,7 +3,7 @@ import {
   type ChatEvent,
   type ChatMessage,
   ownsChatActivity,
-} from "@orc/core/chat";
+} from "@orcai/core/chat";
 
 /** The live-turn fields a human interjection rearranges. */
 export interface InterjectionState {

@@ -1,9 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { loadConfig } from "@orc/core/config";
-import { ValidationError } from "@orc/core/errors";
-import { type ExecHost, hostIsDirectory, resolveExecHost } from "@orc/core/exec-host";
-import { getSqlite } from "@orc/db/client";
-import { deleteWorkspaceEnvironment, listWorkspaceEnvironments } from "@orc/db/workspaces";
+import { loadConfig } from "@orcai/core/config";
+import { ValidationError } from "@orcai/core/errors";
+import { type ExecHost, hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { getSqlite } from "@orcai/db/client";
+import { deleteWorkspaceEnvironment, listWorkspaceEnvironments } from "@orcai/db/workspaces";
 import { mergedByPull, worktreePulls } from "../git/github.js";
 import { gitBranches } from "../git/panel.js";
 import { knownWorktrees, worktreeDeps } from "../git/registry.js";

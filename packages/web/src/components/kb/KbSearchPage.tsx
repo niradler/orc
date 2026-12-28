@@ -1,4 +1,4 @@
-import type { KbDocumentListing, KbScope, KbSearchMode, KnowledgeBase } from "@orc/core/kb";
+import type { KbDocumentListing, KbScope, KbSearchMode, KnowledgeBase } from "@orcai/core/kb";
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import { Fragment } from "react";
 import { Button } from "@/components/ui/button";

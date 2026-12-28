@@ -1,4 +1,4 @@
-import { ORC_CONTEXT_TAG } from "@orc/core/chat-context";
+import { ORC_CONTEXT_TAG } from "@orcai/core/chat-context";
 import { ChevronRight } from "lucide-react";
 import { createContext, memo, type ReactNode, useContext, useMemo } from "react";
 import { ChatUiBlock } from "@/components/chat-ui/ChatUiBlock";
@@ -32,7 +32,11 @@ export function AgentTextStreamProvider({
  *  is the single block whose string differs between tokens. */
 const StreamingBlock = memo(function StreamingBlock({ text }: { text: string }) {
   return (
-    <Markdown previewLinks fallback={<p className="whitespace-pre-wrap wrap-break-word">{text}</p>}>
+    <Markdown
+      chat
+      previewLinks
+      fallback={<p className="whitespace-pre-wrap wrap-break-word">{text}</p>}
+    >
       {text}
     </Markdown>
   );

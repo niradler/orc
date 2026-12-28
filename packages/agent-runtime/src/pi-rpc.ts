@@ -3,8 +3,9 @@ import type {
   RpcExtensionUIResponse,
   RpcResponse,
 } from "@earendil-works/pi-coding-agent";
-import { type ExecHost, type HostProcess, hostSpawn } from "@orc/core/exec-host";
-import { providerProcessEnvironment } from "@orc/core/provider-service";
+import { loadConfig } from "@orcai/core/config";
+import { type ExecHost, type HostProcess, hostSpawn } from "@orcai/core/exec-host";
+import { providerProcessEnvironment } from "@orcai/core/provider-service";
 import { z } from "zod";
 import { endStdin, readLines, STREAM_DRAIN_TIMEOUT_MS, stderrTail } from "./io.js";
 
@@ -66,7 +67,7 @@ export class PiRpc {
       child.proc.stdout,
       (line) => client.receive(line),
       client.readerAbort.signal,
-      16 * 1024 * 1024,
+      loadConfig().agent_output.max_message_bytes,
     )
       .then(async () => {
         await client.stderr.settled();

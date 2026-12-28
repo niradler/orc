@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
-import { workspaceEnvironmentByPath } from "@orc/db/workspaces";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
+import { workspaceEnvironmentByPath } from "@orcai/db/workspaces";
 import { prepareJobWorkspace } from "../job-workspace.js";
 import { setWorkspacePortProber, workspaceEnvFor } from "../workspace-env.js";
 

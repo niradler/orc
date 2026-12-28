@@ -2,20 +2,20 @@ import {
   TERMINAL_LAUNCH_SUPPORT,
   type TerminalLaunchOptions,
   terminalLaunchArgs,
-} from "@orc/core/chat-options";
+} from "@orcai/core/chat-options";
 import {
   agentForSessionBackend,
   CODING_AGENTS,
   type CodingAgent,
   codingAgent,
   enabledAgents,
-} from "@orc/core/coding-agents";
-import { ValidationError } from "@orc/core/errors";
+} from "@orcai/core/coding-agents";
+import { ValidationError } from "@orcai/core/errors";
 import {
   providerExecutable,
   providerForAgent,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 
 export const LAUNCH_KINDS: readonly string[] = ["shell", ...CODING_AGENTS.map((agent) => agent.id)];
 
@@ -70,6 +70,7 @@ export interface Launch {
   host?: string | null | undefined;
   spawnArgv?: string[] | undefined;
   env?: Record<string, string>;
+  openCode?: { argv: string[]; model?: string; default_agent?: "plan" };
 }
 
 export function providerLaunchDeps(
@@ -117,9 +118,16 @@ export function configureProviderLaunch(
   } catch (error) {
     throw new ValidationError(error instanceof Error ? error.message : String(error));
   }
-  const argv = [...launch.argv, ...args];
-  if (!profile) return { ...launch, argv };
-  return { ...launch, argv, env: resolveProviderEnvironment(profile).env };
+  const configured: Launch = { ...launch, argv: [...launch.argv, ...args] };
+  if (profile) configured.env = resolveProviderEnvironment(profile).env;
+  if (launch.kind === "opencode" && args.length > 0) {
+    configured.openCode = {
+      argv: launch.argv,
+      ...(model ? { model } : {}),
+      ...(options.permissionMode === "plan" ? { default_agent: "plan" } : {}),
+    };
+  }
+  return configured;
 }
 
 export function isValidSessionId(id: string): boolean {

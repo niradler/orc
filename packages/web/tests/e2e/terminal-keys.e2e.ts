@@ -1,16 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { isMacPlatform } from "../../src/lib/terminal-keys";
 import { apiPost, gotoView } from "./_helpers";
-import { test } from "./_terminal-fixture";
+import { removeTerminalDir, terminalDir, test } from "./_terminal-fixture";
 
 const win = process.platform === "win32";
 
 // A small empty cwd keeps the API's recursive resource watcher off the home directory,
 // which would otherwise exhaust inotify watches and stall the API mid-test.
-const cwd = mkdtempSync(join(tmpdir(), "orc-keys-"));
+const cwd = terminalDir("orc-keys-");
 // ConPTY can deliver Ctrl+C as input or as a console event. Read the byte
 // explicitly in the Windows fixture and prove the actual foreground process got it.
 if (win)
@@ -30,7 +29,7 @@ if (win)
     console.log("SLEEP_" + process.argv[2]);
   `,
   );
-test.afterAll(() => rmSync(cwd, { recursive: true, force: true }));
+test.afterAll(() => removeTerminalDir(cwd));
 
 // Interactive shells with syntax highlighting redraw the echoed line in fragments, so the
 // echo is not a reliable substring target. Each command instead waits for the clean marker

@@ -1,4 +1,4 @@
-import { loadConfig, resolveApiBase } from "@orc/core/config";
+import { loadConfig, resolveApiBase } from "@orcai/core/config";
 import { Command } from "commander";
 import { commandError } from "../output.js";
 

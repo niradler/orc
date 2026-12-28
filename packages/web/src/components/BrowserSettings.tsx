@@ -1,4 +1,4 @@
-import { PreviewPreferencesSchema } from "@orc/core/desktop-preview";
+import { PreviewPreferencesSchema } from "@orcai/core/desktop-preview";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { usePreviewPreferences } from "@/hooks/usePreviewPreferences";

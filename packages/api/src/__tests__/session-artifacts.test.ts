@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { ChatThreadSchema } from "@orc/core/chat";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, projects, tasks } from "@orc/db/schema";
-import { ScratchpadStore } from "@orc/db/scratchpads";
+import { ChatThreadSchema } from "@orcai/core/chat";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, projects, tasks } from "@orcai/db/schema";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -84,6 +84,20 @@ test("session artifact links resolve chat, live and native IDs and exclude other
   const task = await req(app, "POST", "/tasks", { title: "Check discounts" }, headers);
   expect(task.status).toBe(201);
   const taskId = (await task.json()).id;
+  const before = await req(app, "GET", `/tasks/${taskId}/flow`);
+  expect(before.status).toBe(200);
+  expect(await before.json()).toBeNull();
+  const attached = await req(app, "POST", `/tasks/${taskId}/flow`, {
+    start: true,
+    definition: {
+      name: "discount-review",
+      entry: "review",
+      nodes: { review: { kind: "human", prompt: "Check discounts" }, done: { kind: "terminal" } },
+      edges: [{ from: "review", to: "done", when: { outcome: "pass" } }],
+    },
+  });
+  expect(attached.status).toBe(200);
+  const { flow_run_id } = await attached.json();
   const pad = await req(
     app,
     "POST",
@@ -117,6 +131,15 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.chat_thread_id).toBe(chat.id);
+    expect(body.flow_runs).toEqual([
+      {
+        id: flow_run_id,
+        task_id: taskId,
+        name: "discount-review",
+        status: "running",
+        started_at: expect.any(Number),
+      },
+    ]);
     expect(body.scratchpads.map((pad: { title: string }) => pad.title).sort()).toEqual([
       "Agent pad",
       "Chat notes",
@@ -126,6 +149,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
     expect(body.scratchpads[0]).not.toHaveProperty("content");
     expect(body.tasks).toHaveLength(3);
     expect(body.tasks).toContainEqual({
+      updated_at: expect.any(Number),
       id: "created-cart",
       title: "Verify rounding",
       github_issue: issue,
@@ -134,6 +158,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
       attached: false,
     });
     expect(body.tasks).toContainEqual({
+      updated_at: expect.any(Number),
       id: "linked-cart",
       title: "Cart issue",
       github_issue: issue,
@@ -142,6 +167,7 @@ test("session artifact links resolve chat, live and native IDs and exclude other
       attached: false,
     });
     expect(body.tasks).toContainEqual({
+      updated_at: expect.any(Number),
       id: taskId,
       title: "Check discounts",
       github_issue: null,
@@ -218,6 +244,7 @@ test("sessions and tasks can be attached and detached independently in both dire
   expect((await artifacts()).tasks).toEqual([
     {
       id: "review-taxes",
+      updated_at: expect.any(Number),
       title: "Review taxes",
       source: "orc",
       github_issue: null,
@@ -342,4 +369,43 @@ test("linked pull requests are canonical, persist in session associations and ga
   expect((await change(first, "detach")).status).toBe(200);
   expect((await req(app, "POST", `${path}/pull-review/comments?${query}`, input)).status).toBe(404);
   expect((await artifacts()).github_pulls).toEqual([{ url: second }]);
+});
+
+test("resumed factory runs remain visible to earlier and current worker sessions", async () => {
+  getDb().insert(projects).values({ id: "workers", name: "Workers" }).run();
+  const sessions = ["worker-first", "worker-next", "worker-unrelated"];
+  for (const id of sessions) {
+    getDb().insert(bridge_chats).values({ id, platform: "telegram", chat_id: id }).run();
+    getDb()
+      .insert(gateway_sessions)
+      .values({ id, chat_id: id, backend: "claude", mode: "terminal" })
+      .run();
+  }
+  getSqlite().exec(`
+    INSERT INTO factory_flows VALUES ('review-flow','workers',1,'{}','Review',1);
+    INSERT INTO factory_runs
+      (id, project_id, flow_id, revision, definition, frozen, state, status, root_id, origin, correlation, cwd, started_at)
+      VALUES ('review-run','workers','review-flow',1,'{"name":"Review"}','{}','{}','running','review-run','manual','review','/',1);
+    INSERT INTO factory_steps (id, run_id, node_id, kind, attempt, status, session_id)
+      VALUES ('review-step','review-run','review','agent',1,'running','worker-next');
+    INSERT INTO factory_agent_turns (session_id, step_id, phase, assistant, activity_at)
+      VALUES ('worker-first','review-step','interrupted',0,1), ('worker-next','review-step','running',0,2);
+  `);
+  for (const id of sessions) {
+    const response = await req(app, "GET", `/sessions/live/${id}/artifacts`);
+    expect(response.status).toBe(200);
+    expect((await response.json()).flow_runs ?? []).toEqual(
+      id === "worker-unrelated"
+        ? []
+        : [
+            {
+              id: "review-run",
+              task_id: null,
+              name: "Review",
+              status: "running",
+              started_at: 1000,
+            },
+          ],
+    );
+  }
 });

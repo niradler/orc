@@ -1,5 +1,7 @@
-import { expect, test } from "bun:test";
-import { reserveLoopbackPort, withRunningApis } from "../../scripts/api-fixture.js";
+import { expect, spyOn, test } from "bun:test";
+import { Server } from "node:net";
+import { createServer } from "vite";
+import { listenLoopback, reserveLoopbackPort, withRunningApis } from "../../scripts/api-fixture.js";
 
 test("should keep all shard ports reserved until their API starts", async () => {
   const ports: Awaited<ReturnType<typeof reserveLoopbackPort>>[] = [];
@@ -43,5 +45,34 @@ test("should reject a dead owned API even when another server is healthy", async
   } finally {
     server.stop(true);
     await child.exited;
+  }
+});
+
+test("Vite preview binds and reuses loopback without wildcard port probes", async () => {
+  const bind = spyOn(Server.prototype, "listen").mockImplementation(() => {
+    throw new Error("Unexpected Vite net port probe");
+  });
+  let port = 0;
+  try {
+    for (let i = 0; i < 2; i++) {
+      const vite = await createServer({
+        configFile: false,
+        logLevel: "silent",
+        server: { host: "127.0.0.1", port },
+        optimizeDeps: { noDiscovery: true },
+      });
+      try {
+        if (!vite.httpServer) throw new Error("No fixture server");
+        const assigned = await listenLoopback(vite.httpServer, port);
+        if (port) expect(assigned).toBe(port);
+        expect(assigned).toBeGreaterThan(0);
+        port = assigned;
+      } finally {
+        await vite.close();
+      }
+    }
+    expect(bind).not.toHaveBeenCalled();
+  } finally {
+    bind.mockRestore();
   }
 });

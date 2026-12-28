@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { ChatSettingsSchema } from "@orc/core/chat";
+import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { API_SECRET, repoRoot } from "./_helpers";
 
@@ -48,7 +48,7 @@ test.beforeEach(async ({ page, request }) => {
       },
     }),
   );
-  await page.route("**/api/chat/threads", (route) => {
+  await page.route("**/api/chat/threads{,?window=tail}", (route) => {
     if (route.request().method() !== "POST") return route.continue();
     return route.fulfill({
       json: {

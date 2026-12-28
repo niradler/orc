@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { displayPath } from "@orc/core/display-path";
+import { displayPath } from "@orcai/core/display-path";
 import { expect } from "@playwright/test";
 import {
   API_SECRET,
@@ -107,6 +107,12 @@ test("slice 1 terminal menu, real shell and slice 2 worktree cleanup", async ({
   await expect(page.getByText("New git worktree", { exact: true })).toBeVisible();
   await expect(page.getByTestId("terminal-browse")).toBeVisible();
   await page.getByTestId("terminal-worktree").check();
+  await expect(page.getByTestId("terminal-launch-shell")).toBeDisabled();
+  await expect(page.getByTestId("terminal-launch-shell")).toHaveAttribute(
+    "title",
+    "Shell can't open in a new worktree",
+  );
+  await page.getByTestId("terminal-worktree").uncheck();
   await page.getByTestId("terminal-launch-shell").click();
   await expect(page.getByTestId("terminal-viewport")).toBeVisible();
 

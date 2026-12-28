@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
+import { resetConfig } from "@orcai/core/config";
 import { AcpxSession } from "../acpx";
 
 test("should deliver offered instructions once per session object and keep slash commands bare", async () => {

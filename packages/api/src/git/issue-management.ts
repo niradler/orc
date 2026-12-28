@@ -1,8 +1,8 @@
-import { loadConfig } from "@orc/core/config";
-import { ConflictError, NotFoundError, OrcError, ValidationError } from "@orc/core/errors";
-import { resolveExecHost } from "@orc/core/exec-host";
-import { githubIssueReference, githubIssueWebUrl } from "@orc/core/github-sync";
-import { gitRunner } from "@orc/core/session-dir";
+import { loadConfig } from "@orcai/core/config";
+import { ConflictError, NotFoundError, OrcError, ValidationError } from "@orcai/core/errors";
+import { resolveExecHost } from "@orcai/core/exec-host";
+import { githubIssueReference, githubIssueWebUrl } from "@orcai/core/github-sync";
+import { gitRunner } from "@orcai/core/session-dir";
 import { z } from "zod";
 import { type GithubDeps, githubAuth, githubScope } from "./github.js";
 

@@ -1,0 +1,43 @@
+# ORC
+
+> Desktop app for coding agents. Confirm the project with context before using project-scoped tools. Check tool schemas on the connected installation.
+
+## Start here
+
+- [Your first session](https://niradler.github.io/orc/docs/quick-start)
+- [Install ORC](https://niradler.github.io/orc/docs/install)
+- [Feature guide](https://niradler.github.io/orc/docs/what-is-orc)
+- [Desktop and web](https://niradler.github.io/orc/docs/desktop-and-web)
+- [How projects work](https://niradler.github.io/orc/docs/concepts)
+
+## Work with agents
+
+- [Ask Assistant](https://niradler.github.io/orc/docs/assistant)
+- [Resume a session](https://niradler.github.io/orc/docs/live-sessions)
+- [Run a task flow](https://niradler.github.io/orc/docs/task-flows)
+- [Questions and approvals](https://niradler.github.io/orc/docs/human-requests)
+- [Command input](https://niradler.github.io/orc/docs/command-requests)
+- [Notifications](https://niradler.github.io/orc/docs/notifications)
+- [Terminal workspace](https://niradler.github.io/orc/docs/terminal-workspace)
+- [Project knowledge](https://niradler.github.io/orc/docs/usage-guide)
+- [Hand off a session](https://niradler.github.io/orc/docs/session-handoff)
+
+## Connect and customize
+
+- [Connect agents](https://niradler.github.io/orc/docs/connect-agents)
+- [OpenCode](https://niradler.github.io/orc/docs/opencode)
+- [Pi](https://niradler.github.io/orc/docs/pi)
+- [Skills](https://niradler.github.io/orc/docs/skills)
+- [Agent packages](https://niradler.github.io/orc/docs/agent-packages)
+- [Agent rules](https://niradler.github.io/orc/docs/agent-rules)
+
+## Reference
+
+- [MCP tools](https://niradler.github.io/orc/docs/mcp)
+- [CLI commands](https://niradler.github.io/orc/docs/cli)
+- [REST API and SDK](https://niradler.github.io/orc/docs/api)
+- [Settings and configuration](https://niradler.github.io/orc/docs/configuration)
+
+## Run on a server
+
+- [Self-hosting](https://niradler.github.io/orc/docs/self-hosted)

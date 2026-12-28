@@ -1,12 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { loadConfig } from "@orc/core/config";
+import { loadConfig } from "@orcai/core/config";
 import {
   ConflictError,
   NotFoundError,
   TooManyRequestsError,
   ValidationError,
-} from "@orc/core/errors";
+} from "@orcai/core/errors";
 import {
   CommandResultSchema,
   type HumanRequest,
@@ -17,10 +17,10 @@ import {
   MAX_SNOOZE_SECONDS,
   type SecretClaimResult,
   type SecretResponse,
-} from "@orc/core/human-requests";
-import { ulid } from "@orc/core/ids";
-import { defaultProjectSecretName, formatProjectSecretRef } from "@orc/core/project-secrets";
-import { registerRedactedSecrets } from "@orc/core/secret-redactor";
+} from "@orcai/core/human-requests";
+import { ulid } from "@orcai/core/ids";
+import { defaultProjectSecretName, formatProjectSecretRef } from "@orcai/core/project-secrets";
+import { registerRedactedSecrets } from "@orcai/core/secret-redactor";
 import { type AuditActor, AuditLog, installAudit } from "./audit.js";
 import { publishNotification } from "./notification-producers.js";
 import { NotificationStore, tableExists } from "./notifications.js";
@@ -44,6 +44,30 @@ export type HumanRequestStoreOptions = {
   secretRateLimitWindowMs?: number;
 };
 
+function requestSession(db: Database, input: HumanRequestInput) {
+  const thread = input.origin.chat_thread_id;
+  if (!thread) {
+    if (!tableExists(db, "gateway_sessions")) return;
+    const { backend, execution_host, session_id, native_session_id } = input.origin;
+    const alias = backend === "codex" ? "codex-cli" : backend === "codex-cli" ? "codex" : backend;
+    const matches = db
+      .query<{ id: string }, [string, string, string | null, string, string]>(
+        `SELECT id FROM gateway_sessions WHERE backend IN (?,?) AND execution_host IS ?
+    AND (id=? OR runtime_session_id=?) LIMIT 2`,
+      )
+      .all(backend, alias, execution_host ?? null, session_id, native_session_id ?? session_id);
+    return matches.length === 1 ? matches[0]?.id : undefined;
+  }
+  if (!tableExists(db, "chat_threads")) return thread;
+  // Keep the request id and reply target intact while grouping delegated work with its parent.
+  return (
+    db
+      .query<{ parent: string | null }, [string]>(
+        "SELECT CASE WHEN json_valid(data) THEN json_extract(data,'$.spawnedBy.sessionId') END AS parent FROM chat_threads WHERE id=?",
+      )
+      .get(thread)?.parent ?? thread
+  );
+}
 /**
  * The folder a request came from, for a label when no project owns it. Only
  * server-known folders count: agent-supplied paths must never become titles.
@@ -126,6 +150,7 @@ export class HumanRequestStore {
       {
         type: "human.request",
         source_key: `human:${id}`,
+        session_id: requestSession(this.db, input),
         source_id: id,
         title:
           input.title ??

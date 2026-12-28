@@ -6,7 +6,7 @@ import {
   type PreviewProfileChoice,
   PreviewProfileSchema,
   previewWebUrl,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import { z } from "zod";
 import { writePreviewJson } from "./preview-storage.js";
 

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { PreviewDownload } from "@orc/core/desktop-preview";
+import type { PreviewDownload } from "@orcai/core/desktop-preview";
 import type { DownloadItem } from "electron";
 
 /** At most four 16 MB staged files across the app; only owned downloads enter this store. */

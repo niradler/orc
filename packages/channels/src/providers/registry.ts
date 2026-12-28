@@ -1,4 +1,4 @@
-import type { ChannelProviderId } from "@orc/core/channels";
+import type { ChannelProviderId } from "@orcai/core/channels";
 import type { ChannelProvider, TransportFactory } from "./base.js";
 import { github } from "./github.js";
 import { slack } from "./slack.js";

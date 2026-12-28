@@ -1,6 +1,6 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, type Route, test } from "@playwright/test";
-import { openChatHistory, waitHistoryClosed } from "./_chat-ui";
+import { openChatActions, openChatHistory, waitHistoryClosed } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 type SessionState = {
@@ -43,7 +43,7 @@ async function openPushedChat(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: {
         threads: [
@@ -58,12 +58,14 @@ async function openPushedChat(
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${thread.id}`, (route) => route.fulfill({ json: thread }));
+  await page.route(`**/api/chat/threads/${thread.id}{,?window=tail}`, (route) =>
+    route.fulfill({ json: thread }),
+  );
   await page.route(`**/api/chat/threads/${thread.id}/session`, (route) =>
     route.fulfill({ json: state }),
   );
   let rebuilt = 0;
-  await page.route(`**/api/chat/threads/${thread.id}/refresh`, (route) => {
+  await page.route(`**/api/chat/threads/${thread.id}/refresh{,?window=tail}`, (route) => {
     rebuilt++;
     thread = next(thread);
     state.changed = false;
@@ -130,6 +132,7 @@ test("a chat whose session changed on disk rebuilds itself without a manual refr
   ).toBeVisible();
   await expect(page.getByTestId("chat-live-announcer")).toContainText("Token expired; renew it.");
   expect(chat.rebuilt()).toBe(1);
+  await openChatActions(page);
   const refresh = page.getByTestId("chat-refresh-button").filter({ visible: true });
   await expect(refresh).not.toHaveAttribute("data-stale", "true");
   await expect(refresh).toHaveAccessibleName("Refresh session");
@@ -186,8 +189,10 @@ for (const width of [1440, 390]) {
     const send = page.getByTestId("chat-send-button");
     await expect(input).toHaveAttribute("placeholder", "Ask anything. / for commands, @ for files");
     await expect(page.getByTestId("chat-agent-running")).toHaveText(
-      "Running in its own agent · sends queue",
+      "Running in another agent · messages queue",
     );
+    const messages = page.getByTestId("session-messages");
+    await expect(messages).toHaveCount(0);
     await input.fill("Also check the eval split");
     await expect(send).toBeEnabled();
     await expect(send).toHaveAccessibleName("Queue for its next safe point");
@@ -195,9 +200,14 @@ for (const width of [1440, 390]) {
     await expect.poll(() => inbox.length).toBe(1);
     expect(inbox[0]?.body).toBe("Also check the eval split");
     await expect(input).toHaveValue("");
-    const messages = page.getByTestId("session-messages");
     await expect(messages).toContainText("1 queued");
-    await expect(messages.getByTestId("session-message-compose")).toHaveCount(0);
+    const toggle = messages.getByTestId("session-messages-toggle");
+    await toggle.click();
+    await expect(messages.getByTestId("session-message-row")).toContainText(
+      "Also check the eval split",
+    );
+    await expect(messages.getByRole("textbox")).toHaveCount(0);
+    await toggle.click();
     await page.screenshot({ path: testInfo.outputPath(`agent-queue-${width}.png`) });
 
     state.changed = true;
@@ -216,7 +226,7 @@ for (const width of [1440, 390]) {
     };
     await chat.pushSessions();
     await expect(page.getByTestId("chat-agent-running")).toHaveText(
-      "Bash permission pending · sends queue",
+      "Waiting for permission · Bash · messages queue",
     );
     const line = page.getByTestId("chat-agent-running");
     expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -227,6 +237,12 @@ for (const width of [1440, 390]) {
         path: `${process.env.ORC_SCREENSHOT_DIR}/composer-waiting-${width}.png`,
       });
 
+    const tool = `command_${"tool".repeat(60)}`;
+    state.live.waiting_for = { reason: "permission", tool };
+    await chat.pushSessions();
+    await expect(line).toContainText(tool);
+    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
     state.live = { id: "live-1", agent: "claude", status: "idle" };
     await chat.pushSessions();
     await expect(page.getByTestId("chat-agent-running")).toHaveCount(0);
@@ -234,6 +250,59 @@ for (const width of [1440, 390]) {
     await expect(send).toHaveAccessibleName("Send message");
   });
 }
+
+test("a Codex turn running in its own agent queues messages for that session", async ({ page }) => {
+  const state: SessionState = {
+    changed: false,
+    running: false,
+    queued: [],
+    live: { id: "live-codex", agent: "codex", status: "running" },
+  };
+  const inbox: Record<string, unknown>[] = [];
+  await page.route("**/api/sessions/live/live-codex/messages", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { messages: inbox } });
+    const { body } = route.request().postDataJSON() as { body: string };
+    const message = {
+      id: `msg-${inbox.length + 1}`,
+      project_id: null,
+      target_session_id: "live-codex",
+      target_native_id: "native-runtime",
+      target_backend: "codex",
+      sender_kind: "human",
+      sender_session_id: null,
+      sender_native_id: null,
+      sender_backend: null,
+      sender_label: "human relay (ORC web)",
+      body,
+      position: inbox.length,
+      hop: 0,
+      state: "queued",
+      delivered_via: null,
+      delivery_error: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      delivered_at: null,
+    };
+    inbox.push(message);
+    return route.fulfill({ json: { message, target: { id: "live-codex" } } });
+  });
+  const chat = await openPushedChat(page, "codex", state, reply("Codex finished"));
+  const input = page.getByTestId("chat-input");
+  const send = page.getByTestId("chat-send-button");
+  await expect(page.getByTestId("chat-agent-running")).toContainText("Running in another agent");
+  await input.fill("Check the queued work");
+  await expect(send).toBeEnabled();
+  await expect(send).toHaveAccessibleName("Queue for its next safe point");
+  await input.press("Enter");
+  await expect.poll(() => inbox.length).toBe(1);
+  expect(inbox[0]?.body).toBe("Check the queued work");
+  await expect(input).toHaveValue("");
+  await expect(page.getByTestId("session-messages")).toContainText("1 queued");
+  state.live = { id: "live-codex", agent: "codex", status: "idle" };
+  await chat.pushSessions();
+  await expect(page.getByTestId("chat-agent-running")).toHaveCount(0);
+  await expect(send).toHaveAccessibleName("Send message");
+});
 
 test("an agent without a delivery hook blocks sending while it runs", async ({ page }) => {
   const state: SessionState = {
@@ -246,7 +315,7 @@ test("an agent without a delivery hook blocks sending while it runs", async ({ p
   const input = page.getByTestId("chat-input");
   const send = page.getByTestId("chat-send-button");
   await expect(page.getByTestId("chat-agent-running")).toHaveText(
-    "Running in its own agent · send unlocks when it finishes",
+    "Running in another agent · wait to send",
   );
   await input.fill("Can I interrupt?");
   await expect(send).toBeDisabled();

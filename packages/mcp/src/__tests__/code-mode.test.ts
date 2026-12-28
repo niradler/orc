@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { closeDb, createTestDb, getSqlite } from "@orc/db/client";
+import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { CODE_LIMITS } from "../code-protocol.js";
 import { runCodeWorker } from "../code-runner.js";
 import { createMcpServer } from "../server.js";

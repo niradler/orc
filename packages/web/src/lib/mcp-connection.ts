@@ -1,4 +1,4 @@
-import type { McpSettings } from "@orc/core/mcp-settings";
+import type { McpSettings } from "@orcai/core/mcp-settings";
 
 export const MCP_CLIENTS = ["url", "claude-json", "claude-cli", "codex", "spec"] as const;
 export type McpClient = (typeof MCP_CLIENTS)[number];

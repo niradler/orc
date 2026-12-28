@@ -13,12 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { ChatThread } from "@orc/core/chat";
-import { resetConfig } from "@orc/core/config";
-import { SessionHandoffSchema } from "@orc/core/session-handoff";
-import type { SessionSend, SessionSendPreview } from "@orc/core/session-send";
-import { getDb } from "@orc/db/client";
-import { bridge_chats, gateway_sessions, session_sends } from "@orc/db/schema";
+import type { ChatThread } from "@orcai/core/chat";
+import { resetConfig } from "@orcai/core/config";
+import { SessionHandoffSchema } from "@orcai/core/session-handoff";
+import type { SessionSend, SessionSendPreview } from "@orcai/core/session-send";
+import { getDb } from "@orcai/db/client";
+import { bridge_chats, gateway_sessions, session_sends } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { consumeHandoffBriefing } from "../routes/chat.js";
 import type { createApp } from "../server.js";

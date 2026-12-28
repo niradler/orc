@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { type ChangeResource, changes } from "@orc/core/changes";
+import { type ChangeResource, changes } from "@orcai/core/changes";
 import { createRouter } from "../lib/router.js";
 import { unbufferedSSE } from "../lib/sse.js";
 import { retainChangeSources } from "../realtime/sources.js";

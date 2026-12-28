@@ -1,4 +1,4 @@
-import type { ChatThread } from "@orc/core/chat";
+import type { ChatThread } from "@orcai/core/chat";
 import { useMutation } from "@tanstack/react-query";
 import { Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";

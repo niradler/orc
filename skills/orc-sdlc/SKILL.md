@@ -3,6 +3,25 @@ name: orc-sdlc
 description: "Assess and execute engineering work on ORC-backed projects: choose proportional planning, implementation, debugging, validation and review. Preserve an assigned flow's role and outcomes. Excludes product setup and administration."
 ---
 
+
+Act on verified discoveries during work within the authorized project. Check memory_list and memory_read, then memory_update a changed short fact with a reason or memory_create a new one. Check open kb_comment entries. Add separate cited comments for a wrong document (kb_id and document_id) and a confirmed missing answer (kb_id only). Give the original source ID, revision and relevant passage. Never infer an answer or count a recap as new evidence. Propose a concrete skill amendment with an example. Keep private notes private.
+
+## Software factories and verification
+
+When designing a repeatable delivery process, read the orc-platform saved flows
+reference. Start with an observable acceptance check and record a baseline in
+the isolated checkout. Keep the test independent of the implementer. Route a
+failed check back to the same builder with the output and a visit limit. Have
+a separate reviewer examine the exact candidate, test results and diff.
+
+Record a revision or content digest. Verify it again after human approval,
+immediately before handoff. A changed candidate needs another review. Use a
+stable publication key and inspect existing receipts after interruption.
+Distinguish a draft PR, a merge and a deployment. Only perform the actions
+authorized for this project. Verify the delivered revision again with the same
+contract or a correlated post-deploy measurement. Report evidence and missing
+data explicitly. Keep issue closure separate from flow completion.
+
 # Choose the process that completes the task
 
 Read repository instructions and the current handoff. Check the installed `spec`
@@ -26,6 +45,28 @@ task kind and effort level using [Planning](references/planning.md). Clear bound
 edits can use the direct route below; size alone does not choose the process.
 Use the least machinery that completes the outcome safely. Reassess the route when
 new evidence changes scope, risk or dependencies.
+
+Write each plan, investigation, review or handoff once. Elsewhere give the
+result, blocker or next decision and link the source. Transfer text through
+tools instead of generating it again.
+
+For a GitHub review, put one short draft between `<!-- orc-review:start -->`
+and `<!-- orc-review:end -->` in the report summary or, if requested,
+in a separate pad linked to the task for each review round.
+Keep internal IDs and knowledge notes outside the block. Follow
+[Sharing a review](references/review-and-delivery.md).
+Drafting never authorizes posting.
+
+For a plan needing human review, follow [Planning](references/planning.md) and
+share one scratchpad across the tasks it covers. On each task visit, list its
+attachments with `task_link` (action `list`) and read its plan with `pad_get`.
+Use only plans linked or explicitly assigned to this task. If the approved
+text is missing, report the gap. Never substitute another task's plan, even
+for the same file. An attachment alone grants no approval or authority.
+In a review, cite the plan ID and version you checked or explain its absence.
+Keep routine reports to four lines unless a specific format is required.
+For task flows put proof in the `flow_report` summary. The separate `evidence`
+field is for saved flows only.
 
 ## Complete the development cycle
 

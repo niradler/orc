@@ -1,11 +1,15 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { agentForSessionBackend, CodingAgentIdSchema, codingAgent } from "@orc/core/coding-agents";
-import { ConflictError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostRuntime } from "@orc/core/exec-host";
-import { storedProviderProfiles } from "@orc/core/provider-service";
-import { ArchiveIdentitySchema } from "@orc/core/session-archive";
-import { getSqlite } from "@orc/db/client";
+import {
+  agentForSessionBackend,
+  CodingAgentIdSchema,
+  codingAgent,
+} from "@orcai/core/coding-agents";
+import { ConflictError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
+import { storedProviderProfiles } from "@orcai/core/provider-service";
+import { ArchiveIdentitySchema } from "@orcai/core/session-archive";
+import { getSqlite } from "@orcai/db/client";
 import { ZodError } from "zod";
 import { getSessionArchive } from "./archive.js";
 import { LIVE_CHAT_ID } from "./common.js";
@@ -29,6 +33,7 @@ const pending = new Map<string, Promise<ScanResult>>();
 let stamps: { root: string; map: Map<string, string> } | undefined;
 let nextPass: ReturnType<typeof setTimeout> | undefined;
 let nextPassAt = 0;
+let nextSettleMs = 0;
 
 const archiveAgent = (backend: string) =>
   CodingAgentIdSchema.safeParse(agentForSessionBackend(backend)?.id ?? backend).data;
@@ -231,11 +236,13 @@ async function scan(
 }
 
 export function scheduleSessionIndexing(delayMs = 2_000, settleMs = 120_000) {
+  nextSettleMs = nextPass ? Math.min(nextSettleMs, settleMs) : settleMs;
   if (nextPass && nextPassAt <= Date.now() + delayMs) return;
   clearTimeout(nextPass);
   nextPassAt = Date.now() + delayMs;
   nextPass = setTimeout(() => {
     nextPass = undefined;
+    const settleMs = nextSettleMs;
     void indexDiscoveredSessions(undefined, { maxBytes: 16 * 1024 * 1024, settleMs })
       .then((result) => {
         if (result.deferred) scheduleSessionIndexing(delayMs, settleMs);

@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
-import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
+import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
 import { executeTool } from "../tools.js";
 
 const human = { source: "ui" as const, actor: {} };
@@ -118,5 +118,52 @@ describe("MCP kb tools", () => {
   test("tool errors surface instead of crashing", async () => {
     await expect(executeTool("kb_read", { id: "missing" })).rejects.toThrow();
     expect(await executeTool("kb_read", { citation: "nope" })).toContain("Citation must look like");
+  });
+
+  test("kb_add_url stores a cited source; refetch detects changes and failures comment", async () => {
+    const svc = await getKnowledgeService();
+    const kb = svc.createKb(human, { name: "Web sources", project_id: null });
+    let page =
+      "<html><head><title>MCP Page</title></head><body><h1>MCP Page</h1><p>mcp zebrapage body.</p></body></html>";
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/gone") return new Response("gone", { status: 404 });
+        return new Response(page, { headers: { "Content-Type": "text/html" } });
+      },
+    });
+    try {
+      const url = `http://127.0.0.1:${fixture.port}/post.html`;
+      const out = await executeTool("kb_add_url", { kb_id: kb.id, url });
+      expect(out).toContain("Stored");
+      expect(out).toContain(url);
+      const doc = svc.listDocuments(kb.id).documents.find((d) => d.source_url === url);
+      expect(doc).toBeDefined();
+      await svc.jobs.idle();
+      const read = await executeTool("kb_read", { id: doc?.id });
+      expect(read).toContain(`source: ${url}`);
+      expect(read).toContain("zebrapage");
+
+      page = page.replace("zebrapage", "quailpage");
+      expect(
+        await executeTool("kb_document", { action: "refetch", document_id: doc?.id }),
+      ).toContain("revision 2");
+
+      await expect(
+        executeTool("kb_add_url", { kb_id: kb.id, url: `http://127.0.0.1:${fixture.port}/gone` }),
+      ).rejects.toThrow(/HTTP 404/);
+      expect(svc.listComments(kb.id).some((c) => c.body.includes("/gone"))).toBe(true);
+      const authored = svc.createDocument(human, kb.id, {
+        title: "Authored",
+        content: "# Authored\n",
+      });
+      await expect(
+        executeTool("kb_document", { action: "refetch", document_id: authored.id }),
+      ).rejects.toThrow(/not added from a URL/);
+    } finally {
+      fixture.stop(true);
+    }
   });
 });

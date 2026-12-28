@@ -1,20 +1,20 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import { readAgent } from "@orc/core/agent-service";
-import { ValidationError } from "@orc/core/errors";
-import { type ExecHost, hostExec, remoteTempPath, writeHostFile } from "@orc/core/exec-host";
-import { removeTreeBestEffort } from "@orc/core/fs-cleanup";
-import { ulid } from "@orc/core/ids";
+import { readAgent } from "@orcai/core/agent-service";
+import { ValidationError } from "@orcai/core/errors";
+import { type ExecHost, hostExec, remoteTempPath, writeHostFile } from "@orcai/core/exec-host";
+import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
+import { ulid } from "@orcai/core/ids";
 import {
   type AgentSetup,
   buildPackagePlan,
   type PackagePlan,
   packagePlanArgv,
   packageToolCommands,
-} from "@orc/core/package-launch";
-import { readPackage } from "@orc/core/package-service";
-import { readSkillFile } from "@orc/core/skill-files";
+} from "@orcai/core/package-launch";
+import { readPackage } from "@orcai/core/package-service";
+import { readSkillFile } from "@orcai/core/skill-files";
 
 /** Resolve and prepare on the selected host, never against the API machine's PATH/folders. */
 export async function preparePackageLaunch(

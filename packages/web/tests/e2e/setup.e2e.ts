@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { gotoView } from "./_helpers";
+import { apiGet, gotoView } from "./_helpers";
 
 /**
  * First-run setup (issue #451). The screen must reflect a fresh workspace, so
@@ -162,7 +162,40 @@ test.describe("first-run setup", () => {
     await expect(page.getByTestId("first-run-suggestion-0")).toContainText("C:/dev/orc");
     await expect(page.getByTestId("first-run-suggestion-0")).toContainText("12 sessions");
     await expect(page.getByTestId("first-run-suggestion-1")).toContainText("blog");
-    await expect(page.getByTestId("first-run-phone-link")).toBeVisible();
+    const channels = page.getByTestId("first-run-phone-link");
+    await expect(channels).toHaveAttribute(
+      "href",
+      "/settings?settingsSection=connections&connectionsTab=channels",
+    );
+    await channels.click();
+    await expect(page.getByTestId("connections-tab-channels")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  test("shows on a fresh home whose only project is the Assistant's own", async ({
+    page,
+    request,
+  }) => {
+    await mockFreshWorkspace(page);
+    const { folders } = await apiGet<{ folders: Record<string, string> }>(
+      request,
+      "/agent-instances",
+    );
+    const { projects } = await apiGet<{ projects: { scope: string | null }[] }>(
+      request,
+      "/projects?limit=100",
+    );
+    const own = projects.filter((project) => project.scope === folders.assistant);
+    expect(own).toHaveLength(1);
+    await page.route("**/api/projects*", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { projects: own, offset: 0, limit: 100, next_offset: null } })
+        : route.continue(),
+    );
+    await gotoView(page, "activity");
+    await expect(page.getByTestId("first-run-setup")).toBeVisible();
   });
 
   test("one click creates the selected suggested projects", async ({ page }) => {
@@ -275,3 +308,59 @@ test.describe("first-run setup", () => {
     expect(setupRequests).toBe(beforeReload);
   });
 });
+
+for (const width of [1440, 390]) {
+  test(`first-run agent discovery refreshes the open dashboard at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockFreshWorkspace(page);
+    let discovered = false;
+    await page.route("**/api/setup", (route) =>
+      route.fulfill({
+        json: {
+          agents: discovered
+            ? agents
+            : agents.map((agent) =>
+                agent.agent === "claude"
+                  ? {
+                      ...agent,
+                      installed: false,
+                      signed_in: null,
+                      account_label: null,
+                      path: null,
+                      version: null,
+                    }
+                  : agent,
+              ),
+          suggestions,
+          default_agent: "claude",
+        },
+      }),
+    );
+    const streams: import("@playwright/test").Route[] = [];
+    await page.route("**/api/events", (route) => {
+      streams.push(route);
+    });
+    await gotoView(page, "activity");
+    const status = page.getByTestId("first-run-agent-status-claude");
+    await expect(status).toContainText("Not installed");
+    await expect.poll(() => streams.length).toBeGreaterThan(0);
+    discovered = true;
+    await streams.at(-1)?.fulfill({
+      contentType: "text/event-stream",
+      body: 'event: change\ndata: {"resources":["settings","agents"]}\n\n',
+    });
+    await expect(status).toContainText("Signed in as claude@example.com");
+    await expect(page.getByTestId("first-run-agents-ready")).toHaveText("2 of 5 ready");
+    for (const theme of width === 1440 ? ["dark", "light"] : ["light"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+        document.documentElement.classList.toggle("dark", value === "dark");
+        document.documentElement.style.colorScheme = value;
+      }, theme);
+      await page.getByTestId("first-run-setup").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`discovery-${width}-${theme}.png`) });
+    }
+  });
+}

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostRuntime, LOCAL_HOST } from "@orc/core/exec-host";
+import { hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
 import { codexQuestionPending, readCodexQuestionPending } from "../sessions/codex-attention.js";
 
 const line = (value: unknown) => JSON.stringify(value);

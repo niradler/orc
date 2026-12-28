@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { executeTool } from "@orc/mcp/tools";
+import { executeTool } from "@orcai/mcp/tools";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -30,6 +30,57 @@ async function tool(name: string, args: Record<string, unknown>) {
 }
 
 describe("scratchpad MCP tools", () => {
+  test("patch changes only supplied chat data fields and respects revision checks", async () => {
+    const doc = {
+      kind: "doc",
+      title: "Release",
+      content: '{"activeStage":"build","checks":[1,2]}',
+    };
+    const id = idOf(await executeTool("pad_create", { ...doc, tags: ["chat-data"] }, options));
+    const patch = { activeStage: "test" };
+    expect((await tool("pad_update", { id, patch, if_revision: 1 })).status).toBe(200);
+    expect(await executeTool("pad_get", { id }, options)).toContain(
+      '{"activeStage":"test","checks":[1,2]}',
+    );
+    expect((await tool("pad_update", { id, patch, if_revision: 1 })).status).not.toBe(200);
+    for (const invalid of [
+      { patch: {} },
+      { patch, content: "{}" },
+      { patch, via: "url" },
+      { patch: { nested: { constructor: "bad" } } },
+    ])
+      expect((await tool("pad_update", { id, ...invalid })).status).toBe(400);
+    const plain = idOf(await executeTool("pad_create", doc, options));
+    expect((await tool("pad_update", { id: plain, patch })).status).toBe(400);
+  });
+  test("human links use the dashboard URL even when forwarding is disabled", async () => {
+    const path = "/settings/port-proxy";
+    const before = await (await req(app, "GET", path)).json();
+    const dashboard = "https://orc.example.com";
+    try {
+      const saved = await req(app, "PUT", path, {
+        ...before,
+        enabled: false,
+        dashboard_origin: dashboard,
+      });
+      expect(saved.status).toBe(200);
+      const created = await tool("pad_create", {
+        kind: "doc",
+        title: "Shared notes",
+        project: "pad-mcp",
+      });
+      expect(created.status).toBe(200);
+      const id = idOf(created.result);
+      const link = `${dashboard}/knowledge/scratchpads/${id}`;
+      expect(created.result).toContain(link);
+      expect(await executeTool("pad_get", { id }, options)).toContain(link);
+      const project = await tool("project_create", { name: "link-example" });
+      expect(project.result).toContain(`${dashboard}/tasks?project=link-example`);
+    } finally {
+      expect((await req(app, "PUT", path, before)).status).toBe(200);
+    }
+  });
+
   test("should create a pad linked to the agent session and return a deep link", async () => {
     const created = await executeTool(
       "pad_create",

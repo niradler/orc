@@ -1,4 +1,4 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { captureState } from "./_capture-state";
 import { closeChatHistory, openChatHistory, waitHistoryClosed } from "./_chat-ui";
@@ -68,13 +68,13 @@ test("session history scopes assigned sources and local drafts without inventing
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({ json: { threads: [...summaries, legacy] } }),
   );
   await page.route("**/api/chat/threads/*/live", (route) =>
     route.fulfill({ status: 204, body: "" }),
   );
-  await page.route(`**/api/chat/threads/${summaries[0].id}`, (route) => {
+  await page.route(`**/api/chat/threads/${summaries[0].id}{,?window=tail}`, (route) => {
     const thread: ChatThread = {
       id: summaries[0].id,
       title: summaries[0].title,
@@ -211,7 +211,7 @@ test("opening a session from All projects keeps All projects selected", async ({
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
     route.fulfill({
       json: {
         threads: [
@@ -229,7 +229,7 @@ test("opening a session from All projects keeps All projects selected", async ({
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${threadId}`, (route) =>
+  await page.route(`**/api/chat/threads/${threadId}{,?window=tail}`, (route) =>
     route.fulfill({
       json: {
         id: threadId,

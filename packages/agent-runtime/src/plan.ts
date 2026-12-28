@@ -113,7 +113,7 @@ function asString(value: unknown): string | undefined {
  * emit the same `plan` snapshot the TodoWrite path produces.
  *
  * A deleted or failed task cannot be removed from the rendered checklist (plan
- * snapshots merge by id in `@orc/core/chat`), so deletion drops it from future
+ * snapshots merge by id in `@orcai/core/chat`), so deletion drops it from future
  * snapshots while the already-rendered row stays. That is preferable to showing
  * a task as completed when it was cancelled.
  */

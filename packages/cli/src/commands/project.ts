@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { globalConfigPath, loadConfig } from "@orc/core/config";
-import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orc/core/github-sync";
-import { shortId } from "@orc/core/ids";
-import { TaskStatusSchema } from "@orc/core/types";
-import { createOrcClient } from "@orc/sdk/client";
+import { globalConfigPath, loadConfig } from "@orcai/core/config";
+import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orcai/core/github-sync";
+import { shortId } from "@orcai/core/ids";
+import { TaskStatusSchema } from "@orcai/core/types";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command } from "commander";
 import { commandError, isJson, jsonOut } from "../output.js";
 

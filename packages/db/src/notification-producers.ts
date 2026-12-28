@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { loadConfig } from "@orc/core/config";
-import type { NotificationInput, OrcNotification } from "@orc/core/notifications";
+import { loadConfig } from "@orcai/core/config";
+import type { NotificationInput, OrcNotification } from "@orcai/core/notifications";
 import { folderLabel, NotificationStore, projectLabel } from "./notifications.js";
 
 /**

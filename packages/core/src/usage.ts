@@ -448,20 +448,17 @@ export function resultUsageTokens(usage: unknown): number {
   const record = usage as Record<string, unknown>;
   const num = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-  const total = record.total;
-  if (typeof total === "object" && total !== null) {
-    const nested = total as Record<string, unknown>;
-    const summed = num(nested.totalTokens) + num(nested.inputTokens) + num(nested.outputTokens);
-    if (summed > 0) return summed;
+  // Providers may send a total alongside its components, or several aliases
+  // for one count. A budget must never charge for the same tokens twice.
+  const count = (row: Record<string, unknown>) =>
+    num(row.totalTokens) ||
+    num(row.total_tokens) ||
+    (num(row.input_tokens) || num(row.inputTokens) || num(row.input)) +
+      (num(row.output_tokens) || num(row.outputTokens) || num(row.output));
+  const nested = record.total;
+  if (typeof nested === "object" && nested !== null) {
+    const total = count(nested as Record<string, unknown>);
+    if (total > 0) return total;
   }
-  const direct = num(record.totalTokens) || num(record.total_tokens);
-  if (direct > 0) return direct;
-  return (
-    num(record.input_tokens) +
-    num(record.output_tokens) +
-    num(record.inputTokens) +
-    num(record.outputTokens) +
-    num(record.input) +
-    num(record.output)
-  );
+  return count(record);
 }

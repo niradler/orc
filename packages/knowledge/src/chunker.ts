@@ -1,4 +1,4 @@
-import type { ParsedBlock } from "@orc/core/kb";
+import type { ParsedBlock } from "@orcai/core/kb";
 import { chunkBlocks as legacyChunks } from "./chunker-v1.js";
 
 export type Chunk = {

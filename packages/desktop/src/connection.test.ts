@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resetConfig, resolveApiBase } from "@orc/core/config";
+import { loadConfig, resetConfig, resolveApiBase } from "@orcai/core/config";
 import { loadDesktopConfig, saveDesktopConnection } from "./connection.js";
 
 const originalEnvironment = { ...process.env };

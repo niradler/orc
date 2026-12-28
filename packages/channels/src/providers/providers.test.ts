@@ -4,7 +4,7 @@ import {
   ChannelConnectionSchema,
   type ChannelInbound,
   channelCommand,
-} from "@orc/core/channels";
+} from "@orcai/core/channels";
 import { createChannelTransport } from "./registry.js";
 import { slackManifest } from "./slack.js";
 import { telegramFiles } from "./telegram-inbound.js";

@@ -165,12 +165,14 @@ describe("stopDaemon on every platform", () => {
         [
           process.execPath,
           "-e",
-          'process.on("SIGTERM", () => { console.log("drained"); process.exit(0); }); setTimeout(() => {}, 10000);',
+          'process.on("SIGTERM", () => { console.log("drained"); process.exit(0); }); setTimeout(() => {}, 10000); console.log("ready");',
         ],
         { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
       );
       try {
-        await Bun.sleep(300);
+        const reader = child.stdout.getReader();
+        const first = await reader.read();
+        expect(new TextDecoder().decode(first.value)).toContain("ready");
         // An unreachable API is exactly the case the CLI falls back from.
         const outcome = await stopDaemon(child.pid, {
           timeoutSeconds: 5,
@@ -178,9 +180,10 @@ describe("stopDaemon on every platform", () => {
         });
         expect(outcome).toEqual({ stopped: true, how: "signal" });
         expect(await child.exited).toBe(0);
-        expect(await new Response(child.stdout).text()).toContain("drained");
+        expect(new TextDecoder().decode((await reader.read()).value)).toContain("drained");
       } finally {
-        child.kill();
+        child.kill("SIGKILL");
+        await child.exited;
       }
     },
   );

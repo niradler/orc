@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { closeDb, createTestDb } from "@orc/db/client";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { closeDb, createTestDb } from "@orcai/db/client";
 import { CURSOR_CAPABILITIES, chatBackendFor } from "../capabilities.js";
 import { createBackend, hasBackend } from "../index.js";
 import type { AgentEvent, SessionOpts } from "../types.js";
@@ -102,13 +103,24 @@ function buildCursorFixture(cwd: string): string {
       timeout: 30_000,
     }).exitCode,
   ).toBe(0);
+  // First launch of a new compiled executable can take seconds on Windows.
+  // Verify the cold start during fixture setup, before timing ACP operations.
+  const handshake = execFileSync(script, ["acp"], {
+    cwd,
+    windowsHide: true,
+    timeout: 30000,
+    encoding: "utf8",
+    input: '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n',
+    stdio: "pipe",
+  });
+  expect(JSON.parse(handshake)).toMatchObject({ id: 1, result: { protocolVersion: 1 } });
   return script;
 }
 
 let cursorFixture: string;
 beforeAll(() => {
   cursorFixture = buildCursorFixture(workspace("orc-cursor-fixture-"));
-}, 35_000);
+}, 65_000);
 
 function wire(wireFile: string): { method?: string; params?: Record<string, unknown> }[] {
   return readFileSync(wireFile, "utf8")

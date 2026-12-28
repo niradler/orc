@@ -1,4 +1,4 @@
-import type { GatewayMode, GatewayPlatform } from "@orc/core/types";
+import type { GatewayMode, GatewayPlatform } from "@orcai/core/types";
 
 export type IncomingMessage = {
   connectionId?: string | undefined;

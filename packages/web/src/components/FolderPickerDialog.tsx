@@ -36,7 +36,8 @@ export function FolderPickerDialog({
         onEscapeKeyDown={(event) => {
           if (
             event.target instanceof HTMLInputElement &&
-            ["folder-address", "new-folder-name"].includes(event.target.name)
+            (["folder-address", "new-folder-name"].includes(event.target.name) ||
+              (event.target.name === "folder-filter" && event.target.value))
           ) {
             event.preventDefault();
             return;

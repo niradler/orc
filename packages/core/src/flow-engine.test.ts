@@ -797,6 +797,20 @@ describe("idempotency", () => {
 });
 
 describe("all builtin flows", () => {
+  test("default to one hour and honor explicit execution limits", () => {
+    for (const name of ["orc-default", "orc-human-review", "orc-review-only"]) {
+      expect(builtin(name).limits.execution_timeout_secs).toBe(3_600);
+    }
+    const base = builtin("orc-default");
+    for (const limits of [undefined, { max_parallel: 2 }]) {
+      expect(def({ ...base, limits }).limits.execution_timeout_secs).toBe(3_600);
+    }
+    const longer = def({ ...base, limits: { execution_timeout_secs: 7_200 } });
+    const state = startFlow(base, { now: NOW }).state;
+    expect(checkFlowTimeout(base, state, NOW + 3_601)?.state.halt_reason).toBe("execution_timeout");
+    expect(checkFlowTimeout(longer, state, NOW + 3_601)).toBeNull();
+  });
+
   test("parse, validate, and start without halting", () => {
     for (const [name, raw] of Object.entries(BUILTIN_FLOW_SOURCES)) {
       const parsed = parseFlowDefinition(raw);

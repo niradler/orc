@@ -31,6 +31,13 @@ function sameTokens(a: Map<string, string>, b: Map<string, string>): boolean {
 }
 
 describe("kit tokens track the dashboard", () => {
+  test("series aliases match the dashboard palette", () => {
+    const html = withOrcKit("", "dark");
+    const palette = indexCss.match(/--color-series-\d+: [^;]+;/g) ?? [];
+    expect(palette).toHaveLength(6);
+    for (const declaration of palette)
+      expect(html).toContain(declaration.replace("--color-", "--orc-"));
+  });
   const kit = ORC_KIT_STYLESHEETS[ORC_KIT_VERSION];
 
   test("should bundle the current version and keep light and dark blocks in sync with index.css", () => {
@@ -94,6 +101,16 @@ describe("dark background", () => {
         ':root\\.dark\\[data-dark-background="black"\\]',
       ).get("--background"),
     ).toBe("0 0 0");
+  });
+});
+
+describe("custom background", () => {
+  test("should override the kit tokens in either theme and default to black", () => {
+    const doc = withOrcKit("<p>x</p>", "light", "#f5efe0");
+    expect(doc).toContain(":root:root{--background:245 239 224;");
+    expect(withOrcKit("<p>x</p>", "dark", "#0b1a2f")).toContain('dataset.darkBackground="custom"');
+    expect(withOrcKit("<p>x</p>", "dark")).toContain('dataset.darkBackground="black"');
+    expect(withOrcKit("<p>x</p>", "light", "default")).not.toContain(":root:root{");
   });
 });
 

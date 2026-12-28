@@ -24,9 +24,9 @@ function useFixtureHome(): void {
 // cache so other skill suites cannot overwrite it during an import or sync.
 useFixtureHome();
 const [githubAuth, { userHome }, { getUserSkillsDir, reloadCache }, helpers] = await Promise.all([
-  import("@orc/core/github-auth"),
-  import("@orc/core/home"),
-  import("@orc/core/skill-service"),
+  import("@orcai/core/github-auth"),
+  import("@orcai/core/home"),
+  import("@orcai/core/skill-service"),
   import("./helpers.js"),
 ]).finally(restoreHome);
 const { req, setupTestApp, teardownTestApp, removeTempTree } = helpers;

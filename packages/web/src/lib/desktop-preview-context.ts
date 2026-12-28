@@ -3,7 +3,7 @@ import type {
   PreviewBrowserState,
   PreviewProfile,
   PreviewProfileChoice,
-} from "@orc/core/desktop-preview";
+} from "@orcai/core/desktop-preview";
 import { createContext, useContext } from "react";
 
 /** A file opened from a chat link, an attachment or the native picker, shown
@@ -32,6 +32,7 @@ export type PreviewRecording = {
 /** Browser state and actions for the inspector's desktop-only Browser tab. */
 export interface DesktopBrowserPaneValue {
   state: PreviewBrowserState | null;
+  sessionId: string;
   address: string;
   setAddress(value: string): void;
   files: PreviewFileTab[];
@@ -84,7 +85,9 @@ export interface DesktopPreviewContextValue {
   subscribeOpen(listener: () => void): () => void;
 }
 export const DesktopPreviewContext = createContext<DesktopPreviewContextValue | null>(null);
-export const ChatFilePreviewContext = createContext<((path: string) => Promise<void>) | null>(null);
+export const ChatFilePreviewContext = createContext<
+  ((path: string, line?: number) => Promise<void>) | null
+>(null);
 export function useDesktopPreview(): DesktopPreviewContextValue | null {
   return useContext(DesktopPreviewContext);
 }

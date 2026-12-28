@@ -1,9 +1,11 @@
 import { join } from "node:path";
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, type Page, test } from "@playwright/test";
-import { closeChatHistory, openChatHistory } from "./_chat-ui";
+import { closeChatHistory, openChatHistory, searchSessions, showSessionSection } from "./_chat-ui";
 import { openFinalFormStep } from "./_form-ui";
 import { API_SECRET, repoRoot } from "./_helpers";
+
+import { liveRows, mockDemo } from "./_session-demo";
 
 const screen = (name: string) => join(repoRoot(), "docs", "public", "screens", name);
 
@@ -39,7 +41,9 @@ async function stubSessionRoutes(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads: [] } }));
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    route.fulfill({ json: { threads: [] } }),
+  );
   await page.route("**/api/sessions/live?**", (route) =>
     route.fulfill({ json: { sessions, has_more: false } }),
   );
@@ -142,7 +146,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
       route.request().method() === "GET"
         ? route.fulfill({ json: { threads: [] } })
         : route.fulfill({ json: resumed }),
@@ -171,7 +175,7 @@ for (const width of [1440, 390]) {
           ]
         : resumed.messages,
     });
-    await page.route(`**/api/chat/threads/${resumedId}`, (route) =>
+    await page.route(`**/api/chat/threads/${resumedId}{,?window=tail}`, (route) =>
       route.fulfill({ json: persisted() }),
     );
     await page.route(`**/api/chat/threads/${resumedId}/live`, (route) =>
@@ -252,7 +256,9 @@ test("Projects groups sessions by project and Recents stays a single descending 
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads: [] } }));
+  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    route.fulfill({ json: { threads: [] } }),
+  );
   await page.route("**/api/sessions/live?**", (route) =>
     route.fulfill({ json: { sessions, has_more: false } }),
   );
@@ -281,7 +287,7 @@ test("Projects groups sessions by project and Recents stays a single descending 
     .toEqual(["Shop checkout", "Billing API", "Loose scratch", "Shop cart"]);
 
   // Projects groups by project; expanding reveals only that project's sessions.
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const projectList = page.getByTestId("session-project-list");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("Shop");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("2");
@@ -354,8 +360,10 @@ for (const width of [1440, 390]) {
       agent: index % 2 ? "codex" : "claude",
       status: session.status,
       waiting_for_human: session.waiting,
-      cwd: "/fixture/demo",
-      host: null,
+      cwd: "/workspace/acme-shop",
+      host: "build-west",
+      model: "claude-opus-5-5",
+      permission_mode: "acceptEdits",
       project_id: session.project_id,
       task_id: null,
       task: null,
@@ -369,7 +377,9 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads", (route) => route.fulfill({ json: { threads: [] } }));
+    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+      route.fulfill({ json: { threads: [] } }),
+    );
     await page.route("**/api/sessions/live?**", (route) =>
       route.fulfill({ json: { sessions: demo, has_more: false } }),
     );
@@ -398,9 +408,32 @@ for (const width of [1440, 390]) {
     await openChatHistory(page);
     await expect(page.getByTestId("chat-session-list").locator("[data-history-id]")).toHaveCount(6);
     const suffix = width === 1440 ? "desktop" : "phone";
-    const shot = screen;
-    await page.screenshot({ path: shot(`session-recents-${suffix}.png`) });
-    await page.getByTestId("session-navigation-projects").click();
+    const dir = process.env.ORC_SCREENSHOT_DIR;
+    const shot = dir ? (name: string) => join(dir, name) : screen;
+    await expect(page.getByTestId("chat-session-list")).toContainText("Acme Shop");
+    const area = width === 1440 ? page.getByTestId("chat-session-sidebar") : page;
+    await (dir ? area : page).screenshot({
+      path: shot(`session-recents-${suffix}.png`),
+      animations: "disabled",
+    });
+    if (dir) {
+      const row = page.locator('[data-history-id="native:live-0"]');
+      await row.getByTestId("chat-session-details").click();
+      const details = page.getByTestId("session-history-details");
+      await expect(details).toBeVisible();
+      await expect(details).toContainText("Opus 5.5");
+      await expect(details).toContainText("Allow edits");
+      await expect(details).toContainText("build-west");
+      const clip = width === 1440 ? { x: 0, y: 49, width: 408, height: 640 } : undefined;
+      await page.screenshot({ path: shot(`provider-${suffix}.png`), clip, animations: "disabled" });
+      await page.keyboard.press("Escape");
+      await row.getByTestId("chat-session-actions").click();
+      await expect(details).toBeVisible();
+      await expect(page.getByTestId("rename-session")).toBeVisible();
+      await page.screenshot({ path: shot(`menu-${suffix}.png`), clip, animations: "disabled" });
+      await page.keyboard.press("Escape");
+    }
+    await showSessionSection(page, "projects");
     const projectList = page.getByTestId("session-project-list");
     await projectList
       .getByTestId("session-project-proj-shop")
@@ -409,7 +442,10 @@ for (const width of [1440, 390]) {
     await expect(
       projectList.getByTestId("session-project-proj-shop").locator("[data-history-id]"),
     ).toHaveCount(3);
-    await page.screenshot({ path: shot(`session-projects-${suffix}.png`) });
+    await (dir ? area : page).screenshot({
+      path: shot(`session-projects-${suffix}.png`),
+      animations: "disabled",
+    });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
@@ -430,7 +466,7 @@ test("sessions in archived projects stay reachable in the Projects view", async 
   await page.goto("/tasks?chat=full");
   await openChatHistory(page);
   await relaxList(page);
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const projectList = page.getByTestId("session-project-list");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("Shop");
   await expect(projectList.getByTestId("session-project-proj-old")).toContainText("Old Project");
@@ -457,18 +493,20 @@ test("the Projects view follows the selected project scope", async ({ page }) =>
   await page.goto("/tasks?chat=full&project=proj-shop");
   await openChatHistory(page);
   await relaxList(page);
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const projectList = page.getByTestId("session-project-list");
   await expect(projectList.getByTestId("session-project-proj-shop")).toContainText("Shop");
   await expect(projectList.getByTestId("session-project-proj-billing")).toHaveCount(0);
   await expect(projectList.getByTestId("session-project-unassigned")).toHaveCount(0);
+  await searchSessions(page, "Billing");
+  await expect(projectList.getByTestId("session-project-toggle")).toHaveCount(0);
+  await searchSessions(page, "/fixture/shop");
+  await expect(projectList).toContainText("Shop work");
 });
 
 test("the chosen session section persists across reloads", async ({ page }) => {
   const now = Date.now();
-  await page.addInitScript(() => {
-    localStorage.setItem("orc_chat_history_section_v2", "projects");
-  });
+
   await stubSessionRoutes(
     page,
     [liveFixture(now, 0, "Shop work", "proj-shop", 1)],
@@ -476,10 +514,18 @@ test("the chosen session section persists across reloads", async ({ page }) => {
   );
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/tasks?chat=full");
-  await openChatHistory(page, "projects");
-  await expect(page.getByTestId("session-navigation-projects")).toHaveAttribute(
-    "aria-selected",
-    "true",
+  await expect(page.getByTestId("chat-session-filters")).toHaveAttribute("data-section", "recents");
+  await showSessionSection(page, "projects");
+  const toggle = page
+    .getByTestId("session-project-proj-shop")
+    .getByTestId("session-project-toggle");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("chat-session-filters")).toHaveAttribute(
+    "data-section",
+    "projects",
   );
   await expect(page.getByTestId("session-project-list")).toBeVisible();
 });
@@ -495,7 +541,7 @@ test("the per-project new-session button starts a chat in that project", async (
   await page.goto("/tasks?chat=full");
   await openChatHistory(page);
   await relaxList(page);
-  await page.getByTestId("session-navigation-projects").click();
+  await showSessionSection(page, "projects");
   const group = page.getByTestId("session-project-list").getByTestId("session-project-proj-shop");
   await group.hover();
   await group.getByTestId("session-project-new").click();
@@ -536,7 +582,7 @@ for (const width of [1440, 390]) {
     await page.goto("/tasks?chat=full");
     await openChatHistory(page);
     await relaxList(page);
-    await page.getByTestId("session-navigation-projects").click();
+    await showSessionSection(page, "projects");
     const list = page.getByTestId("session-project-list");
     const folders = list.getByTestId("session-folder-group");
     await expect(folders).toHaveCount(2);
@@ -567,3 +613,174 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: testInfo.outputPath(`folder-adopted-${width}.png`) });
   });
 }
+
+for (const width of [1440, 390])
+  test(`mixed groups at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const now = Date.now();
+    const projects = Array.from({ length: 30 }, (_, i) => ({
+      id: `p${i}`,
+      name: i === 28 ? "Orchard" : `Studio ${String(i).padStart(2, "0")}`,
+      scope: `/work/p${i}`,
+      status: "active",
+    }));
+    const sessions = Array.from({ length: 109 }, (_, i) =>
+      Array.from({ length: i < 2 ? 55 : 3 }, (_, j) => ({
+        ...liveFixture(
+          now,
+          i * 100 + j,
+          `Review batch ${i} item ${j}`,
+          i < 29 ? `p${i}` : null,
+          i + j + 1,
+        ),
+        cwd:
+          i === 108
+            ? null
+            : i < 29
+              ? `/work/p${i}`
+              : i === 29
+                ? "/east/tmp"
+                : i === 107
+                  ? "/west/tmp"
+                  : `/work/site-${i}`,
+        status:
+          j === 0 && i === 2
+            ? "error"
+            : j === 0 && (i < 9 || i === 29 || i === 30)
+              ? "running"
+              : "stopped",
+        waiting_for_human: j === 0 && ((i < 9 && i !== 2) || i === 29),
+        spawned_from_id: i === 8 && j === 0 ? "live-801" : null,
+      })),
+    ).flat();
+    await stubSessionRoutes(page, sessions, projects);
+    await page.goto("/chat?sessionList=show&project=all");
+    await showSessionSection(page, "projects");
+    const list = page.getByTestId("session-project-list");
+    const headings = list.getByTestId("session-project-toggle");
+    await expect(list.getByTestId("session-project-p0")).toBeVisible();
+    await expect(headings).toHaveCount(6);
+    const more = list.getByTestId("session-groups-more");
+    await expect(more).toContainText("104");
+    await expect(more).toContainText("4 need you");
+    await more.click();
+    await expect(headings).toHaveCount(12);
+    await expect(more).toContainText("98");
+    await expect(headings.nth(10)).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await expect(headings.nth(9)).toContainText("east/tmp");
+    await expect(headings.nth(10)).toContainText("site-30");
+    await headings.first().click();
+    await headings.nth(1).click();
+    const rows = list.locator("[data-history-id]");
+    await expect(rows).toHaveCount(100);
+    await list.getByTestId("session-group-more").first().click();
+    await expect(rows).toHaveCount(105);
+    const scrollTop = () =>
+      list.evaluate((el) => {
+        for (let at = el.parentElement; at; at = at.parentElement)
+          if (getComputedStyle(at).overflowY === "auto") return at.scrollTop;
+        return 0;
+      });
+    const before = await scrollTop();
+    expect(before).toBeGreaterThan(0);
+    await searchSessions(page, "Review batch");
+    await expect(headings).toHaveCount(6);
+    await expect(rows).toHaveCount(0);
+    await more.click();
+    await expect(headings).toHaveCount(12);
+    await more.click();
+    await expect(headings).toHaveCount(18);
+    await expect(more).toContainText("91");
+    await searchSessions(page, "Orchard");
+    await expect(headings).toHaveCount(1);
+    await expect(rows).toHaveCount(3);
+    await expect(list.getByText("Orchard")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^\d+ needs? you$/ })).toHaveCount(0);
+    await searchSessions(page, "Review batch 8 item 0");
+    await expect(headings).toHaveCount(1);
+    await expect(list).toContainText("Review batch 8 item 1");
+    await list.getByTestId("chat-session-subagents-toggle").click();
+    await expect(list).toContainText("Review batch 8 item 0");
+    await searchSessions(page, "/west/tmp");
+    await expect(headings).toHaveCount(1);
+    await expect(headings).toContainText("west/tmp");
+    await expect(rows).toHaveCount(3);
+    await searchSessions(page, "Unassigned");
+    await expect(list.getByTestId("session-project-unassigned")).toBeVisible();
+    await searchSessions(page, "no matching entry");
+    await expect(headings).toHaveCount(0);
+    await searchSessions(page, "");
+    await expect(headings).toHaveCount(12);
+    await expect(rows).toHaveCount(105);
+    expect(await scrollTop()).toBe(before);
+    await list.getByTestId("session-groups-less").click();
+    await expect(headings).toHaveCount(6);
+    await expect(rows).toHaveCount(105);
+    projects[28].name = "Cedar";
+    await page.reload();
+    await expect(headings).toHaveCount(6);
+    await expect(rows).toHaveCount(100);
+    await searchSessions(page, "Orchard");
+    await expect(headings).toHaveCount(0);
+    await searchSessions(page, "Cedar");
+    await expect(rows).toHaveCount(3);
+    await searchSessions(page, "Studio 29");
+    await expect(headings).toHaveCount(1);
+    await expect(rows).toHaveCount(0);
+  });
+
+test("group updates keep focus and apply the next order on refresh", async ({ page }) => {
+  const sessions = liveRows([]);
+  for (const [i, row] of sessions.entries()) {
+    row.cwd = `/work/job-${i}`;
+    row.status = "stopped";
+    row.waiting_for_human = false;
+  }
+  const events = await mockDemo(page, sessions);
+  await page.goto("/chat?sessionList=show&project=all");
+  await showSessionSection(page, "projects");
+  const headings = page.getByTestId("session-project-toggle");
+  await expect(headings).toHaveCount(6);
+  const first = await headings.first().innerText();
+  const focused = headings.nth(2);
+  await page.keyboard.press("Tab");
+  await focused.focus();
+  await focused.hover();
+  const before = await focused.innerText();
+  const top = (await focused.boundingBox())?.y;
+  const changed = sessions[8];
+  if (!changed) throw new Error("Missing oldest session");
+  changed.status = "running";
+  changed.waiting_for_human = true;
+  changed.last_activity_at = new Date().toISOString();
+  await events.push();
+  await expect(page.getByTestId("session-groups-more")).toContainText("1 needs you");
+  await expect(focused).toBeFocused();
+  expect(await focused.innerText()).toBe(before);
+  expect((await focused.boundingBox())?.y).toBe(top);
+  expect(await headings.first().innerText()).toBe(first);
+  await page.getByTestId("stable-order-pill").click();
+  await expect(headings.first()).toContainText("job-8");
+  changed.status = "stopped";
+  changed.waiting_for_human = false;
+  await events.push();
+  await expect(headings.first()).not.toContainText("Needs you");
+  await page.goto("/chat?sessionList=show&project=all&sessionView=demo-live-7");
+  await expect(headings.first()).toContainText("job-7");
+  await expect(headings.first()).toHaveAttribute("aria-expanded", "true");
+  await searchSessions(page, "job-6");
+  await expect(headings).toHaveCount(1);
+  await page.getByTestId("chat-session-filters").click();
+  await page.getByTestId("session-filter-needs-you").click();
+  await page.keyboard.press("Escape");
+  await expect(headings).toHaveCount(0);
+  await page.getByTestId("chat-session-filters").click();
+  await page.getByTestId("session-filter-all").click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("chat-resume-live").click();
+  await expect.poll(() => events.resumed).toContain("demo-live-6");
+});

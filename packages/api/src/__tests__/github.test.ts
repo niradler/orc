@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { loadConfig, OrcConfigSchema, resetConfig } from "@orc/core/config";
-import { LOCAL_HOST } from "@orc/core/exec-host";
+import { loadConfig, OrcConfigSchema, resetConfig } from "@orcai/core/config";
+import { LOCAL_HOST } from "@orcai/core/exec-host";
 import { z } from "zod";
 import {
   branchPulls,

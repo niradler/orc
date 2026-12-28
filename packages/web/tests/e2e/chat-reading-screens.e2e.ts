@@ -1,4 +1,4 @@
-import { ChatSettingsSchema, type ChatThread } from "@orc/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import { gotoView, repoRoot } from "./_helpers";
@@ -70,7 +70,7 @@ for (const width of [1440, 390]) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("orc_theme", "dark"));
     await mockSessionHome(page, now);
-    await page.route(`**/api/chat/threads/${HOME.chatA}`, (route) =>
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, (route) =>
       route.fulfill({ json: thread }),
     );
 
@@ -88,7 +88,7 @@ for (const width of [1440, 390]) {
     await shot("chat-reading");
 
     await gotoView(page, "settings");
-    await settingsSection(page, "appearance");
+    await settingsSection(page, "general");
     await expect(page.getByTestId("settings-chatFont-interface")).toBeVisible();
     await shot("settings-appearance");
   });

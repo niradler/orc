@@ -1,5 +1,5 @@
-import { loadConfig } from "@orc/core/config";
-import { getDb, getSqlite } from "@orc/db/client";
+import { loadConfig } from "@orcai/core/config";
+import { getDb, getSqlite } from "@orcai/db/client";
 import { KnowledgeService } from "./service.js";
 
 let instance: Promise<KnowledgeService> | null = null;

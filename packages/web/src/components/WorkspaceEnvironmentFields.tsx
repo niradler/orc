@@ -1,4 +1,4 @@
-import type { WorkspaceEnvironment } from "@orc/core/workspace-settings";
+import type { WorkspaceEnvironment } from "@orcai/core/workspace-settings";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

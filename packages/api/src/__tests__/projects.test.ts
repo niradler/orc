@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { getSqlite } from "@orc/db/client";
-import { MemoryStore } from "@orc/db/memories";
+import { getSqlite } from "@orcai/db/client";
+import { MemoryStore } from "@orcai/db/memories";
 import type { createApp } from "../server.js";
 import { purgeExpiredTtl } from "../ttl.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

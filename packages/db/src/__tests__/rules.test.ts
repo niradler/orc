@@ -35,6 +35,20 @@ afterAll(() => {
 });
 
 describe("rule history and action evidence", () => {
+  test("should allow SSH-only paths with no policies and fail closed with a policy", () => {
+    const isolated = new Database(":memory:");
+    try {
+      const rules = new RuleStore(isolated);
+      const remote = join(root, "only-on-ssh-host");
+      expect(rules.active(remote)).toEqual([]);
+      rules.activate({ ...policy, project_id: null }, null, "Protect local workspace");
+      expect(() => rules.active(remote)).toThrow("Workspace must exist and be accessible");
+      expect(rules.active(root)).toHaveLength(1);
+    } finally {
+      isolated.close();
+    }
+  });
+
   test("activation uses compare-and-swap and revert retains all revisions", () => {
     const first = store.activate(policy, null, "Initial policy");
     expect(() => store.activate(policy, null, "Stale update")).toThrow("reload");

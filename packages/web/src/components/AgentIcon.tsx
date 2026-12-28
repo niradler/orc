@@ -1,4 +1,4 @@
-import { agentLabel } from "@orc/core/coding-agents";
+import { agentLabel } from "@orcai/core/coding-agents";
 import { Bot } from "lucide-react";
 import type { HTMLAttributes } from "react";
 import { AGENT_MARKS } from "@/components/agent-marks";

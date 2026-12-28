@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { BrowserActionSchema, PreviewOpenSchema, previewLink } from "@orc/core/desktop-preview";
+import { BrowserActionSchema, PreviewOpenSchema, previewLink } from "@orcai/core/desktop-preview";
 import {
-  checkoutRelativeFile,
+  appRouteDestination,
   previewFileDestination,
   remarkPreviewFiles,
 } from "../../src/lib/markdown-preview-links";
@@ -22,17 +22,6 @@ describe("desktop Markdown destinations", () => {
         url: `#orc-preview-file=${encodeURIComponent(path)}`,
       })),
     );
-  });
-
-  test("should resolve paths using the session checkout's path style", () => {
-    for (const path of ["readme.md", "./readme.md", ".\\readme.md", "c:/project/readme.md"]) {
-      expect(checkoutRelativeFile("C:\\project", "C:\\PROJECT", path)).toBe("readme.md");
-    }
-    for (const path of ["readme.md", "./readme.md", "/home/demo/readme.md"]) {
-      expect(checkoutRelativeFile("/home/demo", "/home/demo", path)).toBe("readme.md");
-    }
-    expect(checkoutRelativeFile("/home/demo/sub", "/home/demo", "../readme.md")).toBe("readme.md");
-    expect(checkoutRelativeFile("/home/demo", "/home/demo", "../readme.md")).toBeNull();
   });
 
   test("should preserve Windows/file/relative destinations as inert internal anchors", () => {
@@ -66,6 +55,43 @@ describe("desktop Markdown destinations", () => {
     });
     expect(previewLink("notes.md#section")).toEqual({ kind: "file", target: "notes.md" });
   });
+  test("should route same-origin absolute app links to the router, not the browser", () => {
+    const origin = "http://127.0.0.1:7700";
+    for (const route of [
+      "/chat?chatThread=abc",
+      "/notifications",
+      "/flows/runs/abc",
+      "/audit/abc",
+      "/packages/agents",
+      "/webhooks",
+    ]) {
+      expect(appRouteDestination(origin + route, origin)).toBe(route);
+      expect(appRouteDestination(route, origin)).toBe(route);
+    }
+    expect(appRouteDestination("/packages/web/src/App.tsx", origin)).toBeNull();
+    expect(appRouteDestination("/tasks/../api/status", origin)).toBeNull();
+    expect(appRouteDestination("/knowledge/scratchpads/6puvew", origin)).toBe(
+      "/knowledge/scratchpads/6puvew",
+    );
+    expect(appRouteDestination("http://127.0.0.1:7700/knowledge/scratchpads/6puvew", origin)).toBe(
+      "/knowledge/scratchpads/6puvew",
+    );
+    expect(appRouteDestination("http://127.0.0.1:7700/tasks/abc?x=1#y", origin)).toBe(
+      "/tasks/abc?x=1#y",
+    );
+    // A different host, a non-app path, or a foreign scheme stays a browser/file destination.
+    expect(
+      appRouteDestination("http://127.0.0.1:9999/knowledge/scratchpads/6puvew", origin),
+    ).toBeNull();
+    expect(
+      appRouteDestination("https://example.com/knowledge/scratchpads/6puvew", origin),
+    ).toBeNull();
+    expect(appRouteDestination("http://127.0.0.1:7700/api/scratchpads", origin)).toBeNull();
+    expect(appRouteDestination("http://127.0.0.1:7700/", origin)).toBeNull();
+    expect(appRouteDestination("file:///C:/notes.md", origin)).toBeNull();
+    expect(appRouteDestination("notes.md", origin)).toBeNull();
+  });
+
   test("should deny privileged navigation and unbounded browser commands", () => {
     expect(
       PreviewOpenSchema.safeParse({

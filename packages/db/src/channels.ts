@@ -1,16 +1,16 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { changes } from "@orc/core/changes";
+import { changes } from "@orcai/core/changes";
 import {
   type ChannelConnection,
   ChannelConnectionSchema,
   type ChannelInbound,
   type ChannelReceipt,
   ChannelRouteSchema,
-} from "@orc/core/channels";
-import { ConflictError, NotFoundError } from "@orc/core/errors";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/channels";
+import { ConflictError, NotFoundError } from "@orcai/core/errors";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import { installNotificationReceiptPins } from "./notification-deliveries.js";
 
 const logger = createLogger("db:channels");
@@ -155,6 +155,27 @@ export class ChannelStore {
       }),
     );
   }
+  deleteConnection(id: string): void {
+    this.db
+      .transaction(() => {
+        if (!this.db.query("SELECT 1 FROM channels WHERE id=?").get(id))
+          throw new NotFoundError("Channel connection", id);
+        for (const table of ["channel_targets", "channel_routes", "channel_target_notifications"])
+          this.db.query(`DELETE FROM ${table} WHERE channel_id=?`).run(id);
+        for (const table of [
+          "channel_pairings",
+          "channel_receipts",
+          "channel_inbound",
+          "channel_cursors",
+          "channel_actions",
+          "channel_webhook_inbox",
+          "channel_retries",
+        ])
+          this.db.query(`DELETE FROM ${table} WHERE connection=?`).run(id);
+        this.db.query("DELETE FROM channels WHERE id=?").run(id);
+      })
+      .immediate();
+  }
   saveConnection(c: ChannelConnection): void {
     this.db
       .transaction(() => {
@@ -163,6 +184,7 @@ export class ChannelStore {
           .get(c.id);
         if ((row?.revision ?? 0) !== c.revision)
           throw new ConflictError("Connection changed elsewhere. Reload before saving.");
+        this.db.query("UPDATE channel_actions SET used=1 WHERE connection=? AND used=0").run(c.id);
         this.db
           .query(
             `INSERT INTO channels VALUES (?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,enabled=excluded.enabled,config=excluded.config,credentials=excluded.credentials,revision=channels.revision+1,updated_at=excluded.updated_at`,

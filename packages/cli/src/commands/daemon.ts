@@ -1,4 +1,4 @@
-import { execSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -11,14 +11,19 @@ import {
 } from "node:fs";
 import { platform } from "node:os";
 import { dirname, join } from "node:path";
-import { instanceId, registerShutdownHook } from "@orc/api/lifecycle";
+import {
+  instanceId,
+  isDraining,
+  registerAgentPathDiscovery,
+  registerShutdownHook,
+} from "@orcai/api/lifecycle";
 import {
   configuredApiSecret,
   dialableHost,
   globalConfigPath,
   loadConfig,
   resolveApiBase,
-} from "@orc/core/config";
+} from "@orcai/core/config";
 import {
   canonicalPath,
   clearDaemonRuntime,
@@ -26,27 +31,20 @@ import {
   isProcessAlive,
   readDaemonRuntime,
   writeDaemonRuntime,
-} from "@orc/core/daemon-runtime";
-import { userHome } from "@orc/core/home";
+} from "@orcai/core/daemon-runtime";
+import { userHome } from "@orcai/core/home";
 import {
   type LogLevel,
   type LogSource,
   type ReadLogsResult,
   readRecentLogs,
-} from "@orc/core/logger";
-import { superviseServer } from "@orc/core/process-supervisor";
-import { ORC_VERSION } from "@orc/core/version";
-import {
-  startScheduler,
-  startTaskLoop,
-  startWatchers,
-  stopScheduler,
-  stopTaskLoop,
-  stopWatchers,
-} from "@orc/runner";
-import { createOrcClient } from "@orc/sdk/client";
+} from "@orcai/core/logger";
+import { superviseServer } from "@orcai/core/process-supervisor";
+import { ORC_VERSION } from "@orcai/core/version";
+import { startScheduler, startWatchers, stopScheduler, stopWatchers } from "@orcai/runner";
+import { createOrcClient } from "@orcai/sdk/client";
 import { Command, InvalidArgumentError } from "commander";
-import { inheritLoginShellPath } from "../login-path.js";
+import { discoverAgentPath } from "../login-path.js";
 import { commandError, isJson, jsonOut } from "../output.js";
 import { listAllJobs } from "./job.js";
 
@@ -138,6 +136,10 @@ function installWindows(): void {
  * `KeepAlive: true` would start it again immediately and make stop a no-op.
  */
 export function launchdPlist(bin: string): string {
+  const escapeXmlText = (value: string) =>
+    value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const binPath = escapeXmlText(bin);
+  const logPath = escapeXmlText(ORC_LOG);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -146,7 +148,7 @@ export function launchdPlist(bin: string): string {
   <string>${LAUNCHD_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${bin}</string>
+    <string>${binPath}</string>
     <string>daemon</string>
     <string>start</string>
   </array>
@@ -158,9 +160,9 @@ export function launchdPlist(bin: string): string {
     <false/>
   </dict>
   <key>StandardOutPath</key>
-  <string>${ORC_LOG}</string>
+  <string>${logPath}</string>
   <key>StandardErrorPath</key>
-  <string>${ORC_LOG}</string>
+  <string>${logPath}</string>
 </dict>
 </plist>`;
 }
@@ -172,9 +174,15 @@ function installMacos(): void {
   mkdirSync(join(userHome(), "Library", "LaunchAgents"), { recursive: true });
   writeFileSync(LAUNCHD_PLIST, plist);
   try {
-    execSync(`launchctl unload "${LAUNCHD_PLIST}"`, { stdio: "ignore" });
+    execFileSync("/bin/launchctl", ["unload", LAUNCHD_PLIST], {
+      stdio: "ignore",
+      timeout: 30_000,
+    });
   } catch {}
-  execSync(`launchctl load "${LAUNCHD_PLIST}"`, { stdio: "inherit" });
+  execFileSync("/bin/launchctl", ["load", LAUNCHD_PLIST], {
+    stdio: "inherit",
+    timeout: 30_000,
+  });
   console.log(`\n  Installed launchd agent "${LAUNCHD_LABEL}" (runs at login, auto-restart).`);
   console.log(`  Plist:   ${LAUNCHD_PLIST}`);
   console.log(`  Manage:  launchctl list | grep orc`);
@@ -225,7 +233,10 @@ function uninstallWindows(): void {
 function uninstallMacos(): void {
   if (existsSync(LAUNCHD_PLIST)) {
     try {
-      execSync(`launchctl unload "${LAUNCHD_PLIST}"`, { stdio: "ignore" });
+      execFileSync("/bin/launchctl", ["unload", LAUNCHD_PLIST], {
+        stdio: "ignore",
+        timeout: 30_000,
+      });
     } catch {}
     unlinkSync(LAUNCHD_PLIST);
     console.log(`  Removed launchd agent "${LAUNCHD_LABEL}".`);
@@ -437,7 +448,6 @@ export function daemonCommand() {
       if (!(await superviseServer())) return;
       ensureOrcHome();
       if (process.env.ORC_LOG_FILE === undefined) process.env.ORC_LOG_FILE = "1";
-      inheritLoginShellPath();
 
       const existingPid = readDaemonPid();
       if (existingPid) {
@@ -453,8 +463,10 @@ export function daemonCommand() {
       const config = loadConfig();
 
       writePid();
+      const discovery = discoverAgentPath(ORC_HOME);
+      if (discovery) registerAgentPathDiscovery(discovery.ready);
       registerShutdownHook(async () => {
-        stopTaskLoop();
+        await discovery?.stop();
         stopScheduler();
         try {
           await stopWatchers();
@@ -467,7 +479,12 @@ export function daemonCommand() {
         }
         process.stdout.write("[orc] Stopped.\n");
       });
-      await import("@orc/api");
+      try {
+        await import("@orcai/api");
+      } catch (error) {
+        removePid(process.pid);
+        throw error;
+      }
       writeDaemonRuntime(
         {
           pid: process.pid,
@@ -489,10 +506,13 @@ export function daemonCommand() {
       console.log(`[orc] API      http://${config.api.host}:${config.api.port}`);
       console.log(`[orc] pid      ${process.pid} -> ${ORC_PID}`);
 
+      // An overdue one-shot can run immediately. Publish readiness above,
+      // but give scheduled commands the same PATH as the login shell.
+      await discovery?.ready;
+      if (isDraining()) return;
       await startScheduler();
       await startWatchers();
-      startTaskLoop();
-      console.log("[orc] Scheduler + watchers + task loop active. Ctrl+C to stop.\n");
+      console.log("[orc] Scheduler, watchers and flows active. Ctrl+C to stop.\n");
 
       await new Promise(() => {});
     });

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ChatAgentOptionsSchema } from "@orc/core/chat-options";
+import { codexToolFailed } from "@orcai/core/chat";
+import { ChatAgentOptionsSchema } from "@orcai/core/chat-options";
 import {
   type ExecHost,
   ensureSshMaster,
@@ -8,21 +9,22 @@ import {
   hostExec,
   hostSpawn,
   resolveExecHost,
-} from "@orc/core/exec-host";
-import { ulid } from "@orc/core/ids";
-import { createLogger } from "@orc/core/logger";
+} from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
+import { createLogger } from "@orcai/core/logger";
 import {
   providerExecutable,
   providerForAgent,
   providerProcessEnvironment,
   resolveProviderEnvironment,
-} from "@orc/core/provider-service";
+} from "@orcai/core/provider-service";
 import { CODEX_CAPABILITIES, CODEX_EXEC_CAPABILITIES } from "./capabilities.js";
 import { CodexAppSession } from "./codex-app.js";
 import { sessionExecHost } from "./execution-host.js";
 import { endStdin, readProcessOutput, writeToStdin } from "./io.js";
 import { buildOrcMcpServer } from "./orc-mcp.js";
 import { registerBackend } from "./registry.js";
+import { suggestSessionTitle } from "./session-title.js";
 import type {
   AgentBackend,
   AgentEvent,
@@ -95,6 +97,15 @@ export async function hasConfiguredOrcMcp(
   cwd: string,
   options: Pick<SessionOpts, "env" | "chatAgentOptions"> = {},
 ): Promise<boolean> {
+  return (await configuredMcpNames(host, command, cwd, options)).includes("orc");
+}
+
+export async function configuredMcpNames(
+  host: ExecHost,
+  command: string[],
+  cwd: string,
+  options: Pick<SessionOpts, "env" | "chatAgentOptions"> = {},
+): Promise<string[]> {
   const supplied = options.chatAgentOptions
     ? ChatAgentOptionsSchema.parse(options.chatAgentOptions)
     : undefined;
@@ -120,10 +131,10 @@ export async function hasConfiguredOrcMcp(
   }
   if (!Array.isArray(servers))
     throw new Error("Codex returned an invalid MCP configuration listing.");
-  return servers.some(
-    (server: unknown) =>
-      server !== null && typeof server === "object" && "name" in server && server.name === "orc",
-  );
+  return servers.map((server) => {
+    if (typeof server?.name !== "string") throw new Error("Invalid Codex MCP server name.");
+    return server.name;
+  });
 }
 
 type StreamState = { hasReceivedResult: boolean };
@@ -199,6 +210,10 @@ export class CodexSession implements AgentSession {
       args.push("-c", `${mcpKey}.url=${JSON.stringify(mcp.url)}`);
       args.push("-c", `${mcpKey}.required=true`);
       if (opts.autoApprove) args.push("-c", `${mcpKey}.default_tools_approval_mode="approve"`);
+      if (mcp.headers?.["X-ORC-Turn"]) {
+        env.ORC_CODEX_TURN = mcp.headers["X-ORC-Turn"];
+        args.push("-c", `${mcpKey}.env_http_headers={"X-ORC-Turn"="ORC_CODEX_TURN"}`);
+      }
       if (mcp.headers?.Authorization)
         args.push("-c", `${mcpKey}.bearer_token_env_var="ORC_CODEX_MCP_TOKEN"`);
     }
@@ -211,7 +226,7 @@ export class CodexSession implements AgentSession {
       stdout: "pipe",
       stderr: "pipe",
       env,
-      passEnv: ["ORC_CODEX_MCP_TOKEN", ...Object.keys(this.opts.env ?? {})],
+      passEnv: ["ORC_CODEX_MCP_TOKEN", "ORC_CODEX_TURN", ...Object.keys(this.opts.env ?? {})],
     });
     this.proc = handle.proc;
     this.killProc = handle.kill;
@@ -282,9 +297,7 @@ export class CodexSession implements AgentSession {
             data: {
               toolUseId: id,
               content: JSON.stringify(item.result ?? item.aggregated_output ?? item.error),
-              isError:
-                item.status === "failed" ||
-                (typeof item.exit_code === "number" && item.exit_code !== 0),
+              isError: codexToolFailed(item.status, item.exit_code),
             },
           });
         }
@@ -379,6 +392,8 @@ export class CodexSession implements AgentSession {
 function createCodexBackend(): AgentBackend {
   return {
     name: "codex-cli",
+    suggestTitle: (opening, providerId, cwd) =>
+      suggestSessionTitle("codex", opening, providerId, cwd),
     capabilities: CODEX_CAPABILITIES,
     profileCapabilities: { model: true, toolAllowlist: false },
 

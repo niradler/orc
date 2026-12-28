@@ -1,6 +1,13 @@
-import type { SessionDelivery, SessionDeliveryOutcome } from "@orc/core/session-messages";
+import type { ChatMessage } from "@orcai/core/chat";
+import type {
+  SessionDelivery,
+  SessionDeliveryOutcome,
+  SessionMessage,
+} from "@orcai/core/session-messages";
+import { sessionDeliveryFromMessage } from "@orcai/core/session-messages";
 import {
   ArrowUpRight,
+  Bell,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -8,10 +15,13 @@ import {
   CircleDashed,
   CircleX,
   CornerDownRight,
+  MousePointerClick,
 } from "lucide-react";
 import { type MouseEvent, memo, useId, useState } from "react";
 import { Markdown } from "@/components/Markdown";
-import { deliverySessionHref } from "@/lib/session-links";
+import { ResourceLink } from "@/components/ResourceLink";
+import { groupChatMessages } from "@/lib/chat-message-groups";
+import { deliveryLinkHref, deliverySessionHref } from "@/lib/session-links";
 import { cn } from "@/lib/utils";
 
 function formatDeliveryTime(timestamp: number): string {
@@ -22,8 +32,24 @@ function outcomeDisplay(delivery: SessionDelivery): {
   label: string;
   tone: string;
   borderAccent: string;
-  key: SessionDeliveryOutcome | "relay";
+  key: SessionDeliveryOutcome | "relay" | "notify" | "ui_action";
 } {
+  if (delivery.kind === "notify") {
+    return {
+      label: "Notice",
+      tone: "text-on-surface-variant",
+      borderAccent: "",
+      key: "notify",
+    };
+  }
+  if (delivery.kind === "ui_action" && !delivery.outcome) {
+    return {
+      label: "Done",
+      tone: "text-on-surface-variant",
+      borderAccent: "",
+      key: "ui_action",
+    };
+  }
   if (delivery.kind === "relay" || !delivery.outcome) {
     return {
       label: "Relay",
@@ -77,7 +103,21 @@ function outcomeDisplay(delivery: SessionDelivery): {
   };
 }
 
-function DeliveryOutcomeIcon({ outcome }: { outcome: SessionDeliveryOutcome | "relay" }) {
+function DeliveryOutcomeIcon({
+  outcome,
+}: {
+  outcome: SessionDeliveryOutcome | "relay" | "notify" | "ui_action";
+}) {
+  if (outcome === "notify")
+    return <Bell aria-hidden="true" size={14} className="shrink-0 text-on-surface-variant" />;
+  if (outcome === "ui_action")
+    return (
+      <MousePointerClick
+        aria-hidden="true"
+        size={14}
+        className="shrink-0 text-on-surface-variant"
+      />
+    );
   if (outcome === "failed")
     return <CircleX aria-hidden="true" size={14} className="shrink-0 text-error" />;
   if (outcome === "waiting" || outcome === "interrupted")
@@ -230,6 +270,18 @@ export const ChatDeliveryCard = memo(function ChatDeliveryCard({
           >
             {body}
           </Markdown>
+          {!!delivery.links?.length && (
+            <ul
+              data-testid="chat-delivery-links"
+              className="mt-2 flex flex-wrap gap-1.5 border-t border-outline-variant pt-2"
+            >
+              {delivery.links.map((link) => (
+                <li className="min-w-0" key={deliveryLinkHref(link)}>
+                  <ResourceLink link={link} testId="chat-delivery-link" />
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </article>
@@ -260,4 +312,35 @@ export function ChatDeliveryList({
       ))}
     </div>
   );
+}
+
+export function placeNotices(
+  messages: ChatMessage[],
+  inbox: SessionMessage[] | undefined,
+  hasOlder: boolean,
+): { byMessage: Map<string, SessionDelivery[]>; trailing: SessionDelivery[] } {
+  const byMessage = new Map<string, SessionDelivery[]>();
+  const trailing: SessionDelivery[] = [];
+  const notices = (inbox ?? [])
+    .filter(
+      (message) =>
+        message.delivery?.kind === "notify" &&
+        (message.state === "queued" || message.state === "delivered"),
+    )
+    .sort((a, b) => a.created_at - b.created_at);
+  if (!notices.length) return { byMessage, trailing };
+  const { displayId } = groupChatMessages(messages);
+  const first = messages[0]?.timestamp;
+  for (const message of notices) {
+    if (hasOlder && first !== undefined && message.created_at < first) continue;
+    const delivery = { ...sessionDeliveryFromMessage(message), timestamp: message.created_at };
+    const next = messages.find((entry) => entry.timestamp > message.created_at);
+    if (!next) {
+      trailing.push(delivery);
+      continue;
+    }
+    const key = displayId.get(next.id) ?? next.id;
+    byMessage.set(key, [...(byMessage.get(key) ?? []), delivery]);
+  }
+  return { byMessage, trailing };
 }

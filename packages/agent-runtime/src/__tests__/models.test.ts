@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig, updateGlobalConfig } from "@orc/core/config";
+import { resetConfig, updateGlobalConfig } from "@orcai/core/config";
 import {
   discoverAgentCommands,
   discoverAgentModels,
@@ -93,8 +93,9 @@ describe("native command discovery", () => {
     ]);
   }, 20_000);
 
-  test("OpenCode commands come from its server's command list, authenticated and scoped to the folder", async () => {
-    const server = `const auth="Basic "+btoa("opencode:"+process.env.OPENCODE_SERVER_PASSWORD);const s=Bun.serve({hostname:"127.0.0.1",port:0,fetch(r){const u=new URL(r.url);if(r.headers.get("authorization")!==auth)return new Response("",{status:401});if(u.pathname!=="/command"||u.searchParams.get("directory")!==process.cwd())return new Response("",{status:404});return Response.json(${JSON.stringify(opencodeCommands)});}});console.log("opencode server listening on http://127.0.0.1:"+s.port);`;
+  test("OpenCode commands merge its command and skill catalogs, authenticated and scoped to the folder", async () => {
+    const fixture = opencodeCommands;
+    const server = `const password=process.env.OPENCODE_PASSWORD;if(!password||password!==process.env.OPENCODE_SERVER_PASSWORD)process.exit(3);const auth="Basic "+btoa("opencode:"+password);const fixture=${JSON.stringify(fixture)};const s=Bun.serve({hostname:"127.0.0.1",port:0,fetch(r){const u=new URL(r.url);if(r.headers.get("authorization")!==auth)return new Response("",{status:401});if(u.searchParams.get("location[directory]")!==process.cwd())return new Response("",{status:404});if(u.pathname==="/api/command")return Response.json(fixture.commands);if(u.pathname==="/api/skill")return Response.json(fixture.skills);return new Response("",{status:404});}});console.log("server listening on http://127.0.0.1:"+s.port);`;
     const commands = await readOpenCodeCommands(
       { kind: "local" },
       [process.execPath, "-e", server, "--"],
@@ -103,9 +104,10 @@ describe("native command discovery", () => {
     expect(
       commands.map(({ token, source, argumentHint }) => ({ token, source, argumentHint })),
     ).toEqual([
-      { token: "/init", source: "command", argumentHint: "$ARGUMENTS" },
-      { token: "/review", source: "command", argumentHint: "$ARGUMENTS" },
-      { token: "/hello", source: "command", argumentHint: "$1" },
+      { token: "/init", source: "command", argumentHint: "" },
+      { token: "/review", source: "command", argumentHint: "" },
+      { token: "/hello", source: "command", argumentHint: "" },
+      { token: "/compact", source: "builtin", argumentHint: "" },
       { token: "/customize-opencode", source: "skill", argumentHint: "" },
     ]);
   }, 20_000);
@@ -172,6 +174,7 @@ describe("native model discovery", () => {
       {
         id: "gpt-6.1-sol",
         label: "GPT-6.1-Sol",
+        isDefault: true,
         description: "Latest workhorse model for coding and everyday work.",
         efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
       },
@@ -206,7 +209,7 @@ describe("native model discovery", () => {
   });
 
   test("Codex initializes and pages model/list without starting any turns", async () => {
-    const script = `let initialized=false;for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="initialized")initialized=true;else if(m.method==="model/list"&&initialized&&m.params.includeHidden===false)console.log(JSON.stringify({id:m.id,result:{data:[{model:m.params.cursor?"second":"first",displayName:"Native model"}],nextCursor:m.params.cursor?null:"page2"}}));else throw Error("Unexpected inference or invalid handshake");}}`;
+    const script = `let initialized=false;for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="initialized")initialized=true;else if(m.method==="model/list"&&initialized&&m.params.includeHidden===false)console.log(JSON.stringify({id:m.id,result:{data:[{model:m.params.cursor?"second":"first",displayName:"Native model"}],nextCursor:m.params.cursor?null:"page2"}}));else if(m.method==="config/read")console.log(JSON.stringify({id:m.id,result:{config:{}}}));else throw Error("Unexpected inference or invalid handshake");}}`;
     expect(
       await readAgentModelCatalog(
         "codex",
@@ -220,16 +223,66 @@ describe("native model discovery", () => {
     ]);
   }, 20_000);
 
-  test("Claude returns initialization model metadata without a user message", async () => {
-    const script = `for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));if(m.type!=="control_request"||m.request.subtype!=="initialize")throw Error("Unexpected user prompt");console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"sonnet",displayName:"Sonnet"}]}}}));}`;
-    expect(
-      await readAgentModelCatalog(
-        "claude",
+  test("Codex marks the model its config selects as the default", async () => {
+    const codex = (config: string, list: string) =>
+      `for await(const chunk of Bun.stdin.stream()){for(const line of new TextDecoder().decode(chunk).trim().split("\\n")){const m=JSON.parse(line);if(m.method==="initialize")console.log(JSON.stringify({id:m.id,result:{}}));else if(m.method==="model/list")console.log(JSON.stringify({id:m.id,result:{data:${list}}}));else if(m.method==="config/read")console.log(JSON.stringify({id:m.id,${config}}));}}`;
+    const list = JSON.stringify([
+      { model: "luna", displayName: "Luna", isDefault: true },
+      { model: "astra", displayName: "Astra" },
+    ]);
+    const read = (config: string) =>
+      readAgentModelCatalog(
+        "codex",
         { kind: "local" },
-        [process.execPath, "-e", script],
+        [process.execPath, "-e", codex(config, list)],
         process.cwd(),
-      ),
-    ).toEqual([{ id: "sonnet", label: "Sonnet" }]);
+      );
+    expect(await read(`result:{config:{model:"astra"}}`)).toEqual([
+      { id: "luna", label: "Luna" },
+      { id: "astra", label: "Astra", isDefault: true },
+    ]);
+    expect(await read(`result:{config:{model:"custom"}}`)).toEqual([
+      { id: "custom", label: "custom", isDefault: true },
+      { id: "luna", label: "Luna" },
+      { id: "astra", label: "Astra" },
+    ]);
+    expect(await read(`result:{config:{}}`)).toEqual([
+      { id: "luna", label: "Luna", isDefault: true },
+      { id: "astra", label: "Astra" },
+    ]);
+    expect(await read(`error:{code:-32601,message:"unknown method"}`)).toEqual([
+      { id: "luna", label: "Luna", isDefault: true },
+      { id: "astra", label: "Astra" },
+    ]);
+  }, 20_000);
+
+  test("Claude returns initialization model metadata without a user message", async () => {
+    // Ambient endpoint config would inject extra models into the exact catalog assertion.
+    const catalogEnvKeys = [
+      "ANTHROPIC_MODEL",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ];
+    const originalCatalogEnv = catalogEnvKeys.map((key) => [key, process.env[key]] as const);
+    for (const key of catalogEnvKeys) delete process.env[key];
+    try {
+      const script = `for await(const chunk of Bun.stdin.stream()){const m=JSON.parse(new TextDecoder().decode(chunk));if(m.type!=="control_request"||m.request.subtype!=="initialize")throw Error("Unexpected user prompt");console.log(JSON.stringify({type:"control_response",response:{request_id:m.request_id,subtype:"success",response:{models:[{value:"sonnet",displayName:"Sonnet"}]}}}));}`;
+      expect(
+        await readAgentModelCatalog(
+          "claude",
+          { kind: "local" },
+          [process.execPath, "-e", script],
+          process.cwd(),
+        ),
+      ).toEqual([{ id: "sonnet", label: "Sonnet" }]);
+    } finally {
+      for (const [key, value] of originalCatalogEnv) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   }, 20_000);
 
   test("early exit and excessive protocol output fail cleanly", async () => {
@@ -346,6 +399,7 @@ const emit = x => console.log(JSON.stringify(x));
 for await (const line of createInterface({input:process.stdin})) {
  const m=JSON.parse(line);
  if (m.method==='initialize') emit({id:m.id,result:{}});
+ if (m.method==='config/read') emit({id:m.id,result:{config:{}}});
  if (m.method==='model/list' || m.method==='skills/list') {
   if (process.env.CODEX_HOME !== ${JSON.stringify(home)} || !process.argv.includes('features.shell_tool=true')) {emit({id:m.id,error:{message:'Wrong provider context'}});continue;}
   emit({id:m.id,result:{data:m.method==='model/list' ? [{model:'configured-native-model'}] : [{cwd:${JSON.stringify(cwd)},skills:[{name:'configured-command',description:'Configured skill',path:'/fixture/SKILL.md',enabled:true}]}]}});

@@ -8,11 +8,32 @@
 // Copy the blocks from index.css when a token changes and bump ORC_KIT_VERSION (keeping the
 // previous CSS bundled as a retired version entry).
 
+import { type Background, customBackgroundTokens, isCustomBackground } from "./background";
 import { ORC_KIT_ELEMENTS_JS } from "./orc-kit-elements";
-import type { DarkBackground, Theme } from "./theme";
+import type { Theme } from "./theme";
 
 export const ORC_KIT_META_NAME = "orc-kit";
 export const ORC_KIT_VERSION = 3;
+
+// Additive aliases for every kit version. Dashboard color channels need rgb() in authored CSS.
+const colorAliases = `:root {
+  --orc-bg: rgb(var(--background));
+  --orc-surface: rgb(var(--surface));
+  --orc-fg: rgb(var(--foreground));
+  --orc-muted: rgb(var(--muted-foreground));
+  --orc-border: rgb(var(--border));
+  --orc-accent: rgb(var(--primary));
+  --orc-success: rgb(var(--success));
+  --orc-progress: rgb(var(--progress));
+  --orc-warning: rgb(var(--warning));
+  --orc-error: rgb(var(--error));
+  --orc-series-1: light-dark(#2a78d6, #3987e5);
+  --orc-series-2: light-dark(#eb6834, #d95926);
+  --orc-series-3: light-dark(#1baf7a, #199e70);
+  --orc-series-4: light-dark(#eda100, #c98500);
+  --orc-series-5: light-dark(#7c5cd6, #9b7ce8);
+  --orc-series-6: light-dark(#6b7280, #9ca3af);
+}`;
 
 const ORC_KIT_1_CSS = `
 :root {
@@ -337,18 +358,22 @@ export function requestedKitVersion(html: string): { version: number; pinned: bo
  * Stylesheets, tab script and (for dark mode) the `.dark` class hook, inserted after any doctype
  * so the page keeps standards mode and the class is set before the body paints.
  */
-export function withOrcKit(
-  html: string,
-  theme: Theme,
-  darkBackground: DarkBackground = "charcoal",
-): string {
+export function withOrcKit(html: string, theme: Theme, background: Background = "black"): string {
   const { version } = requestedKitVersion(html);
+  const custom = isCustomBackground(background);
+  const darkBackground = custom ? "custom" : background;
+  // Doubled :root ties the kit's own `:root.dark` rule, so coming later makes it win.
+  const customCss = custom
+    ? `:root:root{${Object.entries(customBackgroundTokens(background, theme))
+        .map(([name, value]) => `${name}:${value};`)
+        .join("")}}`
+    : "";
   const dark =
     theme === "dark"
       ? `document.documentElement.classList.add("dark");document.documentElement.dataset.darkBackground=${JSON.stringify(darkBackground)};`
       : "";
   const tags =
-    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}</style>` +
+    `<style id="orc-kit" data-orc-kit-version="${version}">${ORC_KIT_STYLESHEETS[version]}${colorAliases}${customCss}</style>` +
     `<script id="orc-kit-js">${dark}${ORC_KIT_JS}</script>`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   return doctype ? `${doctype[0]}${tags}${html.slice(doctype[0].length)}` : `${tags}${html}`;

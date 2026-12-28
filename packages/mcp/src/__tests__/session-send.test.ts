@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { resetConfig } from "@orc/core/config";
-import { SessionMessageResultSchema } from "@orc/core/session-messages";
+import { resetConfig } from "@orcai/core/config";
+import { SessionMessageResultSchema } from "@orcai/core/session-messages";
 import { executeTool } from "../tools.js";
 
 let server: ReturnType<typeof Bun.serve>;
-let request: { path: string; session: string | null; mode: string | undefined } | undefined;
+let request:
+  | { path: string; session: string | null; mode: string | undefined; body: unknown }
+  | undefined;
 const originalBase = process.env.ORC_API_BASE;
 
 beforeAll(() => {
@@ -18,6 +20,7 @@ beforeAll(() => {
         path: new URL(req.url).pathname,
         session,
         mode: body.mode,
+        body,
       };
       return Response.json(
         SessionMessageResultSchema.parse({
@@ -91,6 +94,15 @@ test("falls back to human relay for queue when unbound", async () => {
   expect(parsed.message.sender_session_id).toBeNull();
 });
 
+test("forwards an omitted mode so the server applies the steer default", async () => {
+  await executeTool(
+    "session_send",
+    { session_id: "target", prompt: "Steer by default" },
+    { agentSessionId: "sender" },
+  );
+  expect(request?.body).toEqual({ session_id: "target", body: "Steer by default" });
+});
+
 test("refuses steer and interrupt without a calling session identity", async () => {
   for (const mode of ["steer", "interrupt"] as const) {
     await expect(
@@ -101,4 +113,29 @@ test("refuses steer and interrupt without a calling session identity", async () 
       ),
     ).rejects.toThrow(/requires a bound calling session identity/);
   }
+});
+
+test("forwards an unbound notify card to the assistant alias", async () => {
+  const links = [{ kind: "task", id: "task-1" }];
+  await executeTool(
+    "session_send",
+    {
+      session_id: "assistant",
+      prompt: "Nightly run finished.",
+      mode: "notify",
+      title: "Nightly run",
+      summary: "All green",
+      links,
+    },
+    { agentSessionId: null },
+  );
+  expect(request?.session).toBeNull();
+  expect(request?.body).toEqual({
+    session_id: "assistant",
+    body: "Nightly run finished.",
+    mode: "notify",
+    title: "Nightly run",
+    summary: "All green",
+    links,
+  });
 });

@@ -2,12 +2,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatThread } from "@orc/core/chat";
-import { loadConfig, resetConfig } from "@orc/core/config";
-import { userHome } from "@orc/core/home";
-import type { RuleRevision } from "@orc/core/rule-types";
-import { getSqlite } from "@orc/db/client";
-import { RuleStore } from "@orc/db/rules";
+import type { ChatThread } from "@orcai/core/chat";
+import { loadConfig, resetConfig } from "@orcai/core/config";
+import { userHome } from "@orcai/core/home";
+import type { RuleRevision } from "@orcai/core/rule-types";
+import { getSqlite } from "@orcai/db/client";
+import { RuleStore } from "@orcai/db/rules";
 import { z } from "zod";
 import { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -232,7 +232,28 @@ test("protected opencode chat refuses to start when enforcement cannot run", asy
     store.history(userHome()).find((row) => row.current)?.id ?? null,
     "Protect the default opencode workspace",
   );
-  loadConfig({ rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 } });
+  // An extensionless sh script is not executable on Windows; compile a real
+  // binary there so the version probe reads 2.x instead of falling back to 1.x.
+  const openCodeSource = join(root, "opencode-2.ts");
+  writeFileSync(
+    openCodeSource,
+    '#!/usr/bin/env bun\nif (process.argv.includes("--version")) console.log("2.3.0");\n',
+    { mode: 0o755 },
+  );
+  let openCode = openCodeSource;
+  if (process.platform === "win32") {
+    openCode = join(root, "opencode-2.exe");
+    Bun.spawnSync([process.execPath, "build", openCodeSource, "--compile", "--outfile", openCode], {
+      timeout: 30_000,
+    });
+  }
+  loadConfig({
+    rules: { enabled: true, retention_days: 30, max_decision_rows: 200_000 },
+    agent_loop: {
+      ...loadConfig().agent_loop,
+      acp_commands: { opencode: { command: openCode, args: ["acp"] } },
+    },
+  });
   const previousMock = process.env.ORC_E2E_CHAT_MOCK;
   process.env.ORC_E2E_CHAT_MOCK = "1";
   try {

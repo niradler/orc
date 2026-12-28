@@ -1,4 +1,4 @@
-import { decryptSecret, encryptSecret } from "@orc/core/secrets";
+import { decryptSecret, encryptSecret } from "@orcai/core/secrets";
 
 type VaultEntry = {
   ciphertext: string;

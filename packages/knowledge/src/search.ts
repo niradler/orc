@@ -5,8 +5,8 @@ import type {
   KbSearchHit,
   KbSearchRequest,
   KbSearchResult,
-} from "@orc/core/kb";
-import { KbEvidenceSchema, KbSearchSchema } from "@orc/core/kb";
+} from "@orcai/core/kb";
+import { KbEvidenceSchema, KbSearchSchema } from "@orcai/core/kb";
 import { DOC_COLUMNS, type DocRow, type KbRow } from "./catalog.js";
 import { estimateTokens } from "./chunker.js";
 import type { Engine } from "./engine.js";
@@ -108,6 +108,7 @@ export class Searcher {
   async search(
     raw: KbSearchRequest,
     projectId: string | readonly string[] | null | undefined,
+    includeDocument: (documentId: string, revision: number) => boolean,
   ): Promise<KbSearchResult> {
     const req = KbSearchSchema.parse(raw);
     const t0 = performance.now();
@@ -174,7 +175,7 @@ export class Searcher {
     if (docIds.length)
       for (const d of this.e.db
         .query(
-          `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE id IN (${docIds.map(() => "?").join(",")})`,
+          `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND id IN (${docIds.map(() => "?").join(",")})`,
         )
         .all(...docIds) as DocRow[])
         docs.set(d.id, d);
@@ -189,7 +190,8 @@ export class Searcher {
       if (!doc || !kb || c.revision !== doc.revision) continue;
       const r = ranked.get(doc.id) ?? { doc, kb, score: 0, matched: new Set(), chunks: [] };
       const s = fused.get(c.id) ?? 0;
-      r.score = r.chunks.length ? r.score + s * 0.1 : s;
+      if (!r.chunks.length) r.score = s;
+      else if (mode !== "semantic" && r.chunks.length <= 2) r.score += s * 0.1;
       for (const m of matched.get(c.id) ?? []) r.matched.add(m);
       r.chunks.push(c.id);
       ranked.set(doc.id, r);
@@ -219,6 +221,7 @@ export class Searcher {
 
     const byId = new Map(chunks.map((c) => [c.id, c]));
     const hits: KbSearchHit[] = [...ranked.values()]
+      .filter(({ doc }) => includeDocument(doc.id, doc.revision))
       .sort((a, b) => b.score - a.score)
       .slice(0, req.limit)
       .map((r) => {
@@ -255,7 +258,7 @@ export class Searcher {
     const marks = f.kb_ids.map(() => "?").join(",");
     const rows = this.e.db
       .query(
-        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE kb_id IN (${marks})
+        `SELECT ${DOC_COLUMNS} FROM kb_documents WHERE deleted_at IS NULL AND kb_id IN (${marks})
          AND (id = ? OR title = ? COLLATE NOCASE OR path = ? COLLATE NOCASE OR path = ? COLLATE NOCASE) LIMIT 5`,
       )
       .all(...f.kb_ids, q, q, q, `${q}.md`) as DocRow[];
@@ -285,6 +288,7 @@ export class Searcher {
   async evidence(
     raw: KbEvidenceRequest,
     projectId: string | readonly string[] | null | undefined,
+    includeDocument: (documentId: string, revision: number) => boolean,
   ): Promise<KbEvidencePack> {
     const req = KbEvidenceSchema.parse(raw);
     const result = await this.search(
@@ -298,6 +302,7 @@ export class Searcher {
         limit: 50,
       },
       projectId,
+      includeDocument,
     );
     const items: KbEvidencePack["items"] = [];
     const omitted: KbEvidencePack["omitted"] = [];

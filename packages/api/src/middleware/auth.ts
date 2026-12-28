@@ -1,9 +1,9 @@
-import { configuredApiSecret } from "@orc/core/config";
-import { ForbiddenError, UnauthorizedError } from "@orc/core/errors";
-import { SCRATCHPAD_CONTENT_PATH_PATTERN } from "@orc/core/scratchpad";
-import { SESSION_SYNC_PATH_PATTERN } from "@orc/core/session-archive";
-import { HANDOFF_UPLOAD_PATH_PATTERN } from "@orc/core/session-handoff";
-import { SKILL_DOWNLOAD_PATH_PATTERN } from "@orc/core/skill-download";
+import { configuredApiSecret } from "@orcai/core/config";
+import { ForbiddenError, UnauthorizedError } from "@orcai/core/errors";
+import { SCRATCHPAD_CONTENT_PATH_PATTERN } from "@orcai/core/scratchpad";
+import { SESSION_SYNC_PATH_PATTERN } from "@orcai/core/session-archive";
+import { HANDOFF_UPLOAD_PATH_PATTERN } from "@orcai/core/session-handoff";
+import { SKILL_DOWNLOAD_PATH_PATTERN } from "@orcai/core/skill-download";
 import type { MiddlewareHandler } from "hono";
 import {
   accessTokenExpiry,

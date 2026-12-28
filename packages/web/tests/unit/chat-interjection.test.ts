@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ChatEvent, ChatMessage } from "@orc/core/chat";
+import type { ChatEvent, ChatMessage } from "@orcai/core/chat";
 import {
   activityUpdateTarget,
   type InterjectionState,

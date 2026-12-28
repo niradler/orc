@@ -2,29 +2,30 @@ import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { posix, relative } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
-import { changes } from "@orc/core/changes";
-import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orc/core/chat";
-import { ChatAnalyticsSchema } from "@orc/core/chat-analytics";
-import { ForbiddenError, NotFoundError, ValidationError } from "@orc/core/errors";
-import { execHostFor, hostRuntime, resolveExecHost } from "@orc/core/exec-host";
+import { permissionModeRank } from "@orcai/core/agent-run";
+import { changes } from "@orcai/core/changes";
+import { type ChatThread, NATIVE_CHAT_AGENTS } from "@orcai/core/chat";
+import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
+import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import { execHostFor, hostRuntime, resolveExecHost } from "@orcai/core/exec-host";
 import {
   GithubPullUrlSchema,
   githubIssueReference,
   githubIssueWebUrl,
   githubPullReference,
-} from "@orc/core/github-sync";
-import { ulid } from "@orc/core/ids";
+} from "@orcai/core/github-sync";
+import { ulid } from "@orcai/core/ids";
 import {
   type SessionListItem,
   SessionListResponseSchema,
   SessionListScopeSchema,
   SessionUpdateSchema,
   sessionMessageBackend,
-} from "@orc/core/session-messages";
-import { SessionCacheUsageSchema } from "@orc/core/usage";
-import { ChatStore } from "@orc/db/chat";
-import { getDb, getSqlite } from "@orc/db/client";
-import { NotificationStore } from "@orc/db/notifications";
+} from "@orcai/core/session-messages";
+import { SessionCacheUsageSchema } from "@orcai/core/usage";
+import { ChatStore } from "@orcai/db/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { NotificationStore } from "@orcai/db/notifications";
 import {
   gateway_sessions,
   projects,
@@ -32,8 +33,9 @@ import {
   session_meta,
   sessions,
   tasks,
-} from "@orc/db/schema";
-import { ScratchpadStore } from "@orc/db/scratchpads";
+} from "@orcai/db/schema";
+import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { AgentProjectAccess } from "@orcai/db/session-messages";
 import {
   and,
   asc,
@@ -66,7 +68,12 @@ import { listSessionAssociations, updateSessionAssociation } from "../sessions/a
 import { emptySessionCacheUsage, loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { childWorkCountsMany, spawnChain } from "../sessions/control.js";
-import { chatThreadTranscript, resolveSessionRef } from "../sessions/resolve.js";
+import {
+  chatThreadTranscript,
+  nativeStarterIds,
+  resolveSessionRef,
+  sessionPermission,
+} from "../sessions/resolve.js";
 import { searchSessions } from "../sessions/search.js";
 import { bodyLinkIndex, sessionIdsOfTask } from "../sessions/tasklinks.js";
 import { readTranscriptBytes } from "../sessions/transcript.js";
@@ -113,12 +120,15 @@ const LiveSessionSchema = z
     }),
     spawned_from_id: z.string().nullable().default(null).openapi({
       description:
-        "Live session id of the session that started this one as an independent session (Claude Desktop start_session)",
+        "Session that started this independent conversation through ORC or the coding agent. Display only.",
     }),
     name: z.string().nullable(),
     summary: z.string().nullable(),
     tokens_used: z.number().nullable(),
     tokens_estimated: z.boolean(),
+    transcript_pending: z.boolean().optional().openapi({
+      description: "A native session was discovered before its transcript was indexed",
+    }),
     model: z.string().nullable().default(null),
     permission_mode: z.string().nullable().default(null),
     cwd: z.string().nullable(),
@@ -143,6 +153,7 @@ const LiveSessionSchema = z
     waiting_children: z.number().int().default(0).openapi({
       description: "Child sessions parked on a human question or approval",
     }),
+    automatic: z.boolean().optional(),
     hidden: z.boolean().default(false),
     renamed: z.boolean().default(false),
     project_id: z.string().nullable(),
@@ -205,6 +216,15 @@ const liveListRoute = createRoute({
             "Also return the subagent sessions of the listed sessions; limit counts top-level sessions only",
         }),
       limit: z.coerce.number().int().min(1).max(5000).optional().default(100),
+      ids: z
+        .string()
+        .optional()
+        .transform((v) => (v ? [...new Set(v.split(",").filter(Boolean))] : undefined))
+        .pipe(z.array(z.string().min(1).max(200)).max(200).optional())
+        .openapi({
+          description:
+            "Comma-separated session ids: return only those that match the other filters; not with task_id or include_children",
+        }),
     }),
   },
   responses: {
@@ -216,6 +236,7 @@ const liveListRoute = createRoute({
         },
       },
     },
+    400: { description: "ids combined with task_id or include_children" },
   },
 });
 
@@ -269,11 +290,13 @@ const TranscriptBlockSchema = z.discriminatedUnion("type", [
     input: z.string(),
     id: z.string().optional(),
     result: z.string().optional(),
+    isError: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("tool_result"),
     text: z.string(),
     forId: z.string().optional(),
+    isError: z.boolean().optional(),
   }),
 ]);
 
@@ -302,8 +325,9 @@ const liveTranscriptRoute = createRoute({
             turns: z.array(
               z.object({
                 index: z.number(),
-                role: z.enum(["user", "assistant", "tool", "system"]),
+                role: z.enum(["user", "assistant", "tool", "system", "compaction"]),
                 time: z.string().nullable(),
+                outcome: z.enum(["interrupted", "failed", "completed"]).optional(),
                 blocks: z.array(TranscriptBlockSchema),
               }),
             ),
@@ -513,7 +537,8 @@ type GatewayRow = typeof gateway_sessions.$inferSelect;
 const nativeKey = (backend: string, host: string | null, runtimeId: string | null) =>
   JSON.stringify([backend, host, runtimeId]);
 
-async function toLiveDtos(rows: GatewayRow[]) {
+async function toLiveDtos(rows: GatewayRow[], access: AgentProjectAccess) {
+  const starters = nativeStarterIds(rows);
   const parentIds = [
     ...new Set(
       rows.flatMap((row) =>
@@ -527,14 +552,22 @@ async function toLiveDtos(rows: GatewayRow[]) {
           eq(gateway_sessions.chat_id, LIVE_CHAT_ID),
           inArray(gateway_sessions.runtime_session_id, parentIds),
         ),
-        columns: { id: true, backend: true, execution_host: true, runtime_session_id: true },
+        columns: {
+          id: true,
+          backend: true,
+          execution_host: true,
+          runtime_session_id: true,
+          project_id: true,
+        },
       })
     : [];
   const parentByNative = new Map(
-    parents.map((row) => [
-      nativeKey(row.backend, row.execution_host ?? null, row.runtime_session_id),
-      row.id,
-    ]),
+    parents
+      .filter((row) => access.allows(row.project_id))
+      .map((row) => [
+        nativeKey(row.backend, row.execution_host ?? null, row.runtime_session_id),
+        row.id,
+      ]),
   );
   const handoffs = rows.length
     ? await getDb().query.session_handoffs.findMany({
@@ -587,7 +620,56 @@ async function toLiveDtos(rows: GatewayRow[]) {
       host: r.execution_host,
     })),
   );
+  const chatThreads = rows.length
+    ? getSqlite()
+        .query<
+          {
+            id: string;
+            title: string;
+            backend: string | null;
+            host: string | null;
+            runtimeId: string | null;
+            sourceId: string | null;
+            backgroundCount: number | null;
+            projectId: string | null;
+          },
+          [string, string]
+        >(
+          `SELECT id, title, json_extract(data, '$.projectId') AS projectId,
+            coalesce(json_extract(data, '$.backend'), json_extract(data, '$.config.agent')) AS backend,
+            json_extract(data, '$.host') AS host, json_extract(data, '$.runtimeId') AS runtimeId,
+            json_extract(data, '$.sourceId') AS sourceId,
+            json_array_length(data, '$.turn.backgroundTasks') AS backgroundCount
+          FROM chat_threads WHERE json_valid(data) AND (
+            json_extract(data, '$.sourceId') IN (SELECT value FROM json_each(?))
+            OR json_extract(data, '$.runtimeId') IN (SELECT value FROM json_each(?)))
+          ORDER BY updated_at DESC`,
+        )
+        .all(
+          JSON.stringify(rows.map((r) => r.id)),
+          JSON.stringify(rows.flatMap((r) => r.runtime_session_id ?? [])),
+        )
+    : [];
+  const threadKey = (backend: string, host: string | null, runtimeId: string) =>
+    `${sessionMessageBackend(backend)}\0${normalizeHost(host)}\0${runtimeId}`;
+  const threadBySource = new Map<string, (typeof chatThreads)[number]>();
+  const threadByNative = new Map<string, (typeof chatThreads)[number]>();
+  for (const thread of chatThreads) {
+    if (!access.allows(thread.projectId)) continue;
+    if (thread.sourceId && !threadBySource.has(thread.sourceId))
+      threadBySource.set(thread.sourceId, thread);
+    const key =
+      thread.runtimeId && thread.backend
+        ? threadKey(thread.backend, thread.host, thread.runtimeId)
+        : null;
+    if (key && !threadByNative.has(key)) threadByNative.set(key, thread);
+  }
   return rows.map((r) => {
+    const thread =
+      threadBySource.get(r.id) ??
+      (r.runtime_session_id
+        ? threadByNative.get(threadKey(r.backend, r.execution_host ?? null, r.runtime_session_id))
+        : undefined);
     const handoff = handoffsBySession.get(r.id);
     const sendRow = sendsBySession.get(r.id);
     const send = sendRow ? sendDto(sendRow) : null;
@@ -607,20 +689,25 @@ async function toLiveDtos(rows: GatewayRow[]) {
         ? (parentByNative.get(
             nativeKey(r.backend, r.execution_host ?? null, r.spawned_from_session_id),
           ) ?? null)
-        : null,
-      name: r.display_title ?? r.title ?? null,
+        : (starters.get(r.id) ?? null),
+      name: thread?.title || r.display_title || r.title || null,
       summary: r.summary ?? null,
       tokens_used: r.tokens_used ?? null,
       tokens_estimated: r.backend === "cursor" && r.tokens_used != null,
+      ...(!r.transcript_path && NATIVE_CHAT_AGENTS.includes(r.backend)
+        ? { transcript_pending: true }
+        : {}),
       model: r.model ?? null,
       permission_mode: r.permission_mode ?? null,
       cwd: r.cwd ?? null,
       host: r.execution_host ?? null,
       pid: r.pid ?? null,
-      status: r.status,
+      status: thread && r.status === "stopped" ? "idle" : r.status,
       ...liveRunFields(r.backend, r.execution_host ?? null, r.runtime_session_id ?? null),
+      ...(thread?.backgroundCount ? { background_work: true } : {}),
       working_children: childWork.get(r.id)?.working ?? 0,
       waiting_children: childWork.get(r.id)?.waiting ?? 0,
+      automatic: r.automatic,
       hidden: r.hidden_at != null,
       renamed: r.display_title != null,
       project_id: r.project_id ?? null,
@@ -651,8 +738,11 @@ async function toLiveDtos(rows: GatewayRow[]) {
 }
 
 app.openapi(liveListRoute, async (c) => {
-  const { agent, task_id, active, include_hidden, include_children, limit, project_id } =
+  const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+  const { agent, task_id, active, include_hidden, include_children, limit, project_id, ids } =
     c.req.valid("query");
+  if (ids && (task_id || include_children))
+    return c.json({ error: "ids cannot be combined with task_id or include_children" }, 400);
   const bodyIds = task_id ? await sessionIdsOfTask(task_id) : [];
   const linkedIds = task_id
     ? getDb()
@@ -681,6 +771,7 @@ app.openapi(liveListRoute, async (c) => {
           ? eq(gateway_sessions.project_id, project_id)
           : undefined,
       agent ? eq(gateway_sessions.backend, agent) : undefined,
+      ids ? inArray(gateway_sessions.id, ids) : undefined,
       task_id
         ? or(
             eq(gateway_sessions.task_id, task_id),
@@ -730,7 +821,10 @@ app.openapi(liveListRoute, async (c) => {
       listed.add(nativeKey(row.backend, row.execution_host ?? null, row.runtime_session_id));
     children.push(...level);
   }
-  const results = await toLiveDtos([...rows, ...children]);
+  const results = await toLiveDtos(
+    [...rows, ...children].filter((row) => access.allows(row.project_id)),
+    access,
+  );
   if (!task_id) return c.json({ sessions: results });
   const linkedGateways: (typeof rows)[number][] = [];
   const linkedChats: ReturnType<typeof threadToLiveDto>[] = [];
@@ -741,6 +835,7 @@ app.openapi(liveListRoute, async (c) => {
     linkedAliases.add(ref.canonicalId);
     if (ref.liveId) linkedAliases.add(ref.liveId);
     const { thread, gateway } = ref;
+    if (!access.allows(thread?.projectId) || !access.allows(gateway?.project_id)) continue;
     const project = thread?.projectId ?? gateway?.project_id ?? "unassigned";
     if (project_id && project !== project_id) continue;
     if (agent && agent !== (thread?.config.agent ?? gateway?.backend)) continue;
@@ -755,7 +850,7 @@ app.openapi(liveListRoute, async (c) => {
   return c.json({
     sessions: [
       ...results.filter((session) => !linkedAliases.has(session.id)),
-      ...(await toLiveDtos(linkedGateways)),
+      ...(await toLiveDtos(linkedGateways, access)),
       ...linkedChats,
     ]
       .sort((a, b) => (b.last_activity_at ?? "").localeCompare(a.last_activity_at ?? ""))
@@ -764,6 +859,7 @@ app.openapi(liveListRoute, async (c) => {
 });
 
 app.openapi(liveSearchRoute, async (c) => {
+  const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
   const { q, agent, limit, project_id, include_hidden } = c.req.valid("query");
   const result = await searchSessions({
     q,
@@ -773,12 +869,16 @@ app.openapi(liveSearchRoute, async (c) => {
     includeHidden: include_hidden,
     runtime: hostRuntime(resolveExecHost()),
   });
-  const dtos = await toLiveDtos(result.hits.map((h) => h.row));
+  const hits = result.hits.filter((h) => access.allows(h.row.project_id));
+  const dtos = await toLiveDtos(
+    hits.map((h) => h.row),
+    access,
+  );
   return c.json(
     {
       rg: result.rg,
       ms: result.ms,
-      hits: result.hits.map((h, i) => ({
+      hits: hits.map((h, i) => ({
         ...(dtos[i] as NonNullable<(typeof dtos)[number]>),
         score: h.score,
         matched: h.matched,
@@ -811,7 +911,7 @@ function threadToLiveDto(thread: ChatThread): z.infer<typeof LiveSessionSchema> 
     session_id: thread.runtimeId ?? null,
     chat_thread_id: thread.id,
     parent_id: null,
-    spawned_from_id: thread.spawnedBy?.sessionId ?? null,
+    spawned_from_id: st.parent_session_id ?? null,
     name: thread.title,
     summary: st.last_message,
     tokens_used: null,
@@ -884,56 +984,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
     );
   }
 
-  const chatRows =
-    scope === "native"
-      ? []
-      : getSqlite()
-          .query<
-            {
-              id: string;
-              title: string;
-              updatedAt: number;
-              agent: string | null;
-              backend: string | null;
-              runtimeId: string | null;
-              runtimeModel: string | null;
-              model: string | null;
-              sourceId: string | null;
-              host: string | null;
-              cwd: string | null;
-              projectId: string | null;
-              spawnedFrom: string | null;
-              hidden: number;
-              queued: number;
-            },
-            []
-          >(
-            `SELECT id, title, updated_at AS updatedAt,
-              CASE WHEN json_valid(data) AND json_type(data, '$.config.agent') = 'text'
-                THEN json_extract(data, '$.config.agent') END AS agent,
-              CASE WHEN json_valid(data) AND json_type(data, '$.backend') = 'text'
-                THEN json_extract(data, '$.backend') END AS backend,
-              CASE WHEN json_valid(data) AND json_type(data, '$.runtimeId') = 'text'
-                THEN json_extract(data, '$.runtimeId') END AS runtimeId,
-              CASE WHEN json_valid(data) AND json_type(data, '$.runtimeModel') = 'text'
-                THEN json_extract(data, '$.runtimeModel') END AS runtimeModel,
-              CASE WHEN json_valid(data) AND json_type(data, '$.config.model') = 'text'
-                THEN json_extract(data, '$.config.model') END AS model,
-              CASE WHEN json_valid(data) AND json_type(data, '$.sourceId') = 'text'
-                THEN json_extract(data, '$.sourceId') END AS sourceId,
-              CASE WHEN json_valid(data) AND json_type(data, '$.host') = 'text'
-                THEN json_extract(data, '$.host') END AS host,
-              CASE WHEN json_valid(data) AND json_type(data, '$.cwd') = 'text'
-                THEN json_extract(data, '$.cwd') END AS cwd,
-              CASE WHEN json_valid(data) AND json_type(data, '$.projectId') = 'text'
-                THEN json_extract(data, '$.projectId') END AS projectId,
-              CASE WHEN json_valid(data) AND json_type(data, '$.spawnedBy.sessionId') = 'text'
-                THEN json_extract(data, '$.spawnedBy.sessionId') END AS spawnedFrom,
-              CASE WHEN json_valid(data) AND json_extract(data, '$.hidden') = 1 THEN 1 ELSE 0 END AS hidden,
-              CASE WHEN json_valid(data) AND json_extract(data, '$.spawnedBy.prompt') IS NOT NULL THEN 1 ELSE 0 END AS queued
-            FROM chat_threads ORDER BY updated_at DESC`,
-          )
-          .all();
+  const chatRows = scope === "native" ? [] : new ChatStore(getSqlite()).listSessions();
   const gatewayRows =
     scope === "chats"
       ? []
@@ -944,6 +995,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
         });
 
   const gatewayById = new Map(gatewayRows.map((row) => [row.id, row]));
+  const starters = nativeStarterIds(gatewayRows);
   const gatewayByRuntime = new Map<string, (typeof gatewayRows)[number]>();
   for (const row of gatewayRows) {
     if (!row.runtime_session_id) continue;
@@ -953,6 +1005,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
 
   const mergedGatewayIds = new Set<string>();
   const items: SessionListItem[] = [];
+  const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
 
   for (const chat of chatRows) {
     const linked =
@@ -963,6 +1016,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
           )
         : undefined);
     if (linked) mergedGatewayIds.add(linked.id);
+    if (!access.allows(linked?.project_id)) continue;
     const running = chatControl().running(chat.id);
     const waiting = running ? chatControl().waiting(chat.id) : null;
     const itemStatus = waiting ? "waiting" : running ? "running" : chat.queued ? "queued" : "idle";
@@ -982,7 +1036,11 @@ app.openapi(liveListUnifiedRoute, async (c) => {
       cwd: chat.cwd ?? linked?.cwd ?? null,
       host: chat.host ?? linked?.execution_host ?? null,
       parent_session_id:
-        chat.spawnedFrom ?? linked?.spawned_from_session_id ?? linked?.parent_session_id ?? null,
+        chat.spawnedFrom ??
+        linked?.spawned_from_session_id ??
+        linked?.parent_session_id ??
+        (linked && starters.get(linked.id)) ??
+        null,
       working_children: 0,
       waiting_children: 0,
       native_session_id: chat.runtimeId ?? linked?.runtime_session_id ?? null,
@@ -1015,7 +1073,8 @@ app.openapi(liveListUnifiedRoute, async (c) => {
       project_id: row.project_id ?? null,
       cwd: row.cwd ?? null,
       host: row.execution_host ?? null,
-      parent_session_id: row.spawned_from_session_id ?? row.parent_session_id ?? null,
+      parent_session_id:
+        row.spawned_from_session_id ?? row.parent_session_id ?? starters.get(row.id) ?? null,
       working_children: 0,
       waiting_children: 0,
       native_session_id: row.runtime_session_id ?? null,
@@ -1041,6 +1100,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
 
   const filtered = items
     .filter((item) => {
+      if (!access.allows(item.project_id)) return false;
       if (!include_hidden && item.hidden) return false;
       if (parentKeys && (!item.parent_session_id || !parentKeys.has(item.parent_session_id))) {
         return false;
@@ -1131,8 +1191,11 @@ app.openapi(liveGetRoute, async (c) => {
   const { id } = c.req.valid("param");
   const resolved = resolveSessionRef(id);
   if (!resolved) throw new NotFoundError("Session", id);
+  const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+  access.require(resolved.gateway?.project_id);
+  access.require(resolved.thread?.projectId);
   if (resolved.gateway) {
-    const [session] = await toLiveDtos([resolved.gateway]);
+    const [session] = await toLiveDtos([resolved.gateway], access);
     if (session) return c.json(session, 200);
   }
   if (!resolved.thread) throw new NotFoundError("Session", id);
@@ -1224,7 +1287,11 @@ app.openapi(
   },
 );
 
-const SessionArtifactLink = z.object({ id: z.string(), title: z.string() });
+const SessionArtifactLink = z.object({
+  id: z.string(),
+  title: z.string(),
+  updated_at: z.number().optional(),
+});
 
 app.openapi(
   createRoute({
@@ -1241,6 +1308,17 @@ app.openapi(
             schema: z
               .object({
                 chat_thread_id: z.string().nullable(),
+                flow_runs: z
+                  .array(
+                    z.object({
+                      id: z.string(),
+                      task_id: z.string().nullable(),
+                      name: z.string(),
+                      started_at: z.number().optional(),
+                      status: z.string(),
+                    }),
+                  )
+                  .optional(),
                 scratchpads: z.array(SessionArtifactLink),
                 github_pulls: z.array(z.object({ url: z.string().url() })),
                 github_issues: z.array(
@@ -1279,7 +1357,7 @@ app.openapi(
       .flatMap((session_id) => store.list({ session_id }))
       .filter((pad) => !pad.archived_at)
       .sort((a, b) => b.updated_at - a.updated_at)
-      .map(({ id, title }) => ({ id, title }));
+      .map(({ id, title, updated_at }) => ({ id, title, updated_at: updated_at * 1000 }));
     const linkedTaskId =
       session.gateway?.task_id ??
       (session.nativeId
@@ -1296,6 +1374,7 @@ app.openapi(
       .select({
         id: tasks.id,
         title: tasks.title,
+        updated_at: tasks.updated_at,
         status: tasks.status,
         github_issue: tasks.github_issue,
         github_issue_id: tasks.github_issue_id,
@@ -1310,6 +1389,29 @@ app.openapi(
       )
       .orderBy(desc(tasks.updated_at), desc(tasks.id))
       .all();
+    const flowRuns = getSqlite()
+      .query<
+        { id: string; task_id: string | null; name: string; status: string; started_at: number },
+        [string, string]
+      >(`
+      WITH linked_tasks AS (SELECT value FROM json_each(?)),
+           session_ids AS (SELECT value FROM json_each(?))
+      SELECT id, task_id, name, status, started_at FROM (
+        SELECT id, task_id, flow_name AS name, status, started_at FROM flow_runs
+        WHERE task_id IN linked_tasks OR id IN (
+          SELECT flow_run_id FROM flow_node_runs WHERE gateway_session_id IN session_ids
+        )
+        UNION ALL
+        SELECT id, NULL, json_extract(definition, '$.name'), status, started_at FROM factory_runs
+        WHERE task_id IN linked_tasks OR id IN (
+          SELECT run_id FROM factory_links WHERE task_id IN linked_tasks
+          UNION SELECT run_id FROM factory_steps WHERE session_id IN session_ids OR task_id IN linked_tasks
+          UNION SELECT step.run_id FROM factory_agent_turns turn
+            JOIN factory_steps step ON step.id = turn.step_id WHERE turn.session_id IN session_ids
+        )
+      ) ORDER BY started_at DESC, id DESC LIMIT 20
+    `)
+      .all(JSON.stringify(sessionTasks.map((task) => task.id)), JSON.stringify(ids));
     const tasksByIssue = new Map<string, { id: string; title: string }>();
     for (const task of sessionTasks) {
       const reference = task.github_issue && githubIssueReference(task.github_issue);
@@ -1343,6 +1445,9 @@ app.openapi(
     return c.json(
       {
         chat_thread_id: session.chatId,
+        ...(flowRuns.length
+          ? { flow_runs: flowRuns.map((run) => ({ ...run, started_at: run.started_at * 1000 })) }
+          : {}),
         scratchpads,
         github_pulls: associations
           .filter(({ kind }) => kind === "github_pr")
@@ -1353,15 +1458,18 @@ app.openapi(
           task_id: tasksByIssue.get(reference)?.id ?? null,
           title: tasksByIssue.get(reference)?.title ?? null,
         })),
-        tasks: sessionTasks.map(({ id, title, status, github_issue, github_issue_id }) => ({
-          source: github_issue_id ? ("github" as const) : ("orc" as const),
-          id,
-          title,
-          status,
-          attached: attached.has(id),
-          github_issue:
-            github_issue && githubIssueReference(github_issue) ? github_issue.trim() : null,
-        })),
+        tasks: sessionTasks.map(
+          ({ id, title, status, github_issue, github_issue_id, updated_at }) => ({
+            updated_at: updated_at.getTime(),
+            source: github_issue_id ? ("github" as const) : ("orc" as const),
+            id,
+            title,
+            status,
+            attached: attached.has(id),
+            github_issue:
+              github_issue && githubIssueReference(github_issue) ? github_issue.trim() : null,
+          }),
+        ),
       },
       200,
     );
@@ -1473,12 +1581,74 @@ function canChangeSessionAssociations(
     : !!gateway && (gateway.id === callerId || gateway.runtime_session_id === callerId);
 }
 
+function addSessionIds(ids: Set<string>, id: string | null | undefined): void {
+  if (!id || ids.has(id)) return;
+  ids.add(id);
+  const ref = resolveSessionRef(id);
+  if (!ref) return;
+  for (const value of [ref.canonicalId, ref.chatId, ref.liveId, ref.nativeId])
+    if (value && !ids.has(value)) ids.add(value);
+}
+
+/** Chat and gateway ids of the sessions that started this session, nearest first. */
+function sessionAncestorIds(
+  session: NonNullable<ReturnType<typeof resolveSessionRef>>,
+): Set<string> {
+  const ids = new Set<string>();
+  const { thread, gateway } = session;
+  if (thread) for (const id of spawnChain(thread.id)) addSessionIds(ids, id);
+  const seen = new Set<string>();
+  // Only the ORC spawn marker grants ancestor authority; native process
+  // parentage is informational and must not widen it.
+  let parent = gateway?.spawned_from_session_id ?? null;
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    addSessionIds(ids, parent);
+    const ref = resolveSessionRef(parent);
+    parent = ref?.gateway?.spawned_from_session_id ?? null;
+  }
+  return ids;
+}
+
+/** Only the session that started the target, or one of its ancestors, may change reporting. */
+function canChangeSessionNotify(
+  session: NonNullable<ReturnType<typeof resolveSessionRef>>,
+  callerId: string,
+): boolean {
+  const ref = resolveSessionRef(callerId);
+  const callerIds = new Set<string>([callerId]);
+  if (ref)
+    for (const value of [ref.canonicalId, ref.chatId, ref.liveId, ref.nativeId])
+      if (value) callerIds.add(value);
+  for (const id of sessionAncestorIds(session)) if (callerIds.has(id)) return true;
+  return false;
+}
+
 app.openapi(liveTranscriptRoute, async (c) => {
   const { id } = c.req.valid("param");
   const { offset, limit, q } = c.req.valid("query");
   const resolved = resolveSessionRef(id);
   if (!resolved) throw new NotFoundError("Session", id);
-  const row = resolved.gateway;
+  const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+  access.require(resolved.thread?.projectId);
+  const own = resolved.gateway;
+  access.require(own?.project_id);
+  const row =
+    own && !own.transcript_path && own.runtime_session_id
+      ? (getSqlite()
+          .query<NonNullable<typeof own>, [string, string, string, string]>(
+            `SELECT * FROM gateway_sessions
+             WHERE runtime_session_id = ? AND backend IN (?, ?) AND IFNULL(execution_host, '') = ?
+               AND transcript_path IS NOT NULL LIMIT 1`,
+          )
+          .get(
+            own.runtime_session_id,
+            own.backend,
+            sessionMessageBackend(own.backend),
+            own.execution_host ?? "",
+          ) ?? own)
+      : own;
+  access.require(row?.project_id);
   if (row?.transcript_path) {
     const runtime = hostRuntime(execHostFor(row.execution_host ?? null));
     if (await runtime.isFile(row.transcript_path)) {
@@ -1528,10 +1698,11 @@ app.openapi(liveUpdateRoute, async (c) => {
     body.project_id !== undefined ||
     nextTitle !== undefined ||
     body.hidden !== undefined ||
+    body.notify !== undefined ||
     hasChatConfigPatch;
   if (!hasAnyPatch) {
     throw new ValidationError(
-      "Send at least one of title, display_title, hidden, association, project_id, model, effort, permission_mode or send_while_running",
+      "Send at least one of title, display_title, hidden, association, project_id, notify, model, effort, permission_mode or send_while_running",
     );
   }
   const resolved = resolveSessionRef(id);
@@ -1539,6 +1710,12 @@ app.openapi(liveUpdateRoute, async (c) => {
   const row = resolved.gateway;
   const thread = resolved.thread;
   const callerId = c.req.header("X-ORC-Session")?.trim();
+  const access = new AgentProjectAccess(getSqlite(), callerId);
+  access.require(row?.project_id);
+  access.require(thread?.projectId);
+  access.require(body.project_id);
+  if (thread?.assistant && body.project_id !== undefined && body.project_id !== thread.projectId)
+    throw new ForbiddenError("A persistent agent cannot change its private project.");
   if (callerId && (body.hidden !== undefined || body.association !== undefined)) {
     if (!canChangeSessionAssociations(resolved, callerId)) {
       throw new ForbiddenError(
@@ -1548,6 +1725,11 @@ app.openapi(liveUpdateRoute, async (c) => {
       );
     }
   }
+  if (callerId && body.notify !== undefined && !canChangeSessionNotify(resolved, callerId)) {
+    throw new ForbiddenError(
+      "Only the session that started this session (or one of its ancestors) can change its report policy",
+    );
+  }
   if (body.association) {
     if (Object.keys(body).length !== 1)
       throw new ValidationError("Send association separately from session settings");
@@ -1555,10 +1737,28 @@ app.openapi(liveUpdateRoute, async (c) => {
     changes.publish("sessions");
     if (thread) return c.json(threadToLiveDto(thread), 200);
     if (row) {
-      const [dto] = await toLiveDtos([row]);
+      const [dto] = await toLiveDtos([row], access);
       if (dto) return c.json(dto, 200);
     }
     throw new NotFoundError("Session", id);
+  }
+  if (callerId && body.permission_mode) {
+    const actor = resolveSessionRef(callerId);
+    const parentId = thread?.spawnedBy?.sessionId ?? row?.spawned_from_session_id;
+    if (
+      !actor ||
+      actor.canonicalId === resolved.canonicalId ||
+      !parentId ||
+      resolveSessionRef(parentId)?.canonicalId !== actor.canonicalId
+    )
+      throw new ForbiddenError(
+        "Only the session that directly started this child can change its permissions",
+      );
+    const caller = sessionPermission(actor.canonicalId);
+    if (permissionModeRank(body.permission_mode) > caller.rank)
+      throw new ForbiddenError(
+        `This session runs in ${caller.mode} and cannot set ${body.permission_mode}; a person raises it in the session view`,
+      );
   }
   if (hasChatConfigPatch && !thread) {
     throw new ValidationError(
@@ -1578,6 +1778,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     (nextTitle !== undefined ||
       body.hidden !== undefined ||
       body.project_id !== undefined ||
+      body.notify !== undefined ||
       hasChatConfigPatch)
   ) {
     const updater = chatControl().updateThread;
@@ -1600,21 +1801,26 @@ app.openapi(liveUpdateRoute, async (c) => {
     if (nextTitle !== undefined) patch.display_title = nextTitle;
     if (body.hidden !== undefined)
       patch.hidden_at = body.hidden ? (row.hidden_at ?? new Date()) : null;
+    if (body.notify !== undefined) patch.notify = body.notify;
     if (Object.keys(patch).length > 0) {
       await db
         .update(gateway_sessions)
         .set({ ...patch, updated_at: new Date() })
         .where(eq(gateway_sessions.id, row.id));
     }
-    if (body.project_id !== undefined) changes.publish("sessions");
-    const [dto] = await toLiveDtos([
-      {
-        ...row,
-        ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
-        ...(nextTitle !== undefined ? { display_title: nextTitle } : {}),
-        ...(body.hidden !== undefined ? { hidden_at: patch.hidden_at ?? null } : {}),
-      },
-    ]);
+    changes.publish("sessions");
+    const [dto] = await toLiveDtos(
+      [
+        {
+          ...row,
+          ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
+          ...(nextTitle !== undefined ? { display_title: nextTitle } : {}),
+          ...(body.hidden !== undefined ? { hidden_at: patch.hidden_at ?? null } : {}),
+          ...(body.notify !== undefined ? { notify: body.notify } : {}),
+        },
+      ],
+      access,
+    );
     if (dto) {
       if (updatedThread) {
         if (body.model !== undefined) dto.model = updatedThread.config.model || null;
@@ -1626,7 +1832,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     }
   }
   if (!updatedThread) throw new NotFoundError("Session", id);
-  if (!row && body.project_id !== undefined) changes.publish("sessions");
+  changes.publish("sessions");
   return c.json(threadToLiveDto(updatedThread), 200);
 });
 
@@ -1752,7 +1958,14 @@ app.openapi(
               root: z.string(),
               path: z.string(),
               entries: z
-                .array(z.object({ name: z.string(), path: z.string(), directory: z.boolean() }))
+                .array(
+                  z.object({
+                    name: z.string(),
+                    path: z.string(),
+                    directory: z.boolean(),
+                    ignored: z.boolean().optional(),
+                  }),
+                )
                 .nullable(),
               content: z.string().nullable(),
               binary: z.boolean(),

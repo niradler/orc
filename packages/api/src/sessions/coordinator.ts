@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
-import { chatBackendFor } from "@orc/agent-runtime";
-import type { ChatSettings, ChatThread } from "@orc/core/chat";
+import { chatBackendFor } from "@orcai/agent-runtime";
+import type { ChatSettings, ChatThread } from "@orcai/core/chat";
 import {
   execHostFor,
   hostAlias,
   hostHome,
   resolveExecHost,
   resolveProjectHost,
-} from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { providerChatDefaults } from "@orc/core/provider-service";
-import { AuditLog } from "@orc/db/audit";
-import { ChatStore } from "@orc/db/chat";
-import { getSqlite } from "@orc/db/client";
+} from "@orcai/core/exec-host";
+import { userHome } from "@orcai/core/home";
+import { providerChatDefaults } from "@orcai/core/provider-service";
+import { AuditLog } from "@orcai/db/audit";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
 
 export const DEFAULT_COORDINATOR_CLIENT = "mcp";
 
@@ -40,6 +40,11 @@ export function coordinatorSessionId(client: string): string {
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
   const hex = Buffer.from(bytes).toString("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function isCoordinatorThread(thread: Pick<ChatThread, "id" | "title">): boolean {
+  const client = /^MCP coordinator \((.+)\)$/.exec(thread.title)?.[1];
+  return client !== undefined && coordinatorSessionId(client) === thread.id;
 }
 
 /**

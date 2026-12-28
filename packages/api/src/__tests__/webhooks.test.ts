@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { isEncryptedSecret } from "@orc/core/secrets";
-import { getDb } from "@orc/db/client";
-import { job_runs, webhook_deliveries, webhooks } from "@orc/db/schema";
+import { isEncryptedSecret } from "@orcai/core/secrets";
+import { getDb } from "@orcai/db/client";
+import { job_runs, webhook_deliveries, webhooks } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";

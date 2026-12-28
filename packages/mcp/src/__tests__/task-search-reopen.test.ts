@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetConfig } from "@orc/core/config";
-import { closeDb, getSqlite } from "@orc/db/client";
+import { resetConfig } from "@orcai/core/config";
+import { closeDb, getSqlite } from "@orcai/db/client";
 import { executeTool } from "../tools.js";
 
 const originalPath = process.env.ORC_DB_PATH;

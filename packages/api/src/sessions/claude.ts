@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { pathLabel } from "@orc/core/display-path";
-import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orc/core/exec-host";
-import { userHome } from "@orc/core/home";
-import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orc/core/usage";
+import { pathLabel } from "@orcai/core/display-path";
+import { type HostRuntime, hostRuntime, LIST_FILES_LIMIT, LOCAL_HOST } from "@orcai/core/exec-host";
+import { sessionTitlePrefix, userHome } from "@orcai/core/home";
+import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { z } from "zod";
 import {
   activityAdvanced,
@@ -13,11 +13,15 @@ import {
   promptText,
   statusFromMtime,
 } from "./common.js";
+import { FileIndex } from "./file-index.js";
 import { TranscriptScans } from "./transcript-scan.js";
 import type { SessionAdapter, SessionRecord, SessionWaiting } from "./types.js";
 import { claudeUsageScanner, lifetimeUsage } from "./usage-parsers.js";
 
-export const CLAUDE_REGISTRY_DIR = join(userHome(), ".claude", "sessions");
+// Resolved per call so a changed HOME (tests, provider homes) is honored.
+export function claudeRegistryDir(): string {
+  return join(userHome(), ".claude", "sessions");
+}
 export const CLAUDE_DESKTOP_DIR = join(
   userHome(),
   "Library",
@@ -29,6 +33,7 @@ export const CLAUDE_PROJECTS_DIR = join(userHome(), ".claude", "projects");
 
 const RegistryEntry = z.object({
   pid: z.number().int(),
+  entrypoint: z.string().optional().catch(undefined),
   sessionId: z.string().min(1),
   cwd: z.string(),
   name: z.string().optional(),
@@ -84,6 +89,27 @@ function registryRunState(
     };
   if (entry.status === "busy") return { status: "running", pendingHuman: false };
   return { status: "idle", pendingHuman: false, background: entry.status === "shell" };
+}
+
+/**
+ * Live idle signal for one Claude CLI session, read from its registry file.
+ * Registry filenames are not guaranteed to be the session id, so match the
+ * sessionId inside each entry. Null when absent, so callers never guess from stale status.
+ */
+export function registryIdle(runtimeId: string, dir: string = claudeRegistryDir()): boolean | null {
+  let files: string[];
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return null;
+  }
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    const entry = readRegistryFile(join(dir, file));
+    if (entry?.sessionId !== runtimeId) continue;
+    return registryRunState(entry, isAlive(entry.pid)).status === "idle";
+  }
+  return null;
 }
 
 export function registryRecord(entry: RegistryEntry): SessionRecord {
@@ -231,7 +257,10 @@ export function isClaudeProcessName(title: string, cwd: string | null | undefine
   );
 }
 
-function storedTitle(title: string | undefined, cwd: string | null | undefined): string | null {
+export function storedTitle(
+  title: string | null | undefined,
+  cwd: string | null | undefined,
+): string | null {
   return title && title !== "New session" && !isClaudeProcessName(title, cwd) ? title : null;
 }
 
@@ -272,6 +301,11 @@ export function claudeAdapter(
     (state) => metaFinish(state.meta),
   );
   const subagentScans = new TranscriptScans(metaScan, metaLine, metaFinish);
+  const files = new FileIndex();
+  const registryCache = new Map<string, { mtime: number; entry: RegistryEntry | null }>();
+  // A short SDK run can exit between registry and transcript notifications.
+  // Retain only recent candidates in this adapter, never in the session store.
+  const deferredSdk = new Map<string, { entry: RegistryEntry; seenAt: number }>();
   const subagentCache = new Map<
     string,
     { mtime: number; title: string | null; parentAgentId?: string }
@@ -285,7 +319,7 @@ export function claudeAdapter(
   return {
     backend: "claude",
     minIntervalMs: 30_000,
-    async list(known) {
+    async list(known, changed) {
       const home = await runtime.home();
       const registryDirs = list(dirs.registry, join(home, ".claude", "sessions"));
       const desktopDir =
@@ -305,9 +339,9 @@ export function claudeAdapter(
       const present = new Set<string>();
       let complete = true;
       for (const projectsDir of projectsDirs) {
-        const files = await runtime.listFiles(projectsDir);
-        complete &&= files.length < LIST_FILES_LIMIT;
-        for (const file of files) {
+        const listed = await files.list(runtime, projectsDir, changed);
+        complete &&= listed.length < LIST_FILES_LIMIT;
+        for (const file of listed) {
           present.add(file.path);
           if (basename(dirname(file.path)) === "subagents") {
             if (file.path.endsWith(".meta.json")) subagentMeta.set(file.path, file.mtimeMs);
@@ -336,7 +370,7 @@ export function claudeAdapter(
       const records = new Map<string, SessionRecord>();
 
       if (desktopDir) {
-        for (const file of await runtime.listFiles(desktopDir)) {
+        for (const file of await files.list(runtime, desktopDir, changed)) {
           if (!basename(file.path).startsWith("local_") || !file.path.endsWith(".json")) continue;
           const path = file.path;
           const mtime = file.mtimeMs;
@@ -379,7 +413,7 @@ export function claudeAdapter(
         for (const entry of desktopCache.values()) {
           const record = entry.record && records.get(entry.record.externalId);
           const parent = entry.spawnedFrom && cliByDesktopId.get(entry.spawnedFrom);
-          if (record && parent && parent !== record.externalId) record.spawnedFromId = parent;
+          if (record) record.spawnedFromId = parent && parent !== record.externalId ? parent : null;
         }
       }
 
@@ -391,14 +425,40 @@ export function claudeAdapter(
         ),
       );
       for (const registryDir of registryDirs) {
-        for (const file of await runtime.listFiles(registryDir, 10_000)) {
+        const listed = await files.list(runtime, registryDir, changed, 10_000);
+        if (!changed) {
+          const paths = new Set(listed.map((file) => file.path));
+          for (const path of registryCache.keys())
+            if (path.startsWith(registryDir) && !paths.has(path)) registryCache.delete(path);
+        }
+        for (const file of listed) {
           if (!file.path.endsWith(".json")) continue;
-          let entry: RegistryEntry;
-          try {
-            entry = RegistryEntry.parse(
-              JSON.parse(new TextDecoder().decode(await runtime.readFile(file.path, 1024 * 1024))),
-            );
-          } catch {
+          let cached = registryCache.get(file.path);
+          if (cached?.mtime !== file.mtimeMs) {
+            let parsed: RegistryEntry | null = null;
+            try {
+              parsed = RegistryEntry.parse(
+                JSON.parse(
+                  new TextDecoder().decode(await runtime.readFile(file.path, 1024 * 1024)),
+                ),
+              );
+            } catch {}
+            cached = { mtime: file.mtimeMs, entry: parsed };
+            registryCache.set(file.path, cached);
+          }
+          const entry = cached.entry;
+          if (!entry) continue;
+          // Claude registers even --no-session-persistence processes while they run.
+          if (runtime.host.kind === "local" && entry.cwd.startsWith(sessionTitlePrefix())) continue;
+          // A one-shot SDK call can register without ever writing a transcript.
+          // Keep live updates for sessions already tracked by ORC or Claude Desktop.
+          if (
+            entry.entrypoint === "sdk-cli" &&
+            !transcripts.has(entry.sessionId) &&
+            !records.has(entry.sessionId) &&
+            !known.has(entry.sessionId)
+          ) {
+            deferredSdk.set(entry.sessionId, { entry, seenAt: Date.now() });
             continue;
           }
           if (registrySeen.has(entry.sessionId)) continue;
@@ -423,6 +483,29 @@ export function claudeAdapter(
             title: named || base?.title || live.title,
             createdAt: base?.createdAt ?? live.createdAt,
           });
+        }
+      }
+
+      const now = Date.now();
+      for (const [id, { entry, seenAt }] of deferredSdk) {
+        const transcript = transcripts.get(id);
+        if (records.has(id) || known.has(id)) {
+          deferredSdk.delete(id);
+        } else if (transcript) {
+          deferredSdk.delete(id);
+          const named = registryName(entry);
+          if (named) chosenNames.set(id, named);
+          records.set(id, {
+            backend: "claude",
+            externalId: id,
+            title: named || "New session",
+            cwd: entry.cwd,
+            status: "stopped",
+            createdAt: new Date(entry.startedAt ?? seenAt),
+            lastActivityAt: new Date(transcript.mtimeMs),
+          });
+        } else if (now - seenAt > 120_000 || deferredSdk.size > 10_000) {
+          deferredSdk.delete(id);
         }
       }
 

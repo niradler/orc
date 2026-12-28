@@ -1,4 +1,4 @@
-import { TERMINAL_LAUNCH_SUPPORT } from "@orc/core/chat-options";
+import { TERMINAL_LAUNCH_SUPPORT } from "@orcai/core/chat-options";
 import type { CreateTerminalInput, TerminalKind } from "@/api/client";
 import type { PermissionMode } from "@/lib/composer-chips";
 

@@ -115,8 +115,8 @@ mentioning your own user id are marked `is_mention` and keep their text for
 keyword rules; route them with `session: "thread"` for in-thread agent
 conversations. No button interactions (controls render as typeable commands),
 no file attachments, and messages sent during a socket reconnect are not
-replayed. A rejected session surfaces `session_expired`; paste a fresh token
-and cookie and save to reconnect. Connection config also accepts
+replayed. A rejected session reports that Slack rejected the user session;
+paste a fresh token and cookie and save to reconnect. Connection config also accepts
 `{"transport": "auto" | "rtm" | "gateway"}`. This is an unofficial transport
 outside Slack's API terms; prefer the bot provider where an app is allowed.
 
@@ -223,3 +223,7 @@ Questions and approvals reuse durable Attention requests. Buttons are bound to t
 Channel conversations reuse the dashboard's configured chat system prompt. The shared baseline suggests reading relevant built-in ORC skills when real task work is needed: orc-sdlc for engineering and orc-platform for platform operations. Custom chat instructions are preserved. Meta mode is the default, so agents discover tools without receiving the full domain catalog up front. Full mode remains an explicit integration option.
 
 Tool allowlists are a separate backend capability. Claude adapters enforce native tool restrictions; their existing ORC MCP namespace exception still allows ORC operations. Codex does not advertise allowlist enforcement, and unsupported explicit/profile allowlists are rejected rather than silently ignored. These allowlists are not an OS sandbox or an ORC operation permission policy. Channel recipient/project authorization and native human approval checks still apply independently.
+
+## Assistant routes
+
+New recipient reply setup defaults to an ORC Assistant route. Preserve existing routes, explicit agents, ignore and first-match priority. For example, use `{"type":"agent","agent":"default","instance_id":"assistant","project_id":"PROJECT_ID","session":"continue"}`. With `instance_id`, each chat or thread is a side session of that persistent agent: its provider, model, instructions, tools, permission mode, rules and memory, in its home project; route run settings (`permissions`, `model`, `options`) are ignored. Its transcript stays separate from its web conversation. Only named senders reach it. Approvals come back as buttons in the same chat. Without `instance_id`, the route starts a project worker. Test routing before enabling. Never send a real probe without approval.

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type PreviewPreferences, PreviewPreferencesSchema } from "@orc/core/desktop-preview";
+import { type PreviewPreferences, PreviewPreferencesSchema } from "@orcai/core/desktop-preview";
 import { z } from "zod";
 import { writePreviewJson } from "./preview-storage.js";
 

@@ -22,21 +22,21 @@ attributes and computed colors, and use a deliberately long model name/draft.
 
 | 390px phone, dark, keyboard open | 320px phone, light, keyboard open |
 | --- | --- |
-| ![Dark phone with a 200px viewport](phone-390-dark-keyboard-200.png) | ![Light narrow phone with a 200px viewport](phone-320-light-keyboard-200.png) |
+| ![Dark phone with a 200px viewport](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/chat-keyboard/phone-390-dark-keyboard-200.png?raw=true) | ![Light narrow phone with a 200px viewport](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/chat-keyboard/phone-320-light-keyboard-200.png?raw=true) |
 
 <details>
 <summary>Before: the reproduced failure</summary>
 
-![Before: the second controls row consumes the conversation area](before-keyboard.png)
+![Before: the second controls row consumes the conversation area](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/chat-keyboard/before-keyboard.png?raw=true)
 
 </details>
 
 <details>
 <summary>Keyboard closed and desktop</summary>
 
-![Phone with keyboard closed](phone-390-dark-keyboard-closed.png)
+![Phone with keyboard closed](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/chat-keyboard/phone-390-dark-keyboard-closed.png?raw=true)
 
-![Desktop composer](desktop-light.png)
+![Desktop composer](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/internal/verification/chat-keyboard/desktop-light.png?raw=true)
 
 </details>
 

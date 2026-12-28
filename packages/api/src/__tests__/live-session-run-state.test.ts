@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getSqlite } from "@orcai/db/client";
 import type { createApp } from "../server.js";
 import { runSync, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter, transcriptMeta } from "../sessions/claude.js";
@@ -128,6 +129,19 @@ test("Claude's registry reports a permission wait with its tool and idle backgro
     waiting_for: null,
   });
   expect(settled.get(shell)).toMatchObject({ status: "idle", background_work: false });
+  const db = getSqlite();
+  const thread = (backgroundTasks: unknown[]) =>
+    JSON.stringify({
+      backend: "claude",
+      runtimeId: shell,
+      turn: { status: "completed", backgroundTasks },
+    });
+  db.query(
+    "INSERT INTO chat_threads (id,title,updated_at,data) VALUES ('tracked','Tracked',1,?)",
+  ).run(thread([{ id: "job", kind: "shell", label: "Build" }]));
+  expect((await rows()).get(shell)).toMatchObject({ status: "idle", background_work: true });
+  db.query("UPDATE chat_threads SET data=? WHERE id='tracked'").run(thread([]));
+  expect((await rows()).get(shell)?.background_work).toBe(false);
 });
 
 test("an elicitation reads as a question without a tool", async () => {

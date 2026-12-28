@@ -10,14 +10,19 @@ ORC is a calm, precise daily coding-agent workspace. Content and current work ca
 
 ## UI development checklist
 
+First check whether the request belongs in chat or an existing view. Reuse the workflow as well as the components. For example, ordinary delegation and project recall already have session and knowledge tools. Add a new control only for an approved interaction that is missing. Confirm a person can complete chat-driven work without visiting a management screen to advance each step.
+
 ```text
 - [ ] 1. Align with design-system.md (tokens, density, elevation, HelpPopover copy budget)
 - [ ] 2. Reuse ORC primitives from patterns.md (ViewHeader, FormDialog, ResponsiveFilters, ActionHelp)
 - [ ] 3. Guarantee phone (<768px) parity (44px touch targets, 16px inputs, zero horizontal overflow)
 - [ ] 4. Add/update unit tests (packages/web/tests/unit/) and data-testid Playwright E2E specs
-- [ ] 5. Capture populated demo-data screenshots (desktop 1440px dark/light + phone 390px + key states)
-- [ ] 6. Visually inspect every screenshot yourself and fix defects before uploading
-- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and flag Nir's visual signoff gate
+- [ ] 5. Follow the before and after review in screenshot-gate.md. Pair identical demo states, mark the After image and include the numbered What to look for list.
+- [ ] 6. Inspect the whole viewport at actual size. For chat, open a populated
+  session from the list, check the latest reply and bottom composer, then test
+  queued work and read-only history separately against DESIGN.md. Check that
+  each screenshot shows the intended route and state. Fix defects before uploading.
+- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and flag Nir's visual signoff gate. Label each state and keep the PR preview links current.
 ```
 
 ## Non-negotiable rules
@@ -26,7 +31,7 @@ ORC is a calm, precise daily coding-agent workspace. Content and current work ca
 - **Compact disclosure**: secondary lists start as a quiet collapsed summary, expand to slim rows, and open editors on demand.
 - **Help lives in `HelpPopover`**: keep long explanations and field guidance behind an info icon (`<= 260` characters, enforced by `packages/web/tests/unit/copy-budget.test.ts`), working on hover, keyboard focus, tap, and Escape/outside dismiss. Keep labels, values, concise status, validation errors, and essential action warnings visible.
 - **Desktop and phone parity**: same actions and logic on both. Phone defaults to compact lists, full-width detail sheets, 44px touch targets, and `/notifications` as a full page (never a modal).
-- **No UI PR is done without Nir's visual signoff**: capture synthetic demo-data screenshots (never real workspace data), inspect them yourself, attach them with `gh pr comment --attach`, and never commit approval screenshots into git.
+- **Visual signoff before merge**. Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals). Capture and inspect synthetic demo screenshots, open the ready PR and show the labeled comparison locally. Attach only agreed images with `gh pr comment --attach`. Never publish real workspace data or commit approval screenshots.
 
 ## References and scripts
 

@@ -1,7 +1,7 @@
-import { changes } from "@orc/core/changes";
-import { type HumanRequest, parseSnoozeDurationSeconds } from "@orc/core/human-requests";
-import { currentHumanRequest, type HumanRequestStore } from "@orc/db/human-requests";
-import { NotificationDeliveryStore } from "@orc/db/notification-deliveries";
+import { changes } from "@orcai/core/changes";
+import { type HumanRequest, parseSnoozeDurationSeconds } from "@orcai/core/human-requests";
+import { currentHumanRequest, type HumanRequestStore } from "@orcai/db/human-requests";
+import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
 import { redactSecrets } from "./redact.js";
 import type { GatewayAdapter, IncomingMessage, SupportsInlineButtons } from "./types.js";
 
@@ -206,7 +206,7 @@ export class HumanRequestChannels {
   /** Must only be called after the gateway verifies the current authorized user. */
   replyToPendingQuestion(
     message: IncomingMessage,
-    policy?: { attention: boolean; project_ids: string[] },
+    policy?: { attention: boolean; project_ids: string[]; sideSessions?: ReadonlySet<string> },
   ): string | null {
     if (!message.text.trim() || message.text.trim().startsWith("/")) return null;
     const pending = this.store.list().filter((request) => {
@@ -234,7 +234,7 @@ export class HumanRequestChannels {
 
   reply(
     message: IncomingMessage,
-    policy?: { attention: boolean; project_ids: string[] },
+    policy?: { attention: boolean; project_ids: string[]; sideSessions?: ReadonlySet<string> },
   ): string | null {
     if (!/^\/attention(?:@\w+)?(?:\s|$)/.test(message.text.trim())) return null;
     if (policy && !policy.attention)
@@ -261,6 +261,14 @@ export class HumanRequestChannels {
       const request: HumanRequest = currentHumanRequest(this.store, id);
       if (
         policy?.project_ids.length &&
+        !(
+          policy.sideSessions?.has(request.input.origin.session_id) &&
+          request.input.origin.channel &&
+          `${request.input.origin.channel.connection}:${request.input.origin.channel.target}` ===
+            (message.connectionId ?? message.platform) &&
+          request.input.origin.channel.chat_id === message.chatId &&
+          (request.input.origin.channel.thread_id ?? null) === (message.threadId ?? null)
+        ) &&
         (!request.input.project_id || !policy.project_ids.includes(request.input.project_id))
       )
         return "This recipient no longer has access to the request project. Review it in ORC.";

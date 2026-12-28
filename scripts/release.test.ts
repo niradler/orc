@@ -8,12 +8,29 @@ import {
   completeStep,
   desktopMatrix,
   installerName,
+  nextReleaseVersion,
   run,
   TARGETS,
 } from "./release-lib.js";
-import { desktopLaunchEnv } from "./update-desktop.js";
+import { desktopLaunchEnv, windowsDesktopPath } from "./update-desktop.js";
 
 describe("release safety", () => {
+  test("should default to the scoped Windows desktop and find older installs", () => {
+    const local = mkdtempSync(join(tmpdir(), "orc-desktop-path-"));
+    try {
+      expect(windowsDesktopPath(local)).toBe(join(local, "Programs/@orcaidesktop/orc.exe"));
+      for (const folder of ["orc", "@orcdesktop", "@orcaidesktop"]) {
+        const dir = join(local, "Programs", folder);
+        mkdirSync(dir, { recursive: true });
+        const app = join(dir, "orc.exe");
+        writeFileSync(app, "");
+        expect(windowsDesktopPath(local)).toBe(app);
+      }
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
+  });
+
   test("should keep the default invocation read-only even with uncommitted changes", () => {
     const manifest = resolve(import.meta.dir, "../package.json");
     const before = readFileSync(manifest, "utf8");
@@ -99,6 +116,36 @@ describe("release safety", () => {
     expect(bumpPatch("1.9.99")).toBe("1.9.100");
     for (const version of ["1.2", "1.2.3-beta", "1.2.3;echo secret", "latest"])
       expect(() => bumpPatch(version)).toThrow();
+  });
+  test("should allow an explicit newer release version and reject stale or unsafe choices", () => {
+    expect(nextReleaseVersion("0.1.87")).toBe("0.1.88");
+    expect(nextReleaseVersion("0.1.87", "0.1.89")).toBe("0.1.89");
+    expect(nextReleaseVersion("0.1.87", "0.2.0")).toBe("0.2.0");
+    for (const version of ["0.1.87", "0.1.86", "1.0", "0.1.89-beta", "0.1.89;echo secret"])
+      expect(() => nextReleaseVersion("0.1.87", version)).toThrow();
+  });
+  test("should refuse skip-install without execution or a reason before touching release state", () => {
+    const manifest = resolve(import.meta.dir, "../package.json");
+    const before = readFileSync(manifest, "utf8");
+    expect(() =>
+      run(process.execPath, [resolve(import.meta.dir, "release.ts"), "--skip-install", "reason"], {
+        capture: true,
+        quiet: true,
+        timeout: 10_000,
+      }),
+    ).toThrow("--skip-install requires --yes");
+    expect(() =>
+      run(
+        process.execPath,
+        [resolve(import.meta.dir, "release.ts"), "--yes", "--skip-install", "  "],
+        {
+          capture: true,
+          quiet: true,
+          timeout: 10_000,
+        },
+      ),
+    ).toThrow("non-empty waiver reason");
+    expect(readFileSync(manifest, "utf8")).toBe(before);
   });
   test("should publish updater metadata beside installers and keep the macOS zip", () => {
     const root = mkdtempSync(join(tmpdir(), "orc-update-"));

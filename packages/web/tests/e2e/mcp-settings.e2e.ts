@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { openChatSurface, settingsSection } from "./_chat-ui";
 import { API_SECRET, AUTH_HEADERS, gotoView } from "./_helpers";
 
 for (const width of [1440, 390]) {
@@ -20,7 +20,7 @@ for (const width of [1440, 390]) {
     try {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/settings");
-      await settingsSection(page, "mcp");
+      await settingsSection(page, "agents", { agentsTab: "mcp" });
       const section = page.getByTestId("mcp-settings");
       await expect(section).toBeVisible();
       await expect(page.getByTestId("mcp-prompt-editor")).toHaveCount(0);
@@ -33,7 +33,7 @@ for (const width of [1440, 390]) {
       await page.getByTestId("mcp-save").click();
       await expect(section.getByRole("status")).toContainText("MCP settings saved");
       await page.reload();
-      await settingsSection(page, "mcp");
+      await settingsSection(page, "agents", { agentsTab: "mcp" });
       await expect(page.getByTestId("mcp-default-mode")).toHaveValue("full");
       await expect(section).toContainText("Browser example");
       await expect(page.getByTestId("mcp-prompt-editor")).toHaveCount(0);
@@ -56,7 +56,7 @@ for (const width of [1440, 390]) {
         saved.prompts.find((prompt: { name: string }) => prompt.name === "browser-example").content,
       ).toBe("Answer with current ORC data.");
       await gotoView(page, "tasks");
-      await page.getByTestId("chat-open-button").click();
+      await openChatSurface(page);
       const input = page
         .getByTestId("chat-panel")
         .filter({ visible: true })
@@ -124,7 +124,7 @@ test("Claude Code MCP setup snippet is generated, copied and never leaks the sec
     API_SECRET,
   );
   await page.goto("/settings");
-  await settingsSection(page, "integrations");
+  await settingsSection(page, "connections", { connectionsTab: "integrations" });
   await page.getByTestId("integrations-tab-mcp").click();
   const section = page.getByTestId("settings-mcp");
   const origin = await page.evaluate(() => location.origin);

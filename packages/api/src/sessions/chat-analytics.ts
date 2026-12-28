@@ -1,4 +1,4 @@
-import { type ChatThread, nativeChatAgent } from "@orc/core/chat";
+import { type ChatThread, nativeChatAgent } from "@orcai/core/chat";
 import {
   type ChatAnalytics,
   type ChatContextAnalytics,
@@ -10,17 +10,17 @@ import {
   type ChatUsageSource,
   type ChatUsageSummary,
   EMPTY_CHAT_USAGE_SUMMARY,
-} from "@orc/core/chat-analytics";
-import { agentLabel, codingAgent } from "@orc/core/coding-agents";
-import { loadConfig } from "@orc/core/config";
-import { execHostFor, type HostRuntime, hostRuntime } from "@orc/core/exec-host";
+} from "@orcai/core/chat-analytics";
+import { agentLabel, codingAgent } from "@orcai/core/coding-agents";
+import { loadConfig } from "@orcai/core/config";
+import { execHostFor, type HostRuntime, hostRuntime } from "@orcai/core/exec-host";
 import {
   estimateUsageCost,
   type ModelPricingMap,
   netCacheSavingsUsd,
   resolveModelPrice,
   roundUsd,
-} from "@orc/core/usage";
+} from "@orcai/core/usage";
 import {
   emptySessionCacheUsage,
   emptySessionUsageDetail,
@@ -28,6 +28,9 @@ import {
   type SessionRequestUsage,
   type SessionUsageDetail,
 } from "./cache-usage.js";
+import { buildContextBreakdown, skillLoaded } from "./chat-content.js";
+
+export { skillLoaded };
 
 const TURN_POINTS = 80;
 const TOOL_ROWS = 50;
@@ -84,34 +87,8 @@ export type ChatNativeSource = {
   tokens_used?: number | null;
 };
 
-const SKILL_FILE = /\bskills\/([\w.:-]+)\/SKILL\.md\b/;
-const SKILL_FILE_READ =
-  /\b(?:cat|head|tail|less|bat|sed)\b[^|;&\n]*?\bskills\/([\w.:-]+)\/SKILL\.md\b/;
-
-function parsed(input: string): Record<string, unknown> {
-  try {
-    const value: unknown = JSON.parse(input);
-    return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-export function skillLoaded(name: string, input: string): string | null {
-  const args = parsed(input);
-  if (name === "Skill") return text(args.skill);
-  if (name === "skill_read" || name.endsWith("__skill_read")) return text(args.name);
-  if (name === "tool_invoke" || name.endsWith("__tool_invoke")) {
-    const call = args.arguments && typeof args.arguments === "object" ? args.arguments : {};
-    return args.name === "skill_read" ? text((call as Record<string, unknown>).name) : null;
-  }
-  if (name === "Read") return SKILL_FILE.exec(text(args.file_path) ?? "")?.[1] ?? null;
-  if (/\bsed\s+(?:-[a-zA-Z]*\s+)*-i|>\s*\S*SKILL\.md/.test(input)) return null;
-  return SKILL_FILE_READ.exec(input)?.[1] ?? null;
 }
 
 function emptyUsage(): ChatTurnUsage {
@@ -234,7 +211,7 @@ export type ChatAnalyticsOptions = {
 export function readChatAnalytics(
   thread: ChatThread,
   options: ChatAnalyticsOptions = {},
-): Omit<ChatAnalytics, "context"> {
+): Omit<ChatAnalytics, "context" | "contextBreakdown"> {
   const tools = new Map<string, ChatToolStat>();
   const skills = new Map<string, ChatSkillStat>();
   const turnEntries: TurnEntry[] = [];
@@ -276,14 +253,18 @@ export function readChatAnalytics(
 
     const turn = message.turn;
     if (!turn) continue;
-    const outcome = turn.outcome ?? "running";
+    const finishedAt = turn.finishedAt;
+    const durationMs =
+      turn.durationMs ??
+      (finishedAt !== undefined ? Math.max(0, finishedAt - turn.startedAt) : null);
+    const outcome = turn.outcome ?? (finishedAt !== undefined ? "completed" : "running");
     outcomes[outcome] += 1;
-    if (turn.durationMs !== undefined) durations.push(turn.durationMs);
+    if (durationMs !== null) durations.push(durationMs);
     turnEntries.push({
       index: turnEntries.length + 1,
       startedAt: turn.startedAt,
-      finishedAt: turn.finishedAt,
-      durationMs: turn.durationMs ?? null,
+      finishedAt,
+      durationMs,
       messageTimestamp: message.timestamp,
       outcome,
       toolCalls: messageTools,
@@ -693,5 +674,9 @@ export async function chatAnalyticsFor(
     estimatedBackend,
     cacheSupported: context?.supported ?? !estimatedBackend,
   });
-  return { ...analytics, context };
+  return {
+    ...analytics,
+    context,
+    contextBreakdown: buildContextBreakdown(thread, context),
+  };
 }

@@ -1,4 +1,4 @@
-import type { SessionCacheUsage } from "@orc/core/usage";
+import type { SessionCacheUsage } from "@orcai/core/usage";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { formatTokenCount } from "./token-count";

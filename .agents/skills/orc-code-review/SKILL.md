@@ -37,9 +37,15 @@ The script fetches `headRefOid`, draft status, title/body format, CI check runs 
 
 ### 3. Inspect code and behavior deeply
 
+Compare the exact diff against the approved HLD and later user decisions. Look for both missing requirements and extra features. Challenge separate controls, endpoints and persistence where chat, MCP, flows or project knowledge already provide the behavior. Follow authorization, retries and data access through every entry point. For example, check that a stale result excluded from search cannot still be read by citation or ID.
+
+For user-facing work, review the [user testing evidence](../orc-build/verify.md#user-testing) separately from automated test results. Reproduce the highest-risk journey and check the final state. Call out unverified claims and distinguish a provider simulation from a live agent turn.
+
 Walk through [checklist.md](checklist.md):
 - Verify every acceptance criterion has real behavior test coverage (real SQLite/processes, no mocking the unit under test).
-- Check connected callers, Zod schemas, DB migration idempotency, SDK regeneration, MCP tool contracts, and `docs/docs/` updates.
+- Check new operations use a typed factory and register the handler alongside its schema and defaults. Flag growing dispatch chains, duplicate registrations and any path that bypasses authorization or input validation.
+- Check closed sets use shared enums for tool names, modes and states. Flag repeated string comparisons or parallel lists that can drift from the Zod enum. Verify existing wire values still work.
+- Check connected callers, Zod schemas, DB migration idempotency, SDK regeneration and MCP tool contracts. Apply [the documentation rule](../../../AGENTS.md#documentation) to catch both missing instructions and unnecessary guide edits.
 - Verify comment hygiene (no narrating comments) and zero `./.examples/` reference names/paths/links in code, commits, docs, or PR text.
 - For UI changes, verify `DESIGN.md` rules, `copy-budget.test.ts`, attached demo-data desktop + phone screenshots (`gh pr comment --attach`, none committed), and that Nir's visual approval gate is explicitly preserved.
 

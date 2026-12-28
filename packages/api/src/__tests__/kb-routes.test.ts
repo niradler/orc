@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath, loadConfig, resetConfig } from "@orc/core/config";
-import { getDb } from "@orc/db/client";
-import { closeKnowledgeService, getKnowledgeService } from "@orc/knowledge";
+import { globalConfigPath, loadConfig, resetConfig } from "@orcai/core/config";
+import { getDb } from "@orcai/db/client";
+import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
 import type { createApp } from "../server.js";
 import { closeSessionArchive } from "../sessions/archive.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -101,6 +101,13 @@ describe("/api/kb", () => {
     expect(global.knowledge_bases.map((k: { id: string }) => k.id)).toEqual([learnId]);
   });
 
+  test("CLI selected owner rejects mismatched direct and nested targets", async () => {
+    const headers = { "X-Orc-Source": "cli", "X-Orc-Kb-Owner": "other" };
+    for (const suffix of ["", "/documents", "/digest"])
+      expect((await call("GET", `/kb/bases/${kbId}${suffix}`, undefined, headers)).status).toBe(
+        403,
+      );
+  });
   test("project deletion refuses while it owns a KB", async () => {
     const res = await req(app, "DELETE", `/projects/${projectId}`);
     expect(res.status).toBe(409);
@@ -168,6 +175,27 @@ describe("/api/kb", () => {
     expect(revs.revisions.map((r: { revision: number }) => r.revision).sort()).toEqual([1, 2]);
     const r1 = await (await call("GET", `/kb/documents/${docId}/revisions/1`)).json();
     expect(r1.content).toContain("Run vault rotate.");
+    const path = `/kb/documents/${docId}`;
+    const ui = { "X-Orc-Source": "ui" };
+    expect((await call("DELETE", path, undefined, ui)).status).toBe(204);
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("GET", `${path}/revisions/1`)).status).toBe(404);
+    const trash = await (await call("GET", `/kb/bases/${kbId}/trash`, undefined, ui)).json();
+    expect(trash[0].id).toBe(docId);
+    expect(trash[0]).not.toHaveProperty("content");
+    expect(
+      (
+        await call(
+          "POST",
+          `${path}/purge`,
+          { confirm: trash[0].path, deleted_at: trash[0].deleted_at },
+          ui,
+        )
+      ).status,
+    ).toBe(403);
+    expect((await call("POST", `${path}/undelete`, {}, agent)).status).toBe(403);
+    expect((await call("POST", `${path}/undelete`, {}, ui)).status).toBe(200);
+    expect(await (await call("GET", `${path}/revisions`)).json()).toEqual(revs);
   });
 
   test("a KB refuses edits from sources outside editable_by", async () => {
@@ -424,6 +452,56 @@ describe("/api/kb", () => {
       embedding: { base_url: null, api_key: null },
     });
     expect((await cleared.json()).embedding.api_key_set).toBe(false);
+  });
+
+  test("adds a web page by URL, refetches it, and records failed fetches as comments", async () => {
+    let page =
+      "<html><head><title>URL Fixture</title></head><body><h1>URL Fixture</h1><p>url intake zebrapage.</p></body></html>";
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/missing") return new Response("gone", { status: 404 });
+        return new Response(page, { headers: { "Content-Type": "text/html" } });
+      },
+    });
+    try {
+      const url = `http://127.0.0.1:${fixture.port}/page.html`;
+      const added = await call("POST", `/kb/bases/${kbId}/url`, { url, labels: ["web"] });
+      expect(added.status).toBe(201);
+      const doc = await added.json();
+      expect(doc.source_url).toBe(url);
+      expect(doc.fetched_at).toBeGreaterThan(0);
+      expect(doc.title).toBe("URL Fixture");
+      await idle();
+      const read = await (await call("GET", `/kb/documents/${doc.id}`)).json();
+      expect(read.content).toContain("zebrapage");
+
+      const again = await call("POST", `/kb/bases/${kbId}/url`, { url });
+      expect((await again.json()).id).toBe(doc.id);
+
+      page = page.replace("zebrapage", "quailpage");
+      const refetched = await call("POST", `/kb/documents/${doc.id}/refetch`);
+      expect(refetched.status).toBe(200);
+      expect((await refetched.json()).revision).toBe(2);
+      await idle();
+
+      expect((await call("POST", `/kb/documents/${docId}/refetch`)).status).toBe(400);
+      expect((await call("POST", `/kb/bases/${kbId}/url`, { url: "ftp://x.dev/a" })).status).toBe(
+        400,
+      );
+
+      const failed = await call("POST", `/kb/bases/${kbId}/url`, {
+        url: `http://127.0.0.1:${fixture.port}/missing`,
+      });
+      expect(failed.status).toBe(400);
+      const comments = await (await call("GET", `/kb/bases/${kbId}/comments`)).json();
+      expect(JSON.stringify(comments)).toContain("/missing");
+      expect((await call("DELETE", `/kb/documents/${doc.id}`)).status).toBe(204);
+    } finally {
+      fixture.stop(true);
+    }
   });
 
   test("delete document and KBs; then the project can be deleted", async () => {

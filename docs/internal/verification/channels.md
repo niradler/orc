@@ -6,34 +6,34 @@ Review companion for [PR #126](https://github.com/niradler/orc/pull/126). These 
 
 Connections are managed in Settings. Editors expose provider credentials, verification and pairing; recipients, shortcuts and routes expand on demand.
 
-![Desktop channel settings](../../screenshots/channels/settings-desktop.png)
+![Desktop channel settings](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/settings-desktop.png?raw=true)
 
 ## Phone: enable two-way agent replies
 
 After pairing a recipient, **Set up agent replies** chooses a project, default agent and optional model. Apply the setup, then save the connection. The selected project's working folder is the agent's spawn directory. Existing recipient project restrictions remain enforced.
 
-<img src="../../screenshots/channels/replies-mobile.png" alt="Phone recipient and agent reply setup" width="390">
+<img src="https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/replies-mobile.png?raw=true" alt="Phone recipient and agent reply setup" width="390">
 
 <details>
 <summary>Ordered routing and custom prompt shortcuts</summary>
 
 Rules are numbered in first-match order, with readable condition and agent/project summaries. Disabled rules are skipped. The separate **Otherwise** fallback stays last; it cannot shadow earlier rules. Without an enabled default, unmatched authorized messages get setup guidance and no agent starts. Apply each rule, then save the connection. Preview uses saved rules without invoking an agent.
 
-![Ordered routes and final Otherwise fallback](../../screenshots/channels/routing-desktop.png)
+![Ordered routes and final Otherwise fallback](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/routing-desktop.png?raw=true)
 
 Nested **Match all (AND)**, **Match any (OR)** and **Exclude matches (NOT)** groups use real controls. Negative comparisons read naturally, such as “does not contain”. Boolean and event-type values use choices. Invalid drafts stay editable and cannot be applied. Changing comparisons preserves keyboard focus. There is no JSON condition editor.
 
-![Desktop nested condition builder](../../screenshots/channels/conditions-desktop.png)
+![Desktop nested condition builder](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/conditions-desktop.png?raw=true)
 
 | Phone conditions | Light theme |
 | --- | --- |
-| <img src="../../screenshots/channels/conditions-mobile.png" alt="Phone visual AND OR NOT condition controls" width="358"> | <img src="../../screenshots/channels/conditions-light-mobile.png" alt="Light theme phone visual condition controls" width="358"> |
+| <img src="https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/conditions-mobile.png?raw=true" alt="Phone visual AND OR NOT condition controls" width="358"> | <img src="https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/conditions-light-mobile.png?raw=true" alt="Light theme phone visual condition controls" width="358"> |
 
-<img src="../../screenshots/channels/routing-mobile.png" alt="Phone rule priority and final Otherwise default" width="390">
+<img src="https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/routing-mobile.png?raw=true" alt="Phone rule priority and final Otherwise default" width="390">
 
 Shortcuts expand a configured prompt. `$ARGUMENTS` is literal substitution, never shell evaluation. Chat-control command names are reserved.
 
-![Custom prompt shortcut editor](../../screenshots/channels/commands-desktop.png)
+![Custom prompt shortcut editor](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/commands-desktop.png?raw=true)
 
 </details>
 
@@ -42,7 +42,7 @@ Shortcuts expand a configured prompt. `$ARGUMENTS` is literal substitution, neve
 
 Slack has its own bot/app token fields, Socket Mode instructions and app manifest. This screenshot demonstrates the setup UI only. **Live Slack workspace delivery remains unverified by the user's explicit choice.**
 
-![Slack-specific setup and manifest controls](../../screenshots/channels/slack-setup.png)
+![Slack-specific setup and manifest controls](https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/slack-setup.png?raw=true)
 
 </details>
 
@@ -53,11 +53,11 @@ Both examples select records beyond the first API page after seeding more than 1
 
 | Late-page project in channel routing | Late-page job in Rules |
 | --- | --- |
-| <img src="../../screenshots/channels/project-picker-mobile.png" alt="Late-page project selected in a phone channel route" width="390"> | <img src="../../screenshots/channels/job-picker-mobile.png" alt="Late-page job selected in a phone rule" width="390"> |
+| <img src="https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/project-picker-mobile.png?raw=true" alt="Late-page project selected in a phone channel route" width="390"> | <img src="https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/job-picker-mobile.png?raw=true" alt="Late-page job selected in a phone rule" width="390"> |
 
 With only 200 pixels above a phone keyboard, a long draft and Send remain visible. The Latest control floats over the transcript; streaming activity moves into the header while retaining its accessible status announcement. The image captures the sheet itself, excluding the unused physical-screen area below the simulated keyboard boundary.
 
-<img src="../../screenshots/channels/compact-chat-mobile.png" alt="Chat sheet within a 200-pixel keyboard viewport, preserving draft and Send" width="390">
+<img src="https://github.com/niradler/orc/blob/38341a5e960f828bf98a6d794c816df8d4190b7a/docs/screenshots/channels/compact-chat-mobile.png?raw=true" alt="Chat sheet within a 200-pixel keyboard viewport, preserving draft and Send" width="390">
 
 </details>
 

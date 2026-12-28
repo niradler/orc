@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { HumanRequestStore } from "@orc/db/human-requests";
-import { NotificationStore } from "@orc/db/notifications";
-import { PushStore } from "@orc/db/push";
+import { HumanRequestStore } from "@orcai/db/human-requests";
+import { NotificationStore } from "@orcai/db/notifications";
+import { PushStore } from "@orcai/db/push";
 import webpush from "web-push";
 import {
   attentionMessage,

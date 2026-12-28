@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { userHome } from "@orc/core/home";
-import { encodeSkillFile, listSkillFiles, validateSkillPath } from "@orc/core/skill-files";
-import { parseFrontmatter } from "@orc/core/skill-service";
-import { createOrcClient } from "@orc/sdk/client";
-import type { SkillFull, SkillRefContent } from "@orc/sdk/types";
+import { userHome } from "@orcai/core/home";
+import { encodeSkillFile, listSkillFiles, validateSkillPath } from "@orcai/core/skill-files";
+import { parseFrontmatter } from "@orcai/core/skill-service";
+import { createOrcClient } from "@orcai/sdk/client";
+import type { SkillFull, SkillRefContent } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { commandError, isJson, jsonOut } from "../output.js";
 

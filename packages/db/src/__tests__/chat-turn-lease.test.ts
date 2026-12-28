@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { type ChatThread, parseChatThread } from "@orc/core/chat";
+import { type ChatThread, parseChatThread } from "@orcai/core/chat";
 import { ChatStore, installChat } from "../chat.js";
 
 function thread(id: string): ChatThread {
