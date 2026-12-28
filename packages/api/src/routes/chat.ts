@@ -102,7 +102,11 @@ import {
 } from "@orcai/core/exec-host";
 import { GithubIssueUrlSchema, githubIssueReference } from "@orcai/core/github-sync";
 import { orcHome, userHome } from "@orcai/core/home";
-import { legacyMemoryDigestPrompt, RoutineSchema } from "@orcai/core/job-actions";
+import {
+  LEGACY_DIGEST_INSTRUCTIONS,
+  legacyMemoryDigestPrompt,
+  RoutineSchema,
+} from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import { notificationTitle } from "@orcai/core/notifications";
 import { AgentSetupSchema } from "@orcai/core/package-launch";
@@ -1429,13 +1433,14 @@ async function seedAssistantJobs(
           sqlite
             .query(`UPDATE jobs SET system_routine=? WHERE project_id=? AND name IN (?,?)
             AND system_routine IS NULL AND json_extract(action,'$.type')='agent'
-            AND json_extract(action,'$.prompt') IN (?,?) AND description=?`)
+            AND json_extract(action,'$.prompt') IN (?,?,?) AND description=?`)
             .run(
               template.name,
               project.id,
               key,
               `${key}-${project.id}`,
               template.action.prompt,
+              template.action.memory_digest ? LEGACY_DIGEST_INSTRUCTIONS : null,
               template.action.memory_digest ? legacyMemoryDigestPrompt(project.name) : null,
               template.description ?? null,
             );

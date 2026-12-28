@@ -1,6 +1,13 @@
 import { FlowDefinitionSchema } from "@orcai/core/flow";
 import { advanceFlow, startFlow } from "@orcai/core/flow-engine";
-import { type JobAction, MemoryDigestSchema, RoutineSchema } from "@orcai/core/job-actions";
+import {
+  type JobAction,
+  LEGACY_DIGEST_INSTRUCTIONS,
+  MEMORY_DIGEST_INSTRUCTIONS,
+  MEMORY_DIGEST_PROFILE,
+  MemoryDigestSchema,
+  RoutineSchema,
+} from "@orcai/core/job-actions";
 import { getSqlite } from "@orcai/db/client";
 import { MemoryStore } from "@orcai/db/memories";
 import type { Job } from "@orcai/db/schema";
@@ -12,7 +19,7 @@ const digestFlow = FlowDefinitionSchema.parse({
   nodes: {
     check: { kind: "gate" },
     idle: { kind: "terminal" },
-    review: { kind: "agent", skill: "memory-digest", outcomes: ["reviewed"] },
+    review: { kind: "agent", agent: MEMORY_DIGEST_PROFILE, outcomes: ["reviewed"] },
     done: { kind: "terminal" },
   },
   edges: [
@@ -73,13 +80,23 @@ export function prepareMemoryDigest(
     return { skip: "No new, changed or newly stale memories to review." };
   if (next?.kind !== "spawn" || next.nodeId !== "review")
     throw new Error("Memory digest check failed");
+  const profile = action.profile ?? digestFlow.nodes[next.nodeId]?.agent;
+  const readOnly = profile === MEMORY_DIGEST_PROFILE && action.permissions === "read_only";
   return {
     action: {
       ...action,
+      profile,
       prompt: [
-        action.prompt,
+        action.prompt === LEGACY_DIGEST_INSTRUCTIONS ? MEMORY_DIGEST_INSTRUCTIONS : action.prompt,
         `project: ${owner.name}`,
         `stale_days: ${stale_days}`,
+        readOnly &&
+          !native &&
+          "Read-only review. Use only memory_list and memory_read with the exact project name. Propose changes without applying them.",
+        readOnly &&
+          !native &&
+          action.mcp === "meta" &&
+          "Call tool_invoke directly for each read. Do not use tool_execute.",
         native?.instructions,
       ]
         .filter(Boolean)
@@ -87,13 +104,13 @@ export function prepareMemoryDigest(
     },
     finish(runId: string, output: string) {
       if (
-        native &&
+        (native || readOnly) &&
         !/(?:^|\n)memory-digest: merged \d+, corrected \d+, promoted \d+ to KB, \d+ skill proposals$/i.test(
           output.trimEnd(),
         )
       )
         throw new Error(
-          "Native review incomplete. The worker did not return the memory digest report.",
+          "Memory review incomplete. The worker did not return the memory digest report.",
         );
       const result = advanceFlow(
         digestFlow,

@@ -5,8 +5,10 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@
 import { ulid } from "@orcai/core/ids";
 import {
   DEFAULT_DIGEST_DAYS,
+  LEGACY_DIGEST_INSTRUCTIONS,
   legacyMemoryDigestPrompt,
   MEMORY_DIGEST_INSTRUCTIONS,
+  MEMORY_DIGEST_PROFILE,
   RoutineSchema,
 } from "@orcai/core/job-actions";
 import { validateSkillName } from "@orcai/core/skill-service";
@@ -105,6 +107,14 @@ type MemoryChangeRow = Omit<MemoryChange, "previous" | "current"> & {
 
 // Only upgrade stock presets. Edited instructions remain ordinary scheduled jobs.
 export function upgradeMemoryDigests(db: Database) {
+  db.query(`UPDATE jobs SET action=json_set(action,'$.prompt',?,'$.profile',
+      coalesce(json_extract(action,'$.profile'),?))
+    WHERE json_valid(action) AND json_extract(action,'$.type')='agent'
+      AND json_type(action,'$.memory_digest')='object' AND json_extract(action,'$.prompt')=?`).run(
+    MEMORY_DIGEST_INSTRUCTIONS,
+    MEMORY_DIGEST_PROFILE,
+    LEGACY_DIGEST_INSTRUCTIONS,
+  );
   const candidates = db
     .query<{ id: string; name: string; action: string; prompt: string }, [string]>(
       `SELECT j.id,p.name,j.action,json_extract(j.action,'$.prompt') AS prompt FROM jobs j
@@ -114,10 +124,12 @@ export function upgradeMemoryDigests(db: Database) {
     .all(RoutineSchema.enum["memory-digest"]);
   for (const job of candidates) {
     if (job.prompt !== legacyMemoryDigestPrompt(job.name)) continue;
-    db.query(`UPDATE jobs SET action=json_set(action,'$.memory_digest.stale_days',?,'$.prompt',?)
+    db.query(`UPDATE jobs SET action=json_set(action,'$.memory_digest.stale_days',?,'$.prompt',?,
+      '$.profile',coalesce(json_extract(action,'$.profile'),?))
       WHERE id=? AND action=?`).run(
       DEFAULT_DIGEST_DAYS,
       MEMORY_DIGEST_INSTRUCTIONS,
+      MEMORY_DIGEST_PROFILE,
       job.id,
       job.action,
     );

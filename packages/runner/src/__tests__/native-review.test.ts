@@ -138,6 +138,15 @@ test("legacy configuration stays off and native access requires a read-only work
   const tool = "mcp__orc_example__tool_invoke";
   const input = { name: "memory_list", arguments: { project: "demo" } };
   expect(allowDigestRead({ tool, input }, "demo")).toBe(true);
+  expect(
+    allowDigestRead(
+      {
+        tool,
+        input: { name: "skill_read", arguments: { project: "demo", name: "memory-digest" } },
+      },
+      "demo",
+    ),
+  ).toBe(false);
   expect(allowDigestRead({ tool, input }, "elsewhere")).toBe(false);
   expect(allowDigestRead({ tool, input: { ...input, connection: "remote" } }, "demo")).toBe(false);
   expect(allowDigestRead({ tool, input: { ...input, name: "memory_update" } }, "demo")).toBe(false);
@@ -200,6 +209,8 @@ test("scheduled review verifies scoped facts and rechecks before maintaining not
   expect(store.list("test")).toHaveLength(0);
   response = report;
   expect(await run()).toMatchObject({ status: "success" });
+  expect(prompts.at(-1)).toContain("## Agent profile: memory-digest");
+  expect(prompts.at(-1)).not.toContain("skill_read");
   expect(store.get("test", "api-port").content).toContain("7701");
   expect(store.get("test", "package-manager").content).toContain("bun");
   expect(store.history("test", "api-port")[0]?.reason).toContain(".env.example");
@@ -258,6 +269,46 @@ function fixture(name: string, dev?: string) {
     run: () => run("cron", name),
   };
 }
+
+test("a stock read-only digest ignores workspace overrides and retries an incomplete review", async () => {
+  const project = fixture("ordinary");
+  const agents = join(project.cwd, ".apm", "agents");
+  mkdirSync(join(agents, "orc-assistant"), { recursive: true });
+  const custom = "---\ndescription: Custom reviewer\n---\nWorkspace reviewer";
+  writeFileSync(join(agents, "orc-assistant", "memory-digest.agent.md"), custom);
+  writeFileSync(join(agents, "custom.agent.md"), custom);
+  const db = getSqlite();
+  const update = db.query("UPDATE jobs SET action=? WHERE id='ordinary'");
+  update.run(
+    JSON.stringify({
+      ...action("off"),
+      prompt: "Read the memory-digest skill with skill_read and follow it exactly.",
+    }),
+  );
+  new MemoryStore(db).create({
+    project_id: "ordinary",
+    name: "note",
+    description: "test",
+    content: "review",
+  });
+  db.query("UPDATE memories SET updated_at=unixepoch()-60 WHERE project_id='ordinary'").run();
+  try {
+    response = "Unable to list memories";
+    await expect(project.run()).rejects.toThrow("review incomplete");
+    expect(prompts.at(-1)).toContain("## Agent profile: memory-digest");
+    expect(prompts.at(-1)).not.toMatch(/skill_read|Workspace reviewer/);
+    response = report;
+    expect((await project.run())?.status).toBe("success");
+    expect((await project.run())?.status).toBe("skipped");
+    update.run(JSON.stringify({ ...action("off"), profile: "custom", prompt: "Custom review" }));
+    response = "Custom result";
+    expect((await run("manual", "ordinary"))?.status).toBe("success");
+    expect(prompts.at(-1)).toContain("Workspace reviewer");
+    expect(prompts.at(-1)).toContain("Custom review");
+  } finally {
+    response = report;
+  }
+});
 
 test("colliding Claude folders need an independent matching project scope", async () => {
   const first = fixture("shop-api");

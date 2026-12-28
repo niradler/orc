@@ -178,14 +178,24 @@ test("the delete preset alone asks for tool_invoke deletes and ignores other too
   rmSync(workspace, { recursive: true, force: true });
 });
 
-test("the Assistant is an agent and only its reusable digest is a built-in skill", async () => {
+test("the memory digest is a built-in agent profile, absent from skills", async () => {
   const response = await req(app, "GET", "/skills?source=builtin");
   expect(response.status).toBe(200);
   const names = ((await response.json()) as { skills: { name: string }[] }).skills.map(
     (skill) => skill.name,
   );
   expect(names).not.toContain("orc-assistant");
-  expect(names).toContain("memory-digest");
+  expect(names).not.toContain("memory-digest");
+  const id = "orc-assistant/memory-digest";
+  const inventory = await (await req(app, "GET", "/agents")).json();
+  expect(inventory.agents).toContainEqual(expect.objectContaining({ id, source: "package" }));
+  const url = `/agents/${encodeURIComponent(id)}`;
+  const profile = await req(app, "GET", url);
+  expect(await profile.json()).toMatchObject({
+    id,
+    content: expect.stringContaining("memory_list"),
+  });
+  expect((await req(app, "DELETE", url)).status).toBe(400);
 });
 
 test("assistant job templates parse and create through the jobs API", async () => {

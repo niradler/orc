@@ -199,6 +199,8 @@ test("scheduled memory digests acquire a worker only when review is due", async 
   });
   expect(await run()).toMatchObject({ status: "success" });
   expect(started.at(-1)).toContain(prompt);
+  expect(started.at(-1)).toContain("## Agent profile: memory-digest");
+  expect(started.at(-1)).not.toContain("skill_read");
   expect(started.at(-1)).toContain("stale_days: 7");
   const age = (seconds: number) =>
     db.query("UPDATE memories SET updated_at=unixepoch()-? WHERE project_id='own'").run(seconds);
@@ -218,6 +220,7 @@ test("scheduled memory digests acquire a worker only when review is due", async 
   expect(await run()).toMatchObject({ status: "success" });
   age(86400);
   expect(await run("manual")).toMatchObject({ status: "success" });
+  expect(started.at(-1)).toContain("## Agent profile: memory-digest");
   db.query(
     "UPDATE jobs SET action=json_set(json_remove(action,'$.memory_digest'),'$.prompt',?) WHERE id=?",
   ).run("Custom review", jobId);
