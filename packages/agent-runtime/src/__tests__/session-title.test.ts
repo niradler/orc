@@ -21,6 +21,8 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
     opts: { env: Record<string, string> },
   ) => {
     expect(opts.env?.AWS_PROFILE).toBe("fixture-account");
+    if (args.includes("--output-format"))
+      expect(opts.env?.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe("1");
     expect(args).toContain("--no-session-persistence");
     expect(args).toContain("--strict-mcp-config");
     expect(args[args.indexOf("--tools") + 1]).toBe("");

@@ -332,6 +332,7 @@ interface ChatRun {
   lateMessages: string[];
   /** Request ids the agent or a successful respond already resolved. */
   resolved: Set<string>;
+  approvedPermissions: Set<string>;
   /** Freeze the prose streamed so far as its own assistant message, before `beforeId`. */
   sealAssistant?: (beforeId?: string) => ChatMessage | undefined;
   /** Undo a seal whose human message was refused, when no later interjection owns it. */
@@ -3643,6 +3644,7 @@ app.openapi(
     if (feedback !== undefined && decision !== "denied")
       throw new ValidationError("A reason can only be sent with a denial.");
     run.session.respondPermission(requestId, decision, feedback);
+    if (decision !== "denied") run.approvedPermissions.add(requestId);
     if (decision === "session")
       sessionGrants.set(run.threadId, (sessionGrants.get(run.threadId) ?? new Set()).add(grant));
     run.permissions.delete(requestId);
@@ -4538,6 +4540,7 @@ async function beginTurn(
     ended: false,
     lateMessages: [],
     resolved: new Set(),
+    approvedPermissions: new Set(),
     idleCompactionPending: Boolean(setup.idleCompaction),
     stop: () => {
       stopped = true;
@@ -5396,6 +5399,7 @@ async function beginTurn(
               const grant = `${event.data.tool}\0${event.data.grant ?? event.data.command}`;
               if (event.data.allowSession !== false && sessionGrants.get(thread.id)?.has(grant)) {
                 run.session?.respondPermission(event.data.requestId, "session");
+                run.approvedPermissions.add(event.data.requestId);
                 continue;
               }
               recordChatNotification(thread, `${runId}:${event.data.requestId}`, "approval");
@@ -5589,7 +5593,9 @@ async function beginTurn(
         !controller.signal.aborted &&
         !run.lateMessages.length &&
         !run.pending.size &&
-        !run.resolved.size &&
+        // Reviewing the outcome of an approved tool grants no further permission.
+        // A denial, question or withdrawn request still yields the turn.
+        [...run.resolved].every((id) => run.approvedPermissions.has(id)) &&
         !thread.hidden &&
         !hasPendingWork(thread);
       if (

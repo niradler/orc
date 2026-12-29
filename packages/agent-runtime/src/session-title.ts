@@ -126,7 +126,12 @@ export async function detachedRequest(
       ...(review ? { signal: review.signal } : {}),
       env:
         agent === "claude"
-          ? { ...providerProcessEnvironment(env), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }
+          ? {
+              ...providerProcessEnvironment(env),
+              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+              // Personal project rules can invent requirements for an unrelated session.
+              ...(review ? { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } : {}),
+            }
           : buildCodexEnv(env),
       stdin: new TextEncoder().encode(agent === "claude" ? input : `${instruction}\n${input}`),
       stdout: "pipe",
