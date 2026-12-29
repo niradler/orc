@@ -60,18 +60,26 @@ test("resource directories created in the registration turn each get a live watc
   const stops: Array<() => void> = [];
   const targets = Array.from({ length: 12 }, (_, i) => join(root, String(i), "skills"));
   const changed = new Set<string>();
+  const updated = new Set<string>();
   try {
     for (const [i, target] of targets.entries()) {
       mkdirSync(join(root, String(i)));
-      stops.push(watchResourcePath(target, () => changed.add(target)));
+      stops.push(
+        watchResourcePath(target, () => {
+          if (changed.has(target)) {
+            updated.add(target);
+            return;
+          }
+          changed.add(target);
+          // A subscriber may write immediately in response to discovery.
+          writeFileSync(join(target, "SKILL.md"), "Second");
+        }),
+      );
       mkdirSync(target);
       writeFileSync(join(target, "SKILL.md"), "First");
     }
     await waitForChange(() => changed.size, targets.length - 1);
-    await waitForQuiet(() => changed.size);
-    changed.clear();
-    for (const target of targets) writeFileSync(join(target, "SKILL.md"), "Second");
-    await waitForChange(() => changed.size, targets.length - 1);
+    await waitForChange(() => updated.size, targets.length - 1);
   } finally {
     for (const stop of stops) stop();
     rmSync(root, { recursive: true, force: true });

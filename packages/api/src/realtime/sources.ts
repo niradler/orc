@@ -14,6 +14,7 @@ import { getDb } from "@orcai/db/client";
 import { ignoreCheckoutPath, watchCheckoutTree } from "@orcai/runner/checkout-watcher";
 import { watchRemotePaths } from "./host-watch.js";
 
+const WATCH_SETTLE_MS = 100;
 const logger = createLogger("api:realtime");
 /**
  * A working folder is watched shallowly until Git confirms it belongs to a work tree; only the
@@ -52,9 +53,30 @@ export function watchResourcePath(
   let registration: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   let pending: string[] = [];
+  const notify = (): void => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (closed) return;
+      const paths = pending;
+      pending = [];
+      if (!existsSync(target)) attach();
+      onChange(paths);
+    }, WATCH_SETTLE_MS);
+    timer.unref();
+  };
+  // Bun may rebuild the native event stream for a batch of registrations.
+  // Start the debounce after the registration turn, even if it took >100 ms.
+  const handoff = () => {
+    attach();
+    setImmediate(() => {
+      if (!closed) notify();
+    });
+  };
   const recover = (): void => {
     clearTimeout(registration);
     watcher?.close();
+    watcher = undefined;
     clearTimeout(retry);
     if (closed) return;
     retry = setTimeout(() => {
@@ -96,31 +118,27 @@ export function watchResourcePath(
           // even on shallow watches. Keep rename events for directory creation/removal.
           if ((checkout || !recursive) && name && event === "change") {
             const stats = await lstat(changed).catch(() => undefined);
-            if (closed || stats?.isDirectory()) return;
+            if (closed || current !== watcher || stats?.isDirectory()) return;
           }
           pending.push(parts.join("/"));
-          if (timer) return;
-          timer = setTimeout(() => {
-            timer = undefined;
-            if (closed) return;
-            const paths = pending;
-            pending = [];
-            onChange(paths);
-            if (!exact || !existsSync(target)) attach();
-          }, 100);
-          timer.unref();
+          // Arm the new watch before the debounce window. A subscriber may
+          // immediately write to the discovered directory from onChange.
+          if (!exact) handoff();
+          else notify();
         },
       );
       watcher = current;
-      // Native registration may lag behind watch() returning. Reconcile a missing
-      // target once after startup so an immediate mkdir cannot strand the parent watch.
+      // Check same-turn creation before yielding to native events. If the path
+      // is still absent, check once more for changes during native startup.
       if (!exact) {
-        registration = setTimeout(() => {
-          if (closed || timer || watcher !== current || !existsSync(target)) return;
-          attach();
-          onChange([]);
-        }, 100);
-        registration.unref();
+        queueMicrotask(() => {
+          if (closed || watcher !== current) return;
+          if (existsSync(target)) return handoff();
+          registration = setTimeout(() => {
+            if (!closed && watcher === current && existsSync(target)) handoff();
+          }, WATCH_SETTLE_MS);
+          registration.unref();
+        });
       }
       watcher.on("error", (error) => {
         if (current !== watcher) return;
@@ -129,7 +147,7 @@ export function watchResourcePath(
       });
       if (retry) {
         retry = undefined;
-        onChange([]);
+        notify();
       }
     } catch (error) {
       logger.error("Cannot watch resource", error);
@@ -180,20 +198,26 @@ function startCheckout(key: string, checkout: WatchedCheckout): Promise<void> | 
   // Windows and macOS watch the whole subtree with one handle. Scanning every directory
   // here can block the event loop for seconds even when registration is async.
   if (process.platform === "win32" || process.platform === "darwin") {
-    active.set(
-      key,
-      watchResourcePath(
-        checkout.cwd,
-        (paths) => {
-          notify();
-          if (paths.some(recheck)) scheduleGithubRechecks(key);
-        },
-        true,
-        checkout.gitDirectory ? "git" : "tree",
-      ),
+    const stop = watchResourcePath(
+      checkout.cwd,
+      (paths) => {
+        notify();
+        if (paths.some(recheck)) scheduleGithubRechecks(key);
+      },
+      true,
+      checkout.gitDirectory ? "git" : "tree",
     );
-    if (!checkout.gitDirectory) notify();
-    return;
+    active.set(key, stop);
+    // Native watches have no ready event. Reconcile edits during startup
+    // after the batch has had one debounce window to register.
+    return new Promise<void>((resolve) => {
+      setImmediate(() => {
+        setTimeout(() => {
+          if (active.get(key) === stop && !checkout.gitDirectory) notify();
+          resolve();
+        }, WATCH_SETTLE_MS);
+      });
+    });
   }
   const watcher = watchCheckoutTree(checkout.cwd, !!checkout.gitDirectory);
   const ready = Promise.withResolvers<void>();
@@ -203,7 +227,7 @@ function startCheckout(key: string, checkout: WatchedCheckout): Promise<void> | 
     timer = setTimeout(() => {
       timer = undefined;
       notify();
-    }, 100);
+    }, WATCH_SETTLE_MS);
     timer.unref();
   };
   // Reconcile edits made during the asynchronous initial scan.
