@@ -825,3 +825,317 @@ describe("all builtin flows", () => {
     }
   });
 });
+
+describe("configurable loop gate", () => {
+  function graph(loop: unknown, max_visits = 6) {
+    return {
+      name: "repeat",
+      entry: "next",
+      nodes: {
+        next: { kind: "gate", loop, max_visits },
+        work: { kind: "human", outcomes: ["again", "stop"] },
+        end: { kind: "terminal" },
+      },
+      edges: [
+        { from: "next", to: "work", when: { outcome: "body" } },
+        { from: "next", to: "end", when: { outcome: "done" } },
+        { from: "work", to: "next", when: { outcome: "again" } },
+        { from: "work", to: "end", when: { outcome: "stop" } },
+      ],
+    };
+  }
+  const again = () => ({ outcome: "again" });
+
+  test("counts from zero and includes the final gate check in the budget", () => {
+    const result = drive(def(graph({ count: { var: "size" } })), again, { vars: { size: 3 } });
+    expect(result.trail).toEqual(["work", "work", "work"]);
+    expect(result.state.executions).toBe(7);
+    expect(result.state.status).toBe("completed");
+    expect(drive(def(graph({ count: 0 })), again).trail).toEqual([]);
+    for (const size of [undefined, -1, 1.5, "3"]) {
+      const invalid = drive(def(graph({ count: { var: "size" } })), again, { vars: { size } });
+      expect(invalid.state.halt_reason).toBe("invalid_loop_input:next");
+    }
+    expect(drive(def(graph({ count: 3 })), () => ({ outcome: "stop" })).trail).toEqual(["work"]);
+  });
+
+  test("while checks before entry, sees reports and respects limits", () => {
+    const flow = def(graph({ while: { var: "more", eq: true } }, 3));
+    expect(drive(flow, again).trail).toEqual([]);
+    const result = drive(flow, (_, n) => ({ outcome: "again", vars: { more: n < 2 } }), {
+      vars: { more: true },
+    });
+    expect(result.trail).toEqual(["work", "work"]);
+    expect(result.state.status).toBe("completed");
+    expect(drive(flow, again, { vars: { more: true } }).state.halt_reason).toBe("max_visits:next");
+  });
+
+  test("while can use the incoming outcome and a command metric", () => {
+    const flow = def(
+      graph({
+        while: {
+          any: [{ outcome: "start" }, { all: [{ outcome: "again" }, { var: "score", lt: 2 }] }],
+        },
+      }),
+    );
+    const result = drive(flow, (_, n) => ({ outcome: "again", vars: { score: n } }));
+    expect(result.trail).toEqual(["work", "work"]);
+    expect(result.state.status).toBe("completed");
+  });
+
+  test("for each survives serialization, preserves item types and clears bindings on done", () => {
+    const flow = def(graph({ for_each: "rows" }));
+    const rows = [false, null, { a: 1 }];
+    let step = startFlow(flow, { now: NOW, vars: { rows } });
+    for (const [index, item] of rows.entries()) {
+      expect(step.state.vars).toMatchObject({ next_index: index, next_item: item });
+      step = advanceFlow(
+        flow,
+        JSON.parse(JSON.stringify(step.state)),
+        { nodeId: "work", attempt: index + 1, outcome: "again" },
+        { now: NOW },
+      );
+    }
+    expect(step.state.status).toBe("completed");
+    expect(step.state.vars).toEqual({ rows });
+    expect(drive(flow, again, { vars: { rows: [] } }).trail).toEqual([]);
+    for (const value of [undefined, "bad", "{}", 3]) {
+      expect(drive(flow, again, { vars: { rows: value } }).state.halt_reason).toBe(
+        "invalid_loop_input:next",
+      );
+    }
+  });
+
+  test("rejects invalid modes, conditions and missing routes", () => {
+    for (const loop of [
+      { count: -1 },
+      { count: 1, while: { always: true } },
+      { while: { visits: { node: "missing", lt: 2 } } },
+    ]) {
+      expect(parseFlowDefinition(graph(loop)).ok).toBe(false);
+    }
+    const raw = graph({ count: 2 });
+    raw.edges.splice(1, 1);
+    expect(parseFlowDefinition(raw).ok).toBe(false);
+  });
+});
+
+test("flow definitions reject unsupported schemas and undeclared required fields", () => {
+  function parse(output_schema: unknown, kind = "agent") {
+    return parseFlowDefinition({
+      name: "typed",
+      entry: "check",
+      nodes: {
+        check: { kind, prompt: "Report results", output_schema },
+        done: { kind: "terminal" },
+      },
+      edges: [{ from: "check", to: "done", when: { outcome: "ok" } }],
+    });
+  }
+  const schema = {
+    type: "object",
+    properties: { label: { type: "string", enum: ["ok", "skip"] } },
+  };
+  expect(parse(schema).ok).toBe(true);
+  expect(parse(schema, "gate").ok).toBe(false);
+  expect(parse({ ...schema, required: ["missing"] }).ok).toBe(false);
+  expect(parse({ ...schema, properties: { name: { type: "string", pattern: "." } } }).ok).toBe(
+    false,
+  );
+  expect(parse({ ...schema, properties: { names: { type: "array" } } }).ok).toBe(false);
+});
+
+describe("durable loop frames", () => {
+  const edge = (from: string, to: string, outcome: string) => ({ from, to, when: { outcome } });
+  const source = {
+    name: "batch",
+    entry: "next",
+    nodes: {
+      next: {
+        kind: "gate",
+        loop: { for_each: "rows", max_parallel: 2, max_retries: 1, collect: "results" },
+      },
+      work: { kind: "agent", prompt: "Read one item", outcomes: ["ok", "failed"] },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      edge("next", "work", "body"),
+      edge("next", "done", "done"),
+      { from: "work", to: "next" },
+    ],
+  };
+  test("nested loops reset the inner cursor without resetting execution limits", () => {
+    const flow = def({
+      ...source,
+      entry: "outer",
+      nodes: {
+        ...source.nodes,
+        outer: { kind: "gate", loop: { count: 2 } },
+        next: { kind: "gate", loop: { for_each: "rows" } },
+      },
+      edges: [
+        edge("outer", "next", "body"),
+        edge("outer", "done", "done"),
+        edge("next", "work", "body"),
+        edge("next", "outer", "done"),
+        { from: "work", to: "next" },
+      ],
+    });
+    const result = drive(flow, () => ({ outcome: "ok" }), { vars: { rows: ["a", "b"] } });
+    expect(result.trail).toEqual(Array(4).fill("work"));
+    expect(result.state.visits.next).toBe(6);
+    expect(result.state.status).toBe("completed");
+  });
+  test("a sequential worker cannot rewrite the plan", () => {
+    const flow = def({
+      ...source,
+      nodes: { ...source.nodes, next: { kind: "gate", loop: { for_each: "rows" } } },
+    });
+    const result = drive(flow, () => ({ outcome: "ok", vars: { rows: [] } }), {
+      vars: { rows: ["a", "b"] },
+    });
+    expect(result.state.status).toBe("halted");
+    expect(result.state.vars.rows).toEqual(["a", "b"]);
+  });
+  test("a rolling window survives replay and retries only the failed index", () => {
+    const flow = def(source);
+    let step = startFlow(flow, { now: NOW, vars: { rows: ["a", "b", "c"] } });
+    expect(spawned(step.actions)).toEqual(["work", "work"]);
+    function report(attempt: number, outcome: string, value: string) {
+      step = advanceFlow(
+        flow,
+        JSON.parse(JSON.stringify(step.state)),
+        { nodeId: "work", attempt, outcome, vars: { value } },
+        { now: NOW },
+      );
+    }
+    report(2, "ok", "B");
+    expect(step.state.active.map((a) => a.attempt)).toEqual([1, 3]);
+    report(1, "failed", "bad");
+    expect(step.state.active.map((a) => a.attempt)).toEqual([3, 4]);
+    report(1, "ok", "stale");
+    expect(step.actions).toEqual([]);
+    report(3, "ok", "C");
+    expect(step.state.status).toBe("running");
+    expect(step.state.vars.results).toBeUndefined();
+    report(4, "ok", "A");
+    expect(step.state.status).toBe("completed");
+    expect(step.state.vars).toEqual({
+      rows: ["a", "b", "c"],
+      results: ["A", "B", "C"].map((value, index) => ({
+        index,
+        outcome: "ok",
+        attempts: index === 0 ? 2 : 1,
+        vars: { value },
+      })),
+    });
+  });
+  test("exhaustion cancels siblings without publishing partial results", () => {
+    const flow = def(source);
+    const start = startFlow(flow, { now: NOW, vars: { rows: ["a", "b", "c"] } });
+    const fail = (state: FlowState, attempt: number) =>
+      advanceFlow(flow, state, { nodeId: "work", attempt, outcome: "failed" }, { now: NOW });
+    const step = fail(fail(start.state, 1).state, 3);
+    expect(step.state.status).toBe("halted");
+    expect(cancelled(step.actions)).toEqual(["work"]);
+    expect(step.state.vars.results).toBeUndefined();
+    expect(start.state.active).toHaveLength(2);
+  });
+
+  const outer = {
+    ...source,
+    entry: "outer",
+    nodes: { ...source.nodes, outer: { kind: "gate", loop: { count: 2 } } },
+    edges: [
+      edge("outer", "next", "body"),
+      edge("outer", "done", "done"),
+      edge("next", "work", "body"),
+      edge("next", "outer", "done"),
+      { from: "work", to: "next" },
+    ],
+  };
+  test("a 32-wide window after another gate is not a gate cycle", () => {
+    const flow = def({
+      ...outer,
+      limits: { max_parallel: 32, max_node_executions: 500 },
+      nodes: {
+        ...outer.nodes,
+        next: { kind: "gate", loop: { for_each: "rows", max_parallel: 32 } },
+      },
+    });
+    expect(
+      startFlow(flow, { now: NOW, vars: { rows: Array(32).fill("row") } }).state.active,
+    ).toHaveLength(32);
+  });
+  test("returning directly to the parent restarts the inner collection", () => {
+    const flow = def({
+      ...outer,
+      nodes: { ...outer.nodes, next: { kind: "gate", loop: { for_each: "rows" } } },
+      edges: [
+        ...outer.edges.slice(0, -1),
+        edge("work", "outer", "failed"),
+        edge("work", "next", "ok"),
+      ],
+    });
+    const first = startFlow(flow, { now: NOW, vars: { rows: ["a", "b"] } });
+    const second = advanceFlow(
+      flow,
+      first.state,
+      { nodeId: "work", attempt: 1, outcome: "failed" },
+      { now: NOW },
+    );
+    expect(second.state.vars).toMatchObject({ outer_index: 1, next_index: 0, next_item: "a" });
+  });
+  test("an inner collector cannot replace its parent's source", () => {
+    const flow = def({
+      ...outer,
+      nodes: { ...outer.nodes, outer: { kind: "gate", loop: { for_each: "results" } } },
+    });
+    const result = startFlow(flow, { now: NOW, vars: { rows: [1], results: ["a", "b"] } });
+    expect(result.state.halt_reason).toBe("protected_loop_input:results");
+    expect(result.state.vars.results).toEqual(["a", "b"]);
+  });
+
+  test("empty collections publish an empty result and invalid windows fail validation", () => {
+    const step = startFlow(def(source), { now: NOW, vars: { rows: [], results: ["stale"] } });
+    expect(step.state.status).toBe("completed");
+    expect(step.state.vars.results).toEqual([]);
+    for (const options of [
+      { max_parallel: 0 },
+      { max_parallel: 33 },
+      { max_retries: 21 },
+      { collect: "rows" },
+      { collect: "next_item" },
+    ]) {
+      expect(
+        parseFlowDefinition({
+          ...source,
+          nodes: {
+            ...source.nodes,
+            next: { kind: "gate", loop: { for_each: "rows", ...options } },
+          },
+        }).ok,
+      ).toBe(false);
+    }
+    expect(
+      parseFlowDefinition({
+        ...source,
+        nodes: { ...source.nodes, work: { kind: "command", command: "true" } },
+      }).ok,
+    ).toBe(false);
+  });
+  test("the flow cap limits the window and a timeout consumes one retry", () => {
+    const flow = def({ ...source, limits: { max_parallel: 1 } });
+    const first = startFlow(flow, { now: NOW, vars: { rows: ["a", "b"] } });
+    expect(first.state.active).toHaveLength(1);
+    const retry = advanceFlow(
+      flow,
+      first.state,
+      { nodeId: "work", attempt: 1, outcome: "timeout" },
+      { now: NOW },
+    );
+    expect(retry.state.active).toEqual([
+      { nodeId: "work", attempt: 2, item: { gate: "next", index: 0, retry: 1 } },
+    ]);
+  });
+});

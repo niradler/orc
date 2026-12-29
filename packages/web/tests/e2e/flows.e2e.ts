@@ -124,23 +124,23 @@ test.describe("Flow picker", () => {
 
     const graph = detail.getByTestId("flow-graph");
     await expect(graph).toHaveAttribute("data-flow-name", "orc-default");
-    // orc-default: build, review_gate, review, done, blocked_out, escalated.
-    await expect(graph.locator('[data-testid="flow-graph-node"]')).toHaveCount(6);
+    // orc-default: build, review_gate, review, rework, done, blocked_out, escalated.
+    await expect(graph.locator('[data-testid="flow-graph-node"]')).toHaveCount(7);
     await expect(graph.locator('[data-node-id="build"]')).toBeVisible();
 
-    // The review → build rework edge returns to an earlier node: the layout has
+    // The rework → build rework edge returns to an earlier node: the layout has
     // to classify it as a loopback, or the picture hides the loop.
     const loopback = graph.locator(
-      '[data-testid="flow-graph-edge"][data-edge-from="review"][data-edge-to="build"]',
+      '[data-testid="flow-graph-edge"][data-edge-from="rework"][data-edge-to="build"]',
     );
     await expect(loopback).toHaveAttribute("data-edge-kind", "back");
 
     // Edge list mirrors the definition's order, conditions rendered as prose.
-    await expect(detail.locator('[data-testid="flow-detail-edge"]')).toHaveCount(7);
+    await expect(detail.locator('[data-testid="flow-detail-edge"]')).toHaveCount(9);
     await expect(detail.locator('[data-testid="flow-detail-edge"]').first()).toContainText(
       "outcome submitted",
     );
-    await expect(detail.locator('[data-testid="flow-detail-node"]')).toHaveCount(6);
+    await expect(detail.locator('[data-testid="flow-detail-node"]')).toHaveCount(7);
   });
 
   test("View flow follows the picked flow", async ({ page }) => {

@@ -2,7 +2,13 @@ import { changes } from "@orcai/core/changes";
 import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import type { FactoryFlow, FactoryResult, FactoryRun, FactoryStep } from "@orcai/core/factory";
 import { declaredOutcomes, type FlowDefinition } from "@orcai/core/flow";
-import { advanceFlow, type FlowState, type FlowStep, startFlow } from "@orcai/core/flow-engine";
+import {
+  advanceFlow,
+  type FlowState,
+  type FlowStep,
+  gateOutcome,
+  startFlow,
+} from "@orcai/core/flow-engine";
 import { ulid } from "@orcai/core/ids";
 import type { TaskStatus } from "@orcai/core/types";
 import { getSqlite } from "@orcai/db/client";
@@ -207,9 +213,20 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
     if (def.nodes[nodeId]?.kind !== "gate") continue;
     for (let n = (previous.visits[nodeId] ?? 0) + 1; n <= count; n++) {
       const gate = ulid();
+      const outcome = gateOutcome(step, nodeId, n);
       db.query(
-        "INSERT INTO factory_steps(id,run_id,task_id,node_id,kind,attempt,status,outcome,started_at,ended_at) VALUES(?,?,?,?,'gate',?,'succeeded','entered',?,?)",
-      ).run(gate, row.id, row.task_id, nodeId, n, now, now);
+        "INSERT INTO factory_steps(id,run_id,task_id,node_id,kind,attempt,status,outcome,started_at,ended_at) VALUES(?,?,?,?,'gate',?,?,?,?,?)",
+      ).run(
+        gate,
+        row.id,
+        row.task_id,
+        nodeId,
+        n,
+        outcome === "invalid" ? "failed" : "succeeded",
+        outcome,
+        now,
+        now,
+      );
       if (nodeId === "apply") {
         applyLearning(row.id);
         const receipt = lessonReceipt(row.id);
