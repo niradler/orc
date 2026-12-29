@@ -193,6 +193,15 @@ const outputField = z.discriminatedUnion("type", [
   z.strictObject({ type: z.enum(["number", "integer", "boolean", "null"]) }),
 ]);
 
+export const LoopPositionSchema = z.object({
+  gate: z.string(),
+  first_visit: z.number().int().positive(),
+  index: z.number().int().nonnegative(),
+  retry: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative().nullable(),
+});
+export type LoopPosition = z.infer<typeof LoopPositionSchema>;
+
 const LoopSchema = z.union([
   z.strictObject({
     count: z.union([z.number().int().nonnegative(), z.strictObject({ var: z.string().min(1) })]),

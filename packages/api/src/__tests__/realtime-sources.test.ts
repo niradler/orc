@@ -55,6 +55,37 @@ test("should watch a missing resource directory and its later file changes", asy
   }
 }, 10_000);
 
+test("resource directories created in the registration turn each get a live watch", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orc-registration-"));
+  const stops: Array<() => void> = [];
+  const targets = Array.from({ length: 12 }, (_, i) => join(root, String(i), "skills"));
+  const changed = new Set<string>();
+  const updated = new Set<string>();
+  try {
+    for (const [i, target] of targets.entries()) {
+      mkdirSync(join(root, String(i)));
+      stops.push(
+        watchResourcePath(target, () => {
+          if (changed.has(target)) {
+            updated.add(target);
+            return;
+          }
+          changed.add(target);
+          // A subscriber may write immediately in response to discovery.
+          writeFileSync(join(target, "SKILL.md"), "Second");
+        }),
+      );
+      mkdirSync(target);
+      writeFileSync(join(target, "SKILL.md"), "First");
+    }
+    await waitForChange(() => changed.size, targets.length - 1);
+    await waitForChange(() => updated.size, targets.length - 1);
+  } finally {
+    for (const stop of stops) stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 10000);
+
 test("should detect local process exit", async () => {
   const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 800)"], {
     stdout: "ignore",

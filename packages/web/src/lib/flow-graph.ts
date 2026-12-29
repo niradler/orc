@@ -1,12 +1,8 @@
 // Flow graph reading and layout.
 //
 // The API hands us a flow definition as opaque JSON (`Record<string, unknown>`):
-// it is the *frozen* snapshot a run started with, already validated by
-// `@orcai/core/flow` server-side. The web bundle cannot import that Zod schema
-// (@orcai/core is a Node package: config, fs, sqlite), so this module narrows the
-// shape defensively instead - anything missing or of the wrong type is dropped
-// rather than trusted, because a definition frozen by an older orc may not have
-// every field this UI knows about.
+// it is the frozen snapshot a run started with. Narrow older definitions
+// defensively and reuse the shared loop schema for its nested conditions.
 //
 // Layout is hand-rolled rather than pulled from a graph library. Flows are tiny
 // (128 nodes max, the shipped ones are 4-8), the shapes that matter are exactly
@@ -15,6 +11,7 @@
 // without a browser. A layout dependency would be more code shipped and less
 // control over the one thing the picture has to communicate.
 
+import { type FlowNode, FlowNodeSchema } from "@orcai/core/flow";
 import type { FlowNodeRun, FlowRun } from "@/api/client";
 
 const NODE_KINDS = [
@@ -39,6 +36,7 @@ export type FlowJoin = {
 };
 
 export type FlowGraphNode = {
+  loop?: FlowNode["loop"];
   id: string;
   kind: FlowNodeKind;
   description?: string;
@@ -133,6 +131,7 @@ function toNode(id: string, raw: unknown): FlowGraphNode | null {
   return definedOnly({
     id,
     kind,
+    loop: raw.loop ? FlowNodeSchema.shape.loop.safeParse(raw.loop).data : undefined,
     description: str(raw.description),
     skill: str(raw.skill),
     prompt: str(raw.prompt),

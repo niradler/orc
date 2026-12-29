@@ -30,6 +30,7 @@ import {
   toFlowDefinition,
 } from "@/lib/flow-graph";
 import { sessionHomeSearch } from "@/lib/session-home";
+import { LoopProgress } from "./LoopProgress";
 
 /** Vars the runner injects into every run - not worth showing as flow state. */
 const RESERVED_VARS = new Set([
@@ -246,6 +247,15 @@ function FlowRunBody({
       {definition ? (
         <div>
           <FlowGraph
+            progress={
+              <LoopProgress
+                graph={definition}
+                steps={run.nodes.map((node) => ({ ...node, id: visitKey(node) }))}
+                running={run.status === "running"}
+                selected={selection?.visit}
+                select={(visit, nodeId) => setSelection({ nodeId, visit })}
+              />
+            }
             definition={definition}
             states={states}
             inspector={inspector}

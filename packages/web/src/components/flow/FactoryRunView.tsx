@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { FlowGraph, type GraphState } from "./FlowGraph";
 
+import { LoopProgress } from "./LoopProgress";
 import { RunProgress } from "./RunProgress";
 
 const live = new Set(["running", "queued", "waiting", "uncertain"]);
@@ -194,6 +195,15 @@ function RunDetails({
         </div>
       )}
       <FlowGraph
+        progress={
+          <LoopProgress
+            graph={graph}
+            steps={run.steps}
+            running={run.status === "running"}
+            selected={visits[0]?.id}
+            select={selectVisit}
+          />
+        }
         log={
           <div className="divide-y divide-border" data-testid="factory-log">
             {run.steps.length === 0 && <p className="p-3">No visits yet</p>}

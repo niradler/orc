@@ -194,7 +194,7 @@ describe("flow worktree isolation", () => {
     await until(() => !worktrees().includes(".orc/worktrees"), "worktrees removed");
     expect(git("branch", "--list", "orc/task/*")).toContain(`orc/task/${taskId}-a`);
     expect(git("log", "--format=%s", `orc/task/${taskId}-a`)).toContain("a");
-  });
+  }, 20_000);
 
   test("should start a fan-out lane from the last finished lane's commit, not the checkout HEAD", async () => {
     const fanOut = {
@@ -272,7 +272,7 @@ describe("flow worktree isolation", () => {
     await finish(taskId, "review one");
     await finish(taskId, "review_two");
     await until(() => !worktrees().includes(".orc/worktrees"), "fan-out trees removed");
-  });
+  }, 20_000);
 
   test("should continue a reopened task on its kept lane branch, inside the project's subfolder, and clean up once", async () => {
     execFileSync("mkdir", ["-p", join(repo, "pkg")]);

@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { loadConfig } from "@orcai/core/config";
 import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
-import { parseFlowDefinition } from "@orcai/core/flow";
+import { LoopPositionSchema, parseFlowDefinition } from "@orcai/core/flow";
 import {
   createFlow,
   FlowConflictError,
@@ -46,6 +46,7 @@ const BrokenFlowSchema = z
 
 const FlowNodeRunSchema = z
   .object({
+    loop: LoopPositionSchema.optional(),
     node_id: z.string(),
     node_kind: z.string(),
     attempt: z.number().int(),

@@ -20,7 +20,7 @@ import type { ChatAnalytics } from "@orcai/core/chat-analytics";
 import type { TerminalLaunchOptions } from "@orcai/core/chat-options";
 import type { ChatUiActionReport } from "@orcai/core/chat-ui";
 import type { PreviewFile, PreviewRequest } from "@orcai/core/desktop-preview";
-import type { FactoryDraft, FactoryFlow, FactoryRun } from "@orcai/core/factory";
+import type { FactoryDraft, FactoryFlow, FactoryRun, FactoryTrace } from "@orcai/core/factory";
 import type { GithubSyncState } from "@orcai/core/github-sync";
 import type {
   HumanRequest,
@@ -1479,12 +1479,11 @@ export const api = {
         `/factory/drafts/${encodeURIComponent(id)}/save`,
         {},
       ),
-    simulate: (id: string, outcomes: Record<string, string[]>) =>
-      req<{ path: string[]; status: string; reason: string | null }>(
-        "POST",
-        `/factory/drafts/${encodeURIComponent(id)}/simulate`,
-        { outcomes },
-      ),
+    simulate: (id: string, outcomes: Record<string, string[]>, input?: Record<string, unknown>) =>
+      req<FactoryTrace>("POST", `/factory/drafts/${encodeURIComponent(id)}/simulate`, {
+        outcomes,
+        input,
+      }),
     flows: (project_id?: string) =>
       req<{ flows: FactoryFlow[] }>("GET", "/factory/flows", undefined, { project_id }),
     taskRuns: (task_id: string) =>
