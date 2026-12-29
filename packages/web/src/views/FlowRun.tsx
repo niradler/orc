@@ -10,8 +10,8 @@ export default function FlowRun() {
   const selected = useSelectedProject();
   const projectId = searchParams.get("project") ?? selected.projectId;
   return (
-    <div className="h-full w-full min-w-0 overflow-y-auto px-4 py-3 sm:p-6">
-      <div className="mx-auto max-w-5xl">
+    <div className="h-full w-full min-w-0 overflow-y-auto md:px-2">
+      <div className="mx-auto max-w-screen-2xl">
         {runId &&
           (taskId ? (
             <FlowRunPanel

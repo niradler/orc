@@ -852,12 +852,26 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
       .getByTestId("attention-open-flow")
       .click();
     await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}\\?step=${run.steps[0].id}`));
+    const graphObserver = await page.context().newPage();
+    await graphObserver.goto(`/flows/runs/${run.id}`);
+    await graphObserver.getByTestId("flow-expand").click();
+    const nodes = graphObserver.getByTestId("flow-fullscreen").getByTestId("flow-graph-node");
+    await expect(nodes.filter({ hasText: "review" })).toHaveAttribute(
+      "data-node-state",
+      "awaiting_human",
+    );
     await page.getByTestId("factory-outcome").selectOption("request_changes");
     await page.getByTestId("factory-answer").click();
     await page.getByTestId("confirm-dialog-confirm").click();
     await expect(page.getByTestId("factory-status")).toHaveText("completed");
     await expect(progress).toHaveAttribute("data-flow-status", "completed");
     await expect(progress).toContainText("Changes requested");
+    await expect(nodes.filter({ hasText: "review" })).toHaveAttribute(
+      "data-node-state",
+      "succeeded",
+    );
+    await expect(nodes.filter({ hasText: "done" })).toHaveAttribute("data-node-state", "succeeded");
+    await graphObserver.close();
     await observer.close();
     await page.goto(`/flows/runs/${run.id}?step=${run.steps[0].id}`);
     await expect(page.getByTestId("factory-stage-detail")).toContainText("request_changes");
