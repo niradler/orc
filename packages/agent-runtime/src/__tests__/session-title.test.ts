@@ -5,6 +5,7 @@ import { resetConfig } from "@orcai/core/config";
 import { userHome } from "@orcai/core/home";
 import * as models from "../models";
 import { suggestSessionTitle } from "../session-title";
+import { supervise } from "../supervisor";
 
 test("detached titles preserve the chat account and avoid project-specific provider routing", async () => {
   const root = mkdtempSync(join(userHome(), "orc-title-routing-"));
@@ -22,7 +23,11 @@ test("detached titles preserve the chat account and avoid project-specific provi
     expect(args).toContain("--no-session-persistence");
     expect(args).toContain("--strict-mcp-config");
     expect(args[args.indexOf("--tools") + 1]).toBe("");
-    return { stdout: new Response("Review billing totals").body, exited: Promise.resolve(0) };
+    expect(args[args.indexOf("--model") + 1]).toBe("haiku");
+    const response = args.includes("--output-format")
+      ? JSON.stringify({ result: JSON.stringify({ decision: "blocked" }), total_cost_usd: 0.001 })
+      : "Review billing totals";
+    return { stdout: new Response(response).body, exited: Promise.resolve(0) };
   }) as unknown as typeof Bun.spawn);
   try {
     process.env.ORC_HOME = join(root, "home");
@@ -36,13 +41,21 @@ test("detached titles preserve the chat account and avoid project-specific provi
     expect(await suggestSessionTitle("claude", "Review totals", "claude", cwd)).toBe(
       "Review billing totals",
     );
+    const signal = new AbortController().signal;
+    expect(await supervise("claude", "{}", "claude", cwd, signal)).toEqual({
+      decision: "blocked",
+      model: "haiku",
+      costUsd: 0.001,
+    });
+    catalog.mockResolvedValueOnce([{ id: "opus", label: "Opus" }]);
+    expect(await supervise("claude", "{}", "claude", cwd, signal)).toBeNull();
     writeFileSync(settings, '{"env":{"AWS_PROFILE":"project-account"}}');
     writeFileSync(join(root, ".codex", "config.toml"), 'model_provider = "custom"');
     for (const agent of ["claude", "codex"] as const)
       expect(await suggestSessionTitle(agent, "Review totals", agent, cwd)).toBeNull();
-    expect(command).toHaveBeenCalledTimes(1);
-    expect(catalog).toHaveBeenCalledTimes(1);
-    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(command).toHaveBeenCalledTimes(3);
+    expect(catalog).toHaveBeenCalledTimes(3);
+    expect(spawn).toHaveBeenCalledTimes(2);
   } finally {
     spawn.mockRestore();
     catalog.mockRestore();

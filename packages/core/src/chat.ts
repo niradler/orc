@@ -148,6 +148,7 @@ export const ChatSettingsSchema = z
     permissionMode: ChatPermissionModeSchema.optional(),
     // What Enter/Send does while a response is running: join the live turn where the
     // backend accepts steering, or hold the message for the next turn.
+    supervisor: z.boolean().optional(),
     sendWhileRunning: z.enum(["steer", "queue"]).default("steer"),
     agentOptions: ChatAgentOptionsMapSchema.default({}),
     mcp: z.enum(["orc", "native"]).default("orc"),
@@ -662,6 +663,13 @@ export const ChatTurnSchema = z.object({
   outcome: z.enum(["completed", "stopped", "failed", "interrupted"]).optional(),
   error: z.string().max(2000).optional(),
   idleCompaction: CompactionContextSchema.optional(),
+  supervisor: z
+    .object({
+      decision: z.enum(["accept", "continue", "blocked", "stalled", "limit", "unavailable"]),
+      model: z.string().optional(),
+      costUsd: z.number().nonnegative().optional(),
+    })
+    .optional(),
   // Frozen at turn end so a finished turn's token figure does not keep drifting
   // as the session records later requests.
   usage: z
@@ -678,7 +686,7 @@ export type ChatTurn = z.infer<typeof ChatTurnSchema>;
 export const ChatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(["user", "assistant"]),
-  automation: z.enum(["idle_compaction", "handoff"]).optional(),
+  automation: z.enum(["idle_compaction", "handoff", "supervisor"]).optional(),
   content: z.string(),
   timestamp: z.number(),
   turn: ChatTurnSchema.optional(),

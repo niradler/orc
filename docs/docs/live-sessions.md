@@ -18,6 +18,14 @@ Search by project name, folder, path or session title to find groups beyond the 
 
 Hover over a provider icon or focus it with the keyboard to see the model, permissions and folder when available. Click or tap the icon to keep the details open. Select the session title to read its transcript.
 
+## Keep a chat working with Supervisor
+
+In a local Codex or Claude chat, open **Session settings → Customize** and turn on **Supervisor**. Ask the agent to do something like “Run the checkout tests and fix any failures.” If it only offers to run them, Supervisor can ask it to finish in the same chat. Each review shows its decision above the reply.
+
+Supervisor checks your request, recent messages and prior follow-ups after a normal reply. It uses a low-cost model on the same provider without tools. The worker keeps its existing permissions. Each request allows up to five automatic follow-ups. A completed task, a need for human input, lack of progress or **Stop** ends the loop. Turn off Supervisor to prevent future reviews.
+
+Reviews and extra worker turns can cost money. **Customize** shows the estimated total for recent reviews when pricing is available. **Review unavailable** leaves the response intact. Check that the provider offers a supported low-cost model and that the workspace does not require custom routing. You can still continue manually.
+
 ## Continue or message
 
 When you open a long saved chat, ORC shows the latest messages first. Scroll to the top and select **Load older messages** to read earlier turns. A direct message link opens the relevant history automatically.

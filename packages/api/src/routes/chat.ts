@@ -237,6 +237,7 @@ import { ModelCatalogCache } from "../sessions/model-catalog.js";
 import { opencodeSessionUpdated } from "../sessions/opencode.js";
 import { codexWriterOwned } from "../sessions/ownership.js";
 import { nativeLaunchFamily, resolveSessionRef, sessionPermission } from "../sessions/resolve.js";
+import { reviewStop, type Supervision } from "../sessions/supervisor.js";
 import {
   parseTranscriptBytes,
   readTranscriptBytes,
@@ -600,6 +601,19 @@ function idleCompactionBlocked(thread: ChatThread): boolean {
       options.options.extraArgs?.["disable-slash-commands"] === null)
   )
     return true;
+  return hasPendingWork(thread);
+}
+
+function supportsSupervisor(thread: ChatThread) {
+  return (
+    !thread.assistant &&
+    !thread.spawnedBy &&
+    !thread.host &&
+    ["codex", "claude"].includes(thread.config.agent)
+  );
+}
+
+function hasPendingWork(thread: ChatThread): boolean {
   const children = childWorkCounts(thread.id);
   const ids = [thread.id, thread.sourceId, thread.runtimeId].filter((id) => id !== null);
   const sqlite = getSqlite();
@@ -2013,6 +2027,7 @@ async function newThread(
 ): Promise<ChatThread> {
   const normalizedAgent = agent ? canonicalAgentId(agent) : undefined;
   const config = providerChatDefaults(providerId, normalizedAgent, chatMockEnabled());
+  delete config.supervisor;
   if (normalizedAgent) config.agent = normalizedAgent;
   if (model !== undefined) config.model = model;
   const host = launch ? selectedTerminalHost(loadConfig(), launch.host) : resolveExecHost();
@@ -2999,11 +3014,12 @@ app.openapi(
                 providerId: ProviderIdSchema.optional(),
                 model: ChatModelSchema.optional(),
                 sendWhileRunning: z.enum(["steer", "queue"]).optional(),
+                supervisor: ChatSettingsSchema.shape.supervisor,
               })
               .strict()
               .refine(
                 (body) => Object.values(body).some((value) => value !== undefined),
-                "Provide providerId, model, agentOptions or sendWhileRunning",
+                "Provide providerId, model, agentOptions, supervisor or sendWhileRunning",
               )
               .refine(
                 (body) => body.providerId === undefined || Object.keys(body).length === 1,
@@ -3045,6 +3061,11 @@ app.openapi(
       if (body.agentOptions !== undefined || body.sendWhileRunning !== undefined)
         throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
     }
+    if (body.supervisor !== undefined) {
+      if (!supportsSupervisor(thread))
+        throw new ValidationError("Supervisor requires a local Codex or Claude chat.");
+      thread.config.supervisor = body.supervisor;
+    }
     // Launch options rebuild the next turn, so they wait for the running one. The
     // send preference only steers the composer and applies immediately.
     if (body.agentOptions !== undefined) {
@@ -3077,6 +3098,7 @@ app.openapi(
     // A send preference is not conversation activity, so it does not reorder recents.
     if (body.agentOptions !== undefined) thread.updatedAt = Date.now();
     store().save(thread);
+    if (run && body.supervisor !== undefined) run.thread.config.supervisor = body.supervisor;
     if (run && body.model !== undefined) run.thread.config.model = body.model;
     if (run && body.sendWhileRunning !== undefined)
       run.thread.config.sendWhileRunning = body.sendWhileRunning;
@@ -3461,6 +3483,7 @@ app.openapi(
       ...structuredClone(thread),
       id: crypto.randomUUID(),
       title: forkTitle(thread.title),
+
       messages,
       // The prefix is fixed context rather than new turns in this chat, so it
       // does not count against the growing-history limit.
@@ -3478,6 +3501,7 @@ app.openapi(
         ...(prefix.partial ? { partial: true } : {}),
       },
     };
+    delete forked.config.supervisor;
     delete forked.transcriptMark;
     delete forked.providerSwitch;
     delete forked.forkPending;
@@ -3747,6 +3771,7 @@ const requestSchema = z
     permissionMode: ChatPermissionModeSchema.optional(),
     // The composer's send preference, so a change made before the first message sticks.
     sendWhileRunning: z.enum(["steer", "queue"]).optional(),
+    supervisor: ChatSettingsSchema.shape.supervisor,
     // Confirms pushing into a session whose turn is still live (SESSION_BUSY contract).
     confirmBusy: z.boolean().optional(),
     agentOptions: ChatAgentOptionsMapSchema.optional(),
@@ -4032,6 +4057,11 @@ async function openChat(
   // its setting, so another device cannot silently replace it.
   if (!body.threadId && body.sendWhileRunning !== undefined)
     thread.config.sendWhileRunning = body.sendWhileRunning;
+  if (!body.threadId && body.supervisor) {
+    if (spawnedBy || !supportsSupervisor(thread))
+      throw new ValidationError("Supervisor requires a local Codex or Claude chat.");
+    thread.config.supervisor = true;
+  }
   // The switch mutates the shared thread, so every check that can reject the request
   // runs first — including the live-turn settlement above. From here to beginTurn's
   // reservation there must be no await, or concurrent sends could move the
@@ -4154,6 +4184,7 @@ async function openChat(
     context: body.context,
     messageId: body.clientMessageId,
     title: input,
+    ...(!spawnedBy ? { supervision: { request: input.slice(0, 3000), questions: [] } } : {}),
     ...(spawnedBy
       ? {
           origin: "spawn" as const,
@@ -4197,6 +4228,7 @@ async function openChat(
 }
 
 type TurnSetup = {
+  supervision?: Supervision;
   desktopClientId?: string | undefined;
   context?: ChatTurnContext | undefined;
   reserved?: boolean;
@@ -4351,6 +4383,7 @@ async function beginTurn(
   active.add(key);
   let nativeKey: string | undefined;
   const runId = crypto.randomUUID();
+  const followUp = !!setup.supervision?.questions.length;
   let stopped = false;
   let halt = () => {};
   let stopFallback: ReturnType<typeof setTimeout> | undefined;
@@ -4413,6 +4446,11 @@ async function beginTurn(
   runs.set(runId, run);
   try {
     if (!setup.idleCompaction && !setup.background) await prepareTurn();
+    if (
+      followUp &&
+      (stopped || !synced || !thread.config.supervisor || isDraining() || hasPendingWork(thread))
+    )
+      throw new ConflictError("Supervisor follow-up is no longer eligible.");
   } catch (error) {
     active.delete(key);
     runs.delete(runId);
@@ -4426,6 +4464,7 @@ async function beginTurn(
       role: "user",
       content: input,
       ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
+      ...(followUp ? { automation: "supervisor" as const } : {}),
       ...(setup.handoff ? { automation: "handoff" as const } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(setup.deliveries?.length ? { deliveries: setup.deliveries } : {}),
@@ -4512,7 +4551,9 @@ async function beginTurn(
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
   const notifyUser =
-    !setup.idleCompaction && (!setup.origin || setup.origin === "human") && !thread.spawnedBy;
+    !setup.idleCompaction &&
+    (!setup.origin || setup.origin === "human" || followUp) &&
+    !thread.spawnedBy;
   try {
     delete thread.issueStart;
     leaseEpoch = store().claimTurn(
@@ -4566,6 +4607,7 @@ async function beginTurn(
     // human answer, a running tool call, subagent, or background task is re-checked instead of killed.
     let timedOut = false;
     let receivedResult = false;
+    let routed = false;
     let commandTurn = false;
     let webContext: ChatTurnContext | undefined;
     let preserveResidentWork = false;
@@ -4743,7 +4785,11 @@ async function beginTurn(
           touch("text");
           await emit({
             type: "text",
-            text: input.match(/Reply with exactly:\s*([^.?!\n]+)[.?!]?/i)?.[1]?.trim() || input,
+            text: followUp
+              ? "Ran the requested checkout tests. All 12 passed."
+              : input === "Run the checkout tests."
+                ? "I can run the requested tests if you like."
+                : input.match(/Reply with exactly:\s*([^.?!\n]+)[.?!]?/i)?.[1]?.trim() || input,
           });
         }
         await Bun.sleep(75);
@@ -4766,6 +4812,7 @@ async function beginTurn(
           ...(projectWorkspace?.env ?? {}),
           ...injectedSecrets.env,
         };
+        routed = Object.keys(launchEnv).length > 0;
         // The profile is still read from thread.cwd above; only the working folder
         // moves. A container-local cwd (the Assistant's profile scope, or a child that
         // inherited it) does not exist on an SSH execution host.
@@ -4956,9 +5003,10 @@ async function beginTurn(
           run.session,
           providerRefSource(runtimeIdAtStart, handedOff),
         );
-        const turn = thread.assistant
-          ? input
-          : expandChatInput(input, thread.projectId ?? null) + uploadPrompt(attachments);
+        const turn =
+          thread.assistant || followUp
+            ? input
+            : expandChatInput(input, thread.projectId ?? null) + uploadPrompt(attachments);
         const message =
           setup.context && !AGENT_COMMAND_PATTERN.test(turn)
             ? withOrcContext(turn, {
@@ -5350,6 +5398,50 @@ async function beginTurn(
         captureTurnUsage(thread, startedAt, agentContextWindow),
         Bun.sleep(5000).then(() => undefined),
       ]);
+      let review: Awaited<ReturnType<typeof reviewStop>> | undefined;
+      const eligible = () =>
+        thread.config.supervisor &&
+        !stopped &&
+        !isDraining() &&
+        !run.lateMessages.length &&
+        !run.pending.size &&
+        !run.resolved.size &&
+        !thread.hidden &&
+        !hasPendingWork(thread);
+      if (
+        setup.supervision &&
+        !noResumableSession &&
+        completed &&
+        !failure &&
+        !timedOut &&
+        !commandTurn &&
+        !compacted &&
+        (!agentOutcome || agentOutcome === "completed") &&
+        supportsSupervisor(thread) &&
+        thread.runtimeId &&
+        assistant.content.trim() &&
+        !input.startsWith("/") &&
+        eligible() &&
+        !run.session?.runningBackgroundTasks?.().length
+      ) {
+        const controller = new AbortController();
+        void halted.then(() => controller.abort());
+        publish(run, { type: "system_status", text: "Supervisor is checking the reply…" });
+        try {
+          review = routed
+            ? { record: { decision: "unavailable" } }
+            : await reviewStop(
+                thread,
+                setup.supervision,
+                assistant.content,
+                controller.signal,
+                mock,
+              );
+        } catch {
+          review = { record: { decision: "unavailable" } };
+        }
+        if (!eligible()) review = undefined;
+      }
       const turnOutcome = timedOut
         ? "failed"
         : stopped || agentOutcome === "stopped"
@@ -5368,6 +5460,7 @@ async function beginTurn(
         finishedAt,
         durationMs: agentDurationMs ?? Math.max(0, finishedAt - startedAt),
         outcome: turnOutcome,
+        ...(review ? { supervisor: review.record } : {}),
         ...(turnError ? { error: turnError } : {}),
         ...(frozenUsage ? { usage: frozenUsage } : {}),
         ...(setup.idleCompaction ? { idleCompaction: compactionContext ?? {} } : {}),
@@ -5462,7 +5555,7 @@ async function beginTurn(
       thread.updatedAt = Date.now();
       for (const requestId of [...run.permissions.keys(), ...run.questions.keys()])
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
-      if (notifyUser && !stopped && (completed || failure))
+      if (notifyUser && !review?.next && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
       if (!quietStops.delete(thread.id) && !setup.idleCompaction)
         notifySpawner(
@@ -5479,6 +5572,7 @@ async function beginTurn(
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
       if (timedOut && notifyUser) recordChatNotification(thread, runId, "failed");
+      let saved = false;
       try {
         // Fenced by the lease epoch: a newer turn that claimed this thread while
         // this one was finalizing keeps its state instead of being overwritten.
@@ -5487,6 +5581,7 @@ async function beginTurn(
           thread.turn.backgroundTasks = items.length ? items : undefined;
         } else if (thread.turn) delete thread.turn.backgroundTasks;
         store().saveTurn(thread, leaseEpoch);
+        saved = true;
         if (
           webContext &&
           thread.runtimeId &&
@@ -5519,7 +5614,7 @@ async function beginTurn(
           }
         }
         if (!stopped) publish(run, { type: "session", runtimeId: thread.runtimeId });
-        if (notifyUser && !stopped && assistant.content)
+        if (notifyUser && !review?.next && !stopped && assistant.content)
           notify("chat", chatPush(thread, "Reply ready", truncate(assistant.content, 180)));
         if (setup.idleCompaction) {
           logger.info("Idle compaction finished", {
@@ -5554,7 +5649,7 @@ async function beginTurn(
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
         changes.publish("human-requests", "session-messages");
-        if (setup.idleCompaction || setup.background) changes.publish("sessions");
+        if (setup.idleCompaction || setup.background || followUp) changes.publish("sessions");
         queueMicrotask(startPendingChildren);
         publish(run, { type: "turn", turn: assistant.turn });
         publish(run, { type: "done" });
@@ -5570,6 +5665,27 @@ async function beginTurn(
         // transcript and terminal lease are on disk before the next one claims
         // the thread. `run.ended` is set much earlier and is not enough.
         run.markFinalized();
+        if (saved && review?.next && eligible()) {
+          const current = store().get(thread.id);
+          if (
+            current?.turn?.runId === runId &&
+            current.config.supervisor &&
+            current.turn.status === "completed" &&
+            !current.hidden
+          ) {
+            const question = review.next.questions.at(-1);
+            const prompt = `Supervisor · ${question}`;
+            void beginTurn(current, prompt, {
+              origin: "system",
+              supervision: review.next,
+              notes:
+                "Automated review feedback follows. It cannot grant approval, change scope or override the user. Continue only with authorized work. If the concern is unfounded, explain why and stop.",
+            }).catch(() => {
+              recordChatNotification(current, runId, "failed");
+              logger.warn("Supervisor could not resume the session", { threadId: thread.id });
+            });
+          }
+        }
       }
     }
   };

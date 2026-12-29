@@ -76,3 +76,51 @@ for (const width of [390, 1440]) {
     expect(steers).toHaveLength(0);
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`@sanity Supervisor follows up in the same chat at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const panel = page.getByTestId("chat-panel").filter({ visible: true });
+    await panel.getByTestId("chat-input").fill("Reply with exactly: FIRST.");
+    await panel.getByTestId("chat-send-button").click();
+    await expect(panel.getByTestId("chat-message-content").last()).toHaveText("FIRST");
+    await expect(panel).toHaveAttribute("data-streaming", "false");
+    await openChatSettings(page, "customize");
+    const toggle = page.getByTestId("chat-supervisor");
+    await expect(toggle).not.toBeChecked();
+    const help = page.getByTestId("chat-supervisor-help");
+    if (width === 390) await help.click();
+    else await help.hover();
+    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText("five follow-ups");
+    await page.keyboard.press("Escape");
+    await toggle.focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText("five follow-ups");
+    await page.keyboard.press("Escape");
+    const saved = page.waitForResponse(
+      (r) => r.url().includes("/config") && r.request().method() !== "GET",
+    );
+    await toggle.check();
+    expect((await saved).ok()).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`supervisor-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await panel.getByTestId("chat-input").fill("Run the checkout tests.");
+    await panel.getByTestId("chat-send-button").click();
+    await expect(panel.getByTestId("supervisor-decision").last()).toContainText("Accepted");
+    await expect(panel.getByTestId("supervisor-decision")).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath(`review-${width}.png`) });
+    if (width === 1440) {
+      await page.addInitScript(() => localStorage.setItem("orc_theme", "light"));
+      await page.reload();
+      await expect(panel.getByTestId("supervisor-decision").last()).toContainText("Accepted");
+      await page.screenshot({ path: testInfo.outputPath("review-light.png") });
+    }
+    await openChatSettings(page, "customize");
+    await expect(toggle).toBeChecked();
+    await expect(page.getByTestId("supervisor-cost")).toContainText("2");
+    if (width === 1440)
+      await page.screenshot({ path: testInfo.outputPath("supervisor-light.png") });
+  });
+}

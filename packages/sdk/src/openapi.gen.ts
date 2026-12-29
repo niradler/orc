@@ -1121,6 +1121,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -1279,7 +1280,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -1292,6 +1293,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -1862,6 +1869,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -2020,7 +2028,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2033,6 +2041,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -2410,6 +2424,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -2568,7 +2583,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2581,6 +2596,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -2892,6 +2913,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -3050,7 +3072,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -3063,6 +3085,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -3426,6 +3454,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -3584,7 +3613,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -3597,6 +3626,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -3967,6 +4002,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -4125,7 +4161,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4138,6 +4174,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -4455,6 +4497,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -4613,7 +4656,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4626,6 +4669,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -5258,6 +5307,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -5416,7 +5466,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5429,6 +5479,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -5781,6 +5837,7 @@ export interface paths {
                         model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
+                        supervisor?: boolean;
                     };
                 };
             };
@@ -5812,6 +5869,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -5970,7 +6028,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5983,6 +6041,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -6276,7 +6340,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -6289,6 +6353,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -6504,6 +6574,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -6662,7 +6733,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -6675,6 +6746,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -7041,6 +7118,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -7199,7 +7277,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -7212,6 +7290,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -7517,7 +7601,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -7530,6 +7614,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -7732,6 +7822,7 @@ export interface paths {
                         permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
+                        supervisor?: boolean;
                         confirmBusy?: boolean;
                         agentOptions?: {
                             [key: string]: {
@@ -14168,6 +14259,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -14337,6 +14429,7 @@ export interface paths {
                             autoApprove?: boolean;
                             /** @enum {string} */
                             permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            supervisor?: boolean;
                             /**
                              * @default steer
                              * @enum {string}
@@ -14496,6 +14589,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -22609,6 +22703,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -22767,7 +22862,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -22780,6 +22875,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -23128,6 +23229,7 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -23286,7 +23388,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -23299,6 +23401,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;

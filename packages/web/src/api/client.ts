@@ -1165,6 +1165,7 @@ export const api = {
         providerId?: string;
         model?: ChatThread["config"]["model"];
         agentOptions?: ChatThread["config"]["agentOptions"];
+        supervisor?: boolean;
         sendWhileRunning?: ChatThread["config"]["sendWhileRunning"];
       },
     ) => req<ChatThread>("PATCH", `/chat/threads/${encodeURIComponent(id)}/config`, patch),

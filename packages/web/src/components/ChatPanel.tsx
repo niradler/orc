@@ -491,14 +491,22 @@ export function ChatPanel({
   }, [runElsewhere, refresh, thread, session.data?.running, session.refetch]);
   const followedAutomaticTurn = useRef<string | null>(null);
   useEffect(() => {
-    const runId = session.data?.backgroundRunId ?? session.data?.idleCompactionRunId;
+    // The tail read can land between the automatic turn's claim and completion.
+    // Attach even when the corresponding session invalidation was coalesced.
+    const pending =
+      thread?.turn?.origin === "system" &&
+      thread.turn.status === "running" &&
+      messages[messages.length - 1]?.automation === "supervisor";
+    const runId = pending
+      ? thread.turn?.runId
+      : (session.data?.backgroundRunId ?? session.data?.idleCompactionRunId);
     if (
       !thread ||
       !runId ||
       session.data?.running ||
       refreshing ||
       streaming ||
-      runId === thread.turn?.runId ||
+      (runId === thread.turn?.runId && !pending) ||
       runId === followedAutomaticTurn.current
     )
       return;
@@ -507,6 +515,7 @@ export function ChatPanel({
   }, [
     refresh,
     refreshing,
+    messages,
     session.data?.idleCompactionRunId,
     session.data?.backgroundRunId,
     session.data?.running,
@@ -1139,11 +1148,16 @@ export function ChatPanel({
         threadId: thread?.id,
         title: thread?.title ?? "New chat",
         // A quote from your own message is not attributed to the agent.
-        agent: entry?.role === "user" ? "You" : agentLabel(entry?.agent ?? config.agent),
+        agent:
+          storedMessages.get(messageId)?.automation === "supervisor"
+            ? "Supervisor"
+            : entry?.role === "user"
+              ? "You"
+              : agentLabel(entry?.agent ?? config.agent),
         timestamp: entry?.timestamp ?? Date.now(),
       };
     },
-    [config.agent, messageSources, thread?.id, thread?.title],
+    [config.agent, storedMessages, messageSources, thread?.id, thread?.title],
   );
   const draftSegments = useMemo(
     () => commandSegments(draft, promptMenu.commandNames),
@@ -1611,14 +1625,35 @@ export function ChatPanel({
                                   : undefined
                               }
                             >
+                              {turn?.supervisor && (
+                                <div
+                                  data-testid="supervisor-decision"
+                                  className="my-1 text-xs text-muted-foreground"
+                                >
+                                  Supervisor ·{" "}
+                                  {
+                                    {
+                                      accept: "Accepted",
+                                      continue: "Follow-up requested",
+                                      blocked: "Needs input",
+                                      stalled: "No progress",
+                                      limit: "Follow-up limit reached",
+                                      unavailable: "Review unavailable",
+                                    }[turn.supervisor.decision]
+                                  }
+                                  {turn.supervisor.model && ` · ${turn.supervisor.model}`}
+                                </div>
+                              )}
                               <div data-testid="chat-message-agent" className="sr-only">
-                                {isDelivery
-                                  ? "Delivery"
-                                  : message.role === "user"
-                                    ? "You"
-                                    : typeof custom.agent === "string"
-                                      ? custom.agent
-                                      : "Assistant"}
+                                {stored?.automation === "supervisor"
+                                  ? "Supervisor"
+                                  : isDelivery
+                                    ? "Delivery"
+                                    : message.role === "user"
+                                      ? "You"
+                                      : typeof custom.agent === "string"
+                                        ? custom.agent
+                                        : "Assistant"}
                               </div>
                               <div
                                 data-testid="chat-message-content"

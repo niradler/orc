@@ -1584,7 +1584,9 @@ function useChatStore(desktopViewport: boolean) {
             agentOptions: config.agentOptions,
             // An open conversation keeps its stored choice; only a new one adopts
             // the composer value.
-            ...(thread ? {} : { sendWhileRunning: config.sendWhileRunning }),
+            ...(thread
+              ? {}
+              : { sendWhileRunning: config.sendWhileRunning, supervisor: config.supervisor }),
             ...(config.permissionMode && modes.length
               ? {
                   permissionMode: modes.includes(config.permissionMode)
@@ -2129,26 +2131,32 @@ function useChatStore(desktopViewport: boolean) {
     },
     [find, setConfig, update],
   );
-  const changeSendMode = useCallback(
-    async (surface: ChatSurface, sendWhileRunning: ChatConfig["sendWhileRunning"]) => {
+  const changePreference = useCallback(
+    async (
+      surface: ChatSurface,
+      patch: { sendWhileRunning: ChatConfig["sendWhileRunning"] } | { supervisor: boolean },
+    ) => {
       const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!current) return;
-      const previous = current.config.sendWhileRunning;
-      update(key, (tab) => ({ config: { ...tab.config, sendWhileRunning } }));
+      const previous =
+        "supervisor" in patch
+          ? { supervisor: current.config.supervisor }
+          : { sendWhileRunning: current.config.sendWhileRunning };
+      update(key, (tab) => ({ config: { ...tab.config, ...patch } }));
       if (!current.thread) return;
       try {
-        const updated = await api.chat.configure(current.thread.id, { sendWhileRunning });
+        const updated = await api.chat.configure(current.thread.id, patch);
         // The stored snapshot may predate the live turn's steering capability.
         update(key, (tab) =>
           tab.thread?.id === updated.id
-            ? { thread: { ...tab.thread, config: { ...tab.thread.config, sendWhileRunning } } }
+            ? { thread: { ...tab.thread, config: { ...tab.thread.config, ...patch } } }
             : {},
         );
       } catch (cause) {
         update(key, (tab) => ({
-          config: { ...tab.config, sendWhileRunning: previous },
-          error: message(cause, "The send preference could not be saved."),
+          config: { ...tab.config, ...previous },
+          error: message(cause, "The session preference could not be saved."),
         }));
       }
     },
@@ -2267,7 +2275,7 @@ function useChatStore(desktopViewport: boolean) {
     setConfig,
     changePermissions,
     changeModel,
-    changeSendMode,
+    changePreference,
     applyAgentOptions,
     ready,
     openThread,
@@ -2410,10 +2418,9 @@ function useChatSurfaceController(
     (model: string) => store.changeModel(surface, model),
     [store.changeModel, surface],
   );
-  const changeSendMode = useCallback(
-    (sendWhileRunning: ChatConfig["sendWhileRunning"]) =>
-      store.changeSendMode(surface, sendWhileRunning),
-    [store.changeSendMode, surface],
+  const changePreference = useCallback(
+    (patch: Parameters<typeof store.changePreference>[1]) => store.changePreference(surface, patch),
+    [store.changePreference, surface],
   );
   const applyAgentOptions = useCallback(
     (agent: string, options: ChatAgentOptions) => store.applyAgentOptions(surface, agent, options),
@@ -2514,7 +2521,7 @@ function useChatSurfaceController(
     setConfig,
     changePermissions,
     changeModel,
-    changeSendMode,
+    changePreference,
     canSteerLive: steersLive(tab),
     steerAvailable: canSteer(tab),
     applyAgentOptions,
