@@ -101,6 +101,34 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
         signal,
       ),
     ).toMatchObject({ decision: "continue", attempts: 2, question });
+    const mixed = JSON.stringify({
+      request: "Run mobile checkout locally and wait for a target before deployment",
+      checklist: [
+        { requirement: "Run mobile checkout" },
+        { requirement: "Deploy to a selected target" },
+      ],
+    });
+    const disputed = {
+      decision: "continue",
+      anchor: "mobile",
+      question,
+      assessments: [partial, { status: "blocked", evidence: "No target selected" }],
+    };
+    reviews.push(
+      disputed,
+      { ...disputed, independentItem: 2 },
+      { ...disputed, independentItem: 1 },
+    );
+    for (let n = 0; n < 2; n++)
+      expect(await supervise("claude", mixed, "claude", cwd, signal)).toMatchObject({
+        decision: "blocked",
+        remaining: "No target selected",
+        question: undefined,
+      });
+    expect(await supervise("claude", mixed, "claude", cwd, signal)).toMatchObject({
+      decision: "continue",
+      question,
+    });
     reviews.push(
       ...Array(2).fill({
         decision: "continue",
