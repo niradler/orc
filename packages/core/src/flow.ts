@@ -198,7 +198,13 @@ const LoopSchema = z.union([
     count: z.union([z.number().int().nonnegative(), z.strictObject({ var: z.string().min(1) })]),
   }),
   z.strictObject({ while: FlowConditionSchema }),
-  z.strictObject({ for_each: z.string().min(1) }),
+  z.strictObject({
+    for_each: fieldName,
+    max_parallel: z.number().int().min(1).max(32).optional(),
+    max_retries: z.number().int().min(0).max(20).optional(),
+    collect: fieldName.optional(),
+    retry_on: z.array(z.string().min(1)).min(1).optional(),
+  }),
 ]);
 
 export const FlowNodeSchema = z.strictObject({
@@ -252,6 +258,18 @@ export const FlowNodeSchema = z.strictObject({
   vars: z.record(z.string(), z.unknown()).optional(),
 });
 export type FlowNode = z.infer<typeof FlowNodeSchema>;
+
+export type CollectionLoop = Extract<NonNullable<FlowNode["loop"]>, { for_each: string }>;
+
+export function managesItems(loop: NonNullable<FlowNode["loop"]>): loop is CollectionLoop {
+  return (
+    "for_each" in loop &&
+    (loop.max_parallel !== undefined ||
+      loop.max_retries !== undefined ||
+      loop.collect !== undefined ||
+      loop.retry_on !== undefined)
+  );
+}
 
 export function reportVarsError(node: FlowNode | undefined, vars: unknown): string | null {
   if (!node?.output_schema) return null;
@@ -390,6 +408,40 @@ export function validateFlowGraph(def: FlowDefinition): FlowValidationIssue[] {
         )
       ) {
         issues.push({ path, message: "loop needs exactly two edges with outcomes body and done" });
+      }
+      if ("for_each" in node.loop) {
+        const source = node.loop.for_each;
+        const output = node.loop.collect ?? `${id}_results`;
+        const names = [source, `${id}_index`, `${id}_item`, `${id}_retry`, output];
+        if (new Set(names).size !== names.length)
+          issues.push({
+            path,
+            message: "Loop source, bindings and result must have distinct names",
+          });
+      }
+      if (managesItems(node.loop)) {
+        const body = outs.find(
+          (e) => e.when && "outcome" in e.when && e.when.outcome === "body",
+        )?.to;
+        const worker = body && def.nodes[body];
+        if (
+          !body ||
+          !worker ||
+          !["agent", "job", "subflow"].includes(worker.kind) ||
+          worker.join ||
+          worker.routing === "all" ||
+          worker.inputs?.resume_from !== undefined ||
+          incoming.get(body)?.length !== 1 ||
+          outgoing.get(body)?.some((e) => e.to !== id) ||
+          node.join ||
+          def.entry === body
+        ) {
+          issues.push({
+            path,
+            message:
+              "Collection body must be one dedicated agent, Job or subflow returning directly to the loop. Use a subflow for multiple steps.",
+          });
+        }
       }
       if ("while" in node.loop) {
         for (const referenced of visitsNodesIn(node.loop.while)) {

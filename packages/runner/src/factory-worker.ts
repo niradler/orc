@@ -83,6 +83,7 @@ async function runTurn(
   turn: Turn,
   native: string | undefined,
   reminder: boolean,
+  correction?: string,
 ) {
   const { id, host } = turn;
   const config = loadConfig();
@@ -185,7 +186,14 @@ async function runTurn(
           : "Agent working";
     let runtime = session.getRuntimeSessionId?.() ?? native;
     heartbeat(ctx, id, phase, activity(), runtime);
-    await session.send(redact(assignment(ctx, worker, turn, reminder)));
+    const prompt = assignment(ctx, worker, turn, reminder);
+    await session.send(
+      redact(
+        correction
+          ? `${prompt}\n\nThe last response was rejected. Correct it once. ${correction}`
+          : prompt,
+      ),
+    );
     let response = "";
     let problem = "";
     for await (const event of session.events()) {
@@ -193,6 +201,7 @@ async function runTurn(
       const providerId = session.getRuntimeSessionId?.();
       if (event.type === "result") {
         const tokens = resultUsageTokens(event.data.usage);
+        let charged = tokens;
         if (tokens) {
           const usage = event.data.usage as Record<string, unknown>;
           const count = (n: unknown) =>
@@ -206,7 +215,8 @@ async function runTurn(
             usage.totalTokens === undefined
               ? (read ?? 0) + (write ?? 0)
               : 0;
-          ctx.usage(tokens + extra);
+          charged = tokens + extra;
+          ctx.usage(charged);
           getSqlite()
             .query("UPDATE factory_usage SET cache_read=?,cache_write=? WHERE session_id=?")
             .run(read, write, id);
@@ -219,16 +229,31 @@ async function runTurn(
         if (ctx.token_limit !== null && !tokens)
           throw new Error("Provider returned no usage for a token-limited step");
         if (worker.assistant) {
-          const result = FactoryVerdictSchema.safeParse(JSON.parse(response));
-          if (!result.success) throw new Error("Assistant returned an invalid routing verdict");
-          const receipt = recordReport(
-            { ...result.data, run_id: ctx.run_id, node_run_id: ctx.step_id },
-            id,
-            true,
-          );
-          if (!receipt.ok) throw new Error(receipt.error);
+          let raw: unknown;
+          try {
+            raw = JSON.parse(response);
+          } catch {
+            raw = null;
+          }
+          const result = FactoryVerdictSchema.safeParse(raw);
+          const receipt = result.success
+            ? recordReport(
+                { ...result.data, run_id: ctx.run_id, node_run_id: ctx.step_id },
+                id,
+                true,
+              )
+            : {
+                ok: false as const,
+                correctable: true,
+                error: "Assistant returned an invalid routing verdict",
+              };
+          if (!receipt.ok) {
+            if (!ctx.node.output_schema || correction || reminder || !receipt.correctable)
+              throw new Error(receipt.error);
+            return { charged, error: receipt.error };
+          }
         }
-        return tokens;
+        return charged;
       }
       signal.throwIfAborted();
       if (event.type === "text" && worker.assistant)
@@ -298,7 +323,23 @@ export async function runFactoryWorker(ctx: FactoryContext): Promise<FactoryResu
     );
     let used: number;
     try {
-      used = await runTurn(ctx, worker, turn, native, reminder);
+      const result = await runTurn(ctx, worker, turn, native, reminder);
+      if (typeof result === "number") used = result;
+      else {
+        if (ctx.token_limit !== null && result.charged >= ctx.token_limit)
+          throw new Error("Token budget reached before schema correction");
+        const retry = bindTurn(
+          ctx,
+          worker.backend,
+          ctx.cwd,
+          worker.model,
+          worker.autoApprove,
+          "Schema correction requested",
+        );
+        const corrected = await runTurn(ctx, worker, retry, undefined, false, result.error);
+        if (typeof corrected !== "number") throw new Error(corrected.error);
+        used = result.charged + corrected;
+      }
     } catch (error) {
       if (worker.assistant || !(error instanceof AmbiguousStall)) throw error;
       const { diagnoseStall } = await import("./factory-diagnosis.js");

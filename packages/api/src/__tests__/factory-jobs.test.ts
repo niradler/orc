@@ -376,3 +376,59 @@ test("loop retries the same item after a Job failure and halts on exhausted visi
   expect(attempts(halted)).toEqual(Array(4).fill("failed"));
   expect(halted.steps.filter((s) => s.node_id === "next")).toHaveLength(1);
 }, 15000);
+
+test("collection Jobs receive isolated stdin, retry by index and publish only complete batches", async () => {
+  const job_id = await job("batch-item", {
+    command: `bun -e 'const {index,item,retry,fail}=JSON.parse(await Bun.stdin.text()); if(item!==["a","b","c"][index]||index===1&&(fail||retry===0))process.exit(1); console.log(item,retry)'`,
+  });
+  const flow_id = await save({
+    name: "batch-items",
+    entry: "next",
+    nodes: {
+      next: { kind: "gate", loop: { for_each: "rows", max_parallel: 2, max_retries: 1 } },
+      work: {
+        kind: "job",
+        job_id,
+        inputs: {
+          index: { var: "next_index" },
+          item: { var: "next_item" },
+          retry: { var: "next_retry" },
+          fail: { var: "fail" },
+        },
+      },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      { from: "next", to: "work", when: { outcome: "body" } },
+      { from: "work", to: "next", when: passed },
+      { from: "next", to: "done", when: { outcome: "done" } },
+    ],
+  });
+  for (const fail of [false, true]) {
+    const { id } = await post("/factory/runs", {
+      project_id,
+      flow_id,
+      key: `jobs-${fail}`,
+      input: { rows: ["a", "b", "c"], fail },
+    });
+    const run = await finish(id);
+    const state = JSON.parse(
+      getSqlite()
+        .query<{ state: string }, [string]>("SELECT state FROM factory_runs WHERE id=?")
+        .get(id)?.state ?? "{}",
+    );
+    if (fail) {
+      expect(run.status).toBe("halted");
+      expect(run.reason).toContain("item_failed:next:1:failed");
+      expect(state.vars.next_results).toBeUndefined();
+    } else {
+      expect(run.status).toBe("completed");
+      expect(run.steps.filter((s) => s.node_id === "work")).toHaveLength(4);
+      expect(
+        state.vars.next_results.map((r: { vars: { work_output: string } }) =>
+          r.vars.work_output.trim(),
+        ),
+      ).toEqual(["a 0", "b 1", "c 0"]);
+    }
+  }
+}, 15000);

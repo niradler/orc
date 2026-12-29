@@ -1691,3 +1691,50 @@ describe("recoverOrphanedTaskStatuses", () => {
     }
   });
 });
+
+test("parallel task reports bind to the right node run and publish only after both sessions finish", async () => {
+  const taskId = await makeTask({
+    flow_override: {
+      name: "task-batch",
+      entry: "next",
+      nodes: {
+        next: { kind: "gate", loop: { for_each: "rows", max_parallel: 2, collect: "results" } },
+        work: { kind: "agent", prompt: "Review", outcomes: ["ok"] },
+        done: { kind: "terminal", task_status: "done" },
+      },
+      edges: [
+        { from: "next", to: "work", when: { outcome: "body" } },
+        { from: "next", to: "done", when: { outcome: "done" } },
+        { from: "work", to: "next" },
+      ],
+    },
+  });
+  expect((await startFlowForTask(taskId, { vars: { rows: ["first", "second"] } })).ok).toBe(true);
+  const workers = nodeRuns(taskId)
+    .filter((r) => r.node_id === "work")
+    .sort((a, b) => a.attempt - b.attempt);
+  const [a, b] = workers;
+  if (!a || !b) throw Error("missing workers");
+  getSqlite()
+    .query("UPDATE flow_node_runs SET status='running' WHERE task_id=? AND node_id='work'")
+    .run(taskId);
+  const report = (worker: NodeRunRow) =>
+    reportNodeOutcome({
+      taskId,
+      nodeId: "work",
+      outcome: "ok",
+      reporter: { sessionId: null, nodeRunId: worker.id },
+      vars: { value: worker.attempt },
+    });
+  const initial = getLatestFlowRunForTask(taskId)?.vars;
+  expect((await reportNodeOutcome({ taskId, nodeId: "work", outcome: "ok" })).ok).toBe(false);
+  expect((await report(b)).ok).toBe(true);
+  expect((await report(a)).ok).toBe(true);
+  await finishNodeRun(b.id, null);
+  expect((await report(b)).ok).toBe(false);
+  expect(getLatestFlowRunForTask(taskId)?.vars).toEqual(initial);
+  await finishNodeRun(a.id, null);
+  expect(getLatestFlowRunForTask(taskId)?.vars.results).toEqual(
+    [1, 2].map((value) => ({ index: value - 1, outcome: "ok", attempts: 1, vars: { value } })),
+  );
+});

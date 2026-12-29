@@ -1,11 +1,12 @@
 import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
 import { FactoryReportSchema, FactoryVerdictSchema } from "@orcai/core/factory-report";
 import { declaredOutcomes, type FlowDefinition, reportVarsError } from "@orcai/core/flow";
+import { loopWriteError } from "@orcai/core/flow-engine";
 import { ulid } from "@orcai/core/ids";
 import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import { getSqlite } from "@orcai/db/client";
 
-export type AgentReceipt = { ok: true } | { ok: false; error: string };
+export type AgentReceipt = { ok: true } | { ok: false; error: string; correctable?: boolean };
 
 export function readReport(stepId: string): FactoryResult | null {
   const row = getSqlite()
@@ -34,10 +35,10 @@ export function recordReport(
     .transaction((): AgentReceipt => {
       const current = db
         .query<
-          { node_id: string; definition: string; report: string | null },
+          { node_id: string; definition: string; report: string | null; state: string },
           [string, string, string, number]
         >(
-          `SELECT s.node_id,r.definition,a.report FROM factory_steps s
+          `SELECT s.node_id,r.definition,r.state,a.report FROM factory_steps s
       JOIN factory_runs r ON r.id=s.run_id
       JOIN factory_agent_turns a ON a.step_id=s.id AND a.session_id=s.session_id
       JOIN gateway_sessions g ON g.id=a.session_id
@@ -54,8 +55,10 @@ export function recordReport(
         return { ok: false, error: `Report one of these outcomes: ${valid.join(", ")}` };
       if (def.nodes[current.node_id]?.require_summary && !result.summary?.trim())
         return { ok: false, error: "This step requires a nonblank summary" };
-      const error = reportVarsError(def.nodes[current.node_id], result.vars);
-      if (error) return { ok: false, error };
+      const error =
+        reportVarsError(def.nodes[current.node_id], result.vars) ??
+        loopWriteError(JSON.parse(current.state), result.vars);
+      if (error) return { ok: false, error, correctable: true };
       const report = JSON.stringify(result);
       if (redactRegisteredSecrets(report) !== report)
         return { ok: false, error: "Remove secrets before reporting" };
@@ -85,13 +88,13 @@ type Previous = {
 
 export function previousTurn(ctx: FactoryContext) {
   return getSqlite()
-    .query<Previous, [string, string]>(
+    .query<Previous, [string, string, string, number]>(
       `SELECT a.session_id,g.runtime_session_id,g.cwd,a.step_id,a.phase,a.diagnostic
     FROM factory_steps s JOIN factory_agent_turns a ON a.step_id=s.id
     JOIN gateway_sessions g ON g.id=a.session_id
-    WHERE s.run_id=? AND s.node_id=? ORDER BY s.attempt DESC,a.rowid DESC LIMIT 1`,
+    WHERE s.run_id=? AND s.node_id=? AND (s.id=? OR s.attempt<?) ORDER BY s.attempt DESC,a.rowid DESC LIMIT 1`,
     )
-    .get(ctx.run_id, ctx.node_id);
+    .get(ctx.run_id, ctx.node_id, ctx.step_id, ctx.attempt);
 }
 
 // Only reuse a finished classifier on a direct, serial handoff. The verifier

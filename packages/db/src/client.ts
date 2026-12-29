@@ -308,6 +308,7 @@ function setupDb(sqlite: Database): void {
       active TEXT,
       visits TEXT,
       joins TEXT,
+      loops TEXT,
       vars TEXT,
       node_executions INTEGER NOT NULL DEFAULT 0,
       paused_secs INTEGER NOT NULL DEFAULT 0,
@@ -509,6 +510,7 @@ function setupDb(sqlite: Database): void {
     // node collide with the retry's row and strand the run.
     "ALTER TABLE flow_node_runs ADD COLUMN retry INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE flow_node_runs ADD COLUMN command_owner_pid INTEGER",
+    "ALTER TABLE flow_runs ADD COLUMN loops TEXT",
     "ALTER TABLE flow_runs ADD COLUMN paused_secs INTEGER NOT NULL DEFAULT 0",
     "DROP INDEX IF EXISTS flow_node_runs_attempt_idx",
     "CREATE UNIQUE INDEX IF NOT EXISTS flow_node_runs_attempt_idx ON flow_node_runs(flow_run_id, node_id, attempt, retry)",

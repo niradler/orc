@@ -419,6 +419,7 @@ test("isolated Assistant classifies and diagnoses idle workers without MCP, appr
   const cfg = loadConfig().agent_loop;
   const idle = cfg.session_idle_timeout_minutes;
   const sessions: SessionOpts[] = [];
+  const replies: string[] = [];
   let release: () => void = () => {};
   registerBackend("claude", () => ({
     ...original,
@@ -436,9 +437,10 @@ test("isolated Assistant classifies and diagnoses idle workers without MCP, appr
           yield {
             type: "text",
             data:
-              sessions.length === 1
+              replies.shift() ??
+              (sessions.length === 1
                 ? '{"outcome":"blocked","summary":"Needs clarification"}'
-                : "Check the pending operation",
+                : "Check the pending operation"),
           };
           yield { type: "result", data: { usage: { total_tokens: 7 } } };
         },
@@ -473,6 +475,43 @@ test("isolated Assistant classifies and diagnoses idle workers without MCP, appr
       expect(opts.attentionContext).toBeUndefined();
     }
     expect(readFactoryReport(ctx.step_id)).toBeNull();
+    cfg.session_idle_timeout_minutes = idle;
+    function typed(id: string) {
+      const step = assignment(id);
+      step.node = freezeFactoryAgent(
+        {
+          kind: "agent",
+          agent: "$assistant",
+          outcomes: ["ok"],
+          output_schema: {
+            type: "object",
+            properties: { valid: { type: "boolean" } },
+            required: ["valid"],
+          },
+        },
+        "prj",
+      );
+      getSqlite()
+        .query("UPDATE factory_runs SET definition=? WHERE id=?")
+        .run(JSON.stringify({ nodes: { work: step.node } }), id);
+      return step;
+    }
+    const invalid = '{"outcome":"ok","vars":{"valid":1}}';
+    replies.push(invalid, '{"outcome":"ok","vars":{"valid":true}}');
+    const corrected = typed("correct-once");
+    expect((await executeFactoryAgent(corrected)).vars).toEqual({ valid: true });
+    expect(tokens).toBe(14);
+    expect(calls[1]?.prompt).toContain("Invalid vars.valid");
+    replies.push(invalid, invalid);
+    const rejected = typed("twice-invalid");
+    await expect(executeFactoryAgent(rejected)).rejects.toThrow("Invalid vars.valid");
+    expect(calls).toHaveLength(2);
+    expect(readFactoryReport(rejected.step_id)).toBeNull();
+    replies.push(invalid);
+    const spent = typed("spent-correction");
+    spent.token_limit = 7;
+    await expect(executeFactoryAgent(spent)).rejects.toThrow("Token budget");
+    expect(calls).toHaveLength(1);
   } finally {
     release();
     cfg.session_idle_timeout_minutes = idle;
@@ -639,3 +678,137 @@ test("saved document review loop corrects invalid reports and checks exact cover
   expect(gap.steps.find((s) => s.node_id === "verify")?.outcome).toBe("failed");
   expect(gap.steps.some((s) => s.node_id === "done")).toBe(false);
 });
+
+test("a saved flow plans a batch, runs two isolated reviews, retries one and verifies ordered coverage", async () => {
+  calls.length = 0;
+  const rows = [
+    { file: "a.md", heading: "Scope", text: "Scope" },
+    { file: "b.md", heading: "Links", text: "Other" },
+    { file: "c.md", heading: "History", text: "History" },
+  ];
+  async function job(name: string, script: string) {
+    const response = await req(app, "POST", "/jobs", {
+      project_id: "prj",
+      name,
+      enabled: true,
+      trigger_type: "manual",
+      command: `bun -e '${script}'`,
+    });
+    expect(response.ok).toBe(true);
+    return (await response.json()).id;
+  }
+  const plan = await job(
+    "plan-batch",
+    "const {docs}=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify(docs))",
+  );
+  const verify = await job(
+    "verify-batch",
+    "const {plan,results}=JSON.parse(await Bun.stdin.text());const rows=JSON.parse(plan);if(results.length!==rows.length || !rows.every((r,i)=>results[i].index===i && results[i].vars.file===r.file && results[i].vars.present===r.text.includes(r.heading)))process.exit(1); console.log(JSON.stringify(results))",
+  );
+  const definition = {
+    name: "batch-review",
+    entry: "plan",
+    limits: { max_parallel: 2, reset_on_revisit: false },
+    nodes: {
+      plan: { kind: "job", job_id: plan, inputs: { docs: rows } },
+      next: {
+        kind: "gate",
+        loop: { for_each: "plan_output", max_parallel: 2, max_retries: 1, collect: "reports" },
+      },
+      review: {
+        kind: "agent",
+        backend,
+        prompt: "Check the requested heading in next_item.",
+        outcomes: ["reviewed", "failed"],
+        output_schema: {
+          type: "object",
+          properties: { file: { type: "string" }, present: { type: "boolean" } },
+          required: ["file", "present"],
+        },
+      },
+      verify: {
+        kind: "job",
+        job_id: verify,
+        inputs: { plan: { var: "plan_output" }, results: { var: "reports" } },
+      },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      { from: "plan", to: "next", when: { outcome: "passed" } },
+      { from: "next", to: "review", when: { outcome: "body" } },
+      { from: "review", to: "next" },
+      { from: "next", to: "verify", when: { outcome: "done" } },
+      { from: "verify", to: "done", when: { outcome: "passed" } },
+    ],
+  };
+  const draft = await post("drafts", { project_id: "prj", definition });
+  expect(draft.errors).toEqual([]);
+  const flow = await post(`drafts/${draft.id}/save`, {});
+  const started = await post("runs", { project_id: "prj", flow_id: flow.id, key: "ordered" });
+  const first = Promise.withResolvers<void>();
+  const visits: string[] = [];
+  let live = 0,
+    peak = 0;
+  handler = async (id) => {
+    const call = calls.find((c) => c.id === id);
+    const context = call?.prompt.split("\n").find((line) => line.startsWith('{"project":'));
+    if (!context) throw Error("Missing assignment");
+    const { vars, handoffs } = JSON.parse(context);
+    expect(call?.native).toBeUndefined();
+    expect(handoffs).toEqual([]);
+    expect(vars.plan_output).toBeUndefined();
+    expect(vars.reports).toBeUndefined();
+    const { next_index: index, next_item: row, next_retry: retry } = vars;
+    expect(row).toEqual(rows[index]);
+    peak = Math.max(peak, ++live);
+    try {
+      if (index === 0) await first.promise;
+      const step = getSqlite()
+        .query<{ id: string }, [string]>("SELECT id FROM factory_steps WHERE session_id=?")
+        .get(id);
+      if (!step) throw Error("Missing step");
+      const submit = (outcome: string, vars: unknown) =>
+        executeTool(
+          "flow_report",
+          { run_id: started.id, node_run_id: step.id, outcome, vars },
+          { agentSessionId: id },
+        );
+      const report = { file: row.file, present: row.text.includes(row.heading) };
+      expect(await submit("reviewed", { ...report, plan_output: "[]" })).toContain(
+        "protected_loop_input",
+      );
+      expect(await submit("reviewed", { file: row.file })).toContain("Invalid vars.present");
+      expect(await submit(index === 1 && retry === 0 ? "failed" : "reviewed", report)).toStartWith(
+        "Saved",
+      );
+      visits.push(`${index}:${retry}`);
+      if (index === 2) first.resolve();
+    } finally {
+      live--;
+    }
+  };
+  const cfg = loadConfig().agent_loop;
+  const before = cfg.max_workers;
+  cfg.max_workers = 3;
+  try {
+    for (let i = 0; i < 300; i++) {
+      await drainFactory();
+      const state = await (await req(app, "GET", `/factory/runs/${started.id}`)).json<FactoryRun>();
+      if (state.status !== "running") {
+        expect(state.reason).toBeNull();
+        expect(state.status).toBe("completed");
+        expect(peak).toBe(2);
+        expect(visits).toEqual(["1:0", "1:1", "2:0", "0:0"]);
+        expect(state.steps.filter((s) => s.node_id === "verify").map((s) => s.outcome)).toEqual([
+          "passed",
+        ]);
+        return;
+      }
+      await Bun.sleep(10);
+    }
+    throw Error(`No progress: ${visits}`);
+  } finally {
+    first.resolve();
+    cfg.max_workers = before;
+  }
+}, 10000);

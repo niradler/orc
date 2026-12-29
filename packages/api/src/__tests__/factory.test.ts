@@ -354,3 +354,70 @@ test("a flow gate asks in plain words and names its flow", async () => {
       .get(request?.id ?? ""),
   ).toEqual({ body: "Flow qa-review" });
 });
+
+test("collection subflows resume after restart without replaying a completed item", async () => {
+  const flow_id = await save({
+    name: "item-decision",
+    entry: "ask",
+    nodes: { ask: { kind: "human", prompt: "Accept?" }, done },
+    edges: [edge("ask", "done", "approve")],
+  });
+  const parent = await save({
+    name: "batch-decisions",
+    entry: "next",
+    nodes: {
+      next: { kind: "gate", loop: { for_each: "rows", max_parallel: 2, collect: "results" } },
+      sub: { kind: "subflow", flow_id },
+      done,
+    },
+    edges: [
+      edge("next", "sub", "body"),
+      edge("next", "done", "done"),
+      edge("sub", "next", "passed"),
+    ],
+  });
+  const rows = ["first", "second", "third"];
+  const run = await post("runs", {
+    project_id,
+    flow_id: parent,
+    key: "batch-decisions",
+    input: { rows },
+  });
+  const state = (id: string) =>
+    JSON.parse(
+      getSqlite()
+        .query<{ state: string }, [string]>("SELECT state FROM factory_runs WHERE id=?")
+        .get(id)?.state ?? "{}",
+    );
+  const children = async () =>
+    (await view(run.id)).steps
+      .filter((s) => s.node_id === "sub")
+      .sort((a, b) => a.attempt - b.attempt)
+      .map((s) => s.child_id);
+  async function approve(index: number) {
+    const id = (await children())[index];
+    if (!id) throw Error("missing child");
+    expect(state(id).vars.next_item).toBe(rows[index]);
+    expect(state(id).vars.rows).toBeUndefined();
+    await post(`runs/${id}/answer`, { step_id: (await view(id)).steps[0]?.id, outcome: "approve" });
+    await drainFactory();
+  }
+  await drainFactory();
+  expect(await children()).toHaveLength(2);
+  await approve(1);
+  const launched = await children();
+  expect(launched).toHaveLength(3);
+  expect(state(run.id).vars.results).toBeUndefined();
+  closeDb();
+  await drainFactory();
+  expect(await children()).toEqual(launched);
+  await approve(2);
+  await approve(0);
+  expect((await view(run.id)).status).toBe("completed");
+  expect(await children()).toEqual(launched);
+  expect(
+    state(run.id).vars.results.map(
+      (r: { vars: { sub_result: { next_item: string } } }) => r.vars.sub_result.next_item,
+    ),
+  ).toEqual(rows);
+});

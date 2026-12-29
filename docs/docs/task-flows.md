@@ -71,9 +71,32 @@ Choose one `loop` setting. Keep the two gate edges and return the last step of t
 
 The gate named `next` sets `next_index` and, for a collection, `next_item`. A script Job can receive both on stdin with `"inputs":{"index":{"var":"next_index"},"item":{"var":"next_item"}}`. Keep these names reserved. The gate clears them on `done`. A zero count or empty array skips the body. A missing or malformed count or collection halts the run. Check the source variable and ensure JSON output is complete and free of log lines.
 
-Iterations run sequentially. The gate reads the current input on every visit and uses its visit count across the whole run. Keep the collection stable and use a separate gate for each independent loop. Include the final check in `max_visits` and the flow execution limit. Two passes with one body step cost five executions. A limit stops the run even if a while condition stays true.
+By default, passes run sequentially and share variables. A collection takes a snapshot when the loop starts. Workers cannot replace the source array or the loop bindings. Returning directly to an enclosing gate discards the inner cursor. A completed inner loop starts at zero on the next outer pass. Visit and execution limits still apply across all passes.
 
-To retry the **same item**, route a failed body step back to itself. Return to the gate only when the item is finished. Set `max_visits` on the retried step to bound total attempts across all items. Use a subflow for an independent retry budget per item.
+### Process a collection in parallel
+
+In a saved flow, give the gate a window size and a name for the collected results. For example, use the following gate named `next` after a Job named `plan` that prints a JSON array.
+
+```json
+{
+  "kind": "gate",
+  "loop": {
+    "for_each": "plan_output",
+    "max_parallel": 3,
+    "max_retries": 1,
+    "collect": "reports"
+  }
+}
+```
+
+Connect `body` to one dedicated agent, script Job or subflow. Route all its outcomes directly back to the gate. For multiple steps per item, use a subflow. Connect `done` to a verification Job with `"inputs":{"plan":{"var":"plan_output"},"reports":{"var":"reports"}}`. Compare each report with its original item by index before using the results.
+
+Adding any of `max_parallel`, `max_retries`, `retry_on` or `collect` selects this mode. Each worker gets the starting variables except the source and result, plus `next_item`, `next_index` and zero-based `next_retry`. Agent sessions start fresh. Files and external resources can still be shared. Use independent paths for writes.
+
+- Set `max_parallel` from 1 to 32 (default 1). The flow's parallel limit and available workers can reduce concurrency.
+- Set `max_retries` from 0 to 20 (default 0). A reported `failed` or `timeout` retries only that index. Add outcomes such as `"retry_on":["revise"]` to retry them too. Exhaustion halts the run. Only retry work that is safe to repeat. Infrastructure failures can still stop the run. Inspect uncertain effects before continuing.
+- After every item succeeds, `reports` contains one record per input, in order, such as `{"index":0,"attempts":2,"outcome":"reviewed","vars":{"accepted":true}}`. The default result name is `next_results`. An empty plan produces `[]`. Partial results stay private until completion.
+- Budget one gate visit and one worker execution per item, one final gate check and one execution per retry. Include other steps in `limits.max_node_executions` (default 24, maximum 500). Set `max_visits` high enough for repeated passes.
 
 ### Require structured agent output
 

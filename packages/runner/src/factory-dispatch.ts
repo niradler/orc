@@ -4,6 +4,7 @@ import { isProcessAlive } from "@orcai/core/daemon-runtime";
 import { execHostFor, hostExec, hostPlatform } from "@orcai/core/exec-host";
 import type { FactoryContext, FactoryFlow, FactoryResult } from "@orcai/core/factory";
 import { declaredOutcomes, type FlowDefinition } from "@orcai/core/flow";
+import { itemForVisit, varsForVisit } from "@orcai/core/flow-engine";
 import { ulid } from "@orcai/core/ids";
 import { jobShellArgv } from "@orcai/core/job-settings";
 import { createLogger } from "@orcai/core/logger";
@@ -187,6 +188,8 @@ async function execute(s: StepRow, controller: AbortController, channel?: Channe
     const cwd = await getWorkspace(row);
     controller.signal.throwIfAborted();
     if (stepRow(s.id).lease !== s.lease) return;
+    const state = runState(row, nowSecs());
+    const item = itemForVisit(state, s.node_id, s.attempt);
     const ctx: FactoryContext = {
       run_id: row.id,
       step_id: s.id,
@@ -195,11 +198,16 @@ async function execute(s: StepRow, controller: AbortController, channel?: Channe
       task_id: s.task_id,
       node:
         node.kind === "agent"
-          ? { ...node, reset_on_revisit: node.reset_on_revisit ?? def.limits.reset_on_revisit }
+          ? {
+              ...node,
+              reset_on_revisit: item
+                ? true
+                : (node.reset_on_revisit ?? def.limits.reset_on_revisit),
+            }
           : node,
       attempt: s.attempt,
-      vars: runState(row, nowSecs()).vars,
-      history: viewRun(row.id).steps,
+      vars: varsForVisit(state, s.node_id, s.attempt, node),
+      history: item ? [] : viewRun(row.id).steps,
       cwd,
       signal: controller.signal,
       token_limit: remainingTokens(runRow(row.id)),
@@ -354,7 +362,7 @@ function inline(row: RunRow, def: FlowDefinition, s: StepRow, now: number, effec
       child,
       {
         origin: `child:${s.id}`,
-        input: runState(row, now).vars,
+        input: varsForVisit(runState(row, now), s.node_id, s.attempt, node),
         taskId: s.task_id,
         parent: row,
         cwd: row.cwd,
