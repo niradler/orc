@@ -127,6 +127,20 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
       question: "Run the refund check.",
       attempts: 2,
     });
+    reviews.push({
+      decision: "continue",
+      dispositions: [
+        { item: "Refund", disposition: "action" },
+        { disposition: "human", reason: "Owner only" },
+      ],
+      anchor: "Refund",
+      question: "Run the refund check.",
+    });
+    expect(await supervise("claude", disclosed, "claude", cwd, signal)).toMatchObject({
+      decision: "continue",
+      dispositions,
+      question: "Run the refund check.",
+    });
     reviews.push({ decision: "blocked", dispositions: ["human"] });
     expect(
       await supervise(
