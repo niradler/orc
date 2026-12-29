@@ -4492,6 +4492,7 @@ async function beginTurn(
     cancelWatch(thread);
     thread.supervision.status = "paused";
   }
+  const priorAssignment = thread.supervision;
   if (setup.supervision) thread.supervision = setup.supervision;
   if (!setup.background)
     thread.messages.push({
@@ -4654,7 +4655,7 @@ async function beginTurn(
       }
       await emit({ type: "system_status", text: "Supervisor is preparing the request…" });
       try {
-        await prepareSupervision(thread, state, controller.signal, mock);
+        await prepareSupervision(thread, state, controller.signal, mock, priorAssignment);
         if (!stopped && thread.config.supervisor && state.guidance) {
           await emit({ type: "system_status", text: `Supervisor · ${state.guidance}` });
         }

@@ -48,6 +48,22 @@ async function final(id: string) {
   return chat;
 }
 
+test("a completion question carries the assignment across compaction without rewriting the worker message", async () => {
+  const request = "Run the checkout tests.";
+  const id = await send(request);
+  await final(id);
+  await send("/compact", id);
+  const question = "Did all checkout tests run?";
+  await send(question, id);
+  const chat = await final(id);
+  expect(chat.supervision?.request).toContain(request);
+  expect(chat.supervision?.request).toContain(question);
+  expect(chat.messages.at(-2)?.content).toBe(question);
+  expect(chat.supervision?.questions).toEqual([]);
+  await send("Cancel checkout. Only explain invoices.", id);
+  expect((await final(id)).supervision?.request).toBe("Cancel checkout. Only explain invoices.");
+});
+
 test("Supervisor retains its assignment over compaction and enforces the saved limit", async () => {
   const id = await send("Repeatedly defer checkout.", undefined, 1);
   const chat = await final(id);

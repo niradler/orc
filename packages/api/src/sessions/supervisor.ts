@@ -162,6 +162,7 @@ async function evaluate(
   answer: ChatMessage | undefined,
   signal: AbortSignal,
   mock: boolean,
+  previous?: Supervision,
 ) {
   const agent = thread.config.agent;
   if (agent !== "codex" && agent !== "claude") return null;
@@ -231,6 +232,12 @@ async function evaluate(
   const input = redactRegisteredSecrets(
     JSON.stringify({
       request: state.request,
+      previousAssignment: previous && {
+        request: previous.request,
+        checklist: previous.checklist,
+        progress: previous.progress,
+        remaining: previous.remaining,
+      },
       checklist: state.checklist,
       progress: state.progress,
       remaining: state.remaining,
@@ -276,6 +283,7 @@ function mockResponse(
     return {
       ...usage,
       decision: "prepare",
+      continues: state.request === "Did all checkout tests run?",
       criteria: [state.request.slice(0, 180)],
       guidance: "Verify the requested outcome and report the evidence.",
     };
@@ -315,10 +323,21 @@ export async function prepareSupervision(
   state: Supervision,
   signal: AbortSignal,
   mock: boolean,
+  prior?: Supervision,
 ) {
-  const result = await evaluate(thread, state, undefined, signal, mock);
+  // Never splice a clipped instruction into a new assignment. A pause ends continuity.
+  const combined = prior && `${prior.request}\n\nLatest user message: ${state.request}`;
+  const previous =
+    combined && combined.length <= 3000 && prior?.status !== "paused" ? prior : undefined;
+  const result = await evaluate(thread, state, undefined, signal, mock, previous);
   if (result?.decision !== "prepare") state.status = "unavailable";
   else {
+    if (previous && combined && result.continues) {
+      state.request = combined;
+      state.evidence = previous.evidence;
+      state.progress = previous.progress;
+      state.checklist = previous.checklist;
+    }
     state.guidance = result.guidance;
     if (result.criteria?.length)
       state.checklist = [...new Set(result.criteria)].map((requirement) => ({
