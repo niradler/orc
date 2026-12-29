@@ -292,6 +292,7 @@ const sessionGrants = new Map<string, Set<string>>();
 type ChatFrame = string | Extract<ChatEvent, { type: "text" }>;
 interface ChatRun {
   supervisorController?: AbortController | undefined;
+  userMessageQueued?: boolean;
   desktopClientId?: string | undefined;
   session: AgentSession | null;
   permissions: Map<string, string>;
@@ -1959,6 +1960,7 @@ async function steerRun(
         run.thread.messages = run.thread.messages.filter((entry) => entry.id !== requestId);
         if (sealed) run.unsealAssistant?.(sealed, requestId);
         run.steering.delete(requestId);
+        if (!origin || origin.kind === "human") run.userMessageQueued = true;
         saveDelivery();
         // Reattaching clients must not replay the rolled-back interjection.
         publishThreadSnapshot(run);
@@ -2009,7 +2011,12 @@ app.openapi(
     },
   }),
   (c) => {
-    runs.get(c.req.valid("param").id)?.supervisorController?.abort("queued");
+    const run = runs.get(c.req.valid("param").id);
+    if (run?.supervisorController) {
+      // A refused steer can already have aborted the review before queue fallback.
+      run.userMessageQueued = true;
+      run.supervisorController.abort();
+    }
     return c.json({ ok: true });
   },
 );
@@ -5542,12 +5549,7 @@ async function beginTurn(
             : (review?.record.decision ?? "paused");
         // Yielding to a queued question is not an explicit pause. Let the
         // next preparation decide if the user is continuing the assignment.
-        if (
-          !review &&
-          !stopped &&
-          thread.config.supervisor &&
-          controller.signal.reason === "queued"
-        )
+        if (!review && !stopped && thread.config.supervisor && run.userMessageQueued)
           state.status = "waiting";
         thread.supervision = state;
       }

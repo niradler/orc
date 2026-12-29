@@ -219,6 +219,7 @@ test("simultaneous replies keep their text across tab switches without rewriting
   page,
 }) => {
   const first = fixtureThread(crypto.randomUUID(), "First stream");
+  first.config.supervisor = true;
   const second = fixtureThread(crypto.randomUUID(), "Second stream");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(
@@ -302,7 +303,9 @@ test("simultaneous replies keep their text across tab switches without rewriting
     mimeType: "text/plain",
     buffer: Buffer.from("next draft"),
   });
+  const yielded = page.waitForResponse(`**/api/chat/runs/${first.id}/yield`);
   await refused.fulfill({ status: 409, json: { error: "Queue instead" } });
+  expect((await yielded).ok()).toBe(true);
   await expect(page.getByTestId("chat-queued-message")).toHaveCount(1);
   await expect(page.getByTestId("chat-attachments")).toContainText("next.txt");
   await page.getByTestId("chat-remove-attachment").click();
