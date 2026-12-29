@@ -25167,6 +25167,15 @@ export interface paths {
                             status: string;
                             path: string[];
                             reason: string | null;
+                            executions: number;
+                            loops: {
+                                gate: string;
+                                total: number | null;
+                                parallel: number;
+                                base: number | null;
+                                retries: number;
+                                remaining: number;
+                            }[];
                         };
                     };
                 };
@@ -25221,6 +25230,13 @@ export interface paths {
                                 reason: string | null;
                                 tokens: number;
                                 steps: {
+                                    loop?: {
+                                        gate: string;
+                                        first_visit: number;
+                                        index: number;
+                                        retry: number;
+                                        total: number | null;
+                                    };
                                     id: string;
                                     node_id: string;
                                     status: string;
@@ -25299,6 +25315,13 @@ export interface paths {
                             reason: string | null;
                             tokens: number;
                             steps: {
+                                loop?: {
+                                    gate: string;
+                                    first_visit: number;
+                                    index: number;
+                                    retry: number;
+                                    total: number | null;
+                                };
                                 id: string;
                                 node_id: string;
                                 status: string;
@@ -25373,6 +25396,13 @@ export interface paths {
                             reason: string | null;
                             tokens: number;
                             steps: {
+                                loop?: {
+                                    gate: string;
+                                    first_visit: number;
+                                    index: number;
+                                    retry: number;
+                                    total: number | null;
+                                };
                                 id: string;
                                 node_id: string;
                                 status: string;
@@ -25459,6 +25489,13 @@ export interface paths {
                             reason: string | null;
                             tokens: number;
                             steps: {
+                                loop?: {
+                                    gate: string;
+                                    first_visit: number;
+                                    index: number;
+                                    retry: number;
+                                    total: number | null;
+                                };
                                 id: string;
                                 node_id: string;
                                 status: string;
@@ -25535,6 +25572,13 @@ export interface paths {
                             reason: string | null;
                             tokens: number;
                             steps: {
+                                loop?: {
+                                    gate: string;
+                                    first_visit: number;
+                                    index: number;
+                                    retry: number;
+                                    total: number | null;
+                                };
                                 id: string;
                                 node_id: string;
                                 status: string;
@@ -38183,6 +38227,13 @@ export interface components {
             nodes: components["schemas"]["FlowNodeRun"][];
         } | null;
         FlowNodeRun: {
+            loop?: {
+                gate: string;
+                first_visit: number;
+                index: number;
+                retry: number;
+                total: number | null;
+            };
             node_id: string;
             node_kind: string;
             attempt: number;

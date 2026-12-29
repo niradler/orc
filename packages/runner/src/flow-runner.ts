@@ -14,7 +14,13 @@ import {
   hostPlatform,
   resolveExecHost,
 } from "@orcai/core/exec-host";
-import type { FlowCondition, FlowDefinition, FlowNode, NumericOperand } from "@orcai/core/flow";
+import type {
+  FlowCondition,
+  FlowDefinition,
+  FlowNode,
+  LoopPosition,
+  NumericOperand,
+} from "@orcai/core/flow";
 import {
   declaredOutcomes,
   reportVarsError,
@@ -27,12 +33,13 @@ import {
   checkFlowTimeout,
   describeHalt,
   exhaustTokenBudget,
-  gateOutcome,
+  gateVisit,
   interruptCommand,
   itemForVisit,
   loopWriteError,
   startFlow,
   varsForVisit,
+  workerPosition,
 } from "@orcai/core/flow-engine";
 import { resolveFlowForTask } from "@orcai/core/flow-service";
 import { GOAL_TOKENS_VAR } from "@orcai/core/goal";
@@ -736,12 +743,12 @@ function recordPassiveVisits(
       continue;
     const previous = before[nodeId] ?? 0;
     for (let attempt = previous + 1; attempt <= count; attempt++) {
-      const outcome = gateOutcome(step, nodeId, attempt);
+      const { outcome, position } = gateVisit(step, nodeId, attempt);
       sqlite
         .query(
           `INSERT INTO flow_node_runs
-               (id, flow_run_id, task_id, node_id, node_kind, attempt, status, outcome, started_at, ended_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch(), unixepoch()) ON CONFLICT(flow_run_id, node_id, attempt, retry) DO NOTHING`,
+               (id, flow_run_id, task_id, node_id, node_kind, attempt, status, outcome, started_at, ended_at,loop_position)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch(), unixepoch(),?) ON CONFLICT(flow_run_id, node_id, attempt, retry) DO NOTHING`,
         )
         .run(
           ulid(),
@@ -752,6 +759,7 @@ function recordPassiveVisits(
           attempt,
           outcome === "invalid" ? "failed" : "succeeded",
           outcome,
+          position ? JSON.stringify(position) : null,
         );
     }
   }
@@ -811,12 +819,13 @@ function applyAction(
       if (!node) return;
       const isHuman = node.kind === "human";
       const nodeRunId = ulid();
+      const position = workerPosition(state, action.nodeId, action.attempt);
       try {
         sqlite
           .query(
             `INSERT INTO flow_node_runs
-               (id, flow_run_id, task_id, node_id, node_kind, attempt, status, skill_name, resume_session, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())`,
+               (id, flow_run_id, task_id, node_id, node_kind, attempt, status, skill_name, resume_session, created_at,loop_position)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch(),?)`,
           )
           .run(
             nodeRunId,
@@ -828,6 +837,7 @@ function applyAction(
             isHuman ? "awaiting_human" : "pending",
             nodeSkillName(node, task) ?? null,
             action.resume ? 1 : 0,
+            position ? JSON.stringify(position) : null,
           );
       } catch (err) {
         // Unique on (run, node, attempt): an existing row means this step is
@@ -2035,12 +2045,17 @@ function finishNodeRunUnlocked(
   // `on_error` instead would silently discard the verdict and, on orc-default,
   // block the task. The failure is still recorded on the row for the ledger.
   const errored = failure !== null && !outcome;
-  const failed = errored || (row.node_kind === "command" && outcome !== "passed");
+  const missingReport = !outcome && !!itemForVisit(loaded.state, row.node_id, row.attempt);
+  const failed = errored || missingReport || (row.node_kind === "command" && outcome !== "passed");
   sqlite
     .query(
       "UPDATE flow_node_runs SET status = ?, error = COALESCE(?, error), ended_at = unixepoch() WHERE id = ?",
     )
-    .run(failed ? "failed" : "succeeded", failure, nodeRunId);
+    .run(
+      failed ? "failed" : "succeeded",
+      failure ?? (missingReport ? "No item report received" : null),
+      nodeRunId,
+    );
   if (failure && outcome) {
     logger.warn(
       `Node ${row.node_id} reported "${outcome}" before failing (${failure}); routing on the reported outcome`,
@@ -2271,8 +2286,8 @@ async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean>
     sqlite
       .query(
         `INSERT INTO flow_node_runs
-           (id, flow_run_id, task_id, node_id, node_kind, attempt, retry, status, skill_name, resume_session, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, unixepoch())`,
+           (id, flow_run_id, task_id, node_id, node_kind, attempt, retry, status, skill_name, resume_session, created_at,loop_position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, unixepoch(),(SELECT loop_position FROM flow_node_runs WHERE id=?))`,
       )
       .run(
         ulid(),
@@ -2284,6 +2299,7 @@ async function retryNodeRun(nodeRunId: string, reason: string): Promise<boolean>
         nextRetry,
         row.skill_name,
         resumable ? 1 : 0,
+        nodeRunId,
       );
     return { row, nextRetry };
   })();
@@ -3094,6 +3110,7 @@ export type FlowRunView = {
   ended_at: number | null;
   definition: FlowDefinition | null;
   nodes: {
+    loop?: LoopPosition;
     node_id: string;
     node_kind: string;
     attempt: number;
@@ -3126,17 +3143,20 @@ export function getFlowRunView(flowRunId: string): FlowRunView | null {
   const nodes = (
     getSqlite()
       .query(
-        `SELECT fnr.node_id, fnr.node_kind, fnr.attempt, fnr.retry, fnr.status, fnr.outcome,
+        `SELECT fnr.loop_position,fnr.node_id, fnr.node_kind, fnr.attempt, fnr.retry, fnr.status, fnr.outcome,
                 fnr.summary, fnr.error, fnr.gateway_session_id, gs.cwd, fnr.created_at,
                 fnr.started_at, fnr.ended_at
          FROM flow_node_runs fnr LEFT JOIN gateway_sessions gs ON gs.id = fnr.gateway_session_id
-         WHERE fnr.flow_run_id = ? ORDER BY fnr.created_at ASC`,
+         WHERE fnr.flow_run_id = ? ORDER BY fnr.created_at ASC,fnr.rowid ASC`,
       )
-      .all(flowRunId) as Omit<FlowRunView["nodes"][number], "worktree_branch">[]
-  ).map((node) => {
+      .all(flowRunId) as (Omit<FlowRunView["nodes"][number], "worktree_branch"> & {
+      loop_position: string | null;
+    })[]
+  ).map(({ loop_position, ...node }) => {
     const name = node.cwd?.match(/[\\/]\.orc[\\/]worktrees[\\/]([^\\/]+)/)?.[1];
     return {
       ...node,
+      ...(loop_position ? { loop: JSON.parse(loop_position) } : {}),
       worktree_branch: name?.startsWith(`${row.task_id}-`) ? `orc/task/${name}` : null,
     };
   });

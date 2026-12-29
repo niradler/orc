@@ -82,8 +82,8 @@ test("should inject ports only for a configured project and key a worktree subfo
   expect(workspaceEnvironmentByPath(getSqlite(), sub)).toBeNull();
   rmSync(worktree, { recursive: true, force: true });
 });
-test("should preserve failed, opted-out, dirty, ignored-file and newly committed worktrees", async () => {
-  for (const scenario of ["failed", "opted-out", "dirty", "ignored", "commit"]) {
+for (const scenario of ["failed", "opted-out", "dirty", "ignored", "commit"]) {
+  test(`should retain the job worktree for the ${scenario} scenario`, async () => {
     const workspace = await prepareJobWorkspace({ kind: "local" }, repository, scenario, {
       mode: "worktree",
       base_ref: "HEAD",
@@ -98,5 +98,5 @@ test("should preserve failed, opted-out, dirty, ignored-file and newly committed
     }
     expect(await workspace.cleanup(scenario !== "failed")).toContain("retained");
     expect(existsSync(workspace.cwd)).toBe(true);
-  }
-});
+  });
+}

@@ -26,6 +26,8 @@ Open a run and select **Full screen** in the graph toolbar to see every branch. 
 
 On a saved flow run, choose **Log** to see visits in order. Select a visit to inspect its status, outcome and recorded summary. On a task, use the ledger below the graph or **Log** in full screen. **Open session** appears when ORC recorded a session for that visit. Select an earlier visit to inspect its own session.
 
+Expand the loop below the graph to see each pass or item. Select a row to inspect that visit’s outcome, linked session or child run when available. A retry adds a row for the same item. The progress count uses each item once. While loops show completed passes without a fixed total. Runs recorded before ORC stored loop positions still have their original ledger.
+
 ## Answer a review request
 
 In the task's **Flow** ledger, select a visit to see its node details. After rework, compare the outcomes and summaries, then choose the **Open session** arrow at the top right of the visit or retry you want. The transcript opens read-only and leaves the human decision pending.
@@ -38,7 +40,7 @@ Read the current step and inspect the patch and test result. Select an outcome, 
 
 For reusable work, open **Library → Flows → Templates** in a project with a workspace. Pick **Wiki Curator** to draft a cited amendment or **Project Report** to summarize updates and blockers. Name the copy, preview the steps and simulate the outcomes. Saving creates a revision. It doesn’t start a run.
 
-Open the saved copy, supply evidence and run it. Simulation checks routing only. Read the result and verify its sources before publishing. You can also ask [Assistant](./assistant.md) to adapt a copy.
+Open the saved copy, supply evidence and run it. Simulation checks routing and estimates loop executions without running workers. Read the result and verify its sources before publishing. You can also ask [Assistant](./assistant.md) to adapt a copy.
 
 > Clone Wiki Curator for shop. Require a link to the regression test before recommending any change to the checkout guide. Show me the revision before scheduling anything.
 
@@ -66,6 +68,10 @@ Use this definition with [flow_preview](./mcp.md#saved-flow-tools). Simulate it 
   ]
 }
 ```
+
+In the draft, select a loop gate to read its settings. Choose **Simulate**, enter a JSON object under **Sample inputs** and choose **Apply and restart**. For a collection named `rows`, try `{"rows":["Setup","Usage"]}` and then `{"rows":[]}`. If a Job normally creates the collection, supply its output variable here. Choose each worker outcome to follow the route.
+
+The simulation shows executions used so far against the run limit. For a fixed number of passes with one step returning directly to the gate, it estimates the loop cost and any extra retries. A warning appears if the loop could exceed the remaining run budget. Include later steps when setting that budget. For a while condition or a multi-step body, follow the trace to see the actual number of simulated executions.
 
 Choose one `loop` setting. Keep the two gate edges and return the last step of the body to the gate. Route a body step directly to another destination to exit early.
 

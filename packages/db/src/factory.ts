@@ -33,7 +33,7 @@ export function installFactory(db: Database) {
  node_id TEXT NOT NULL, kind TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL,
  reason TEXT, session_id TEXT, outcome TEXT, summary TEXT, evidence TEXT NOT NULL DEFAULT '[]',
  tokens INTEGER NOT NULL DEFAULT 0, started_at INTEGER, ended_at INTEGER,
- due INTEGER, owner INTEGER, lease TEXT, child_id TEXT, receipt TEXT,
+ due INTEGER, owner INTEGER, lease TEXT, child_id TEXT, receipt TEXT, loop_position TEXT,
  UNIQUE(run_id,node_id,attempt));
  CREATE INDEX IF NOT EXISTS factory_queue ON factory_steps(status,due);
  CREATE TABLE IF NOT EXISTS factory_agent_turns (
@@ -72,6 +72,10 @@ export function installFactory(db: Database) {
  received INTEGER NOT NULL, run_id TEXT REFERENCES factory_runs(id), consumed TEXT, UNIQUE(flow_id,delivery));
  CREATE INDEX IF NOT EXISTS factory_incoming ON factory_events(flow_id,event,correlation,received) WHERE consumed IS NULL;
  `);
+  if (
+    !db.query("SELECT 1 FROM pragma_table_info('factory_steps') WHERE name='loop_position'").get()
+  )
+    db.exec("ALTER TABLE factory_steps ADD COLUMN loop_position TEXT");
   const columns = db.query<{ name: string }, []>("PRAGMA table_info(factory_usage)").all();
   for (const key of ["cache_read", "cache_write"])
     if (!columns.some((c) => c.name === key))

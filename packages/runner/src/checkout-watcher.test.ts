@@ -29,10 +29,18 @@ test("checkout subscriptions prune before descent and watch explicitly opened wo
       join(root, "src"),
     ])
       mkdirSync(dir, { recursive: true });
+    const signal = AbortSignal.timeout(12_000);
     for (const [index, path] of [root, nested, git, root].entries()) {
       const watcher = watchCheckoutTree(path, path === git);
       try {
-        await once(watcher, "ready");
+        await once(watcher, "ready", { signal });
+        // Chokidar reports scan completion before Bun finishes registering
+        // macOS native watches. Let the registration turn and debounce window
+        // finish before testing a single write to the subscribed tree.
+        if (process.platform === "darwin") {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          await Bun.sleep(100);
+        }
         const directories = watcher.getWatched();
         if (path === root) {
           for (const name of excluded) expect(directories[join(root, name)]).toBeUndefined();
@@ -42,7 +50,7 @@ test("checkout subscriptions prune before descent and watch explicitly opened wo
           expect(directories[join(git, "logs")]).toBeUndefined();
         }
         const file = path === git ? join(refs, "main") : join(path, "src", `file-${index}.ts`);
-        const changed = once(watcher, "all");
+        const changed = once(watcher, "all", { signal });
         writeFileSync(file, "test");
         expect((await changed)[1]).toBe(file);
       } finally {
