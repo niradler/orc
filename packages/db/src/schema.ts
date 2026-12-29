@@ -1,3 +1,4 @@
+import type { LoopPosition } from "@orcai/core/flow";
 import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
 import { type JobAction, type Routine, upgradeJobAction } from "@orcai/core/job-actions";
 import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
@@ -655,6 +656,7 @@ export const flow_node_runs = sqliteTable(
     }),
     resume_session: integer("resume_session", { mode: "boolean" }).default(false).notNull(),
     command_owner_pid: integer("command_owner_pid"),
+    loop_position: text("loop_position", { mode: "json" }).$type<LoopPosition>(),
     started_at: integer("started_at", { mode: "timestamp" }),
     ended_at: integer("ended_at", { mode: "timestamp" }),
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),

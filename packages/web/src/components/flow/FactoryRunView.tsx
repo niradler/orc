@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { FlowGraph, type GraphState } from "./FlowGraph";
 
+import { LoopProgress } from "./LoopProgress";
 import { RunProgress } from "./RunProgress";
 
 const live = new Set(["running", "queued", "waiting", "uncertain"]);
@@ -196,6 +197,7 @@ function RunDetails({
           select(id);
         }}
       />
+      <LoopProgress run={run} selected={visits[0]?.id} select={selectVisit} />
       {(stages.length > 1 || (stages.length === 1 && visits[0]?.id !== stages[0].id)) && (
         <div data-testid="factory-active-stages" className="flex gap-1 flex-wrap">
           {stages.map((s) => (

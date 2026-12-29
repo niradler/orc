@@ -337,6 +337,7 @@ function setupDb(sqlite: Database): void {
       skill_name TEXT,
       gateway_session_id TEXT REFERENCES gateway_sessions(id) ON DELETE SET NULL,
       command_owner_pid INTEGER,
+      loop_position TEXT,
       resume_session INTEGER NOT NULL DEFAULT 0,
       started_at INTEGER,
       ended_at INTEGER,
@@ -510,6 +511,7 @@ function setupDb(sqlite: Database): void {
     // node collide with the retry's row and strand the run.
     "ALTER TABLE flow_node_runs ADD COLUMN retry INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE flow_node_runs ADD COLUMN command_owner_pid INTEGER",
+    "ALTER TABLE flow_node_runs ADD COLUMN loop_position TEXT",
     "ALTER TABLE flow_runs ADD COLUMN loops TEXT",
     "ALTER TABLE flow_runs ADD COLUMN paused_secs INTEGER NOT NULL DEFAULT 0",
     "DROP INDEX IF EXISTS flow_node_runs_attempt_idx",

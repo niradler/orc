@@ -15,6 +15,7 @@ import {
 } from "@/lib/flow-graph";
 import { FactoryRunView } from "./FactoryRunView";
 import { FlowGraph } from "./FlowGraph";
+import { LoopEstimate, LoopSummary, SampleInputs, sampleInputs } from "./LoopPreview";
 import { RunProgress } from "./RunProgress";
 
 export function TaskProgress({ taskId, row }: { taskId: string; row?: boolean }) {
@@ -127,6 +128,7 @@ export function DraftReview({
                 {selected.id}{" "}
                 <span className="font-normal text-muted-foreground">· {selected.kind}</span>
               </div>
+              {valid && <LoopSummary definition={draft.definition} gate={selected.id} />}
               {selected.description && <p>{selected.description}</p>}
               {selected.kind === "human" && selected.prompt && <p>{selected.prompt}</p>}
               {graph.edges
@@ -165,7 +167,9 @@ export function DraftReview({
           </ul>
         </details>
       )}
-      {simulating && graph && <Simulation id={draft.id} graph={graph} choose={choose} />}
+      {simulating && graph && (
+        <Simulation key={draft.id} draft={draft} graph={graph} choose={choose} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -205,19 +209,22 @@ export function DraftReview({
 }
 
 function Simulation({
-  id,
+  draft,
   graph,
   choose,
 }: {
-  id: string;
+  draft: FactoryDraft;
   graph: FlowGraphDefinition;
   choose: (node: string) => void;
 }) {
+  const { id, definition } = draft;
+  const hasLoops = Object.values(definition.nodes).some((n) => n.loop);
+  const [input, setInput] = useState(() => (hasLoops ? sampleInputs(definition) : undefined));
   const [outcomes, setOutcomes] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState("");
   const result = useQuery({
-    queryKey: ["factory-simulation", id, outcomes],
-    queryFn: () => api.factory.simulate(id, outcomes),
+    queryKey: ["factory-simulation", id, outcomes, input],
+    queryFn: () => api.factory.simulate(id, outcomes, input),
     staleTime: Infinity,
     retry: false,
   });
@@ -251,6 +258,17 @@ function Simulation({
           Restart
         </Button>
       </div>
+      {input && (
+        <SampleInputs
+          initial={input}
+          apply={(value) => {
+            setInput(value);
+            setOutcomes({});
+            setOther("");
+            choose(graph.entry);
+          }}
+        />
+      )}
       {result.error && (
         <p role="alert" className="text-error">
           {result.error.message}
@@ -258,6 +276,9 @@ function Simulation({
       )}
       {result.data && (
         <>
+          {hasLoops && (
+            <LoopEstimate trace={result.data} limit={definition.limits.max_node_executions} />
+          )}
           <p className="text-xs text-muted-foreground" data-testid="flow-simulation-path">
             {result.data.path.join(" → ")}
           </p>

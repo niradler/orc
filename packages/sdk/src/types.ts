@@ -1,3 +1,4 @@
+import type { LoopPosition } from "@orcai/core/flow";
 import type { GithubSyncConfig, GithubSyncState, GithubTaskSync } from "@orcai/core/github-sync";
 import type { JobAction, WebhookSubscription } from "@orcai/core/job-actions";
 import type { JobEnvironment, JobSettings } from "@orcai/core/job-settings";
@@ -698,6 +699,7 @@ export type BrokenFlow = {
 };
 
 export type FlowNodeRun = {
+  loop?: LoopPosition;
   node_id: string;
   node_kind: string;
   attempt: number;

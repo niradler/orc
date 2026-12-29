@@ -2,6 +2,7 @@ import type {
   FlowCondition,
   FlowDefinition,
   FlowNode,
+  LoopPosition,
   NumericComparator,
   NumericOperand,
 } from "./flow.js";
@@ -77,13 +78,47 @@ export type FlowAction =
 export type FlowStep = {
   state: FlowState;
   actions: FlowAction[];
-  loopVisits?: { nodeId: string; attempt: number; outcome: "body" | "done" | "invalid" }[];
+  loopVisits?: {
+    nodeId: string;
+    attempt: number;
+    index: number;
+    execution: number;
+    total: number | null;
+    outcome: "body" | "done" | "invalid";
+  }[];
 };
 
-export function gateOutcome(step: FlowStep, nodeId: string, attempt: number) {
-  return (
-    step.loopVisits?.find((v) => v.nodeId === nodeId && v.attempt === attempt)?.outcome ?? "entered"
-  );
+export function gateVisit(step: FlowStep, nodeId: string, attempt: number) {
+  const visit = step.loopVisits?.find((v) => v.nodeId === nodeId && v.attempt === attempt);
+  const position: LoopPosition | null = visit
+    ? {
+        gate: nodeId,
+        first_visit: attempt - visit.index,
+        index: visit.index,
+        retry: 0,
+        total: visit.total,
+      }
+    : null;
+  return { outcome: visit?.outcome ?? "entered", position };
+}
+
+// Capture assignment before completion removes the loop frame. Never copy item values.
+export function workerPosition(
+  state: FlowState,
+  nodeId: string,
+  attempt: number,
+): LoopPosition | null {
+  const active = state.active.find((v) => v.nodeId === nodeId && v.attempt === attempt);
+  const gate = active?.item?.gate ?? active?.scope?.[active.scope.length - 1];
+  const frame = gate ? state.loops?.[gate] : undefined;
+  if (!gate || !frame) return null;
+  return {
+    gate,
+    first_visit: (state.visits[gate] ?? 0) - frame.next + 1,
+    index: active?.item?.index ?? frame.next - 1,
+    retry: active?.item?.retry ?? 0,
+    total: frame.rows?.length ?? null,
+  };
 }
 
 export type ConditionContext = {
@@ -568,10 +603,24 @@ function activate(def: FlowDefinition, now: number, targets: Target[], step: Flo
         const collision = loopWriteError(state, Object.fromEntries(keys.map((k) => [k, true])));
         if (collision) return haltRun(def, state, actions, collision);
       }
+      const index = state.loops?.[target.to]?.next ?? 0;
       const outcome = node.loop ? checkLoop(node.loop, target, state, now) : "entered";
       if (outcome !== "entered") {
         step.loopVisits ??= [];
-        step.loopVisits.push({ nodeId: target.to, attempt: visits, outcome });
+        const total =
+          node.loop && "count" in node.loop
+            ? resolveOperand(node.loop.count, state.vars)
+            : node.loop && "for_each" in node.loop
+              ? (state.loops?.[target.to]?.rows?.length ?? index)
+              : null;
+        step.loopVisits.push({
+          nodeId: target.to,
+          attempt: visits,
+          index,
+          execution: state.executions,
+          total: outcome === "invalid" ? null : (total ?? null),
+          outcome,
+        });
         if (outcome === "invalid") {
           haltRun(def, state, actions, `invalid_loop_input:${target.to}`);
           return;

@@ -5,8 +5,10 @@ import {
   factorySignal,
   factorySimulation,
   factoryStart,
+  factoryTrace,
   simulateFactory,
 } from "@orcai/core/factory";
+import { LoopPositionSchema } from "@orcai/core/flow";
 import {
   answerFactoryRun,
   cancelFactoryRun,
@@ -37,6 +39,7 @@ const draft = flow.extend({
   changes: z.array(z.string()),
 });
 const step = z.object({
+  loop: LoopPositionSchema.optional(),
   id,
   node_id: id,
   status: z.string(),
@@ -138,9 +141,7 @@ app.openapi(
     tags,
     summary: "Trace outcomes without dispatching workers",
     request: { params, body: body(factorySimulation) },
-    responses: reply(
-      z.object({ status: z.string(), path: z.array(z.string()), reason: z.string().nullable() }),
-    ),
+    responses: reply(factoryTrace),
   }),
   (c) =>
     c.json(

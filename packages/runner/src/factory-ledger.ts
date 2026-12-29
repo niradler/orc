@@ -6,8 +6,9 @@ import {
   advanceFlow,
   type FlowState,
   type FlowStep,
-  gateOutcome,
+  gateVisit,
   startFlow,
+  workerPosition,
 } from "@orcai/core/flow-engine";
 import { ulid } from "@orcai/core/ids";
 import type { TaskStatus } from "@orcai/core/types";
@@ -90,14 +91,21 @@ export function viewRun(id: string): FactoryRun {
       (paused_at === null ? 0 : end - paused_at),
   );
   const steps = getSqlite()
-    .query<FactoryStep & { evidence: string }, [string]>(
-      `SELECT s.id,s.node_id,s.attempt,s.status,s.session_id,s.summary,s.outcome,s.reason,s.evidence,s.tokens,s.started_at,s.ended_at,s.task_id,
+    .query<
+      Omit<FactoryStep, "evidence"> & { evidence: string; loop_position: string | null },
+      [string]
+    >(
+      `SELECT s.id,s.node_id,s.attempt,s.loop_position,s.status,s.session_id,s.summary,s.outcome,s.reason,s.evidence,s.tokens,s.started_at,s.ended_at,s.task_id,
        s.due,s.child_id,t.activity_at,t.phase,t.diagnostic,e.job_run_id
        FROM factory_steps s LEFT JOIN factory_agent_turns t ON t.session_id=s.session_id AND t.step_id=s.id
        LEFT JOIN factory_effects e ON e.step_id=s.id WHERE s.run_id=? ORDER BY s.rowid`,
     )
     .all(id)
-    .map((row) => ({ ...row, evidence: JSON.parse(row.evidence) }));
+    .map(({ loop_position, ...row }) => ({
+      ...row,
+      evidence: JSON.parse(row.evidence),
+      ...(loop_position ? { loop: JSON.parse(loop_position) } : {}),
+    }));
   const task_ids = getSqlite()
     .query<{ task_id: string }, [string]>("SELECT task_id FROM factory_links WHERE run_id=?")
     .all(id)
@@ -213,9 +221,9 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
     if (def.nodes[nodeId]?.kind !== "gate") continue;
     for (let n = (previous.visits[nodeId] ?? 0) + 1; n <= count; n++) {
       const gate = ulid();
-      const outcome = gateOutcome(step, nodeId, n);
+      const { outcome, position } = gateVisit(step, nodeId, n);
       db.query(
-        "INSERT INTO factory_steps(id,run_id,task_id,node_id,kind,attempt,status,outcome,started_at,ended_at) VALUES(?,?,?,?,'gate',?,?,?,?,?)",
+        "INSERT INTO factory_steps(id,run_id,task_id,node_id,kind,attempt,status,outcome,started_at,ended_at,loop_position) VALUES(?,?,?,?,'gate',?,?,?,?,?,?)",
       ).run(
         gate,
         row.id,
@@ -226,6 +234,7 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
         outcome,
         now,
         now,
+        position ? JSON.stringify(position) : null,
       );
       if (nodeId === "apply") {
         applyLearning(row.id);
@@ -289,8 +298,9 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
       });
       child = request.id;
     }
-    db.query(`INSERT INTO factory_steps(id,run_id,task_id,node_id,kind,attempt,status,started_at,ended_at,due,reason,child_id)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    const position = a.kind === "spawn" ? workerPosition(state, a.nodeId, a.attempt) : null;
+    db.query(`INSERT INTO factory_steps(id,run_id,task_id,node_id,kind,attempt,status,started_at,ended_at,due,reason,child_id,loop_position)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       id,
       row.id,
       row.task_id,
@@ -303,6 +313,7 @@ function apply(row: RunRow, step: FlowStep, now: number, effects: Effects) {
       due,
       wait ? (node.event ?? node.kind) : null,
       child,
+      position ? JSON.stringify(position) : null,
     );
     if (node.kind !== "task") taskTransition(row, node.task_status, effects);
   }
