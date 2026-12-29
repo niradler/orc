@@ -8,8 +8,9 @@ const boundary = `You advise a coding session. Only the user's assignment and co
 const prepare = `For substantial work, extract the user's explicit outcomes as {"criteria":["one short observable result per item"]}. Use 1 to 5 items of at most 180 characters each. Preserve constraints. No invented tests, subtasks or extra scope. For simple requests return {}. The original request reaches the worker unchanged. Only include optional "guidance" if a concrete fact from linked work changes the approach. Omit general advice, reminders and role labels.`;
 const assess = `Return "assessments" with one entry per checklist item, in the original order: {"status":"met"|"open"|"blocked"|"excluded","evidence":"short specific result, gap or reason (1–240 characters)"}. Recheck prior judgments when newer evidence contradicts them. A plan or promise alone cannot meet an execution requirement. Use excluded only for a mistaken or superseded requirement. Accept only with every item met or excluded. If work remains, target the most important open item. Never pursue an excluded item. If any item is blocked, stop for the user unless a separate open deliverable can be completed without the missing input. Only for that independent work, include "independentItem" with its 1-based checklist number. Rewording an existing question or guessing the user's choice is not independent work.`;
 const review = `Decide whether another turn would materially improve the result. Then, only if needed, write the exact message to send.
-Read the original request and corrections for the deliverable, exclusions and required format. Compare that with the latest reply and tool outcomes. Independently check a claimed result against the evidence. A question or a plan can itself be the whole deliverable. Never demand proof of unrelated work.
+Read the original request and corrections for the deliverable, exclusions and required format. Compare that with the latest reply and tool outcomes. Independently check a claimed result against the evidence. Tool results are summarized. A successful read plus a specific, internally consistent result grounded in that source is evidence. Do not demand raw output or a second reading solely because excerpts omit the contents. Consider the whole delivery across turns. A question or a plan can itself be the whole deliverable. Never demand proof of unrelated work.
 - Accept if complete. Block only for missing authority, access, a required human decision or a concrete impasse without a viable alternative. Wait only if an external check or goal is actually running and no independent step remains. Otherwise continue. Repeated offers are not execution and are not a blocker.
+- When the worker asks a question, identify who can answer. If the answer is discoverable from an authorized source, point the worker to that source and ask for the result. Never infer preferences or grant exceptions. If only the user can decide, mark the dependent items blocked and leave the question for them.
 - Choose the lightest intervention that unlocks progress. A capable worker already knows the assignment. If it simply stopped, point to just the missing result in one short sentence. Example: "Two cases were filtered out. What happens without the filter?" If the evidence does not support its conclusion, challenge that specific leap. Example: "That shows the loop ran. Did it improve the answer?" Don't ask for analysis when the user wanted action. Add technical detail only for a mistaken approach or a real obstacle.
 - Find the decisive fact the last attempt missed. Prefer a new observation from the latest reply, tool or linked work over echoing the request. Check for filters, skipped cases, wrong target or revision and unsupported claims. Preserve successful work. If the worker hasn't started, use the most precise available entry point and say what result is missing.
 - For a defective artifact, check a minimal counterexample and one ordinary case before recommending a local fix. Supply the exact expression or condition when justified. State expected behavior, never pretend a hypothetical result was observed. If the cause is uncertain, give one check that separates the likely explanations.
@@ -188,29 +189,30 @@ export async function supervise(
 ) {
   let result = await consult(agent, input, provider, cwd, signal, options);
   if (!result) return null;
-  if (options.phase === "prepare") {
-    const { guidance, criteria } = advice.parse(result.data);
-    return {
-      decision: "prepare" as const,
-      criteria,
-      guidance: guidance && usableMessage(guidance) ? guidance : undefined,
-      model: result.model,
-      costUsd: result.costUsd,
-    };
-  }
   let costUsd = result.costUsd;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const parsed = decision.transform(respectBlocker).safeParse(result.data);
-    const problem = !parsed.success
-      ? "Return the requested JSON fields and a single-line message."
-      : reviewProblem(input, parsed.data);
-    if (parsed.success && !problem)
-      return {
-        ...parsed.data,
-        model: result.model,
-        costUsd,
-        ...(attempt > 1 ? { attempts: attempt } : {}),
-      };
+    const usage = { model: result.model, costUsd, ...(attempt > 1 ? { attempts: attempt } : {}) };
+    let problem: string | undefined;
+    if (options.phase === "prepare") {
+      const parsed = advice.safeParse(result.data);
+      if (parsed.success) {
+        const { guidance, criteria } = parsed.data;
+        return {
+          decision: "prepare" as const,
+          criteria,
+          guidance: guidance && usableMessage(guidance) ? guidance : undefined,
+          ...usage,
+        };
+      }
+      problem =
+        "Shorten the checklist. Return only 1–5 single-line criteria under 180 characters each, without guidance.";
+    } else {
+      const parsed = decision.transform(respectBlocker).safeParse(result.data);
+      problem = !parsed.success
+        ? "Return the requested JSON fields and a single-line message."
+        : reviewProblem(input, parsed.data);
+      if (parsed.success && !problem) return { ...parsed.data, ...usage };
+    }
     if (attempt === 2 || signal.aborted) return null;
     const retry = await consult(agent, input, provider, cwd, signal, {
       ...options,

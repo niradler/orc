@@ -132,7 +132,7 @@ function diagnosticClues(input: string, result: string | undefined) {
   const files = [
     ...new Set(
       `${input.slice(0, 1200)} ${output}`.match(
-        /[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sql|vue|swift|kt)\b/gi,
+        /[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sql|vue|swift|kt|json|ya?ml|toml|md|csv)\b/gi,
       ),
     ),
   ]

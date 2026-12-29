@@ -65,6 +65,15 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
       request: "Check mobile checkout.",
       questions: ["Run checkout."],
     });
+    const prepare = () => supervise("claude", input, "claude", cwd, signal, { phase: "prepare" });
+    const oversized = { criteria: ["x".repeat(181)] };
+    reviews.push(oversized, { criteria: ["Check mobile checkout"] }, oversized, oversized);
+    expect(await prepare()).toMatchObject({
+      criteria: ["Check mobile checkout"],
+      attempts: 2,
+      costUsd: 0.002,
+    });
+    expect(await prepare()).toBeNull();
     const question = "Verify mobile checkout at phone width and report the first mismatch.";
     for (const draft of [
       "Act now. Run checkout.",
