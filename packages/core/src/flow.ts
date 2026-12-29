@@ -180,7 +180,7 @@ const outputObject = z
     additionalProperties: z.boolean().optional(),
   })
   .refine(
-    (o) => o.required?.every((k) => Object.hasOwn(o.properties, k)) ?? true,
+    (o) => o.required?.every((k) => k in o.properties) ?? true,
     "Required fields must be declared in properties",
   );
 const outputField = z.discriminatedUnion("type", [
