@@ -309,12 +309,12 @@ test("signed delivery matches only a correlated run and commits once across retr
   ).toBe(400);
 }, 15000);
 
-test("loop gates feed each JSON job result to the next job via stdin", async () => {
+test("loop retries the same item after a Job failure and halts on exhausted visits", async () => {
   const list = await job("list-items", {
     command: `bun -e 'console.log(JSON.stringify(["a","b"]))'`,
   });
   const processRow = await job("process-row", {
-    command: `bun -e 'const {item,index}=JSON.parse(await Bun.stdin.text()); if (["a","b"][index]!==item) process.exit(1); console.log(index,item)'`,
+    command: `bun -e 'const {item,index,previous,fail}=JSON.parse(await Bun.stdin.text()); if (fail || previous===0 || ["a","b"][index]!==item) process.exit(1); console.log(index,item)'`,
   });
   const flow_id = await save({
     name: "loop-jobs",
@@ -325,7 +325,13 @@ test("loop gates feed each JSON job result to the next job via stdin", async () 
       work: {
         kind: "job",
         job_id: processRow,
-        inputs: { item: { var: "next_item" }, index: { var: "next_index" } },
+        max_visits: 4,
+        inputs: {
+          fail: { var: "fail" },
+          previous: { var: "work_exit" },
+          item: { var: "next_item" },
+          index: { var: "next_index" },
+        },
       },
       done: { kind: "terminal" },
     },
@@ -334,9 +340,15 @@ test("loop gates feed each JSON job result to the next job via stdin", async () 
       { from: "next", to: "work", when: { outcome: "body" } },
       { from: "next", to: "done", when: { outcome: "done" } },
       { from: "work", to: "next", when: passed },
+      { from: "work", to: "work", when: { outcome: "failed" } },
     ],
   });
-  const { id } = await post("/factory/runs", { project_id, flow_id, key: "loop-jobs" });
+  const { id } = await post("/factory/runs", {
+    project_id,
+    flow_id,
+    key: "loop-jobs",
+    input: { fail: false, work_exit: 0 },
+  });
   const run = await finish(id);
   expect(run.reason).toBeNull();
   expect(run.status).toBe("completed");
@@ -346,5 +358,21 @@ test("loop gates feed each JSON job result to the next job via stdin", async () 
       .sort((a, b) => a.attempt - b.attempt)
       .map((s) => s.outcome),
   ).toEqual(["body", "body", "done"]);
-  expect(run.steps.filter((s) => s.node_id === "work")).toHaveLength(2);
-});
+  const attempts = (run: FactoryRun) =>
+    run.steps
+      .filter((s) => s.node_id === "work")
+      .sort((a, b) => a.attempt - b.attempt)
+      .map((s) => s.outcome);
+  expect(attempts(run)).toEqual(["failed", "passed", "failed", "passed"]);
+  const failed = await post("/factory/runs", {
+    project_id,
+    flow_id,
+    key: "always-fails",
+    input: { fail: true, work_exit: 0 },
+  });
+  const halted = await finish(failed.id);
+  expect(halted.status).toBe("halted");
+  expect(halted.reason).toContain("max_visits:work");
+  expect(attempts(halted)).toEqual(Array(4).fill("failed"));
+  expect(halted.steps.filter((s) => s.node_id === "next")).toHaveLength(1);
+}, 15000);

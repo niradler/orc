@@ -243,6 +243,12 @@ describe("orc-default end to end", () => {
     const run = getLatestFlowRunForTask(taskId);
     expect(run?.status).toBe("completed");
     expect(run?.visits.build).toBe(2);
+    expect(
+      nodeRuns(taskId)
+        .filter((r) => r.node_id === "rework")
+        .sort((a, b) => a.attempt - b.attempt)
+        .map((r) => r.outcome),
+    ).toEqual(["body", "done"]);
     expect(nodeRuns(taskId).some((r) => r.node_id === "escalated")).toBe(true);
   });
 
@@ -286,6 +292,44 @@ describe("orc-default end to end", () => {
     expect(row.status).toBe("failed");
     expect(row.error).toContain('skill "no-such-skill-for-test"');
     expect(taskStatus(taskId)).toBe("blocked");
+  });
+
+  test("a schema requires an explicit valid report even when task status implies a verdict", async () => {
+    const flow_override = {
+      name: "typed-worker",
+      entry: "work",
+      nodes: {
+        work: {
+          kind: "agent",
+          prompt: "Return a count",
+          outcomes: ["submitted"],
+          output_schema: {
+            type: "object",
+            properties: { count: { type: "integer" } },
+            required: ["count"],
+          },
+        },
+        done: { kind: "terminal" },
+      },
+      edges: [{ from: "work", to: "done", when: { outcome: "submitted" } }],
+    };
+    const taskId = await makeTask({ flow_override });
+    await startFlowForTask(taskId);
+    const work = activeNodeRun(taskId);
+    const report = { taskId, nodeId: "work", outcome: "submitted" };
+    expect((await reportNodeOutcome(report)).ok).toBe(false);
+    const invalid = await reportNodeOutcome({ ...report, vars: { count: 1.5 } });
+    expect(invalid.ok ? "accepted" : invalid.error).toContain("vars.count");
+    expect(getLatestFlowRunForTask(taskId)?.vars.count).toBeUndefined();
+    expect((await reportNodeOutcome({ ...report, vars: { count: 1 } })).ok).toBe(true);
+    await finishNodeRun(work.id, null);
+    expect(getLatestFlowRunForTask(taskId)?.status).toBe("completed");
+
+    const other = await makeTask({ flow_override });
+    await startFlowForTask(other);
+    await updateTaskStatus({ taskId: other, status: "review", author: "agent" });
+    await finishNodeRun(activeNodeRun(other).id, null);
+    expect(getLatestFlowRunForTask(other)?.status).toBe("halted");
   });
 
   test("a node that never reports has its outcome inferred from the task status", async () => {

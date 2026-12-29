@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -172,6 +172,16 @@ test("API worktree loop isolates roles, resumes each native identity, and forwar
       status: "todo",
     })
     .run();
+  const pad = await (
+    await req(app, "POST", "/scratchpads", {
+      project_id: "prj",
+      kind: "doc",
+      title: "Verification",
+      content: "Retry evidence",
+    })
+  ).json();
+  expect((await req(app, "PUT", `/tasks/assignment/links/pad/${pad.id}`)).status).toBe(204);
+  const reference = `scratchpad:${pad.id}`;
   handler = async (id) => {
     const step = getSqlite()
       .query<{ run_id: string; node_run_id: string }, [string]>(
@@ -181,7 +191,7 @@ test("API worktree loop isolates roles, resumes each native identity, and forwar
     const verdict = {
       ...step,
       outcome: ["ready", "revise", "ready", "accepted"][calls.length - 1],
-      evidence: ["failed-check.log"],
+      evidence: ["failed-check.log", reference],
     };
     if (calls.length === 3)
       expect(
@@ -217,6 +227,15 @@ test("API worktree loop isolates roles, resumes each native identity, and forwar
   expect(calls[0]?.cwd).toContain(`factory-${run.id}`);
   expect(calls[0]?.prompt).toContain("Test payment retries");
   expect(calls[2]?.prompt).toContain("failed-check.log");
+  expect(calls[1]?.prompt).toContain(reference);
+  expect(calls[2]?.prompt).toContain(reference);
+  expect(run.task_ids).toContain("assignment");
+  expect((await (await req(app, "GET", `/scratchpads/${pad.id}`)).json()).content).toBe(
+    "Retry evidence",
+  );
+  expect(
+    (await (await req(app, "GET", "/tasks/assignment/links")).json()).attachments,
+  ).toHaveLength(1);
   expect(run.definition.limits.reset_on_revisit).toBe(false);
   for (const reset of [true, false]) {
     const next = await drive(`revisit-${String(reset)}`, 200, "shared", reset);
@@ -243,6 +262,14 @@ test("API fails closed on missing reports, interrupted providers, and exhausted 
   expect(failed.reason).toContain("interrupted");
   expect(failed.tokens).toBe(5);
   outcome = "completed";
+});
+
+// Direct worker tests seed partial runs outside the dispatcher. Retire them
+// before another test drains the project queue.
+afterEach(() => {
+  getSqlite().exec(
+    "UPDATE factory_steps SET status='cancelled' WHERE run_id IN (SELECT id FROM factory_runs WHERE flow_id='f') AND status='running'; UPDATE factory_runs SET status='cancelled' WHERE flow_id='f' AND status='running'",
+  );
 });
 
 function assignment(run: string, attempt = 1, requireSummary = false): FactoryContext {
@@ -489,4 +516,126 @@ test("the Assistant router falls back to a capable provider when the chat agent 
   } finally {
     saveAssistantSettings(previous);
   }
+});
+
+test("saved document review loop corrects invalid reports and checks exact coverage in a Job", async () => {
+  calls.length = 0;
+  const rows = [
+    { file: "policy.md", heading: "Reporting", text: "# Reporting\nContact support." },
+    { file: "settings.md", heading: "Access", text: "# Installation" },
+  ];
+  const check = await req(app, "POST", "/jobs", {
+    project_id: "prj",
+    name: "check-coverage",
+    enabled: true,
+    trigger_type: "manual",
+    command: `bun -e 'const {rows,results}=JSON.parse(await Bun.stdin.text()); if (rows.length!==results.length || !rows.every((r,i)=>results[i].file===r.file && results[i].present===r.text.includes(r.heading))) process.exit(1); console.log(JSON.stringify(results))'`,
+  });
+  expect(check.ok).toBe(true);
+  const job_id = (await check.json()).id;
+  const output_schema = {
+    type: "object",
+    additionalProperties: false,
+    required: ["results"],
+    properties: {
+      results: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["file", "present"],
+          properties: { file: { type: "string" }, present: { type: "boolean" } },
+        },
+      },
+    },
+  };
+  const definition = {
+    name: "document-review",
+    entry: "next",
+    nodes: {
+      next: { kind: "gate", loop: { for_each: "rows" } },
+      review: {
+        kind: "agent",
+        backend,
+        prompt: "Append the current file and whether its heading is present to results.",
+        outcomes: ["reviewed"],
+        output_schema,
+      },
+      verify: {
+        kind: "job",
+        job_id,
+        inputs: { rows: { var: "rows" }, results: { var: "results" } },
+      },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      { from: "next", to: "review", when: { outcome: "body" } },
+      { from: "review", to: "next", when: { outcome: "reviewed" } },
+      { from: "next", to: "verify", when: { outcome: "done" } },
+      { from: "verify", to: "done", when: { outcome: "passed" } },
+    ],
+  };
+  const draft = await post("drafts", { project_id: "prj", definition });
+  expect(draft.errors).toEqual([]);
+  const flow = await post(`drafts/${draft.id}/save`, {});
+  let stale: (() => Promise<string>) | undefined;
+  let incomplete = false;
+  handler = async (id) => {
+    const prompt = calls.at(-1)?.prompt ?? "";
+    expect(prompt).toContain("Include vars matching this JSON Schema");
+    const context = prompt.split("\n").find((line) => line.startsWith('{"project":'));
+    if (!context) throw Error("Missing assignment");
+    const { next_item: row, results, next_index: index } = JSON.parse(context).vars;
+    expect(row).toEqual(rows[index]);
+    expect(results).toHaveLength(index);
+    const step = getSqlite()
+      .query<{ run_id: string; node_run_id: string }, [string]>(
+        "SELECT run_id,id AS node_run_id FROM factory_steps WHERE session_id=?",
+      )
+      .get(id);
+    if (!step) throw Error("Missing bound step");
+    const submit = (vars: unknown) =>
+      executeTool("flow_report", { ...step, outcome: "reviewed", vars }, { agentSessionId: id });
+    if (stale) expect(await stale()).toStartWith("Error:");
+    stale = () => submit({ results: [] });
+    for (const invalid of [
+      {},
+      { results: [{ file: row.file, present: "yes" }] },
+      { results: [], unexpected: true },
+    ]) {
+      expect(await submit(invalid)).toContain("Invalid vars");
+      expect(readFactoryReport(step.node_run_id)).toBeNull();
+    }
+    const present = row.text.includes(row.heading);
+    expect(
+      await submit({
+        results: incomplete && index === 1 ? results : [...results, { file: row.file, present }],
+      }),
+    ).toStartWith("Saved");
+  };
+  async function execute(key: string) {
+    const run = await post("runs", {
+      project_id: "prj",
+      flow_id: flow.id,
+      key,
+      input: { rows, results: [] },
+    });
+    for (let i = 0; i < 300; i++) {
+      await drainFactory();
+      const state = await (await req(app, "GET", `/factory/runs/${run.id}`)).json<FactoryRun>();
+      if (state.status !== "running") return state;
+      await Bun.sleep(10);
+    }
+    throw Error("Review did not settle");
+  }
+  const success = await execute("doc-review");
+  expect(success.reason).toBeNull();
+  expect(success.status).toBe("completed");
+  expect(success.steps.find((s) => s.node_id === "verify")?.outcome).toBe("passed");
+  expect(calls).toHaveLength(rows.length);
+  incomplete = true;
+  const gap = await execute("doc-review-gap");
+  expect(gap.status).toBe("halted");
+  expect(gap.steps.find((s) => s.node_id === "verify")?.outcome).toBe("failed");
+  expect(gap.steps.some((s) => s.node_id === "done")).toBe(false);
 });

@@ -15,7 +15,12 @@ import {
   resolveExecHost,
 } from "@orcai/core/exec-host";
 import type { FlowCondition, FlowDefinition, FlowNode, NumericOperand } from "@orcai/core/flow";
-import { declaredOutcomes, resolvePlaceholder } from "@orcai/core/flow";
+import {
+  declaredOutcomes,
+  reportVarsError,
+  reportVarsPrompt,
+  resolvePlaceholder,
+} from "@orcai/core/flow";
 import type { FlowAction, FlowState, FlowStep } from "@orcai/core/flow-engine";
 import {
   advanceFlow,
@@ -480,6 +485,7 @@ function outcomeContract(
   } else {
     lines.push("This node has no declared outcomes — report `done`.");
   }
+  if (def.nodes[nodeId]?.output_schema) lines.push(reportVarsPrompt(def.nodes[nodeId]));
   lines.push(
     "",
     "Report exactly one outcome, and only once. Pass `vars` if the flow's routing needs values from you",
@@ -1264,6 +1270,9 @@ function reportNodeOutcomeUnlocked(
     };
   }
 
+  const varsError = reportVarsError(def?.nodes[node.node_id], opts.vars);
+  if (varsError) return { ok: false, error: varsError };
+
   sqlite
     .query("UPDATE flow_node_runs SET outcome = ?, summary = COALESCE(?, summary) WHERE id = ?")
     .run(opts.outcome, opts.summary ?? null, node.id);
@@ -1326,6 +1335,7 @@ const STATUS_OUTCOME_HINTS: Record<string, string[]> = {
 };
 
 function inferOutcome(def: FlowDefinition, nodeId: string, taskStatus: string): string | undefined {
+  if (def.nodes[nodeId]?.output_schema) return undefined;
   const routable = declaredOutcomes(def, nodeId);
   if (routable.length === 0) return undefined;
   for (const candidate of STATUS_OUTCOME_HINTS[taskStatus] ?? []) {

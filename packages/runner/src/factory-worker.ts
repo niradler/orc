@@ -3,6 +3,7 @@ import { loadConfig } from "@orcai/core/config";
 import { execHostFor } from "@orcai/core/exec-host";
 import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
 import { FactoryVerdictSchema } from "@orcai/core/factory-report";
+import { reportVarsPrompt } from "@orcai/core/flow";
 import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import { resultUsageTokens } from "@orcai/core/usage";
 import { getSqlite } from "@orcai/db/client";
@@ -65,9 +66,12 @@ function assignment(ctx: FactoryContext, worker: Worker, turn: Turn, reminder: b
       handoffs,
     }),
     `Choose one declared outcome from ${JSON.stringify(turn.outcomes)}.`,
+    reportVarsPrompt(ctx.node),
     worker.assistant
-      ? 'Respond with exactly one JSON object {"outcome":"...","summary":"..."} without markdown.'
-      : `Before ending the turn call ORC flow_report (via tool_invoke when needed) with these exact IDs ${JSON.stringify(contract)} and outcome, summary, evidence (string array), and optional vars (object). Finish immediately after acceptance. Text alone cannot advance the flow.`,
+      ? ctx.node.output_schema
+        ? "Respond with one JSON object containing outcome, summary and vars without markdown."
+        : 'Respond with exactly one JSON object {"outcome":"...","summary":"..."} without markdown.'
+      : `Before ending the turn call ORC flow_report (via tool_invoke when needed) with these exact IDs ${JSON.stringify(contract)} and outcome, summary, evidence (string array), and vars (object, required when a schema is given). Finish immediately after acceptance. Text alone cannot advance the flow.`,
   ]
     .filter(Boolean)
     .join("\n\n");

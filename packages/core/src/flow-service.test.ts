@@ -77,7 +77,8 @@ describe("listFlows", () => {
       "orc-human-review",
       "orc-review-only",
     ]);
-    for (const name of BUILTIN_FLOW_NAMES) expect(readFlow(name)?.version).toBe(4);
+    for (const name of BUILTIN_FLOW_NAMES)
+      expect(readFlow(name)?.version).toBe(name === "orc-review-only" ? 4 : 5);
   });
   test("returns every builtin flow, and no builtin is broken", () => {
     const flows = listFlows();
@@ -101,8 +102,8 @@ describe("listFlows", () => {
 
   test("reports counts a caller can show without loading the definition", () => {
     const flow = listFlows().find((f) => f.name === "orc-human-review");
-    expect(flow?.node_count).toBe(7);
-    expect(flow?.edge_count).toBe(9);
+    expect(flow?.node_count).toBe(8);
+    expect(flow?.edge_count).toBe(10);
     expect(flow?.entry).toBe("build");
   });
 });

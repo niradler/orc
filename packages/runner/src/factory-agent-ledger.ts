@@ -1,6 +1,6 @@
 import type { FactoryContext, FactoryResult } from "@orcai/core/factory";
 import { FactoryReportSchema, FactoryVerdictSchema } from "@orcai/core/factory-report";
-import { declaredOutcomes, type FlowDefinition } from "@orcai/core/flow";
+import { declaredOutcomes, type FlowDefinition, reportVarsError } from "@orcai/core/flow";
 import { ulid } from "@orcai/core/ids";
 import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import { getSqlite } from "@orcai/db/client";
@@ -54,6 +54,8 @@ export function recordReport(
         return { ok: false, error: `Report one of these outcomes: ${valid.join(", ")}` };
       if (def.nodes[current.node_id]?.require_summary && !result.summary?.trim())
         return { ok: false, error: "This step requires a nonblank summary" };
+      const error = reportVarsError(def.nodes[current.node_id], result.vars);
+      if (error) return { ok: false, error };
       const report = JSON.stringify(result);
       if (redactRegisteredSecrets(report) !== report)
         return { ok: false, error: "Remove secrets before reporting" };

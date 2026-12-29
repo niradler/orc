@@ -14,6 +14,8 @@ In **Tasks**, create a task in the project that owns the checkout. Give it a tes
 | `orc-human-review` | Agent review followed by mandatory human sign-off |
 | `orc-review-only` | A review of work that already exists |
 
+In both development flows, a change request goes through the **rework** gate. It returns to the builder while review rounds remain and pauses for human intervention when the budget runs out.
+
 Queue the task when the project and agent are ready. Open the task to follow its graph. If work stays queued, check that the task loop is enabled and the selected agent is available on the execution host.
 
 If a task in `doing` or `queued` has not been updated for longer than the configured worker lifetime limit (`agent_loop.session_max_lifetime_minutes`, 120 minutes by default) and has no active flow, factory run, or worker session, ORC returns it to `todo` and adds a system comment.
@@ -70,6 +72,30 @@ Choose one `loop` setting. Keep the two gate edges and return the last step of t
 The gate named `next` sets `next_index` and, for a collection, `next_item`. A script Job can receive both on stdin with `"inputs":{"index":{"var":"next_index"},"item":{"var":"next_item"}}`. Keep these names reserved. The gate clears them on `done`. A zero count or empty array skips the body. A missing or malformed count or collection halts the run. Check the source variable and ensure JSON output is complete and free of log lines.
 
 Iterations run sequentially. The gate reads the current input on every visit and uses its visit count across the whole run. Keep the collection stable and use a separate gate for each independent loop. Include the final check in `max_visits` and the flow execution limit. Two passes with one body step cost five executions. A limit stops the run even if a while condition stays true.
+
+To retry the **same item**, route a failed body step back to itself. Return to the gate only when the item is finished. Set `max_visits` on the retried step to bound total attempts across all items. Use a subflow for an independent retry budget per item.
+
+### Require structured agent output
+
+Ask Assistant to require a typed report before a worker can advance. For example, use this agent node to collect a list for a later `{"for_each":"rows"}` loop.
+
+```json
+{
+  "kind": "agent",
+  "prompt": "List the documents to review.",
+  "outcomes": ["ready"],
+  "output_schema": {
+    "type": "object",
+    "properties": { "rows": { "type": "array", "items": { "type": "string" } } },
+    "required": ["rows"],
+    "additionalProperties": false
+  }
+}
+```
+
+The worker reports `"vars":{"rows":["policy.md","settings.md"]}` with its outcome. ORC checks only this report’s `vars` before saving it. An invalid `flow_report` returns an error and the worker can correct the report on the same visit. A status change cannot replace a required report. Simulation checks routes using supplied outcomes and does not validate live reports.
+
+Use the supported JSON Schema subset. Start with an object and declare its `properties`. List mandatory fields in `required`. Extra keys are allowed unless `additionalProperties` is false. Fields can be nested objects, arrays with `items`, strings with an optional `enum`, numbers, integers, booleans or null. Unsupported keywords are rejected. Use a script Job for rules that depend on the data, such as checking that the result includes every expected document. Route on `passed` or `failed`.
 
 ## GitHub issues as tasks
 

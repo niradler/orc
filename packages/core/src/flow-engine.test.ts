@@ -919,3 +919,28 @@ describe("configurable loop gate", () => {
     expect(parseFlowDefinition(raw).ok).toBe(false);
   });
 });
+
+test("flow definitions reject unsupported schemas and undeclared required fields", () => {
+  function parse(output_schema: unknown, kind = "agent") {
+    return parseFlowDefinition({
+      name: "typed",
+      entry: "check",
+      nodes: {
+        check: { kind, prompt: "Report results", output_schema },
+        done: { kind: "terminal" },
+      },
+      edges: [{ from: "check", to: "done", when: { outcome: "ok" } }],
+    });
+  }
+  const schema = {
+    type: "object",
+    properties: { label: { type: "string", enum: ["ok", "skip"] } },
+  };
+  expect(parse(schema).ok).toBe(true);
+  expect(parse(schema, "gate").ok).toBe(false);
+  expect(parse({ ...schema, required: ["missing"] }).ok).toBe(false);
+  expect(parse({ ...schema, properties: { name: { type: "string", pattern: "." } } }).ok).toBe(
+    false,
+  );
+  expect(parse({ ...schema, properties: { names: { type: "array" } } }).ok).toBe(false);
+});

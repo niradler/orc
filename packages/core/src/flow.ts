@@ -151,6 +151,48 @@ export const FlowJoinSchema = z.strictObject({
 });
 export type FlowJoin = z.infer<typeof FlowJoinSchema>;
 
+// Only accept JSON Schema keywords we can enforce locally. Keep references,
+// executable patterns and combinatorial alternatives out of flow definitions.
+export type OutputField =
+  | {
+      type: "object";
+      properties: Record<string, OutputField>;
+      required?: string[] | undefined;
+      additionalProperties?: boolean | undefined;
+    }
+  | { type: "array"; items: OutputField }
+  | { type: "string"; enum?: string[] | undefined }
+  | { type: "number" | "integer" | "boolean" | "null" };
+
+const fieldName = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((key) => !(key in Object.prototype), "Reserved field name");
+const outputObject = z
+  .strictObject({
+    type: z.literal("object"),
+    properties: z.record(
+      fieldName,
+      z.lazy((): z.ZodType<OutputField> => outputField),
+    ),
+    required: z.array(fieldName).optional(),
+    additionalProperties: z.boolean().optional(),
+  })
+  .refine(
+    (o) => o.required?.every((k) => Object.hasOwn(o.properties, k)) ?? true,
+    "Required fields must be declared in properties",
+  );
+const outputField = z.discriminatedUnion("type", [
+  outputObject,
+  z.strictObject({
+    type: z.literal("array"),
+    items: z.lazy((): z.ZodType<OutputField> => outputField),
+  }),
+  z.strictObject({ type: z.literal("string"), enum: z.array(z.string()).min(1).optional() }),
+  z.strictObject({ type: z.enum(["number", "integer", "boolean", "null"]) }),
+]);
+
 const LoopSchema = z.union([
   z.strictObject({
     count: z.union([z.number().int().nonnegative(), z.strictObject({ var: z.string().min(1) })]),
@@ -195,6 +237,7 @@ export const FlowNodeSchema = z.strictObject({
   loop: LoopSchema.optional(),
 
   // routing
+  output_schema: outputObject.optional(),
   require_summary: z.boolean().optional(),
   outcomes: z.array(z.string().min(1)).optional(),
   routing: z.enum(["first", "all"]).optional(),
@@ -209,6 +252,23 @@ export const FlowNodeSchema = z.strictObject({
   vars: z.record(z.string(), z.unknown()).optional(),
 });
 export type FlowNode = z.infer<typeof FlowNodeSchema>;
+
+export function reportVarsError(node: FlowNode | undefined, vars: unknown): string | null {
+  if (!node?.output_schema) return null;
+  const result = z
+    .fromJSONSchema(node.output_schema as z.core.JSONSchema.JSONSchema)
+    .safeParse(vars);
+  if (result.success) return null;
+  const issue = result.error.issues[0];
+  const path = ["vars", ...(issue?.path ?? [])].join(".");
+  return `Invalid ${path}: ${issue?.message ?? "expected output_schema"}. Correct vars and report again.`;
+}
+
+export function reportVarsPrompt(node: FlowNode | undefined) {
+  return node?.output_schema
+    ? `Include vars matching this JSON Schema in your report. Correct rejected vars and report again on this step.\n${JSON.stringify(node.output_schema)}`
+    : "";
+}
 
 export const FlowEdgeSchema = z.strictObject({
   from: z.string().min(1),
@@ -309,6 +369,12 @@ export function validateFlowGraph(def: FlowDefinition): FlowValidationIssue[] {
   for (const [id, node] of Object.entries(def.nodes)) {
     const outs = outgoing.get(id) ?? [];
 
+    if (node.output_schema && node.kind !== "agent") {
+      issues.push({
+        path: `nodes.${id}.output_schema`,
+        message: "Only agents can declare an output schema",
+      });
+    }
     if (node.loop) {
       const path = `nodes.${id}.loop`;
       if (node.kind !== "gate" || node.routing === "all" || node.outcomes) {
