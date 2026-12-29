@@ -20,6 +20,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type TaskFlowRunSummary } from "@/api/client";
 import { FlowDetailSheet } from "@/components/flow/FlowDetailSheet";
+import { FlowGraph } from "@/components/flow/FlowGraph";
 import { DraftReview } from "@/components/flow/FlowPreview";
 import { FlowRunPanel } from "@/components/flow/FlowRunPanel";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,7 @@ import { ViewHeader } from "@/components/ViewHeader";
 import { useFlows, useProjectTaskFlowRuns, useSavedFlows } from "@/hooks/useFlows";
 import { useProject, useProjects } from "@/hooks/useProjects";
 import { flowFile, maxFlowBytes, readFlowFile } from "@/lib/flow-file";
-import { formatUnixTime } from "@/lib/flow-graph";
+import { formatUnixTime, toFlowDefinition } from "@/lib/flow-graph";
 
 const icons: Record<string, typeof Workflow> = {
   dreaming: Moon,
@@ -412,6 +413,7 @@ function FlowActions({
     return value;
   });
   const cache = useQueryClient();
+  const graph = toFlowDefinition(definition);
   const evidenceKey = ["flow-evidence-draft", projectId, saved?.id];
   const [evidence, setEvidence] = useState(() => cache.getQueryData<string>(evidenceKey) ?? "");
   const navigate = useNavigate();
@@ -456,6 +458,7 @@ function FlowActions({
   return (
     <div className="space-y-4 text-sm [overflow-wrap:anywhere]">
       <p>{definition.description}</p>
+      {graph && <FlowGraph definition={graph} />}
       {saved && (
         <p role="status" data-testid="library-saved">
           Saved v{saved.revision} · {saved.definition.name}

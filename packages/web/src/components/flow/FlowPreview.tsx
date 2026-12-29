@@ -81,6 +81,29 @@ export function DraftReview({
   const [simulating, simulate] = useState(false);
   const selected = graph?.nodeById[chosen ?? graph.entry];
   const valid = !!graph && draft.errors.length === 0;
+  const inspector = graph && selected && (
+    <div data-testid="flow-inspect-step" className="space-y-1">
+      <div className="font-medium">
+        {selected.id} <span className="font-normal text-muted-foreground">· {selected.kind}</span>
+      </div>
+      {valid && <LoopSummary definition={draft.definition} gate={selected.id} />}
+      {selected.description && <p>{selected.description}</p>}
+      {selected.kind === "human" && selected.prompt && <p>{selected.prompt}</p>}
+      {graph.edges
+        .filter((edge) => edge.from === selected.id)
+        .map((edge) => (
+          <div className="text-sm text-muted-foreground" key={JSON.stringify(edge)}>
+            {describeCondition(edge.when)} → {edge.to}
+          </div>
+        ))}
+      <details key={selected.id}>
+        <summary className="cursor-pointer py-2 max-sm:min-h-11 text-xs">Step settings</summary>
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
+          {JSON.stringify(draft.definition.nodes[selected.id], null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
   return (
     <section
       className="min-w-0 space-y-3 py-2 text-sm [overflow-wrap:anywhere]"
@@ -121,36 +144,13 @@ export function DraftReview({
               ? `${graph.limits.max_tokens.toLocaleString()} tokens`
               : "No token cap"}
           </div>
-          <FlowGraph definition={graph} selectedNodeId={selected?.id} onSelectNode={choose} />
-          {selected && (
-            <div data-testid="flow-inspect-step" className="space-y-1">
-              <div className="font-medium">
-                {selected.id}{" "}
-                <span className="font-normal text-muted-foreground">· {selected.kind}</span>
-              </div>
-              {valid && <LoopSummary definition={draft.definition} gate={selected.id} />}
-              {selected.description && <p>{selected.description}</p>}
-              {selected.kind === "human" && selected.prompt && <p>{selected.prompt}</p>}
-              {graph.edges
-                .filter((edge) => edge.from === selected.id)
-                .map((edge) => (
-                  <div
-                    className="hidden sm:block text-sm text-muted-foreground"
-                    key={JSON.stringify(edge)}
-                  >
-                    {describeCondition(edge.when)} → {edge.to}
-                  </div>
-                ))}
-              <details key={selected.id}>
-                <summary className="cursor-pointer py-2 max-sm:min-h-11 text-xs">
-                  Step settings
-                </summary>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
-                  {JSON.stringify(draft.definition.nodes[selected.id], null, 2)}
-                </pre>
-              </details>
-            </div>
-          )}
+          <FlowGraph
+            definition={graph}
+            selectedNodeId={selected?.id}
+            onSelectNode={choose}
+            inspector={inspector}
+          />
+          {inspector}
         </>
       )}
       {draft.changes.length > 0 && (
