@@ -155,6 +155,35 @@ test("goal_stop cancels the flow and marks the goal stopped", async () => {
   expect(goal.run.status).toBe("active");
   expect(goal.spec.budget.hours).toBe(1);
 
+  // A saved loop cannot take over a task while a goal owns its worker/check flow.
+  const draft = await (
+    await req(app, "POST", "/factory/drafts", {
+      project_id: "goalproj",
+      definition: {
+        name: "other-loop",
+        entry: "next",
+        nodes: {
+          next: { kind: "gate", loop: { count: 2 } },
+          confirm: { kind: "human", outcomes: ["ok"] },
+          done: { kind: "terminal" },
+        },
+        edges: [
+          { from: "next", to: "confirm", when: { outcome: "body" } },
+          { from: "next", to: "done", when: { outcome: "done" } },
+          { from: "confirm", to: "next", when: { outcome: "ok" } },
+        ],
+      },
+    })
+  ).json();
+  const flow = await (await req(app, "POST", `/factory/drafts/${draft.id}/save`, {})).json();
+  const competing = await req(app, "POST", "/factory/runs", {
+    project_id: "goalproj",
+    flow_id: flow.id,
+    key: "competing",
+    task_id: goal.task_id,
+  });
+  expect(competing.status).toBe(409);
+
   const stopped = await (await req(app, "POST", `/goals/${goal.id}/stop`)).json();
   expect(stopped.goal.status).toBe("stopped");
   expect(stopped.goal.run.status).toBe("stopped");

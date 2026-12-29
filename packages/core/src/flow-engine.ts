@@ -1,4 +1,11 @@
-import type { FlowCondition, FlowDefinition, NumericComparator, NumericOperand } from "./flow.js";
+import type {
+  FlowCondition,
+  FlowDefinition,
+  FlowNode,
+  NumericComparator,
+  NumericOperand,
+} from "./flow.js";
+import { managesItems } from "./flow.js";
 import type { TaskStatus } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -9,7 +16,24 @@ import type { TaskStatus } from "./types.js";
 // fan-out, joins and every termination rail testable without spawning an LLM.
 // ---------------------------------------------------------------------------
 
-export type ActiveNode = { nodeId: string; attempt: number };
+type Item = { gate: string; index: number; retry: number };
+export type ActiveNode = { nodeId: string; attempt: number; scope?: string[]; item?: Item };
+type Collected = {
+  index: number;
+  attempts: number;
+  outcome: string;
+  vars: Record<string, unknown>;
+};
+type LoopFrame = {
+  next: number;
+  parents?: string[];
+  output?: string;
+  source?: string;
+  rows?: unknown[];
+  inputs?: Record<string, unknown>;
+  results?: Record<number, Collected>;
+  pending?: Record<number, Record<string, unknown>>;
+};
 
 export type FlowRunStatus = "running" | "completed" | "halted";
 
@@ -23,6 +47,7 @@ export type JoinArrival = { outcome: string; gen: number };
 export type FlowState = {
   status: FlowRunStatus;
   active: ActiveNode[];
+  loops?: Record<string, LoopFrame>;
   visits: Record<string, number>;
   executions: number;
   vars: Record<string, unknown>;
@@ -49,7 +74,17 @@ export type FlowAction =
   | { kind: "complete"; nodeId: string; task_status: TaskStatus }
   | { kind: "halt"; reason: string; task_status: TaskStatus };
 
-export type FlowStep = { state: FlowState; actions: FlowAction[] };
+export type FlowStep = {
+  state: FlowState;
+  actions: FlowAction[];
+  loopVisits?: { nodeId: string; attempt: number; outcome: "body" | "done" | "invalid" }[];
+};
+
+export function gateOutcome(step: FlowStep, nodeId: string, attempt: number) {
+  return (
+    step.loopVisits?.find((v) => v.nodeId === nodeId && v.attempt === attempt)?.outcome ?? "entered"
+  );
+}
 
 export type ConditionContext = {
   outcome: string;
@@ -162,7 +197,15 @@ export function evaluateCondition(cond: FlowCondition, ctx: ConditionContext): b
 // Internals
 // ---------------------------------------------------------------------------
 
-type Target = { to: string; from: string | null; outcome: string };
+type Target = {
+  depth?: number;
+  to: string;
+  from: string | null;
+  outcome: string;
+  scope?: string[];
+  item?: Item;
+  refill?: boolean;
+};
 type RouteResult = { ok: true; targets: Target[] } | { ok: false; halt: string };
 
 function cloneState(state: FlowState): FlowState {
@@ -180,6 +223,17 @@ function cloneState(state: FlowState): FlowState {
     ),
     started_at: state.started_at,
   };
+  if (state.loops)
+    next.loops = Object.fromEntries(
+      Object.entries(state.loops).map(([id, frame]) => [
+        id,
+        {
+          ...frame,
+          ...(frame.results ? { results: { ...frame.results } } : {}),
+          ...(frame.pending ? { pending: { ...frame.pending } } : {}),
+        },
+      ]),
+    );
   if (state.paused_secs !== undefined) next.paused_secs = state.paused_secs;
   if (state.halt_reason !== undefined) next.halt_reason = state.halt_reason;
   if (state.task_status !== undefined) next.task_status = state.task_status;
@@ -288,28 +342,137 @@ function cancelActive(
   state.active = keep;
 }
 
-function activate(
-  def: FlowDefinition,
+// Visit counters enforce the run-wide budget. A loop cursor, in contrast,
+// belongs to one invocation and is discarded when the done edge is taken.
+function checkLoop(
+  loop: NonNullable<FlowNode["loop"]>,
+  target: Target,
   state: FlowState,
   now: number,
-  targets: Target[],
-  actions: FlowAction[],
-): void {
+) {
+  const key = target.to;
+  const vars = state.vars;
+  state.loops ??= {};
+  const frame: LoopFrame = state.loops[key] ?? { next: 0, parents: target.scope ?? [] };
+  const index = frame.next;
+  delete vars[`${key}_index`];
+  let more: boolean;
+  if ("for_each" in loop) {
+    delete vars[`${key}_item`];
+    if (!frame.rows) {
+      let rows = vars[loop.for_each];
+      if (typeof rows === "string") {
+        try {
+          rows = JSON.parse(rows);
+        } catch {
+          return "invalid";
+        }
+      }
+      if (!Array.isArray(rows)) return "invalid";
+      frame.rows = rows;
+      frame.source = loop.for_each;
+      if (managesItems(loop)) {
+        frame.output = loop.collect ?? `${key}_results`;
+        delete vars[frame.output];
+        frame.inputs = { ...vars };
+        delete frame.inputs[loop.for_each];
+        frame.results = {};
+      }
+    }
+    more = index < frame.rows.length;
+    if (more && !frame.results) vars[`${key}_item`] = frame.rows[index];
+    if (!more && frame.results) {
+      if (Object.keys(frame.results).length !== frame.rows.length) return "invalid";
+      vars[loop.collect ?? `${key}_results`] = frame.rows.map((_, i) => frame.results?.[i]);
+    }
+  } else if ("count" in loop) {
+    const count = resolveOperand(loop.count, vars);
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return "invalid";
+    more = index < count;
+  } else {
+    more = evaluateCondition(loop.while, {
+      outcome: target.outcome,
+      visits: state.visits,
+      executions: state.executions,
+      vars,
+      elapsed_secs: elapsedSecs(state, now),
+      self: key,
+    });
+  }
+  if (!more) {
+    delete state.loops[key];
+    return "done";
+  }
+  if (!frame.results) vars[`${key}_index`] = index;
+  frame.next++;
+  state.loops[key] = frame;
+  return "body";
+}
+
+export function loopWriteError(state: FlowState, updates: Record<string, unknown> | undefined) {
+  if (!updates) return;
+  const keys = new Set(Object.keys(updates));
+  for (const [gate, frame] of Object.entries(state.loops ?? {})) {
+    const names = [
+      `${gate}_index`,
+      `${gate}_item`,
+      frame.results ? `${gate}_retry` : undefined,
+      frame.source,
+      frame.output,
+    ];
+    for (const name of names) if (name && keys.has(name)) return `protected_loop_input:${name}`;
+  }
+}
+
+export function itemForVisit(state: FlowState, nodeId: string, attempt: number) {
+  return state.active.find((a) => a.nodeId === nodeId && a.attempt === attempt)?.item;
+}
+
+export function varsForVisit(state: FlowState, nodeId: string, attempt: number, node: FlowNode) {
+  const item = itemForVisit(state, nodeId, attempt);
+  if (!item) return state.vars;
+  const { gate, index, retry } = item;
+  const frame = state.loops?.[gate];
+  if (!frame?.inputs || !frame.rows || index >= frame.rows.length)
+    throw new Error("Missing collection input");
+  return {
+    ...frame.inputs,
+    ...node.vars,
+    [`${gate}_index`]: index,
+    [`${gate}_item`]: frame.rows[index],
+    [`${gate}_retry`]: retry,
+  };
+}
+
+function activate(def: FlowDefinition, now: number, targets: Target[], step: FlowStep) {
+  const { state, actions } = step;
   const queue: Target[] = [...targets];
-  let steps = 0;
 
   while (queue.length > 0) {
-    if (++steps > GATE_CHAIN_LIMIT) {
+    const target = queue.shift() as Target;
+    const node = def.nodes[target.to];
+    if (node?.kind === "gate" && (target.depth ?? 0) >= GATE_CHAIN_LIMIT) {
       haltRun(def, state, actions, "gate_chain_limit");
       return;
     }
-    const target = queue.shift() as Target;
-    const node = def.nodes[target.to];
     if (!node) {
       haltRun(def, state, actions, `unknown_node:${target.to}`);
       return;
     }
 
+    // Returning directly to an enclosing loop abandons the inner cursors.
+    const scope = target.scope ?? [];
+    const depth = scope.indexOf(target.to);
+    if (depth >= 0) {
+      for (const gate of scope.slice(depth + 1)) {
+        if (state.loops?.[gate]?.results)
+          return haltRun(def, state, actions, "incomplete_collection");
+        delete state.loops?.[gate];
+        delete state.vars[`${gate}_item`];
+        delete state.vars[`${gate}_index`];
+      }
+      target.scope = scope.slice(0, depth);
+    }
     // Join nodes park each arriving branch until the join is satisfied.
     if (node.join) {
       const arrivals = { ...(state.joins[target.to] ?? {}) };
@@ -345,6 +508,8 @@ function activate(
     }
 
     if (node.kind === "terminal") {
+      if (Object.values(state.loops ?? {}).some((frame) => frame.results))
+        return haltRun(def, state, actions, "incomplete_collection");
       // A terminal ends the whole graph, including branches still in flight.
       cancelActive(state, actions, () => true, `terminal:${target.to}`);
       const taskStatus = node.task_status ?? "done";
@@ -362,7 +527,12 @@ function activate(
     // copies of it in `active`, and a reporting agent has no way to say which
     // copy it is. A join is the construct for fan-in; refuse the alternative
     // instead of silently cross-writing the two attempts' rows.
-    if (state.active.some((a) => a.nodeId === target.to)) {
+    if (
+      state.active.some(
+        (a) => a.nodeId === target.to && (!target.item || a.item?.gate !== target.item.gate),
+      ) ||
+      (state.loops?.[target.to]?.results && !target.refill)
+    ) {
       haltRun(def, state, actions, `concurrent_reentry:${target.to}`);
       return;
     }
@@ -383,27 +553,116 @@ function activate(
 
     // Entry vars are how a loopback clears stale state: re-entering `build`
     // resets the per-branch verdicts its reviewers set last time around.
-    if (node.vars) state.vars = { ...state.vars, ...node.vars };
+    if (node.vars && !target.item && !(node.loop && state.loops?.[target.to])) {
+      const error = loopWriteError(state, node.vars);
+      if (error) return haltRun(def, state, actions, error);
+      state.vars = { ...state.vars, ...node.vars };
+    }
 
     if (node.kind === "gate") {
-      const routed = routeFrom(def, state, now, target.to, "entered");
+      if (node.loop && !state.loops?.[target.to]) {
+        const keys = [`${target.to}_index`];
+        if ("for_each" in node.loop)
+          keys.push(`${target.to}_item`, `${target.to}_retry`, node.loop.for_each);
+        if (managesItems(node.loop)) keys.push(node.loop.collect ?? `${target.to}_results`);
+        const collision = loopWriteError(state, Object.fromEntries(keys.map((k) => [k, true])));
+        if (collision) return haltRun(def, state, actions, collision);
+      }
+      const outcome = node.loop ? checkLoop(node.loop, target, state, now) : "entered";
+      if (outcome !== "entered") {
+        step.loopVisits ??= [];
+        step.loopVisits.push({ nodeId: target.to, attempt: visits, outcome });
+        if (outcome === "invalid") {
+          haltRun(def, state, actions, `invalid_loop_input:${target.to}`);
+          return;
+        }
+      }
+      const routed = routeFrom(def, state, now, target.to, outcome);
       if (!routed.ok) {
         haltRun(def, state, actions, routed.halt);
         return;
       }
-      queue.push(...routed.targets);
+      for (const next of routed.targets) next.depth = (target.depth ?? 0) + 1;
+      if (outcome === "body" && node.loop && managesItems(node.loop)) {
+        const frame = state.loops?.[target.to];
+        const body = routed.targets[0];
+        if (!frame?.rows || !body) return haltRun(def, state, actions, "missing_loop_body");
+        body.item = { gate: target.to, index: frame.next - 1, retry: 0 };
+        const width = Math.min(node.loop.max_parallel ?? 1, def.limits.max_parallel);
+        const running = state.active.filter((a) => a.item?.gate === target.to).length;
+        queue.push(body);
+        if (frame.next < frame.rows.length && running + 1 < width)
+          queue.push({ ...target, refill: true });
+      } else {
+        const parents = target.scope ?? [];
+        const nextScope = outcome === "body" ? [...parents, target.to] : parents;
+        for (const next of routed.targets) if (nextScope.length) next.scope = nextScope;
+        queue.push(...routed.targets);
+      }
       continue;
     }
 
     const resetOnRevisit = node.reset_on_revisit ?? def.limits.reset_on_revisit;
-    state.active.push({ nodeId: target.to, attempt: visits });
+    state.active.push({
+      nodeId: target.to,
+      attempt: visits,
+      ...(target.scope?.length ? { scope: target.scope } : {}),
+      ...(target.item ? { item: target.item } : {}),
+    });
     actions.push({
       kind: "spawn",
       nodeId: target.to,
       attempt: visits,
-      resume: !resetOnRevisit && visits > 1,
+      resume: !target.item && !resetOnRevisit && visits > 1,
     });
   }
+}
+
+function advanceItem(
+  def: FlowDefinition,
+  step: FlowStep,
+  item: Item,
+  result: NodeResult,
+  now: number,
+) {
+  const { state, actions } = step;
+  const { gate, index, retry } = item;
+  const loop = def.nodes[gate]?.loop;
+  const frame = state.loops?.[gate];
+  if (!loop || !managesItems(loop) || !frame?.results || !frame.rows || frame.results[index])
+    return haltRun(def, state, actions, `invalid_loop_item:${gate}:${index}`);
+  const vars = result.vars ?? frame.pending?.[result.attempt] ?? {};
+  if (frame.pending) delete frame.pending[result.attempt];
+  const outcome = result.outcome ?? "failed";
+  if (!result.outcome || ["failed", "timeout", ...(loop.retry_on ?? [])].includes(outcome)) {
+    if (retry >= (loop.max_retries ?? 0))
+      return haltRun(def, state, actions, `item_failed:${gate}:${index}:${outcome}`);
+    activate(
+      def,
+      now,
+      [{ to: result.nodeId, from: gate, outcome: "body", item: { ...item, retry: retry + 1 } }],
+      step,
+    );
+    return;
+  }
+  const scoped = {
+    ...frame.inputs,
+    ...def.nodes[result.nodeId]?.vars,
+    ...vars,
+    [`${gate}_item`]: frame.rows[index],
+    [`${gate}_index`]: index,
+    [`${gate}_retry`]: retry,
+  };
+  const routed = routeFrom(def, { ...state, vars: scoped }, now, result.nodeId, outcome);
+  if (!routed.ok) return haltRun(def, state, actions, routed.halt);
+  frame.results[index] = { index, attempts: retry + 1, outcome, vars };
+  if (frame.next < frame.rows.length || !state.active.some((a) => a.item?.gate === gate))
+    activate(
+      def,
+      now,
+      [{ to: gate, from: result.nodeId, outcome, scope: frame.parents ?? [], refill: true }],
+      step,
+    );
 }
 
 function detectStall(def: FlowDefinition, state: FlowState, actions: FlowAction[]): void {
@@ -430,9 +689,10 @@ export function startFlow(
     started_at: opts.now,
   };
   const actions: FlowAction[] = [];
-  activate(def, state, opts.now, [{ to: def.entry, from: null, outcome: "start" }], actions);
+  const step: FlowStep = { state, actions };
+  activate(def, opts.now, [{ to: def.entry, from: null, outcome: "start" }], step);
   detectStall(def, state, actions);
-  return { state, actions };
+  return step;
 }
 
 export function advanceFlow(
@@ -451,10 +711,11 @@ export function advanceFlow(
   if (idx === -1) return { state: current, actions: [] };
 
   const state = cloneState(current);
+  const scope = state.active[idx]?.scope;
+  const item = state.active[idx]?.item;
   state.active.splice(idx, 1);
-  if (result.vars) state.vars = { ...state.vars, ...result.vars };
-
   const actions: FlowAction[] = [];
+  const step: FlowStep = { state, actions };
 
   if (elapsedSecs(state, opts.now) > def.limits.execution_timeout_secs) {
     haltRun(def, state, actions, "execution_timeout");
@@ -462,6 +723,17 @@ export function advanceFlow(
   }
 
   const node = def.nodes[result.nodeId];
+  if (item) {
+    advanceItem(def, step, item, result, opts.now);
+    detectStall(def, state, actions);
+    return step;
+  }
+  const error = loopWriteError(state, result.vars);
+  if (error) {
+    haltRun(def, state, actions, error);
+    return step;
+  }
+  if (result.vars) state.vars = { ...state.vars, ...result.vars };
   // A verdict the node actually reported wins over a failure that arrived
   // afterwards — an agent that finished the work and then ran out of turns has
   // still decided. Callers rely on this too, but keeping it here means a future
@@ -485,9 +757,10 @@ export function advanceFlow(
     return { state, actions };
   }
 
-  activate(def, state, opts.now, routed.targets, actions);
+  if (scope) for (const next of routed.targets) next.scope = scope;
+  activate(def, opts.now, routed.targets, step);
   detectStall(def, state, actions);
-  return { state, actions };
+  return step;
 }
 
 /**
@@ -541,6 +814,14 @@ export function describeHalt(reason: string): string {
   const [kind, ...rest] = reason.split(":");
   const detail = rest.join(":");
   switch (kind) {
+    case "incomplete_collection":
+      return "the flow exited before all collection items finished";
+    case "protected_loop_input":
+      return `cannot overwrite "${detail}" while the loop is active`;
+    case "item_failed":
+      return `loop "${rest[0]}" exhausted retries at index ${rest[1]} (${rest.slice(2).join(":")})`;
+    case "invalid_loop_input":
+      return `loop "${detail}" needs a nonnegative integer count or an array for for_each`;
     case "max_visits":
       return `node "${detail}" hit its max_visits cap`;
     case "max_node_executions":

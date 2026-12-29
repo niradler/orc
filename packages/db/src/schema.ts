@@ -574,6 +574,7 @@ export const flow_runs = sqliteTable(
     active: text("active", { mode: "json" }).$type<unknown>(),
     visits: text("visits", { mode: "json" }).$type<Record<string, number>>(),
     joins: text("joins", { mode: "json" }).$type<unknown>(),
+    loops: text("loops", { mode: "json" }).$type<unknown>(),
     vars: text("vars", { mode: "json" }).$type<Record<string, unknown>>(),
     node_executions: integer("node_executions").default(0).notNull(),
     // Seconds spent awaiting a human, excluded from execution_timeout_secs.

@@ -1,4 +1,4 @@
-import type { FlowCondition, FlowNode } from "../flow.js";
+import type { FlowNode } from "../flow.js";
 
 // Compiled into published installs. Overrides retain precedence; active runs
 // retain their frozen definition. These templates share one execution contract.
@@ -13,13 +13,6 @@ const review: FlowNode = {
   on_error: "review_failed",
   prompt:
     "You are an independent reviewer. Read orc-sdlc references/review-and-delivery.md and review the actual artifact against acceptance criteria and connected callers. Do not implement the worker's fixes or approve your own implementation. Report approved only with sufficient evidence, changes_requested for concrete defects, or insufficient_evidence when required checks cannot be performed. Do not change task status directly.",
-};
-
-const rework: FlowCondition = {
-  all: [
-    { outcome: "changes_requested" },
-    { visits: { node: "build", lt: { var: "max_review_rounds" } } },
-  ],
 };
 
 const developmentNodes: Record<string, FlowNode> = {
@@ -39,6 +32,11 @@ const developmentNodes: Record<string, FlowNode> = {
   },
   review_gate: { kind: "gate", description: "Apply the task's agent-review preference" },
   review,
+  rework: {
+    kind: "gate",
+    description: "Return to implementation while review rounds remain",
+    loop: { while: { visits: { node: "build", lt: { var: "max_review_rounds" } } } },
+  },
   done: { kind: "terminal", task_status: "done" },
   blocked_out: { kind: "terminal", task_status: "blocked" },
   escalated: {
@@ -53,16 +51,24 @@ const deliveryEdges = [
   { from: "build", to: "blocked_out", when: { outcome: "blocked" }, label: "blocked" },
 ];
 const feedbackEdges = [
-  { from: "review", to: "build", when: rework, label: "changes requested, budget left" },
+  {
+    from: "review",
+    to: "rework",
+    when: { outcome: "changes_requested" },
+    label: "changes requested",
+  },
+  { from: "rework", to: "build", when: { outcome: "body" }, label: "budget left" },
+  { from: "rework", to: "escalated", when: { outcome: "done" }, label: "spent budget" },
   {
     from: "review",
     to: "escalated",
     when: { always: true },
-    label: "missing evidence / error / spent budget",
+    label: "missing evidence / error",
   },
 ];
 const developmentLimits = {
-  max_node_executions: 16,
+  // Allow the extra budget check on each return from review.
+  max_node_executions: 21,
   max_parallel: 1,
 };
 
@@ -70,7 +76,7 @@ const developmentLimits = {
 export const BUILTIN_FLOW_SOURCES: Record<string, unknown> = {
   "orc-default": {
     name: "orc-default",
-    version: 4,
+    version: 5,
     isolation: "worktree",
     description:
       "Development: understand, plan as needed, implement and verify, then independent review. Relevant memory and knowledge base guidance at start, rework and delivery.",
@@ -92,7 +98,7 @@ export const BUILTIN_FLOW_SOURCES: Record<string, unknown> = {
   },
   "orc-human-review": {
     name: "orc-human-review",
-    version: 4,
+    version: 5,
     isolation: "worktree",
     description:
       "Development with human sign-off: implement, verify and independently review, then wait for human approval. Feedback returns to implementation within the review budget.",
@@ -119,8 +125,12 @@ export const BUILTIN_FLOW_SOURCES: Record<string, unknown> = {
       { from: "review", to: "signoff", when: { outcome: "approved" }, label: "ready for human" },
       ...feedbackEdges,
       { from: "signoff", to: "done", when: { outcome: "approved" }, label: "human approved" },
-      { from: "signoff", to: "build", when: rework, label: "human feedback, budget left" },
-      { from: "signoff", to: "escalated", when: { always: true }, label: "spent budget" },
+      {
+        from: "signoff",
+        to: "rework",
+        when: { outcome: "changes_requested" },
+        label: "human feedback",
+      },
     ],
   },
   "orc-review-only": {

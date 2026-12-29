@@ -308,3 +308,127 @@ test("signed delivery matches only a correlated run and commits once across retr
     ).status,
   ).toBe(400);
 }, 15000);
+
+test("loop retries the same item after a Job failure and halts on exhausted visits", async () => {
+  const list = await job("list-items", {
+    command: `bun -e 'console.log(JSON.stringify(["a","b"]))'`,
+  });
+  const processRow = await job("process-row", {
+    command: `bun -e 'const {item,index,previous,fail}=JSON.parse(await Bun.stdin.text()); if (fail || previous===0 || ["a","b"][index]!==item) process.exit(1); console.log(index,item)'`,
+  });
+  const flow_id = await save({
+    name: "loop-jobs",
+    entry: "list",
+    nodes: {
+      list: { kind: "job", job_id: list },
+      next: { kind: "gate", loop: { for_each: "list_output" } },
+      work: {
+        kind: "job",
+        job_id: processRow,
+        max_visits: 4,
+        inputs: {
+          fail: { var: "fail" },
+          previous: { var: "work_exit" },
+          item: { var: "next_item" },
+          index: { var: "next_index" },
+        },
+      },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      { from: "list", to: "next", when: passed },
+      { from: "next", to: "work", when: { outcome: "body" } },
+      { from: "next", to: "done", when: { outcome: "done" } },
+      { from: "work", to: "next", when: passed },
+      { from: "work", to: "work", when: { outcome: "failed" } },
+    ],
+  });
+  const { id } = await post("/factory/runs", {
+    project_id,
+    flow_id,
+    key: "loop-jobs",
+    input: { fail: false, work_exit: 0 },
+  });
+  const run = await finish(id);
+  expect(run.reason).toBeNull();
+  expect(run.status).toBe("completed");
+  expect(
+    run.steps
+      .filter((s) => s.node_id === "next")
+      .sort((a, b) => a.attempt - b.attempt)
+      .map((s) => s.outcome),
+  ).toEqual(["body", "body", "done"]);
+  const attempts = (run: FactoryRun) =>
+    run.steps
+      .filter((s) => s.node_id === "work")
+      .sort((a, b) => a.attempt - b.attempt)
+      .map((s) => s.outcome);
+  expect(attempts(run)).toEqual(["failed", "passed", "failed", "passed"]);
+  const failed = await post("/factory/runs", {
+    project_id,
+    flow_id,
+    key: "always-fails",
+    input: { fail: true, work_exit: 0 },
+  });
+  const halted = await finish(failed.id);
+  expect(halted.status).toBe("halted");
+  expect(halted.reason).toContain("max_visits:work");
+  expect(attempts(halted)).toEqual(Array(4).fill("failed"));
+  expect(halted.steps.filter((s) => s.node_id === "next")).toHaveLength(1);
+}, 15000);
+
+test("collection Jobs receive isolated stdin, retry by index and publish only complete batches", async () => {
+  const job_id = await job("batch-item", {
+    command: `bun -e 'const {index,item,retry,fail}=JSON.parse(await Bun.stdin.text()); if(item!==["a","b","c"][index]||index===1&&(fail||retry===0))process.exit(1); console.log(item,retry)'`,
+  });
+  const flow_id = await save({
+    name: "batch-items",
+    entry: "next",
+    nodes: {
+      next: { kind: "gate", loop: { for_each: "rows", max_parallel: 2, max_retries: 1 } },
+      work: {
+        kind: "job",
+        job_id,
+        inputs: {
+          index: { var: "next_index" },
+          item: { var: "next_item" },
+          retry: { var: "next_retry" },
+          fail: { var: "fail" },
+        },
+      },
+      done: { kind: "terminal" },
+    },
+    edges: [
+      { from: "next", to: "work", when: { outcome: "body" } },
+      { from: "work", to: "next", when: passed },
+      { from: "next", to: "done", when: { outcome: "done" } },
+    ],
+  });
+  for (const fail of [false, true]) {
+    const { id } = await post("/factory/runs", {
+      project_id,
+      flow_id,
+      key: `jobs-${fail}`,
+      input: { rows: ["a", "b", "c"], fail },
+    });
+    const run = await finish(id);
+    const state = JSON.parse(
+      getSqlite()
+        .query<{ state: string }, [string]>("SELECT state FROM factory_runs WHERE id=?")
+        .get(id)?.state ?? "{}",
+    );
+    if (fail) {
+      expect(run.status).toBe("halted");
+      expect(run.reason).toContain("item_failed:next:1:failed");
+      expect(state.vars.next_results).toBeUndefined();
+    } else {
+      expect(run.status).toBe("completed");
+      expect(run.steps.filter((s) => s.node_id === "work")).toHaveLength(4);
+      expect(
+        state.vars.next_results.map((r: { vars: { work_output: string } }) =>
+          r.vars.work_output.trim(),
+        ),
+      ).toEqual(["a 0", "b 1", "c 0"]);
+    }
+  }
+}, 15000);
