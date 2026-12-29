@@ -769,3 +769,83 @@ test.describe("queued tasks on the board", () => {
     }
   });
 });
+
+for (const width of [1440, 390]) {
+  test(`task loop inspection follows each review at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const task = await createTask(request, "Approve both documentation passes");
+    try {
+      const definition = {
+        name: "two-passes",
+        entry: "next",
+        nodes: {
+          next: { kind: "gate", loop: { count: 2 } },
+          review: { kind: "human", prompt: "Accept this pass?", task_status: "review" },
+          done: { kind: "terminal", task_status: "done" },
+        },
+        edges: [
+          { from: "next", to: "review", when: { outcome: "body" } },
+          { from: "next", to: "done", when: { outcome: "done" } },
+          { from: "review", to: "next", when: { outcome: "approve" } },
+        ],
+      };
+      await apiPost(request, `/tasks/${task.id}/flow`, { definition, start: true });
+      await openTask(page, task.id);
+      const panel = page.getByTestId("flow-run-panel");
+      await expect(panel.getByTestId("loop-toggle")).toContainText("0/2 completed");
+      await pickOutcome(page, "approve");
+      await page.getByTestId("flow-gate-submit").click();
+      await expect(panel.getByTestId("loop-toggle")).toContainText("1/2 completed");
+      await panel.getByTestId("flow-expand").click();
+      const dialog = page.getByTestId("flow-fullscreen");
+      await dialog.getByTestId("loop-toggle").click();
+      await dialog.getByTestId("loop-visit").first().click();
+      await expect(dialog.getByTestId("flow-step-inspector")).toContainText("Visit 1");
+      await expect(dialog.getByTestId("flow-step-inspector")).toContainText("approve");
+      await captureLedger(page, `loop-task-${width}`);
+      await dialog.getByTestId("flow-collapse").click();
+      await pickOutcome(page, "approve");
+      await page.getByTestId("flow-gate-submit").click();
+      await expect(panel.getByTestId("loop-toggle")).toContainText("2/2 completed");
+    } finally {
+      await apiDelete(request, `/tasks/${task.id}`);
+    }
+  });
+}
+
+test("nested loop inspection counts outer passes independently of inner visits", async ({
+  page,
+  request,
+}) => {
+  const task = await createTask(request, "Verify repeated review");
+  try {
+    const definition = {
+      name: "two-rounds",
+      entry: "round",
+      nodes: {
+        round: { kind: "gate", loop: { count: 2 } },
+        each: { kind: "gate", loop: { count: 1 } },
+        review: { kind: "human", prompt: "Accept this pass?", task_status: "review" },
+        done: { kind: "terminal", task_status: "done" },
+      },
+      edges: [
+        { from: "round", to: "each", when: { outcome: "body" } },
+        { from: "round", to: "done", when: { outcome: "done" } },
+        { from: "each", to: "review", when: { outcome: "body" } },
+        { from: "each", to: "round", when: { outcome: "done" } },
+        { from: "review", to: "each", when: { outcome: "approve" } },
+      ],
+    };
+    await apiPost(request, `/tasks/${task.id}/flow`, { definition, start: true });
+    await openTask(page, task.id);
+    const outer = page.getByTestId("loop-toggle").filter({ hasText: "round" });
+    await expect(outer).toContainText("1 pending");
+    await pickOutcome(page, "approve");
+    await page.getByTestId("flow-gate-submit").click();
+    await expect(outer).toContainText("1/2 completed");
+    await expect(outer).not.toContainText("pending");
+    await expect(page.getByTestId("loop-toggle").filter({ hasText: "each" })).toHaveCount(2);
+  } finally {
+    await apiDelete(request, `/tasks/${task.id}`);
+  }
+});

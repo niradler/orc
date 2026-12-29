@@ -88,6 +88,10 @@ export type FlowStep = {
   }[];
 };
 
+export function gateOutcome(step: FlowStep, nodeId: string, attempt: number) {
+  return gateVisit(step, nodeId, attempt).outcome;
+}
+
 export function gateVisit(step: FlowStep, nodeId: string, attempt: number) {
   const visit = step.loopVisits?.find((v) => v.nodeId === nodeId && v.attempt === attempt);
   const position: LoopPosition | null = visit

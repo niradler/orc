@@ -106,6 +106,7 @@ interface FlowGraphProps {
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string) => void;
   inspector?: React.ReactNode;
+  progress?: React.ReactNode;
   log?: React.ReactNode;
   fullLog?: React.ReactNode;
 }
@@ -144,6 +145,7 @@ function GraphView({
   selectedNodeId,
   onSelectNode,
   full,
+  progress,
   inspector,
   log,
 }: FlowGraphProps & { full: boolean; onSelectNode: (id: string) => void }) {
@@ -318,6 +320,7 @@ function GraphView({
           </div>
         )}
       </div>
+      {progress}
       {detail && (full || (!inspector && !states)) && (
         <div className="max-h-[32dvh] shrink-0 overflow-auto border-t border-border px-4 py-3 [overflow-wrap:anywhere]">
           {detail}

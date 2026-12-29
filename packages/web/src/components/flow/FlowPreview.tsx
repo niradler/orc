@@ -1,4 +1,5 @@
 import type { FactoryDraft } from "@orcai/core/factory";
+import { describeHalt } from "@orcai/core/flow-engine";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/api/client";
@@ -224,6 +225,7 @@ function Simulation({
   const [other, setOther] = useState("");
   const result = useQuery({
     queryKey: ["factory-simulation", id, outcomes, input],
+    gcTime: 0,
     queryFn: () => api.factory.simulate(id, outcomes, input),
     staleTime: Infinity,
     retry: false,
@@ -327,7 +329,8 @@ function Simulation({
           ) : (
             <p role="status" data-testid="flow-simulation-result">
               {result.data.status}
-              {result.data.reason && ` · ${result.data.reason}`}
+              {result.data.reason &&
+                ` · ${hasLoops ? describeHalt(result.data.reason) : result.data.reason}`}
             </p>
           )}
         </>

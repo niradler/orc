@@ -421,3 +421,48 @@ test("collection subflows resume after restart without replaying a completed ite
     ),
   ).toEqual(rows);
 });
+
+test("loop simulation estimates each invocation with no child runs or input echo", async () => {
+  const before = getSqlite().query("SELECT COUNT(*) AS n FROM factory_runs").get();
+  const draft = await post("drafts", {
+    project_id,
+    definition: {
+      name: "sample-batch",
+      entry: "round",
+      limits: { max_parallel: 2, max_node_executions: 24 },
+      nodes: {
+        round: { kind: "gate", loop: { count: { var: "rounds" } } },
+        next: { kind: "gate", loop: { for_each: "rows", max_parallel: 4, max_retries: 1 } },
+        check: { kind: "agent", prompt: "Inspect one item", outcomes: ["ok", "failed"] },
+        done,
+      },
+      edges: [
+        edge("round", "next", "body"),
+        edge("round", "done", "done"),
+        edge("next", "check", "body"),
+        edge("next", "round", "done"),
+        { from: "check", to: "next" },
+      ],
+    },
+  });
+  expect(draft.errors).toEqual([]);
+  const simulate = (rows: unknown, check: string[] = []) =>
+    post(`drafts/${draft.id}/simulate`, { input: { rows, rounds: 2 }, outcomes: { check } });
+  const trace = await simulate(["private-a", "private-b"], ["failed", "ok", "ok", "ok", "ok"]);
+  expect(trace.status).toBe("completed");
+  expect(trace.executions).toBe(14);
+  expect(JSON.stringify(trace)).not.toContain("private-");
+  expect(trace.loops).toEqual([
+    { gate: "round", total: 2, base: null, retries: 0, remaining: 24, parallel: 1 },
+    { gate: "next", total: 2, base: 5, retries: 2, remaining: 23, parallel: 2 },
+    { gate: "next", total: 2, base: 5, retries: 2, remaining: 16, parallel: 2 },
+  ]);
+  const empty = await simulate([]);
+  expect(empty.status).toBe("completed");
+  expect(empty.executions).toBe(5);
+  expect(empty.loops[1]).toMatchObject({ total: 0, base: 1, retries: 0 });
+  const invalid = await simulate("not an array");
+  expect(invalid.reason).toBe("invalid_loop_input:next");
+  expect(invalid.loops).toHaveLength(1);
+  expect(getSqlite().query("SELECT COUNT(*) AS n FROM factory_runs").get()).toEqual(before);
+});

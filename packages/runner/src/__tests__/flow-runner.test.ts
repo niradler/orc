@@ -1692,8 +1692,8 @@ describe("recoverOrphanedTaskStatuses", () => {
   });
 });
 
-test("parallel task reports bind to the right node run and publish only after both sessions finish", async () => {
-  const taskId = await makeTask({
+function batchTask() {
+  return makeTask({
     flow_override: {
       name: "task-batch",
       entry: "next",
@@ -1709,6 +1709,26 @@ test("parallel task reports bind to the right node run and publish only after bo
       ],
     },
   });
+}
+
+test("a collection session that closes without a report has a failed visit", async () => {
+  const taskId = await batchTask();
+  expect((await startFlowForTask(taskId, { vars: { rows: ["only"] } })).ok).toBe(true);
+  const node = activeNodeRun(taskId, "work");
+  getSqlite().query("UPDATE flow_node_runs SET status='running' WHERE id=?").run(node.id);
+  await finishNodeRun(node.id, null);
+  const run = getLatestFlowRunForTask(taskId);
+  expect(run?.status).toBe("halted");
+  expect(run?.nodes.find((n) => n.node_id === "work")).toMatchObject({
+    status: "failed",
+    outcome: null,
+    error: "No item report received",
+    loop: { gate: "next", first_visit: 1, index: 0, retry: 0, total: 1 },
+  });
+});
+
+test("parallel task reports bind to the right node run and publish only after both sessions finish", async () => {
+  const taskId = await batchTask();
   expect((await startFlowForTask(taskId, { vars: { rows: ["first", "second"] } })).ok).toBe(true);
   const workers = nodeRuns(taskId)
     .filter((r) => r.node_id === "work")

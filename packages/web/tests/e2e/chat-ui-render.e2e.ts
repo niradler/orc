@@ -2269,10 +2269,11 @@ for (const [width, theme] of [
       await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
       await expect(page.getByTestId("loop-summary")).toContainText("Up to 2 in parallel");
       await expect(page.getByTestId("loop-summary")).toContainText("1 retry per item");
-      await page
-        .getByTestId("flow-preview")
-        .evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await page.getByTestId("flow-expand").click();
+      const full = page.getByTestId("flow-fullscreen");
+      await expect(full.getByTestId("loop-summary")).toContainText("For each item in chapters");
       await capture("draft");
+      await full.getByTestId("flow-collapse").click();
       await page.getByTestId("flow-simulate").click();
       const input = page.getByTestId("loop-input");
       const apply = page.getByTestId("loop-apply");
@@ -2350,6 +2351,7 @@ for (const [width, theme] of [
       await page
         .getByTestId("loop-progress")
         .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.mouse.move(0, 0);
       await capture("live");
       await approve(4);
       await approve(3);

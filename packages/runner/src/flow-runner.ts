@@ -2045,12 +2045,17 @@ function finishNodeRunUnlocked(
   // `on_error` instead would silently discard the verdict and, on orc-default,
   // block the task. The failure is still recorded on the row for the ledger.
   const errored = failure !== null && !outcome;
-  const failed = errored || (row.node_kind === "command" && outcome !== "passed");
+  const missingReport = !outcome && !!itemForVisit(loaded.state, row.node_id, row.attempt);
+  const failed = errored || missingReport || (row.node_kind === "command" && outcome !== "passed");
   sqlite
     .query(
       "UPDATE flow_node_runs SET status = ?, error = COALESCE(?, error), ended_at = unixepoch() WHERE id = ?",
     )
-    .run(failed ? "failed" : "succeeded", failure, nodeRunId);
+    .run(
+      failed ? "failed" : "succeeded",
+      failure ?? (missingReport ? "No item report received" : null),
+      nodeRunId,
+    );
   if (failure && outcome) {
     logger.warn(
       `Node ${row.node_id} reported "${outcome}" before failing (${failure}); routing on the reported outcome`,

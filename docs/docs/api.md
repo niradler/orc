@@ -397,10 +397,10 @@ All endpoints use the authenticated `/api/factory` prefix. See
 | --- | --- |
 | `GET /flows`, `GET /flows/{id}` | Browse by optional `project_id` or read a revision. |
 | `POST /drafts`, `GET /drafts/{id}` | Preview a definition with `project_id`, optional edit `flow_id` and `revision`, or `copy_from`. Retrieve changes and current validation errors. |
-| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. No dispatch occurs. |
+| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. The trace includes `executions` used and `loops` with the estimated base cost, retry allowance and remaining budget at entry. No dispatch occurs. |
 | `POST /drafts/{id}/save` | Save the reviewed draft. Preview again after a revision conflict. |
 | `POST /runs` | Supply `project_id`, `flow_id` and a unique `key` per start. Optional `revision`, `input`, `task_id` and `budget` with `seconds` and `tokens`. Reusing the key returns the original run. |
-| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. |
+| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. Loop steps can include `loop` with the gate, first visit, zero-based index, retry number and known total. |
 | `POST /runs/{id}/answer` | Send a human decision with `step_id` and `outcome`. Reconciling an uncertain effect also requires a verified `summary`. |
 | `POST /runs/{id}/cancel` | Cancel an active run and its children. |
 | `POST /events` | Supply `project_id`, `flow_id`, delivery `key`, `event`, `correlation` and optional `payload`. Duplicate and unmatched events return `accepted: false`. |
