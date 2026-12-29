@@ -127,6 +127,7 @@ import {
   job_runs,
   jobs,
   projects,
+  session_meta,
   sessions,
   task_links,
   tasks,
@@ -4731,6 +4732,12 @@ async function runTool(
       });
       const { createGoal } = await import("@orcai/runner/goal-service");
       const goal = await createGoal(spec);
+      if (bound) {
+        db.insert(session_meta)
+          .values({ session_id: bound, kind: "task", target_id: goal.task_id })
+          .onConflictDoNothing()
+          .run();
+      }
       return `Goal ${goal.id} started on task ${goal.task_id} (${goal.run?.status ?? "active"}). Watch it with goal_status.`;
     }
 

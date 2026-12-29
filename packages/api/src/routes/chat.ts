@@ -4841,8 +4841,11 @@ async function beginTurn(
           await emit({
             type: "text",
             text: followUp
-              ? "Ran the requested checkout tests. All 12 passed."
-              : input === "Run the checkout tests."
+              ? setup.supervision?.request === "Run checkout and report failures." &&
+                setup.supervision.questions.length === 1
+                ? "The checkout suite still needs to run."
+                : "Ran the requested checkout tests. All 12 passed."
+              : input === "Run the checkout tests." || input === "Run checkout and report failures."
                 ? "I can run the requested tests if you like."
                 : input.match(/Reply with exactly:\s*([^.?!\n]+)[.?!]?/i)?.[1]?.trim() || input,
           });
@@ -5079,6 +5082,12 @@ async function beginTurn(
         const advice = thread.config.supervisor && !followUp && setup.supervision?.guidance;
         const prefix = [
           setup.continuation,
+          thread.config.supervisor &&
+          setup.supervision &&
+          !routed &&
+          !input.trimStart().startsWith("/")
+            ? "For substantial work, end your reply with a short summary of changes, verification results and remaining work or blockers. Respect the user's requested response format. Skip this for simple answers."
+            : null,
           advice
             ? `Optional Supervisor suggestion (no extra permissions). The user's message below takes precedence.\n${advice}`
             : null,

@@ -133,6 +133,17 @@ export type SupervisorOptions = z.infer<typeof SupervisorOptionsSchema>;
 export const SupervisorStateSchema = z.object({
   request: z.string().max(3000),
   questions: z.array(z.string().max(400)).max(10),
+  history: z
+    .array(
+      z.object({
+        question: z.string().max(400).optional(),
+        answer: z.string().max(600),
+        decision: z.string(),
+        remaining: z.string().max(600).optional(),
+      }),
+    )
+    .max(11)
+    .optional(),
   watch: z
     .object({ id: z.string(), url: z.string(), head: z.string(), expiresAt: z.number().optional() })
     .optional(),
@@ -141,6 +152,44 @@ export const SupervisorStateSchema = z.object({
   guidance: z.string().max(500).optional(),
   evidence: z.array(z.string().max(256)).max(12).optional(),
   links: z.array(z.string().max(350)).max(6).optional(),
+  work: z
+    .object({
+      checkedAt: z.number(),
+      tasks: z
+        .array(
+          z.object({ id: z.string(), title: z.string(), status: z.string(), progress: z.number() }),
+        )
+        .max(3),
+      goals: z
+        .array(
+          z.object({
+            id: z.string(),
+            taskId: z.string(),
+            objective: z.string(),
+            status: z.string(),
+            iteration: z.number(),
+            limit: z.number(),
+            lastExit: z.number().nullable(),
+            haltReason: z.string().optional(),
+          }),
+        )
+        .max(3),
+      pulls: z
+        .array(
+          z.object({
+            url: z.string(),
+            title: z.string().optional(),
+            state: z.string(),
+            head: z.string().optional(),
+            ci: z.string().optional(),
+            decision: z.string().nullable().optional(),
+            feedbackCount: z.number().optional(),
+          }),
+        )
+        .max(3),
+      issues: z.array(z.string()).max(3),
+    })
+    .optional(),
   status: z.enum([
     "monitoring",
     "accept",

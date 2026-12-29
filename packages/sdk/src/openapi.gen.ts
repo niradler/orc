@@ -1104,6 +1104,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -1115,6 +1121,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -1887,6 +1922,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -1898,6 +1939,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -2477,6 +2547,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -2488,6 +2564,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -3001,6 +3106,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -3012,6 +3123,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -3577,6 +3717,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -3588,6 +3734,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -4160,6 +4335,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -4171,6 +4352,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -4690,6 +4900,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -4701,6 +4917,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -5535,6 +5780,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -5546,6 +5797,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -6147,6 +6427,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -6158,6 +6444,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -6887,6 +7202,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -6898,6 +7219,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -7466,6 +7816,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -7477,6 +7833,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -23146,6 +23531,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -23157,6 +23548,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;
@@ -23707,6 +24127,12 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                history?: {
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
                                 watch?: {
                                     id: string;
                                     url: string;
@@ -23718,6 +24144,35 @@ export interface paths {
                                 guidance?: string;
                                 evidence?: string[];
                                 links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
                                 /** @enum {string} */
                                 status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
                                 costUsd: number;

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import type { ChatThread } from "@orcai/core/chat";
 import { getDb, getSqlite } from "@orcai/db/client";
 import { MonitorStore } from "@orcai/db/monitors";
-import { session_meta, tasks } from "@orcai/db/schema";
+import { flow_runs, goals, session_meta, tasks } from "@orcai/db/schema";
 import type { GithubDeps } from "../git/github.js";
 import * as pulls from "../git/pull-review.js";
 import { checkMonitors } from "../monitors.js";
@@ -67,6 +67,27 @@ test("Supervisor retains its assignment over compaction and enforces the saved l
   expect((await read(id)).supervision).toEqual(chat.supervision);
 });
 
+test("Supervisor reviews an answer that stops short of acting and remembers both exchanges", async () => {
+  const id = await send("Run checkout and report failures.");
+  const chat = await final(id);
+  expect(chat.supervision?.status).toBe("accept");
+  expect(chat.supervision?.questions).toHaveLength(2);
+  expect(chat.supervision?.history?.slice(1)).toMatchObject([
+    {
+      question: chat.supervision?.questions[0],
+      answer: "The checkout suite still needs to run.",
+      decision: "continue",
+    },
+    {
+      question: chat.supervision?.questions[1],
+      answer: "Ran the requested checkout tests. All 12 passed.",
+      decision: "accept",
+    },
+  ]);
+  await send("/compact", id);
+  expect((await read(id)).supervision?.history).toEqual(chat.supervision?.history);
+});
+
 const url = "https://github.com/demo/checkout/pull/42";
 const revision = "a".repeat(40);
 for (const mode of ["failure", "paused", "changed head"]) {
@@ -77,10 +98,32 @@ for (const mode of ["failure", "paused", "changed head"]) {
     db.insert(tasks)
       .values({ id: taskId, title: "Verify totals", body: "Include mobile", status: "doing" })
       .run();
+    db.insert(flow_runs)
+      .values({
+        id: taskId,
+        task_id: taskId,
+        flow_name: "checkout",
+        flow_source: "task",
+        definition: { nodes: {} },
+        visits: { check: 2 },
+        vars: { check_exit: 1 },
+        started_at: new Date(),
+      })
+      .run();
+    db.insert(goals)
+      .values({
+        id: taskId,
+        task_id: taskId,
+        flow_run_id: taskId,
+        objective: "Validate mobile checkout",
+        spec: { budget: { iterations: 5 } },
+      })
+      .run();
     db.insert(session_meta)
       .values([
         { session_id: id, kind: "task", target_id: taskId },
         { session_id: id, kind: "github_pr", target_id: url },
+        { session_id: id, kind: "github_issue", target_id: "demo/checkout#12" },
       ])
       .run();
     let failed = false;
@@ -136,10 +179,21 @@ for (const mode of ["failure", "paused", "changed head"]) {
     try {
       await send("Waiting for CI.", id);
       const waiting = await read(id);
-      expect(waiting.supervision?.links).toEqual([
-        `${taskId} · doing · Verify totals`,
-        `${url} · open · CI pending`,
-      ]);
+      expect(waiting.supervision?.work).toMatchObject({
+        tasks: [{ id: taskId, status: "doing", title: "Verify totals" }],
+        goals: [
+          {
+            taskId,
+            objective: "Validate mobile checkout",
+            status: "active",
+            iteration: 2,
+            limit: 5,
+            lastExit: 1,
+          },
+        ],
+        pulls: [{ url, state: "open", ci: "pending", feedbackCount: 1 }],
+        issues: ["demo/checkout#12"],
+      });
       expect(waiting.supervision?.watch?.head).toBe(revision);
       const store = new MonitorStore(getSqlite());
       if (mode === "paused")

@@ -12,6 +12,7 @@ import { githubPullReference } from "@orcai/core/github-sync";
 import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import { getSqlite } from "@orcai/db/client";
 import { MonitorStore } from "@orcai/db/monitors";
+import { getTaskGoal } from "@orcai/runner/goal-service";
 import { linkedPullDeps, readLinkedPullStatus } from "../git/pull-review.js";
 import { handoffEvidence } from "./assistant.js";
 import { listSessionAssociations } from "./associations.js";
@@ -38,7 +39,7 @@ export function assignment(thread: ChatThread, request: string): Supervision {
 
 async function linkedContext(thread: ChatThread, signal: AbortSignal) {
   const ref = resolveSessionRef(thread.id);
-  if (!ref) return { tasks: [], pulls: [], monitors: [] };
+  if (!ref) return { tasks: [], goals: [], issues: [], pulls: [], monitors: [] };
   const db = getSqlite();
   const links = listSessionAssociations(ref);
   const created = db
@@ -64,6 +65,30 @@ async function linkedContext(thread: ChatThread, signal: AbortSignal) {
       .get(id, thread.projectId ?? null);
     return task ? [{ ...task, id, title: task.title.slice(0, 140) }] : [];
   });
+  const issues = links
+    .filter((l) => l.kind === "github_issue")
+    .slice(0, 3)
+    .map((l) => l.id);
+  const goals = (
+    await Promise.all(
+      tasks.map(async (task) => {
+        const goal = await getTaskGoal(task.id);
+        if (!goal) return null;
+        return {
+          id: goal.id,
+          taskId: task.id,
+          objective: redactRegisteredSecrets(goal.objective).slice(0, 400),
+          status: goal.run?.status ?? goal.status,
+          iteration: goal.run?.iteration ?? 0,
+          limit: goal.spec.budget.iterations,
+          lastExit: goal.run?.last_check?.exit ?? null,
+          haltReason: goal.run?.halt_reason
+            ? redactRegisteredSecrets(goal.run.halt_reason).slice(0, 200)
+            : undefined,
+        };
+      }),
+    )
+  ).filter((g) => g !== null);
   const urls = new Set([
     ...links.filter((l) => l.kind === "github_pr").map((l) => l.id),
     ...tasks.map((t) => t.github_pr).filter((url): url is string => !!url),
@@ -78,19 +103,27 @@ async function linkedContext(thread: ChatThread, signal: AbortSignal) {
       const pull = githubPullReference(url);
       if (!pull) return { url: url.slice(0, 220), state: "unknown" };
       try {
-        const { state, ci, decision, feedback, head } = await readLinkedPullStatus(
+        const { title, state, ci, decision, feedback, head } = await readLinkedPullStatus(
           pull,
           linkedPullDeps(null),
           AbortSignal.any([signal, AbortSignal.timeout(5000)]),
           true,
         );
-        return { url: pull.url, state, ci: ci.state, decision, feedback, head };
+        return {
+          url: pull.url,
+          title: redactRegisteredSecrets(title).slice(0, 140),
+          state,
+          ci: ci.state,
+          decision,
+          feedback,
+          head,
+        };
       } catch {
         return { url: pull.url, state: "unknown" };
       }
     }),
   );
-  return { tasks, pulls, monitors };
+  return { tasks, goals, issues, pulls, monitors };
 }
 
 async function evaluate(
@@ -107,14 +140,27 @@ async function evaluate(
   if (!profile || (profile.id !== SUPERVISOR_PROFILE && profile.source !== "user")) return null;
   const messages = thread.messages.slice(-7);
   if (answer && messages.at(-1)?.id !== answer.id) messages.push(answer);
-  const recent = messages.map(({ role, content, automation, activity }) => ({
+  const recent = messages.map(({ id, role, content, automation, activity }) => ({
     role,
     automation,
-    content: content.slice(-1200),
+    content: id === answer?.id ? undefined : content.slice(-1200),
     tools: activity
       ?.filter((item) => item.type === "tool")
-      .slice(-2)
-      .map((item) => ({ name: item.name, result: item.result?.slice(-240) })),
+      .slice(-6)
+      .map((item) => ({
+        name: item.name.slice(0, 80),
+        outcome: item.isError
+          ? "error"
+          : item.background
+            ? "background"
+            : item.result === undefined
+              ? "unknown"
+              : "returned",
+        counts: item.result
+          ?.slice(-2000)
+          .match(/\b\d+ (?:passed|failed|skipped|pass|fail|errors?|warnings?)\b/gi)
+          ?.slice(-6),
+      })),
   }));
   const context = await linkedContext(thread, signal);
   if (
@@ -128,10 +174,22 @@ async function evaluate(
     )
   )
     return null;
-  state.links = [
-    ...context.tasks.map((t) => `${t.id} · ${t.status} · ${t.title}`),
-    ...context.pulls.map((p) => `${p.url} · ${p.state}${p.ci ? ` · CI ${p.ci}` : ""}`),
-  ].map((text) => redactRegisteredSecrets(text).slice(0, 350));
+  state.work = {
+    checkedAt: Date.now(),
+    tasks: context.tasks.map(({ id, title, status, progress }) => ({
+      id,
+      title: redactRegisteredSecrets(title),
+      status,
+      progress,
+    })),
+    goals: context.goals,
+    issues: context.issues,
+    pulls: context.pulls.map(({ feedback, ...pull }) => ({
+      ...pull,
+      feedbackCount: feedback?.length,
+    })),
+  };
+  delete state.links;
   state.evidence = [...new Set([...(state.evidence ?? []), ...handoffEvidence(messages)])]
     .slice(-12)
     .map((text) => redactRegisteredSecrets(text).slice(0, 256));
@@ -141,6 +199,7 @@ async function evaluate(
       progress: state.progress,
       remaining: state.remaining,
       questions: state.questions,
+      history: state.history?.slice(-4),
       evidence: state.evidence,
       recent,
       ...context,
@@ -181,6 +240,8 @@ function mockResponse(answer?: string): NonNullable<Awaited<ReturnType<typeof su
     };
   if (answer.startsWith("CI result:"))
     return { ...usage, decision: "continue", question: "Verify the failed checkout checks." };
+  if (answer === "The checkout suite still needs to run.")
+    return { ...usage, decision: "continue", question: "Run checkout now and report failures." };
   if (answer === "Waiting for CI.") return { ...usage, decision: "waiting" };
   if (answer === "I can run the requested tests if you like.")
     return {
@@ -210,6 +271,29 @@ export async function reviewStop(
   signal: AbortSignal,
   mock: boolean,
 ): Promise<Review> {
+  const excerpt = redactRegisteredSecrets(answer.content).trim().slice(-600);
+  const result = await decideStop(thread, chain, answer, signal, mock, excerpt);
+  const state = result.next ?? chain;
+  state.history = [
+    ...(chain.history ?? []),
+    {
+      question: chain.watch ? undefined : chain.questions.at(-1),
+      answer: excerpt,
+      decision: result.record.decision,
+      remaining: state.remaining,
+    },
+  ].slice(-11);
+  return result;
+}
+
+async function decideStop(
+  thread: ChatThread,
+  chain: Supervision,
+  answer: ChatMessage,
+  signal: AbortSignal,
+  mock: boolean,
+  excerpt: string,
+): Promise<Review> {
   if (chain.questions.length >= (thread.config.supervisorOptions?.limit ?? 5))
     return { record: { decision: "limit" } };
   const review = await evaluate(thread, chain, answer, signal, mock);
@@ -222,7 +306,9 @@ export async function reviewStop(
   if (review.decision !== "continue" || !review.question) return { record };
   if (
     chain.questions.includes(review.question) ||
-    (chain.questions.length > 0 &&
+    (chain.questions.length > 0 && chain.history?.some((entry) => entry.answer === excerpt)) ||
+    (!chain.history &&
+      chain.questions.length > 0 &&
       thread.messages.slice(-7).some((m) => m.role === "assistant" && m.content === answer.content))
   )
     return { record: { ...record, decision: "stalled" } };

@@ -20,11 +20,15 @@ Hover over a provider icon or focus it with the keyboard to see the model, permi
 
 ## Keep a chat working with Supervisor
 
-In a local Codex or Claude chat, hold **Send**, right-click it or press ↓ while it has focus. Choose **Supervisor**. Your draft stays in place and **Supervisor on** appears above the composer. Send “Run the checkout tests and fix any failures.” If the agent only offers to run them, Supervisor can ask it to finish in the same chat.
+In a local Codex or Claude chat, select **Enable Supervisor** above the composer. Your draft stays in place and **Supervisor on** appears. Send “Run the checkout tests and fix any failures.” If the agent only offers to run them, Supervisor can ask it to finish in the same chat.
 
-Supervisor can add a short hint alongside your original message. After a normal reply it checks for unfinished work. Expand the indicator to see the request, progress, linked work and follow-up count. ORC saves these details with the chat so they survive a reload or context compaction. A new request starts a fresh follow-up limit. Choose **Pause Supervisor** to stop future reviews or **Stop** to interrupt a run.
+Select **Edit prompt** beside the indicator. Under **Custom Supervisor prompt**, try “Require test results before accepting a fix.” Choose a profile, low-cost reviewer model and limit of 1–10 follow-ups (default 5). Select **Save instructions and options**. These choices belong to this chat. Reviewer tools are off, including when you use a custom profile. The worker keeps its existing permissions.
 
-Expand **Supervisor on** and choose **Customize** to select a profile, choose a low-cost reviewer model, set a limit of 1–10 follow-ups (default 5) or add instructions such as “Require test results.” Save your changes. The reviewer runs without tools on the same provider. It receives excerpts from recent messages, tool results, linked tasks and pull request feedback. The worker keeps its existing permissions. Supervisor stops for completion, human input, repeated lack of progress or the limit.
+Supervisor can add a short hint alongside your original message. For substantial work it asks the worker to summarize changes, verification and blockers. After each normal stop it compares the answer with your request and prior exchanges. It can follow up again if the worker answered a question but left the action unfinished. Completion, human input, repeated lack of progress or the limit ends the loop.
+
+Expand **Supervisor on** for the current assignment, progress, linked work and **Review history**. Reviewers receive recent message excerpts, tool outcomes and saved evidence. ORC refreshes up to three same-project tasks, their latest goal runs, three issue references and three linked PRs at review time. Goals started by this chat through `goal_create` with a success check link their task automatically. Supervisor leaves running goals to their own workers. Linked status shows the last check time and can change between reviews.
+
+The assignment and short review history survive reloads and context compaction. A new user request starts a fresh assignment. Choose **Pause Supervisor** to stop future reviews or **Stop** to interrupt a run.
 
 Enable **Resume after linked PR checks** to allow another review when checks finish. Supervisor can watch one pending PR linked directly to the session for up to 30 minutes. A different commit, a paused Supervisor or a new request cancels automatic continuation.
 

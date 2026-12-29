@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type AgentEvent, type AgentSession, registerBackend } from "@orcai/agent-runtime";
 import { resetConfig } from "@orcai/core/config";
 import { closeDb, createTestDb, getDb } from "@orcai/db/client";
-import { projects, tasks } from "@orcai/db/schema";
+import { projects, session_meta, tasks } from "@orcai/db/schema";
 import { listGoals, stopGoal } from "@orcai/runner/goal-service";
 import { executeTool } from "../tools.js";
 
@@ -80,14 +80,23 @@ afterAll(async () => {
 });
 
 test("goal_create loops to a pass and goal_status reports the history", async () => {
-  const created = await executeTool("goal_create", {
-    objective: "make the marker exist",
-    check: "bun check.mjs",
-    agents: ["mcp-goal-fixture"],
-    project: "mcp-goal-project",
-    iterations: 5,
-  });
+  const created = await executeTool(
+    "goal_create",
+    {
+      objective: "make the marker exist",
+      check: "bun check.mjs",
+      agents: ["mcp-goal-fixture"],
+      project: "mcp-goal-project",
+      iterations: 5,
+    },
+    { agentSessionId: "goal-chat" },
+  );
   const match = /Goal (\w+) started on task (\w+)/.exec(created);
+  expect(getDb().select().from(session_meta).all()).toContainEqual({
+    session_id: "goal-chat",
+    kind: "task",
+    target_id: match?.[2],
+  });
   expect(match).not.toBeNull();
   const goalId = match?.[1] as string;
 

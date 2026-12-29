@@ -1,20 +1,21 @@
+import type { SupervisorState } from "@orcai/core/chat";
 import {
   SUPERVISOR_PROFILE,
   type SupervisorOptions,
   SupervisorOptionsSchema,
 } from "@orcai/core/chat";
+import { githubIssueWebUrl, githubPullReference } from "@orcai/core/github-sync";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUp, Check, ChevronDown, ListPlus, ShieldCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Shield, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "@/api/client";
-import { ActionHelp } from "@/components/ActionHelp";
 import { HelpPopover } from "@/components/HelpPopover";
-import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+
 import { useChat } from "@/hooks/useChat";
 import { useNow } from "@/hooks/useNow";
 
-const row =
-  "flex w-full min-h-11 sm:min-h-9 items-center gap-2 rounded-md px-2 text-sm hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-focus";
 const field =
   "min-h-11 sm:min-h-8 w-full rounded-md border border-control-border bg-background px-2 text-base sm:text-sm";
 function useSupervisor() {
@@ -27,132 +28,101 @@ function useSupervisor() {
   return { thread, config, changePreference, streaming, activity, supported };
 }
 
-export function SendControl({
-  label,
-  modes,
-  disabled,
-}: {
-  label: string;
-  modes: boolean;
-  disabled: boolean;
-}) {
-  const { config, supported, changePreference } = useSupervisor();
-  const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const held = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const clear = () => clearTimeout(timer.current);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const mode = config.supervisor ? "supervisor" : config.sendWhileRunning;
-  const select = async (next: "queue" | "steer" | "supervisor") => {
-    setSaving(true);
-    const ok = await changePreference(
-      next === "supervisor"
-        ? { supervisor: true }
-        : { sendWhileRunning: next, ...(config.supervisor ? { supervisor: false } : {}) },
-    );
-    setSaving(false);
-    if (ok) setOpen(false);
-  };
+export function EnableSupervisor() {
+  const { supported, changePreference } = useSupervisor();
+  const [busy, setBusy] = useState(false);
+  if (!supported) return null;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverAnchor asChild>
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: the wrapper receives holds even when Send is disabled. Keyboard actions are on Send. */}
-        <span
-          className="inline-flex select-none touch-manipulation"
-          onContextMenu={(e) => {
-            if (modes) {
-              e.preventDefault();
-              clear();
-              setOpen(true);
-            }
-          }}
-          onPointerDown={(e) => {
-            held.current = false;
-            if (!modes || e.button !== 0) return;
-            clear();
-            timer.current = setTimeout(() => {
-              held.current = true;
-              setOpen(true);
-            }, 500);
-          }}
-          onPointerLeave={clear}
-          onPointerUp={clear}
-          onPointerCancel={clear}
-          onClickCapture={(e) => {
-            if (held.current) {
-              held.current = false;
-              e.preventDefault();
-              e.stopPropagation();
-            }
-          }}
-        >
-          <ActionHelp
-            label={label}
-            touchHelp={!modes}
-            description={modes ? `${label} · Hold or right-click for send options` : label}
-          >
-            <button
-              type="submit"
-              data-testid="chat-send-button"
-              aria-label={label}
-              aria-haspopup={modes ? "dialog" : undefined}
-              aria-expanded={modes ? open : undefined}
-              onKeyDown={(e) => {
-                held.current = false;
-                if (
-                  modes &&
-                  (e.key === "ArrowDown" ||
-                    e.key === "ContextMenu" ||
-                    (e.shiftKey && e.key === "F10"))
-                ) {
-                  e.preventDefault();
-                  setOpen(true);
-                }
-              }}
-              disabled={disabled || saving}
-              className="chat-send-button inline-flex min-h-8 min-w-8 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40 disabled:pointer-events-none"
-            >
-              {modes && mode === "supervisor" ? (
-                <ShieldCheck size={18} />
-              ) : modes && mode === "queue" ? (
-                <ListPlus size={18} />
-              ) : (
-                <ArrowUp size={18} />
-              )}
-            </button>
-          </ActionHelp>
-        </span>
-      </PopoverAnchor>
-      <PopoverContent
-        side="top"
-        align="end"
-        aria-label="Send options"
-        data-testid="chat-send-options"
-        className="w-60 p-1"
+    <div className="mx-auto flex w-full max-w-(--chat-width) items-center gap-1 px-1 text-xs text-muted-foreground">
+      <button
+        type="button"
+        data-testid="supervisor-enable"
+        disabled={busy}
+        className="flex items-center gap-1 min-h-11 sm:min-h-8 hover:text-foreground"
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await changePreference({ supervisor: true });
+          } finally {
+            setBusy(false);
+          }
+        }}
       >
-        {(["steer", "queue", "supervisor"] as const).map((choice) => {
-          if (choice === "supervisor" && !supported) return null;
-          const Icon =
-            choice === "supervisor" ? ShieldCheck : choice === "queue" ? ListPlus : ArrowUp;
-          return (
-            <button
-              type="button"
-              className={row}
-              data-testid={`chat-mode-${choice}`}
-              key={choice}
-              aria-pressed={mode === choice}
-              disabled={saving}
-              onClick={() => void select(choice)}
-            >
-              <Icon size={16} />
-              {{ steer: "Steer", queue: "Queue", supervisor: "Supervisor" }[choice]}
-              {choice === mode && <Check className="ml-auto" size={15} />}
-            </button>
-          );
-        })}
-      </PopoverContent>
-    </Popover>
+        <Shield size={15} aria-hidden />
+        Enable Supervisor
+      </button>
+      <HelpPopover label="About Supervisor" testId="supervisor-enable-help">
+        A low-cost reviewer can ask the agent to finish work after it stops. Both models can incur
+        costs. Expand Supervisor to customize or pause it.
+      </HelpPopover>
+    </div>
+  );
+}
+
+function LinkedWork({ work }: { work: NonNullable<SupervisorState["work"]> }) {
+  if (!work.tasks.length && !work.pulls.length && !work.issues.length) return null;
+  return (
+    <div data-testid="supervisor-work" className="my-1 border-y border-border py-1">
+      <p>
+        Linked work ·{" "}
+        {new Date(work.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+      </p>
+      {work.tasks.map((task) => (
+        <div key={task.id}>
+          <Link
+            className="text-foreground hover:underline"
+            to={`/tasks/${encodeURIComponent(task.id)}`}
+          >
+            {task.title}
+          </Link>{" "}
+          · {task.status} · {task.progress}%
+          {work.goals
+            .filter((g) => g.taskId === task.id)
+            .map((g) => (
+              <p key={g.id}>
+                Goal · {g.objective} · {g.status} · {g.iteration}/{g.limit} iterations
+                {g.lastExit !== null &&
+                  (g.lastExit === 0 ? " · Check passed" : ` · Check exited ${g.lastExit}`)}
+                {g.haltReason && ` · ${g.haltReason}`}
+              </p>
+            ))}
+        </div>
+      ))}
+      {work.pulls.map((p) => {
+        const ref = githubPullReference(p.url);
+        return (
+          ref && (
+            <p key={ref.url}>
+              <a
+                href={ref.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-foreground hover:underline"
+              >
+                {ref.repo}#{ref.number}
+                {p.title && ` · ${p.title}`}
+              </a>{" "}
+              · {p.state}
+              {p.ci && ` · CI ${p.ci}`}
+              {p.decision && ` · ${p.decision.toLowerCase().replace(/_/g, " ")}`}
+              {!!p.feedbackCount && " · Review feedback"}
+            </p>
+          )
+        );
+      })}
+      {work.issues.map((issue) => (
+        <p key={issue}>
+          <a
+            className="text-foreground hover:underline"
+            href={githubIssueWebUrl(issue)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {issue}
+          </a>
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -221,7 +191,7 @@ function SupervisorEditor() {
         </label>
       </div>
       <label className="block">
-        Extra instructions
+        Custom Supervisor prompt
         <textarea
           data-testid="supervisor-instructions"
           className={`${field} py-2`}
@@ -232,6 +202,10 @@ function SupervisorEditor() {
           onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
         />
       </label>
+      <p className="text-xs text-muted-foreground">
+        Reviewer tools · Off. ORC provides linked work and tool outcomes. Only the worker can run
+        commands.
+      </p>
       <label className="flex min-h-11 items-center gap-2">
         <input
           type="checkbox"
@@ -282,7 +256,7 @@ export function SupervisorSettings() {
           Supervisor
         </label>
         <HelpPopover label="Supervisor" testId="chat-supervisor-help">
-          A low-cost model sees recent messages, tool excerpts and linked work. It can suggest
+          A low-cost model sees recent messages, tool outcomes and linked work. It can suggest
           guidance and send up to five follow-ups by default. The worker keeps its permissions. Both
           models can incur costs. Stop ends this loop.
         </HelpPopover>
@@ -298,11 +272,24 @@ export function SupervisorSettings() {
   );
 }
 
-export function SupervisorStatus({ onSettings }: { onSettings: () => void }) {
+export function SupervisorStatus() {
+  const [editing, setEditing] = useState(false);
   const { thread, config, changePreference, streaming, activity } = useSupervisor();
   const [expanded, setExpanded] = useState(false);
   const state = thread?.supervision;
   const now = useNow(30000);
+  const work = state?.work;
+  const counts = work
+    ? [
+        [work.tasks.length, "task"],
+        [work.goals.length, "goal"],
+        [work.pulls.length, "PR"],
+        [work.issues.length, "issue"],
+      ]
+        .filter(([n]) => n)
+        .map(([n, label]) => `${n} ${label}${n === 1 ? "" : "s"}`)
+        .join(" · ")
+    : "";
   const last = activity[activity.length - 1];
   const phase = last?.type === "status" ? last.text : "";
   const status = streaming
@@ -329,51 +316,78 @@ export function SupervisorStatus({ onSettings }: { onSettings: () => void }) {
         }[state.status];
   return (
     <div className="mx-auto w-full max-w-(--chat-width) px-1 text-xs text-muted-foreground">
-      <button
-        className="flex min-h-11 sm:min-h-8 items-center gap-1.5 hover:text-foreground"
-        type="button"
-        data-testid="supervisor-status"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <span className="inline-flex items-center gap-1 font-medium text-foreground">
-          <ShieldCheck size={15} className="text-success" aria-hidden />
-          Supervisor on
-        </span>
-        <span>
-          · {status} · {state?.questions.length ?? 0}/{config.supervisorOptions?.limit ?? 5}
-        </span>
-        <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
-      </button>
-      {expanded && (
-        <div
-          className="max-h-48 overflow-y-auto pb-1 wrap-break-word"
-          data-testid="supervisor-details"
+      <div className="flex items-center justify-between gap-2">
+        <button
+          className="flex min-h-11 sm:min-h-8 items-center flex-wrap gap-x-1.5 hover:text-foreground"
+          type="button"
+          data-testid="supervisor-status"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
         >
-          {state && (
-            <>
-              <p className="line-clamp-3 text-foreground">{state.request}</p>
-              {state.guidance && <p>Guidance · {state.guidance}</p>}
-              {state.progress && <p>Progress · {state.progress}</p>}
-              {state.remaining && <p>Remaining · {state.remaining}</p>}
-              {state.links?.map((link) => (
-                <p key={link}>{link}</p>
-              ))}
-              <p>
-                {state.calls} model calls ·{" "}
-                {state.unpriced ? "Cost unavailable" : `~$${state.costUsd.toFixed(4)}`}
-              </p>
-            </>
-          )}
+          <span className="inline-flex items-center gap-1 font-medium text-foreground">
+            <ShieldCheck size={15} className="text-success" aria-hidden />
+            Supervisor on
+          </span>
+          <span>
+            · {status} · {state?.questions.length ?? 0}/{config.supervisorOptions?.limit ?? 5}
+          </span>
+          <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
+        </button>
+        <button
+          type="button"
+          className="min-h-11 sm:min-h-8 shrink-0 hover:text-foreground"
+          onClick={() => setEditing(true)}
+          data-testid="supervisor-settings"
+        >
+          Edit prompt
+        </button>
+      </div>
+      {counts && !expanded && <p className="pb-1">{counts}</p>}
+      <Dialog open={editing} onOpenChange={setEditing}>
+        <DialogContent className="w-[calc(100%-1rem)] min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-md">
+          <DialogTitle>Supervisor</DialogTitle>
+          <DialogDescription>Instructions apply to reviews in this session.</DialogDescription>
+          <SupervisorEditor />
+        </DialogContent>
+      </Dialog>
+      {expanded && (
+        <div data-testid="supervisor-details">
+          <div className="max-h-[min(35dvh,16rem)] overflow-y-auto pb-1 wrap-break-word">
+            {state && (
+              <>
+                <p className="line-clamp-3 text-foreground">{state.request}</p>
+                {state.guidance && <p>Guidance · {state.guidance}</p>}
+                {state.progress && <p>Progress · {state.progress}</p>}
+                {state.remaining && <p>Remaining · {state.remaining}</p>}
+                {work && <LinkedWork work={work} />}
+                {!!state.history?.length && (
+                  <details data-testid="supervisor-history">
+                    <summary className="cursor-pointer">
+                      Review history ({state.history.length})
+                    </summary>
+                    {state.history.map((entry, index) => (
+                      <div key={entry.question ?? `${entry.decision}-${index}`} className="py-1">
+                        {entry.question && <p>Supervisor · {entry.question}</p>}
+                        <p>Reply · {entry.answer}</p>
+                        <p>
+                          Decision · {entry.decision}
+                          {entry.remaining && ` · ${entry.remaining}`}
+                        </p>
+                      </div>
+                    ))}
+                  </details>
+                )}
+                {state.links?.map((link) => (
+                  <p key={link}>{link}</p>
+                ))}
+                <p>
+                  {state.calls} model calls ·{" "}
+                  {state.unpriced ? "Cost unavailable" : `~$${state.costUsd.toFixed(4)}`}
+                </p>
+              </>
+            )}
+          </div>
           <div className="flex gap-4 text-foreground">
-            <button
-              className="min-h-11 sm:min-h-8"
-              type="button"
-              onClick={onSettings}
-              data-testid="supervisor-settings"
-            >
-              Customize
-            </button>
             <button
               className="min-h-11 sm:min-h-8"
               type="button"

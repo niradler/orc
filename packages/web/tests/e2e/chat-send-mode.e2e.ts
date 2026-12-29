@@ -126,7 +126,7 @@ for (const width of [390, 1440]) {
 }
 
 for (const width of [390, 1440]) {
-  test(`Supervisor send menu preserves the draft, customizes and pauses at ${width}px`, async ({
+  test(`Supervisor control preserves the draft, customizes and pauses at ${width}px`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
@@ -134,22 +134,23 @@ for (const width of [390, 1440]) {
     const input = panel.getByTestId("chat-input");
     await input.fill("Run the checkout tests.");
     const send = panel.getByTestId("chat-send-button");
-    if (width === 390) {
-      await send.hover();
-      await page.mouse.down();
-      await expect(page.getByTestId("chat-send-options")).toBeVisible();
-      await page.mouse.up();
-    } else await send.click({ button: "right" });
+    const enable = panel.getByTestId("supervisor-enable");
+    await expect(send).not.toHaveAttribute("aria-haspopup", "dialog");
+    await page.screenshot({ path: testInfo.outputPath(`enable-${width}.png`) });
+    const help = panel.getByTestId("supervisor-enable-help");
+    if (width === 390) await help.click();
+    else await help.hover();
+    await expect(page.getByTestId("supervisor-enable-help-content")).toContainText("costs");
+    await page.keyboard.press("Escape");
+    await enable.click();
     await expect(input).toHaveValue("Run the checkout tests.");
-    await page.screenshot({ path: testInfo.outputPath(`modes-${width}.png`) });
-    await page.getByTestId("chat-mode-supervisor").click();
     const badge = panel.getByTestId("supervisor-status");
     await expect(badge).toContainText("Supervisor on");
     await expect(badge).toContainText("Ready");
-    await badge.click();
     await panel.getByTestId("supervisor-settings").click();
     await page.getByTestId("supervisor-limit").selectOption("2");
     await page.getByTestId("supervisor-instructions").fill("Verify the checkout total.");
+    await page.screenshot({ path: testInfo.outputPath(`prompt-${width}.png`) });
     await page.getByTestId("supervisor-save").click();
     await expect(page.getByTestId("supervisor-save")).toBeDisabled();
     await page.keyboard.press("Escape");
@@ -157,17 +158,48 @@ for (const width of [390, 1440]) {
     await send.click();
     await expect(badge).toContainText("Complete");
     await expect(badge).toContainText("1/2");
+    const id = new URL(page.url()).searchParams.get("chatThread");
+    await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
+      const response = await route.fetch();
+      const thread = await response.json();
+      thread.supervision.work = {
+        checkedAt: Date.now(),
+        tasks: [{ id: "abc123", title: "Verify checkout", status: "doing", progress: 60 }],
+        goals: [
+          {
+            id: "g",
+            taskId: "abc123",
+            objective: "Pass mobile checks",
+            status: "active",
+            iteration: 2,
+            limit: 5,
+            lastExit: 1,
+          },
+        ],
+        pulls: [{ url: "https://github.com/demo/checkout/pull/42", state: "open", ci: "pending" }],
+        issues: [],
+      };
+      await route.fulfill({ response, json: thread });
+    });
     await page.reload();
     await expect(badge).toContainText("Supervisor on");
     await expect(badge).toContainText("1/2");
     await badge.click();
     await expect(panel.getByTestId("supervisor-details")).toContainText("All 12 passed");
+    await expect(panel.getByTestId("supervisor-work")).toContainText("Pass mobile checks");
+    await expect(panel.getByTestId("supervisor-work").getByRole("link").last()).toHaveAttribute(
+      "href",
+      "https://github.com/demo/checkout/pull/42",
+    );
     await page.screenshot({ path: testInfo.outputPath(`state-${width}.png`) });
+    const history = panel.getByTestId("supervisor-history");
+    await history.locator("summary").click();
+    await expect(history).toContainText("Which requested tests remain?");
+    await expect(history).toContainText("All 12 passed");
     await panel.getByTestId("supervisor-pause").click();
     await expect(badge).toHaveCount(0);
     await input.fill("A new request");
-    await send.press("ArrowDown");
-    await page.getByTestId("chat-mode-queue").click();
+    await expect(enable).toBeVisible();
     await expect(input).toHaveValue("A new request");
   });
 }

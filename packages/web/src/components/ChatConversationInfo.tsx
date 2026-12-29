@@ -18,11 +18,9 @@ import { SupervisorSettings } from "./ChatSupervisor";
 /** The conversation's own settings: identity, capabilities, permissions and instructions. */
 export function ChatConversationInfo({
   open,
-  customize,
   onOpenChange,
 }: {
   open: boolean;
-  customize?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { config, changePermissions, changePreference, thread } = useChat();
@@ -53,7 +51,7 @@ export function ChatConversationInfo({
         <DialogDescription className="sr-only">
           Information and customization for this chat session.
         </DialogDescription>
-        <Tabs defaultValue={customize ? "customize" : "overview"} className="min-w-0">
+        <Tabs defaultValue="overview" className="min-w-0">
           <TabsList aria-label="Session settings sections" className="grid w-full grid-cols-2 p-0">
             {(
               [
