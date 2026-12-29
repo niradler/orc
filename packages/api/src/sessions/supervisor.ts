@@ -253,20 +253,22 @@ async function evaluate(
   if (signal.aborted) return null;
   const pending = context.pulls.filter((p) => p.ci === "pending" && p.state === "open" && p.head);
   const candidate = pending.length === 1 ? pending[0] : undefined;
+  const recordUsage = (costUsd: number | undefined) => {
+    state.calls++;
+    state.costUsd += costUsd ?? 0;
+    if (costUsd === undefined) state.unpriced = true;
+  };
   const result = mock
     ? mockResponse(answer?.content, state)
     : await supervise(agent, input, thread.config.providerId, thread.cwd, signal, {
+        onUsage: recordUsage,
         model: options.model,
         phase: answer ? "review" : "prepare",
         instructions: redactRegisteredSecrets(
           [profile.content.slice(0, 3000), options.instructions].join("\n"),
         ),
       });
-  if (result) {
-    state.calls += ("attempts" in result ? result.attempts : undefined) ?? 1;
-    state.costUsd += result.costUsd ?? 0;
-    if (result.costUsd === undefined) state.unpriced = true;
-  }
+  if (mock && result) recordUsage(result.costUsd);
   if (!result) return null;
   return {
     ...result,
@@ -432,6 +434,31 @@ async function decideStop(
     record,
     next: { ...chain, followUps: count + 1, questions: [...chain.questions, action].slice(-10) },
   };
+}
+
+export async function watchStillCurrent(
+  thread: ChatThread,
+  state: Supervision,
+  signal: AbortSignal,
+) {
+  const watch = state.watch;
+  const pull = watch && githubPullReference(watch.url);
+  if (!watch || !pull) return false;
+  const reviewed = state.work?.pulls.find((entry) => entry.url === watch.url);
+  if (reviewed?.ci !== "failure" && reviewed?.ci !== "success") return false;
+  const current = await readLinkedPullStatus(
+    pull,
+    linkedPullDeps(null),
+    AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  );
+  const ref = resolveSessionRef(thread.id);
+  return (
+    !!ref &&
+    current.state === "open" &&
+    current.head === watch.head &&
+    current.ci.state === reviewed.ci &&
+    listSessionAssociations(ref).some((link) => link.kind === "github_pr" && link.id === watch.url)
+  );
 }
 
 // A watch belongs to one assignment and one commit. Never borrow or cancel a user's watch.

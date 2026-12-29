@@ -49,7 +49,12 @@ const advice = z.object({
   guidance: optionalLine(500),
   criteria: SupervisorCriteriaSchema.optional(),
 });
-type Options = { model?: string; phase?: "prepare" | "review"; instructions?: string };
+type Options = {
+  model?: string;
+  phase?: "prepare" | "review";
+  instructions?: string;
+  onUsage?: (costUsd: number | undefined) => void;
+};
 async function consult(
   agent: "claude" | "codex",
   input: string,
@@ -78,8 +83,7 @@ async function consult(
   let costUsd: number | undefined;
   if (agent === "claude") {
     const response = JSON.parse(output);
-    if (response.is_error) return null;
-    reply = response.result;
+    if (!response.is_error) reply = response.result;
     costUsd = z.number().nonnegative().optional().parse(response.total_cost_usd);
   } else {
     for (const line of output.trim().split("\n")) {
@@ -108,6 +112,8 @@ async function consult(
       }
     }
   }
+  // Each provider response incurs usage even if validation or a later retry fails.
+  options.onUsage?.(costUsd);
   if (!reply) return null;
   let data: unknown;
   try {

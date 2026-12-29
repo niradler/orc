@@ -321,6 +321,36 @@ test("simultaneous replies keep their text across tab switches without rewriting
   await expect(input).toHaveValue("");
 });
 
+test("Enter steers a live Supervisor chat when the worker supports it", async ({
+  page,
+  request,
+}) => {
+  await request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: { chat: ChatSettingsSchema.parse({ agent: "codex", model: "" }) },
+  });
+  const thread = fixtureThread(crypto.randomUUID(), "Steer with Supervisor");
+  thread.config.supervisor = true;
+  await installInterjectionFixture(page, thread, "steer");
+  await gotoView(page, "tasks");
+  await page.goto("/tasks?chat=open");
+  const panel = page.getByTestId("chat-panel").filter({ visible: true });
+  const input = panel.getByTestId("chat-input");
+  await input.fill("Implement the change");
+  await panel.getByTestId("supervisor-enable").click();
+  await panel.getByTestId("chat-send-button").click();
+  await expect(
+    panel.getByTestId("chat-message-content").filter({ hasText: "Part one." }),
+  ).toBeVisible();
+  await expect(panel.getByTestId("supervisor-status")).toBeVisible();
+  await input.fill("Focus on tests");
+  await input.press("Enter");
+  await expect
+    .poll(async () => (await transcript(page)).map((entry) => entry.text).join(" | "))
+    .toContain("Part one. | Focus on tests");
+  await expect(panel.getByTestId("chat-message-queue")).toHaveCount(0);
+});
+
 for (const width of [390, 1440]) {
   test(`a steered message keeps its place in the stream at ${width}px @sanity`, async ({
     page,

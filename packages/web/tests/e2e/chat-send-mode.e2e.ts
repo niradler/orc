@@ -223,3 +223,29 @@ for (const width of [390, 1440]) {
     await expect(input).toHaveValue("A new request");
   });
 }
+
+test("queued user input takes priority over Supervisor follow-ups @sanity", async ({
+  page,
+  request,
+}) => {
+  const panel = page.getByTestId("chat-panel").filter({ visible: true });
+  const input = panel.getByTestId("chat-input");
+  await input.fill("Process twelve batches. Respond after 1500ms.");
+  await panel.getByTestId("supervisor-enable").click();
+  await panel.getByTestId("chat-send-button").click();
+  await expect(page).toHaveURL(/chatThread=/);
+  const id = new URL(page.url()).searchParams.get("chatThread");
+  const correction = "Stop processing batches. No more work.";
+  await input.fill(correction);
+  await input.press("Enter");
+  await expect(panel.getByTestId("chat-message-queue")).toBeVisible();
+  await expect
+    .poll(async () => {
+      const response = await request.get(`/api/chat/threads/${id}`, { headers });
+      const thread = await response.json();
+      return thread.messages
+        .filter((m: { role: string }) => m.role === "user")
+        .map((m: { content: string }) => m.content);
+    })
+    .toEqual(["Process twelve batches. Respond after 1500ms.", correction]);
+});

@@ -1011,6 +1011,7 @@ export const api = {
         "GET",
         `/chat/capabilities?${new URLSearchParams({ agent, ...(threadId ? { threadId } : {}) })}`,
       ),
+    yieldToQueue: (runId: string) => req<{ ok: boolean }>("POST", `/chat/runs/${runId}/yield`),
     steer: (runId: string, input: string, requestId: string = crypto.randomUUID()) =>
       req<import("@orcai/core/chat").ChatThread>("POST", `/chat/runs/${runId}/steer`, {
         input,

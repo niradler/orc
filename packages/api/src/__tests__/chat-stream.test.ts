@@ -383,6 +383,31 @@ describe("/chat/stream account switching", () => {
     expect(state.turn?.origin).toBe("system");
   });
 
+  test("yielding to a queued question keeps the assignment and finishes the worker turn", async () => {
+    const request = "Process twelve batches. Respond after 500ms.";
+    const post = (path: string, body?: string) =>
+      app.request(`/api/chat/${path}`, {
+        method: "POST",
+        headers: AUTH,
+        ...(body ? { body } : {}),
+      });
+    const first = await post("stream", streamBody(request, { agent: "codex", supervisor: true }));
+    const { threadId, runId, drain } = await readUntilThread(first);
+    expect((await post(`runs/${runId}/yield`)).status).toBe(200);
+    await drain();
+    const next = await post(
+      "stream",
+      streamBody("Did all checkout tests run?", { agent: "codex", threadId }),
+    );
+    await next.text();
+    const state = (await (
+      await app.request(`/api/chat/threads/${threadId}`, { headers: AUTH })
+    ).json()) as ChatThread;
+    expect(state.messages[1]?.turn?.outcome).toBe("completed");
+    expect(state.messages[2]?.content).toBe("Did all checkout tests run?");
+    expect(state.supervision?.request).toContain(request);
+  });
+
   test("Supervisor respects explicit cancellation", async () => {
     const first = await app.request("/api/chat/stream", {
       method: "POST",

@@ -244,6 +244,7 @@ import {
   reviewStop,
   type Supervision,
   watchChecks,
+  watchStillCurrent,
 } from "../sessions/supervisor.js";
 import {
   parseTranscriptBytes,
@@ -290,6 +291,7 @@ const store = () => new ChatStore(getSqlite());
 const sessionGrants = new Map<string, Set<string>>();
 type ChatFrame = string | Extract<ChatEvent, { type: "text" }>;
 interface ChatRun {
+  supervisorController?: AbortController | undefined;
   desktopClientId?: string | undefined;
   session: AgentSession | null;
   permissions: Map<string, string>;
@@ -1929,6 +1931,9 @@ async function steerRun(
       run.thread.messages = run.thread.messages.filter((entry) => entry.id !== requestId);
       throw error;
     }
+    // A human interjection supersedes the request under review, even when
+    // the native transport refuses it and the browser falls back to queueing.
+    if (!origin || origin.kind === "human") run.supervisorController?.abort();
     // Record at dispatch: the moment the human sent the message is its place in the
     // transcript, independent of when (or whether) the agent acknowledges delivery.
     const sealed = await recordInterjection(run, message);
@@ -1986,6 +1991,28 @@ async function steerRun(
   });
   return result;
 }
+
+// The browser owns queued drafts. Signal only the run they should follow;
+// a late notification must never affect a newer user turn.
+app.openapi(
+  createRoute({
+    method: "post",
+    path: "/chat/runs/{id}/yield",
+    tags: ["Chat"],
+    summary: "Suppress automatic follow-ups on this run for queued user input",
+    request: { params },
+    responses: {
+      200: {
+        description: "The run yielded or has already finished",
+        content: { "application/json": { schema: z.object({ ok: z.boolean() }) } },
+      },
+    },
+  }),
+  (c) => {
+    runs.get(c.req.valid("param").id)?.supervisorController?.abort("queued");
+    return c.json({ ok: true });
+  },
+);
 
 app.openapi(
   createRoute({
@@ -4429,7 +4456,9 @@ async function beginTurn(
   const finalized = new Promise<void>((resolve) => {
     markFinalized = resolve;
   });
+  const controller = new AbortController();
   const run: ChatRun = {
+    supervisorController: setup.supervision ? controller : undefined,
     desktopClientId: setup.desktopClientId,
     session: null,
     permissions: new Map(),
@@ -4488,11 +4517,11 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
+  const priorAssignment = thread.supervision;
   if (thread.supervision?.watch && !setup.idleCompaction) {
     cancelWatch(thread);
-    thread.supervision.status = "paused";
+    if (!setup.supervision) thread.supervision.status = "paused";
   }
-  const priorAssignment = thread.supervision;
   if (setup.supervision) thread.supervision = setup.supervision;
   if (!setup.background)
     thread.messages.push({
@@ -4644,11 +4673,11 @@ async function beginTurn(
     let timedOut = false;
     let receivedResult = false;
     let routed = false;
-    const controller = new AbortController();
     if (setup.supervision) void halted.then(() => controller.abort());
     const prepareAdvice = async () => {
       const state = setup.supervision;
-      if (!state || followUp || !thread.config.supervisor || stopped) return;
+      if (!state || followUp || !thread.config.supervisor || stopped || controller.signal.aborted)
+        return;
       if (routed) {
         state.status = "unavailable";
         return;
@@ -5473,6 +5502,7 @@ async function beginTurn(
         thread.config.supervisor &&
         !stopped &&
         !isDraining() &&
+        !controller.signal.aborted &&
         !run.lateMessages.length &&
         !run.pending.size &&
         !run.resolved.size &&
@@ -5510,6 +5540,15 @@ async function beginTurn(
           review?.record.decision === "continue"
             ? "monitoring"
             : (review?.record.decision ?? "paused");
+        // Yielding to a queued question is not an explicit pause. Let the
+        // next preparation decide if the user is continuing the assignment.
+        if (
+          !review &&
+          !stopped &&
+          thread.config.supervisor &&
+          controller.signal.reason === "queued"
+        )
+          state.status = "waiting";
         thread.supervision = state;
       }
       const turnOutcome = timedOut
@@ -5769,7 +5808,7 @@ function mockWorkerReply(input: string, state?: Supervision) {
     (state?.request === "Defer checkout three times." && count < 3)
   )
     return offer;
-  if (state?.request === "Process twelve batches.")
+  if (state?.request.startsWith("Process twelve batches."))
     return count < 12 ? `Completed batch ${count + 1}.` : "All batches verified.";
   if (state?.request === "Blocked checkout." && count)
     return "Access to checkout requires a user decision.";
@@ -5847,7 +5886,9 @@ async function checksSettled(
         signal,
         chatMockEnabled(),
       );
+      if (review.next && !(await watchStillCurrent(thread, state, signal))) review = undefined;
     } catch {
+      review = undefined;
       logger.warn("Supervisor could not review CI", { threadId });
     }
   }

@@ -135,7 +135,15 @@ test("Supervisor continues while progress advances with bounded memory and check
 
 const url = "https://github.com/demo/checkout/pull/42";
 const revision = "a".repeat(40);
-for (const mode of ["failure", "paused", "changed head"]) {
+for (const mode of [
+  "failure",
+  "paused",
+  "changed head",
+  "push during review",
+  "question during watch",
+  "checks restart",
+  "unlinked",
+]) {
   test(`Supervisor checks only attached work and fences CI follow-ups on ${mode}`, async () => {
     const id = await send("Inspect checkout");
     const db = getDb();
@@ -172,12 +180,24 @@ for (const mode of ["failure", "paused", "changed head"]) {
       ])
       .run();
     let failed = false;
+    let reviewed = false;
     const deps: GithubDeps = {
       token: "fixture-token",
       run: async () => ({ code: 1, stdout: "", stderr: "" }),
       fetch: (async (_, init) => {
-        const head = failed && mode === "changed head" ? "b".repeat(40) : revision;
+        const changed =
+          failed && (mode === "changed head" || (mode === "push during review" && reviewed));
+        const head = changed ? "b".repeat(40) : revision;
+        const failing = failed && !(reviewed && mode === "checks restart");
         const monitor = String(init?.body).includes("OrcMonitor");
+        // Change the remote after the review snapshot, before the final dispatch.
+        if (failed && !monitor) {
+          reviewed = true;
+          if (mode === "unlinked")
+            getSqlite()
+              .query("DELETE FROM session_meta WHERE session_id = ? AND kind = 'github_pr'")
+              .run(id);
+        }
         return Response.json({
           data: {
             repository: {
@@ -202,11 +222,11 @@ for (const mode of ["failure", "paused", "changed head"]) {
                       commit: {
                         oid: head,
                         statusCheckRollup: {
-                          state: failed ? "FAILURE" : "PENDING",
+                          state: failing ? "FAILURE" : "PENDING",
                           contexts: {
                             totalCount: 1,
                             nodes: [
-                              { id: "1", name: "Checkout", conclusion: failed ? "FAILURE" : null },
+                              { id: "1", name: "Checkout", conclusion: failing ? "FAILURE" : null },
                             ],
                           },
                         },
@@ -241,6 +261,15 @@ for (const mode of ["failure", "paused", "changed head"]) {
       });
       expect(waiting.supervision?.watch?.head).toBe(revision);
       const store = new MonitorStore(getSqlite());
+      if (mode === "question during watch") {
+        await send("Did all checkout tests run?", id);
+        const updated = await final(id);
+        expect(updated.supervision?.request).toContain("Waiting for CI.");
+        expect(updated.supervision?.request).toContain("Did all checkout tests run?");
+        expect(updated.supervision?.watch).toBeUndefined();
+        expect(store.list(id).some((m) => m.state === "active")).toBe(false);
+        return;
+      }
       if (mode === "paused")
         expect(
           (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisor: false })).ok,

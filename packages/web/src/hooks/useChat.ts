@@ -316,12 +316,7 @@ function canSteer(tab: ChatTab): boolean {
  * conversation steers, nothing is attached, and the backend accepted steering.
  */
 function steersLive(tab: ChatTab): boolean {
-  return (
-    !tab.config.supervisor &&
-    tab.config.sendWhileRunning === "steer" &&
-    tab.files.length === 0 &&
-    canSteer(tab)
-  );
+  return tab.config.sendWhileRunning === "steer" && tab.files.length === 0 && canSteer(tab);
 }
 
 function useChatStore(desktopViewport: boolean) {
@@ -1690,6 +1685,33 @@ function useChatStore(desktopViewport: boolean) {
     },
     [ready, follow, update, find, releaseQueue, queryClient, scope],
   );
+  // Queued messages can predate the first stream event or survive a reconnect.
+  // Tell each live run once, without moving drafts or attachments off-device.
+  const yielded = useRef(new Set<string>());
+  useEffect(() => {
+    if (!ready) return;
+    const live = new Set<string>();
+    for (const tab of tabs) {
+      const { runId, key } = tab;
+      if (!tab.config.supervisor || !tab.streaming || !runId || !tab.queued.length) continue;
+      live.add(runId);
+      if (yielded.current.has(runId)) continue;
+      void api.chat.yieldToQueue(runId).catch((cause) => {
+        update(key, (current) =>
+          current.runId === runId && current.streaming && current.queued.length
+            ? {
+                queueWarning: message(
+                  cause,
+                  "Could not give the queue priority. Pause Supervisor.",
+                ),
+              }
+            : {},
+        );
+      });
+    }
+    yielded.current = live;
+  }, [tabs, ready, update]);
+
   // Reserve a turn synchronously before opening its stream. Background tabs drain their
   // own queues, and an error or explicit Stop leaves remaining messages pending.
   useEffect(() => {

@@ -65,7 +65,10 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
       request: "Check mobile checkout.",
       questions: ["Run checkout."],
     });
-    const prepare = () => supervise("claude", input, "claude", cwd, signal, { phase: "prepare" });
+    const costs: (number | undefined)[] = [];
+    const onUsage = (cost: number | undefined) => costs.push(cost);
+    const prepare = () =>
+      supervise("claude", input, "claude", cwd, signal, { phase: "prepare", onUsage });
     const oversized = { criteria: ["x".repeat(181)] };
     reviews.push(oversized, { criteria: ["Check mobile checkout"] }, oversized, oversized);
     expect(await prepare()).toMatchObject({
@@ -74,6 +77,7 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
       costUsd: 0.002,
     });
     expect(await prepare()).toBeNull();
+    expect(costs.splice(0)).toEqual([0.001, 0.001, 0.001, 0.001]);
     const question = "Verify mobile checkout at phone width and report the first mismatch.";
     for (const draft of [
       "Act now. Run checkout.",
@@ -145,7 +149,8 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
         question: "Edit invented.ts.",
       }),
     );
-    expect(await supervise("claude", input, "claude", cwd, signal)).toBeNull();
+    expect(await supervise("claude", input, "claude", cwd, signal, { onUsage })).toBeNull();
+    expect(costs).toEqual([0.001, 0.001]);
   } finally {
     spawn.mockRestore();
     catalog.mockRestore();
