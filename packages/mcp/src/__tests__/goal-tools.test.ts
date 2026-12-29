@@ -92,13 +92,13 @@ test("goal_create loops to a pass and goal_status reports the history", async ()
     { agentSessionId: "goal-chat" },
   );
   const match = /Goal (\w+) started on task (\w+)/.exec(created);
+  if (!match?.[1] || !match[2]) throw new Error("Goal creation did not return goal and task IDs");
   expect(getDb().select().from(session_meta).all()).toContainEqual({
     session_id: "goal-chat",
     kind: "task",
-    target_id: match?.[2],
+    target_id: match[2],
   });
-  expect(match).not.toBeNull();
-  const goalId = match?.[1] as string;
+  const goalId = match[1];
 
   const deadline = Date.now() + 15_000;
   let status = "";
