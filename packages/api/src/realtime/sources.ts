@@ -49,9 +49,11 @@ export function watchResourcePath(
   let watcher: ReturnType<typeof watch> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let registration: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   let pending: string[] = [];
   const recover = (): void => {
+    clearTimeout(registration);
     watcher?.close();
     clearTimeout(retry);
     if (closed) return;
@@ -61,6 +63,7 @@ export function watchResourcePath(
     retry.unref();
   };
   const attach = (): void => {
+    clearTimeout(registration);
     watcher?.close();
     if (closed) return;
     let root = target;
@@ -69,10 +72,11 @@ export function watchResourcePath(
     const directory = statSync(root, { throwIfNoEntry: false })?.isDirectory() ?? false;
     if (!directory) root = dirname(root);
     try {
-      watcher = watch(
+      const current = watch(
         root,
         { recursive: exact && directory && recursive, persistent: false },
         async (event, name) => {
+          if (closed || current !== watcher) return;
           const changed = name ? resolve(root, String(name)) : root;
           const inside = relative(target, changed);
           const parent = relative(changed, target);
@@ -107,7 +111,19 @@ export function watchResourcePath(
           timer.unref();
         },
       );
+      watcher = current;
+      // Native registration may lag behind watch() returning. Reconcile a missing
+      // target once after startup so an immediate mkdir cannot strand the parent watch.
+      if (!exact) {
+        registration = setTimeout(() => {
+          if (closed || timer || watcher !== current || !existsSync(target)) return;
+          attach();
+          onChange([]);
+        }, 100);
+        registration.unref();
+      }
       watcher.on("error", (error) => {
+        if (current !== watcher) return;
         logger.error("Resource watcher failed", error);
         recover();
       });
@@ -123,6 +139,7 @@ export function watchResourcePath(
   attach();
   return () => {
     closed = true;
+    clearTimeout(registration);
     clearTimeout(timer);
     clearTimeout(retry);
     watcher?.close();
