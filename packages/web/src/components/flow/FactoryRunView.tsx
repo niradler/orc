@@ -30,7 +30,11 @@ function stateMap(run: FactoryRun) {
     const previous = states[step.node_id];
     const count =
       (previous?.count ?? 0) + (live.has(step.status) && run.status === "running" ? 1 : 0);
-    if (previous?.count && !live.has(step.status)) continue;
+    if (previous?.count) {
+      previous.count = count;
+      previous.visits = Math.max(previous.visits, step.attempt);
+      continue;
+    }
     states[step.node_id] = {
       status: step.status,
       visits: Math.max(previous?.visits ?? 0, step.attempt),

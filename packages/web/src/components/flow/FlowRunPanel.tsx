@@ -132,15 +132,17 @@ function FlowRunBody({
   const { search } = useLocation();
   const selectedVisit = selectedNodeId
     ? (states[selectedNodeId]?.runs.find((row) => visitKey(row) === selection?.visit) ??
-      states[selectedNodeId]?.latest)
+      states[selectedNodeId]?.focus)
     : undefined;
   const inspector = definition && selectedNodeId && (
-    <div className="space-y-2">
+    <div className="space-y-2 [overflow-wrap:anywhere]" data-testid="flow-step-inspector">
       {selectedVisit && (
         <div className="text-sm">
           <div className="flex flex-wrap gap-x-3 items-center">
             <span>
-              Visit {selectedVisit.attempt} · {selectedVisit.status.replace(/_/g, " ")}{" "}
+              Visit {selectedVisit.attempt}
+              {selectedVisit.retry ? `, retry ${selectedVisit.retry}` : ""} ·{" "}
+              {selectedVisit.status.replace(/_/g, " ")}{" "}
               {selectedVisit.outcome && `→ ${selectedVisit.outcome}`}
             </span>
             {selectedVisit.gateway_session_id && (

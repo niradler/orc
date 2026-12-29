@@ -628,7 +628,9 @@ export function layoutFlowGraph(def: FlowGraphDefinition, vertical = false): Flo
 // ---------------------------------------------------------------------------
 
 export type NodeLedgerState = {
-  /** Status of the most recent row for this node. */
+  /** Match the first live visit in ledger order, falling back to the latest row. */
+  focus: FlowNodeRun;
+  count: number;
   status: string;
   outcome: string | null;
   /** Graph visits, from the run's own counter (falls back to distinct attempts). */
@@ -647,14 +649,12 @@ export function isLive(status: string): boolean {
 
 /** Per-node view of the ledger: what the graph picture is coloured from. */
 export function nodeLedgerStates(run: FlowRun): Record<string, NodeLedgerState> {
-  const states: Record<string, NodeLedgerState> = {};
+  const states: Record<string, NodeLedgerState> = Object.create(null);
   for (const nodeRun of run.nodes) {
     const existing = states[nodeRun.node_id];
     if (existing) {
       existing.runs.push(nodeRun);
       existing.latest = nodeRun;
-      existing.status = nodeRun.status;
-      existing.outcome = nodeRun.outcome;
     } else {
       states[nodeRun.node_id] = {
         status: nodeRun.status,
@@ -662,6 +662,8 @@ export function nodeLedgerStates(run: FlowRun): Record<string, NodeLedgerState> 
         visits: 0,
         runs: [nodeRun],
         latest: nodeRun,
+        focus: nodeRun,
+        count: 0,
         active: false,
       };
     }
@@ -669,8 +671,12 @@ export function nodeLedgerStates(run: FlowRun): Record<string, NodeLedgerState> 
   for (const [nodeId, state] of Object.entries(states)) {
     const attempts = new Set(state.runs.map((r) => r.attempt));
     state.visits = run.visits[nodeId] ?? attempts.size;
-    state.active =
-      run.active.some((a) => a.nodeId === nodeId) || state.runs.some((r) => isLive(r.status));
+    const live = run.status === "running" ? state.runs.filter((row) => isLive(row.status)) : [];
+    state.focus = live[0] ?? state.latest;
+    state.status = state.focus.status;
+    state.outcome = state.focus.outcome;
+    state.count = live.length;
+    state.active = state.count > 0 || run.active.some((a) => a.nodeId === nodeId);
   }
   return states;
 }

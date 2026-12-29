@@ -95,12 +95,9 @@ function truncate(text: string, max: number): string {
 
 function statusLabel(state?: GraphState) {
   if (!state) return "Not visited";
+  if (state.count && state.count > 1) return `${state.count} active`;
   const status = state.status.replace(/_/g, " ");
-  return (
-    (state.count && state.count > 1 ? `${state.count} ` : "") +
-    status.charAt(0).toUpperCase() +
-    status.slice(1)
-  );
+  return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
 interface FlowGraphProps {
@@ -221,7 +218,9 @@ function GraphView({
           full
             ? "flex-1 min-h-0"
             : mode === "graph"
-              ? "h-[44dvh] sm:h-[clamp(15rem,32dvh,30rem)]"
+              ? vertical
+                ? "h-[44dvh] sm:h-[clamp(15rem,52dvh,32rem)]"
+                : "h-[clamp(15rem,32dvh,30rem)]"
               : "max-h-[45dvh]",
         )}
       >
