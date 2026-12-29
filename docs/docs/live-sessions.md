@@ -20,11 +20,11 @@ Hover over a provider icon or focus it with the keyboard to see the model, permi
 
 ## Keep a chat working with Supervisor
 
-In a local Codex or Claude chat, hold **Send**, right-click it or press ↓ while it has focus. Choose **Supervisor**. Your draft stays in place and a Supervisor indicator appears above the composer. Send “Run the checkout tests and fix any failures.” If the agent only offers to run them, Supervisor can ask it to finish in the same chat.
+In a local Codex or Claude chat, hold **Send**, right-click it or press ↓ while it has focus. Choose **Supervisor**. Your draft stays in place and **Supervisor on** appears above the composer. Send “Run the checkout tests and fix any failures.” If the agent only offers to run them, Supervisor can ask it to finish in the same chat.
 
 Supervisor can add a short hint alongside your original message. After a normal reply it checks for unfinished work. Expand the indicator to see the request, progress, linked work and follow-up count. ORC saves these details with the chat so they survive a reload or context compaction. A new request starts a fresh follow-up limit. Choose **Pause Supervisor** to stop future reviews or **Stop** to interrupt a run.
 
-Open **Session settings → Customize** to select a profile, choose a low-cost reviewer model, set a limit of 1–10 follow-ups (default 5) or add instructions such as “Require test results.” Save your changes. The reviewer runs without tools on the same provider. It receives excerpts from recent messages, tool results, linked tasks and pull request feedback. The worker keeps its existing permissions. Supervisor stops for completion, human input, repeated lack of progress or the limit.
+Expand **Supervisor on** and choose **Customize** to select a profile, choose a low-cost reviewer model, set a limit of 1–10 follow-ups (default 5) or add instructions such as “Require test results.” Save your changes. The reviewer runs without tools on the same provider. It receives excerpts from recent messages, tool results, linked tasks and pull request feedback. The worker keeps its existing permissions. Supervisor stops for completion, human input, repeated lack of progress or the limit.
 
 Enable **Resume after linked PR checks** to allow another review when checks finish. Supervisor can watch one pending PR linked directly to the session for up to 30 minutes. A different commit, a paused Supervisor or a new request cancels automatic continuation.
 

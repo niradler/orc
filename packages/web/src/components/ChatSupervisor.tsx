@@ -336,9 +336,13 @@ export function SupervisorStatus({ onSettings }: { onSettings: () => void }) {
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       >
-        <ShieldCheck size={15} />
-        Supervisor · {status} · {state?.questions.length ?? 0}/
-        {config.supervisorOptions?.limit ?? 5}
+        <span className="inline-flex items-center gap-1 font-medium text-foreground">
+          <ShieldCheck size={15} className="text-success" aria-hidden />
+          Supervisor on
+        </span>
+        <span>
+          · {status} · {state?.questions.length ?? 0}/{config.supervisorOptions?.limit ?? 5}
+        </span>
         <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
       </button>
       {expanded && (

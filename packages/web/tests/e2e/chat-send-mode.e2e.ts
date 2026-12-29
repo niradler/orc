@@ -144,6 +144,7 @@ for (const width of [390, 1440]) {
     await page.screenshot({ path: testInfo.outputPath(`modes-${width}.png`) });
     await page.getByTestId("chat-mode-supervisor").click();
     const badge = panel.getByTestId("supervisor-status");
+    await expect(badge).toContainText("Supervisor on");
     await expect(badge).toContainText("Ready");
     await badge.click();
     await panel.getByTestId("supervisor-settings").click();
@@ -157,6 +158,7 @@ for (const width of [390, 1440]) {
     await expect(badge).toContainText("Complete");
     await expect(badge).toContainText("1/2");
     await page.reload();
+    await expect(badge).toContainText("Supervisor on");
     await expect(badge).toContainText("1/2");
     await badge.click();
     await expect(panel.getByTestId("supervisor-details")).toContainText("All 12 passed");
