@@ -162,6 +162,7 @@ import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 import { matchSubagents } from "@/lib/subagent-links";
 import { cn } from "@/lib/utils";
+import { SendControl, SupervisorStatus } from "./ChatSupervisor";
 
 // The highlight layer must wrap text exactly like the textarea above it.
 const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
@@ -925,6 +926,7 @@ export function ChatPanel({
     refreshing ||
     queued.length > 0 ||
     files.length > 0;
+  const [customizeSupervisor, setCustomizeSupervisor] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   // Which pending question the human folded away; a new request id opens expanded.
@@ -1037,6 +1039,7 @@ export function ChatPanel({
               className={chipOption}
               onClick={() => {
                 setActionsOpen(false);
+                setCustomizeSupervisor(false);
                 setSettingsOpen(true);
               }}
             >
@@ -1454,7 +1457,11 @@ export function ChatPanel({
               (terminalCenter || drawerExpanded || viewId) && "hidden",
             )}
           >
-            <ChatConversationInfo open={settingsOpen} onOpenChange={setSettingsOpen} />
+            <ChatConversationInfo
+              customize={customizeSupervisor}
+              open={settingsOpen}
+              onOpenChange={setSettingsOpen}
+            />
             {reconnecting && (
               <p
                 role="status"
@@ -1639,6 +1646,7 @@ export function ChatPanel({
                                       stalled: "No progress",
                                       limit: "Follow-up limit reached",
                                       unavailable: "Review unavailable",
+                                      waiting: "Waiting for checks",
                                     }[turn.supervisor.decision]
                                   }
                                   {turn.supervisor.model && ` · ${turn.supervisor.model}`}
@@ -2124,6 +2132,15 @@ export function ChatPanel({
                   </Link>
                 </p>
               )}
+              {config.supervisor && !assistant && (
+                <SupervisorStatus
+                  key={activeKey}
+                  onSettings={() => {
+                    setCustomizeSupervisor(true);
+                    setSettingsOpen(true);
+                  }}
+                />
+              )}
               <form
                 ref={composerBox}
                 onSubmit={(event) => {
@@ -2375,22 +2392,17 @@ export function ChatPanel({
                         </button>
                       </ActionHelp>
                     )}
-                    <ActionHelp label={sendLabel}>
-                      <button
-                        type="submit"
-                        disabled={
-                          dictation.busy ||
-                          (agentInbox
-                            ? !draft.trim() || !!files.length || queueToAgent.isPending
-                            : !ready || agentBlocked || (!draft.trim() && !files.length))
-                        }
-                        data-testid="chat-send-button"
-                        aria-label={sendLabel}
-                        className="chat-send-button inline-flex min-h-8 min-w-8 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
-                      >
-                        <ArrowUp size={18} />
-                      </button>
-                    </ActionHelp>
+                    <SendControl
+                      key={activeKey}
+                      label={sendLabel}
+                      modes={!assistant && !agentInbox}
+                      disabled={
+                        dictation.busy ||
+                        (agentInbox
+                          ? !draft.trim() || !!files.length || queueToAgent.isPending
+                          : !ready || agentBlocked || (!draft.trim() && !files.length))
+                      }
+                    />
                   </div>
                 </div>
               </form>

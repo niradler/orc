@@ -1,0 +1,165 @@
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import type { ChatThread } from "@orcai/core/chat";
+import { getDb, getSqlite } from "@orcai/db/client";
+import { MonitorStore } from "@orcai/db/monitors";
+import { session_meta, tasks } from "@orcai/db/schema";
+import type { GithubDeps } from "../git/github.js";
+import * as pulls from "../git/pull-review.js";
+import { checkMonitors } from "../monitors.js";
+import { req, setupTestApp, teardownTestApp } from "./helpers.js";
+
+let app: ReturnType<typeof setupTestApp>;
+const previous = process.env.ORC_E2E_CHAT_MOCK;
+beforeAll(() => {
+  process.env.ORC_E2E_CHAT_MOCK = "1";
+  app = setupTestApp();
+});
+afterAll(() => {
+  teardownTestApp();
+  if (previous === undefined) delete process.env.ORC_E2E_CHAT_MOCK;
+  else process.env.ORC_E2E_CHAT_MOCK = previous;
+});
+
+async function send(content: string, threadId?: string, limit = 5) {
+  const res = await req(app, "POST", "/chat/stream", {
+    agent: "codex",
+    threadId,
+    supervisor: true,
+    supervisorOptions: { limit, watchChecks: true, instructions: "Verify checkout." },
+    messages: [{ role: "user", content }],
+  });
+  expect(res.status).toBe(200);
+  const data = (await res.text())
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => JSON.parse(line.slice(5)));
+  return data.find((e) => e.type === "thread").thread.id as string;
+}
+async function read(id: string) {
+  return (await req(app, "GET", `/chat/threads/${id}`)).json<ChatThread>();
+}
+async function final(id: string) {
+  const deadline = Date.now() + 4000;
+  let chat = await read(id);
+  while (chat.supervision?.status === "monitoring" && Date.now() < deadline) {
+    await Bun.sleep(25);
+    chat = await read(id);
+  }
+  return chat;
+}
+
+test("Supervisor retains its assignment over compaction and enforces the saved limit", async () => {
+  const id = await send("Run the checkout tests.", undefined, 1);
+  const chat = await final(id);
+  expect(chat.supervision).toMatchObject({
+    status: "limit",
+    request: "Run the checkout tests.",
+    calls: 2,
+  });
+  expect(chat.supervision?.questions).toHaveLength(1);
+  expect(chat.messages[0]?.content).toBe("Run the checkout tests.");
+  expect(chat.config.supervisorOptions?.instructions).toBe("Verify checkout.");
+  expect(
+    (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisorOptions: { limit: 11 } }))
+      .status,
+  ).toBe(400);
+  await send("/compact", id);
+  expect((await read(id)).supervision).toEqual(chat.supervision);
+});
+
+const url = "https://github.com/demo/checkout/pull/42";
+const revision = "a".repeat(40);
+for (const mode of ["failure", "paused", "changed head"]) {
+  test(`Supervisor checks only attached work and fences CI follow-ups on ${mode}`, async () => {
+    const id = await send("Inspect checkout");
+    const db = getDb();
+    const taskId = crypto.randomUUID();
+    db.insert(tasks)
+      .values({ id: taskId, title: "Verify totals", body: "Include mobile", status: "doing" })
+      .run();
+    db.insert(session_meta)
+      .values([
+        { session_id: id, kind: "task", target_id: taskId },
+        { session_id: id, kind: "github_pr", target_id: url },
+      ])
+      .run();
+    let failed = false;
+    const deps: GithubDeps = {
+      token: "fixture-token",
+      run: async () => ({ code: 1, stdout: "", stderr: "" }),
+      fetch: (async (_, init) => {
+        const head = failed && mode === "changed head" ? "b".repeat(40) : revision;
+        const monitor = String(init?.body).includes("OrcMonitor");
+        return Response.json({
+          data: {
+            repository: {
+              pullRequest: {
+                title: "Checkout",
+                headRefName: "checkout",
+                headRefOid: head,
+                state: "OPEN",
+                isDraft: false,
+                mergeable: "MERGEABLE",
+                reviewDecision: null,
+                reviews: { nodes: [] },
+                comments: { nodes: [] },
+                reviewThreads: {
+                  nodes: monitor
+                    ? []
+                    : [{ isResolved: false, comments: { nodes: [{ bodyText: "Verify mobile" }] } }],
+                },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        oid: head,
+                        statusCheckRollup: {
+                          state: failed ? "FAILURE" : "PENDING",
+                          contexts: {
+                            totalCount: 1,
+                            nodes: [
+                              { id: "1", name: "Checkout", conclusion: failed ? "FAILURE" : null },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }) as typeof fetch,
+    };
+    const stub = spyOn(pulls, "linkedPullDeps").mockReturnValue(deps);
+    try {
+      await send("Waiting for CI.", id);
+      const waiting = await read(id);
+      expect(waiting.supervision?.links).toEqual([
+        `${taskId} · doing · Verify totals`,
+        `${url} · open · CI pending`,
+      ]);
+      expect(waiting.supervision?.watch?.head).toBe(revision);
+      const store = new MonitorStore(getSqlite());
+      if (mode === "paused")
+        expect(
+          (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisor: false })).ok,
+        ).toBe(true);
+      failed = true;
+      await checkMonitors({
+        store,
+        pullDeps: () => deps,
+        only: waiting.supervision?.watch?.id ?? "",
+      });
+      const chat = await final(id);
+      expect(chat.messages.filter((m) => m.automation === "supervisor")).toHaveLength(
+        mode === "failure" ? 1 : 0,
+      );
+      expect(chat.supervision?.watch).toBeUndefined();
+      expect(chat.supervision?.status).toBe(mode === "failure" ? "accept" : "paused");
+    } finally {
+      stub.mockRestore();
+    }
+  });
+}

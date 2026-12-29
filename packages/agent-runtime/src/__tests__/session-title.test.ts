@@ -25,7 +25,10 @@ test("detached titles preserve the chat account and avoid project-specific provi
     expect(args[args.indexOf("--tools") + 1]).toBe("");
     expect(args[args.indexOf("--model") + 1]).toBe("haiku");
     const response = args.includes("--output-format")
-      ? JSON.stringify({ result: JSON.stringify({ decision: "blocked" }), total_cost_usd: 0.001 })
+      ? JSON.stringify({
+          result: JSON.stringify({ decision: "blocked", question: "" }),
+          total_cost_usd: 0.001,
+        })
       : "Review billing totals";
     return { stdout: new Response(response).body, exited: Promise.resolve(0) };
   }) as unknown as typeof Bun.spawn);

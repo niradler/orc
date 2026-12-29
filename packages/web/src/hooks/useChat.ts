@@ -316,7 +316,12 @@ function canSteer(tab: ChatTab): boolean {
  * conversation steers, nothing is attached, and the backend accepted steering.
  */
 function steersLive(tab: ChatTab): boolean {
-  return tab.config.sendWhileRunning === "steer" && tab.files.length === 0 && canSteer(tab);
+  return (
+    !tab.config.supervisor &&
+    tab.config.sendWhileRunning === "steer" &&
+    tab.files.length === 0 &&
+    canSteer(tab)
+  );
 }
 
 function useChatStore(desktopViewport: boolean) {
@@ -1586,7 +1591,11 @@ function useChatStore(desktopViewport: boolean) {
             // the composer value.
             ...(thread
               ? {}
-              : { sendWhileRunning: config.sendWhileRunning, supervisor: config.supervisor }),
+              : {
+                  sendWhileRunning: config.sendWhileRunning,
+                  supervisor: config.supervisor,
+                  supervisorOptions: config.supervisorOptions,
+                }),
             ...(config.permissionMode && modes.length
               ? {
                   permissionMode: modes.includes(config.permissionMode)
@@ -2134,30 +2143,36 @@ function useChatStore(desktopViewport: boolean) {
   const changePreference = useCallback(
     async (
       surface: ChatSurface,
-      patch: { sendWhileRunning: ChatConfig["sendWhileRunning"] } | { supervisor: boolean },
+      patch: Partial<Pick<ChatConfig, "sendWhileRunning" | "supervisor" | "supervisorOptions">>,
     ) => {
       const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!current) return;
-      const previous =
-        "supervisor" in patch
-          ? { supervisor: current.config.supervisor }
-          : { sendWhileRunning: current.config.sendWhileRunning };
-      update(key, (tab) => ({ config: { ...tab.config, ...patch } }));
-      if (!current.thread) return;
+      if (!current.thread) {
+        update(key, (tab) => ({ config: { ...tab.config, ...patch } }));
+        return true;
+      }
       try {
         const updated = await api.chat.configure(current.thread.id, patch);
         // The stored snapshot may predate the live turn's steering capability.
         update(key, (tab) =>
           tab.thread?.id === updated.id
-            ? { thread: { ...tab.thread, config: { ...tab.thread.config, ...patch } } }
+            ? {
+                config: { ...tab.config, ...patch },
+                thread: {
+                  ...tab.thread,
+                  supervision: updated.supervision,
+                  config: { ...tab.thread.config, ...patch },
+                },
+              }
             : {},
         );
+        return true;
       } catch (cause) {
-        update(key, (tab) => ({
-          config: { ...tab.config, ...previous },
+        update(key, () => ({
           error: message(cause, "The session preference could not be saved."),
         }));
+        return false;
       }
     },
     [find, update],

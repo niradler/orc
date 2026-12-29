@@ -20,11 +20,15 @@ Hover over a provider icon or focus it with the keyboard to see the model, permi
 
 ## Keep a chat working with Supervisor
 
-In a local Codex or Claude chat, open **Session settings → Customize** and turn on **Supervisor**. Ask the agent to do something like “Run the checkout tests and fix any failures.” If it only offers to run them, Supervisor can ask it to finish in the same chat. Each review shows its decision above the reply.
+In a local Codex or Claude chat, hold **Send**, right-click it or press ↓ while it has focus. Choose **Supervisor**. Your draft stays in place and a Supervisor indicator appears above the composer. Send “Run the checkout tests and fix any failures.” If the agent only offers to run them, Supervisor can ask it to finish in the same chat.
 
-Supervisor checks your request, recent messages and prior follow-ups after a normal reply. It uses a low-cost model on the same provider without tools. The worker keeps its existing permissions. Each request allows up to five automatic follow-ups. A completed task, a need for human input, lack of progress or **Stop** ends the loop. Turn off Supervisor to prevent future reviews.
+Supervisor can add a short hint alongside your original message. After a normal reply it checks for unfinished work. Expand the indicator to see the request, progress, linked work and follow-up count. ORC saves these details with the chat so they survive a reload or context compaction. A new request starts a fresh follow-up limit. Choose **Pause Supervisor** to stop future reviews or **Stop** to interrupt a run.
 
-Reviews and extra worker turns can cost money. **Customize** shows the estimated total for recent reviews when pricing is available. **Review unavailable** leaves the response intact. Check that the provider offers a supported low-cost model and that the workspace does not require custom routing. You can still continue manually.
+Open **Session settings → Customize** to select a profile, choose a low-cost reviewer model, set a limit of 1–10 follow-ups (default 5) or add instructions such as “Require test results.” Save your changes. The reviewer runs without tools on the same provider. It receives excerpts from recent messages, tool results, linked tasks and pull request feedback. The worker keeps its existing permissions. Supervisor stops for completion, human input, repeated lack of progress or the limit.
+
+Enable **Resume after linked PR checks** to allow another review when checks finish. Supervisor can watch one pending PR linked directly to the session for up to 30 minutes. A different commit, a paused Supervisor or a new request cancels automatic continuation.
+
+Reviews and extra worker turns can cost money. ORC shows estimated reviewer costs when pricing is available. **Review unavailable** leaves the response intact. Check that the provider offers the chosen model and the workspace does not require custom routing. You can still continue manually.
 
 ## Continue or message
 

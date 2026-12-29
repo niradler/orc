@@ -13,18 +13,19 @@ import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
 import { useChat } from "@/hooks/useChat";
 import { useDesktopPreview } from "@/lib/desktop-preview-context";
 import { THIS_SERVER } from "@/lib/host-labels";
+import { SupervisorSettings } from "./ChatSupervisor";
 
 /** The conversation's own settings: identity, capabilities, permissions and instructions. */
 export function ChatConversationInfo({
   open,
+  customize,
   onOpenChange,
 }: {
   open: boolean;
+  customize?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { config, changePermissions, changePreference, thread } = useChat();
-  const reviews = thread?.messages.flatMap((message) => message.turn?.supervisor ?? []) ?? [];
-  const total = reviews.reduce((sum, review) => sum + (review.costUsd ?? 0), 0);
   const preview = useDesktopPreview();
   const capabilities = useAgentCapabilities(config.agent, thread);
   return (
@@ -52,7 +53,7 @@ export function ChatConversationInfo({
         <DialogDescription className="sr-only">
           Information and customization for this chat session.
         </DialogDescription>
-        <Tabs defaultValue="overview" className="min-w-0">
+        <Tabs defaultValue={customize ? "customize" : "overview"} className="min-w-0">
           <TabsList aria-label="Session settings sections" className="grid w-full grid-cols-2 p-0">
             {(
               [
@@ -158,46 +159,16 @@ export function ChatConversationInfo({
               config={config}
               onChange={(next) => void changePermissions(next)}
             />
-            <ChatSendModeSelect
-              config={config}
-              thread={thread}
-              onChange={(next) =>
-                void changePreference({ sendWhileRunning: next.sendWhileRunning })
-              }
-            />
-            {!thread?.host &&
-              !thread?.spawnedBy &&
-              !thread?.assistant &&
-              ["claude", "codex"].includes(config.agent) && (
-                <div className="text-sm">
-                  <div className="flex items-center gap-1">
-                    <label className="flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-8">
-                      <input
-                        type="checkbox"
-                        data-testid="chat-supervisor"
-                        checked={!!config.supervisor}
-                        onChange={(event) =>
-                          void changePreference({ supervisor: event.target.checked })
-                        }
-                      />
-                      Supervisor
-                    </label>
-                    <HelpPopover label="Supervisor" testId="chat-supervisor-help">
-                      After replies, a low-cost model checks your request and recent messages. It
-                      can send up to five follow-ups per request. Follow-ups run with this session’s
-                      permissions and may incur additional costs. Stop ends the loop.
-                    </HelpPopover>
-                  </div>
-                  {reviews.length > 0 && (
-                    <p data-testid="supervisor-cost" className="text-xs text-muted-foreground">
-                      Recent reviews · {reviews.length} ·{" "}
-                      {reviews.every((review) => review.costUsd !== undefined)
-                        ? `~$${total.toFixed(4)}`
-                        : "Cost unavailable"}
-                    </p>
-                  )}
-                </div>
-              )}
+            {!config.supervisor && (
+              <ChatSendModeSelect
+                config={config}
+                thread={thread}
+                onChange={(next) =>
+                  void changePreference({ sendWhileRunning: next.sendWhileRunning })
+                }
+              />
+            )}
+            <SupervisorSettings key={thread?.id ?? "new"} />
             <ChatAgentOptionsEditor key={`${config.agent}:${thread?.id ?? "new"}`} />
             <div className="text-sm">
               <div className="flex items-center gap-1">

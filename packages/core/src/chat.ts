@@ -121,6 +121,42 @@ export function chatAnswerText(question: ChatQuestion, answers: Record<string, s
     })
     .join("\n");
 }
+export const SUPERVISOR_PROFILE = "orc-assistant/supervisor";
+export const SupervisorOptionsSchema = z.strictObject({
+  profile: z.string().trim().min(1).max(200).default(SUPERVISOR_PROFILE),
+  watchChecks: z.boolean().default(false),
+  instructions: z.string().trim().max(2000).default(""),
+  model: z.enum(["auto", "terra", "luna", "mini", "nano", "haiku"]).default("auto"),
+  limit: z.number().int().min(1).max(10).default(5),
+});
+export type SupervisorOptions = z.infer<typeof SupervisorOptionsSchema>;
+export const SupervisorStateSchema = z.object({
+  request: z.string().max(3000),
+  questions: z.array(z.string().max(400)).max(10),
+  watch: z
+    .object({ id: z.string(), url: z.string(), head: z.string(), expiresAt: z.number().optional() })
+    .optional(),
+  progress: z.string().max(600).optional(),
+  remaining: z.string().max(600).optional(),
+  guidance: z.string().max(500).optional(),
+  evidence: z.array(z.string().max(256)).max(12).optional(),
+  links: z.array(z.string().max(350)).max(6).optional(),
+  status: z.enum([
+    "monitoring",
+    "accept",
+    "blocked",
+    "stalled",
+    "limit",
+    "unavailable",
+    "paused",
+    "waiting",
+  ]),
+  costUsd: z.number().nonnegative(),
+  unpriced: z.boolean(),
+  calls: z.number().int().nonnegative(),
+});
+export type SupervisorState = z.infer<typeof SupervisorStateSchema>;
+
 export const ChatSettingsSchema = z
   .object({
     providerId: z
@@ -149,6 +185,7 @@ export const ChatSettingsSchema = z
     // What Enter/Send does while a response is running: join the live turn where the
     // backend accepts steering, or hold the message for the next turn.
     supervisor: z.boolean().optional(),
+    supervisorOptions: SupervisorOptionsSchema.optional(),
     sendWhileRunning: z.enum(["steer", "queue"]).default("steer"),
     agentOptions: ChatAgentOptionsMapSchema.default({}),
     mcp: z.enum(["orc", "native"]).default("orc"),
@@ -665,7 +702,15 @@ export const ChatTurnSchema = z.object({
   idleCompaction: CompactionContextSchema.optional(),
   supervisor: z
     .object({
-      decision: z.enum(["accept", "continue", "blocked", "stalled", "limit", "unavailable"]),
+      decision: z.enum([
+        "accept",
+        "continue",
+        "blocked",
+        "stalled",
+        "limit",
+        "unavailable",
+        "waiting",
+      ]),
       model: z.string().optional(),
       costUsd: z.number().nonnegative().optional(),
     })
@@ -999,6 +1044,7 @@ export const ChatAssistantSchema = z.object({
 export type ChatAssistant = z.infer<typeof ChatAssistantSchema>;
 
 export const ChatThreadSchema = z.object({
+  supervision: SupervisorStateSchema.optional(),
   id: z.string().uuid(),
   title: z.string(),
   config: ChatSettingsSchema,

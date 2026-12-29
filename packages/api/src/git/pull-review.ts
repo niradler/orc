@@ -176,6 +176,7 @@ export const LinkedPullStatusSchema = z
     head: sha,
     decision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]).nullable(),
     ci: GithubCiSchema,
+    feedback: z.array(z.string()).optional(),
   })
   .openapi("LinkedPullStatus");
 
@@ -189,6 +190,16 @@ const githubPullSummary = z.object({
         headRefName: z.string(),
         headRefOid: sha,
         reviewDecision: LinkedPullStatusSchema.shape.decision,
+        reviewThreads: z
+          .object({
+            nodes: z.array(
+              z.object({
+                isResolved: z.boolean(),
+                comments: z.object({ nodes: z.array(z.object({ bodyText: z.string() })) }),
+              }),
+            ),
+          })
+          .optional(),
         commits: z.object({
           nodes: z
             .array(
@@ -220,6 +231,7 @@ export async function readLinkedPullStatus(
   pull: NonNullable<ReturnType<typeof githubPullReference>>,
   deps: GithubDeps,
   signal?: AbortSignal,
+  includeFeedback = false,
 ): Promise<z.infer<typeof LinkedPullStatusSchema>> {
   const token = await requireGithubToken(deps);
   const [owner, name] = pull.repo.split("/");
@@ -233,6 +245,7 @@ export async function readLinkedPullStatus(
         repository(owner: $owner, name: $name) {
           pullRequest(number: $number) {
             title state isDraft headRefName headRefOid reviewDecision
+            ${includeFeedback ? "reviewThreads(last: 10) { nodes { isResolved comments(last: 1) { nodes { bodyText } } } }" : ""}
             commits(last: 1) {
               nodes { commit { oid statusCheckRollup { state contexts(first: 1) { totalCount } } } }
             }
@@ -268,6 +281,15 @@ export async function readLinkedPullStatus(
     branch: data.headRefName,
     head: data.headRefOid,
     decision: data.reviewDecision,
+    ...(includeFeedback
+      ? {
+          feedback:
+            data.reviewThreads?.nodes
+              .filter((t) => !t.isResolved)
+              .slice(-3)
+              .flatMap((t) => t.comments.nodes.map((c) => c.bodyText.slice(0, 300))) ?? [],
+        }
+      : {}),
     ci: {
       state: rollup ? checks[rollup.state] : "none",
       total: rollup?.contexts.totalCount ?? 0,

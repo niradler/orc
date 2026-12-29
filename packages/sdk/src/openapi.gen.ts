@@ -1101,6 +1101,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -1122,6 +1142,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -1296,7 +1331,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -1849,6 +1884,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -1870,6 +1925,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -2044,7 +2114,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -2404,6 +2474,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -2425,6 +2515,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -2599,7 +2704,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -2893,6 +2998,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -2914,6 +3039,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -3088,7 +3228,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -3434,6 +3574,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -3455,6 +3615,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -3629,7 +3804,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -3982,6 +4157,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -4003,6 +4198,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -4177,7 +4387,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -4477,6 +4687,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -4498,6 +4728,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -4672,7 +4917,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -5287,6 +5532,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -5308,6 +5573,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -5482,7 +5762,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -5838,6 +6118,21 @@ export interface paths {
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
                         supervisor?: boolean;
+                        supervisorOptions?: {
+                            /** @default orc-assistant/supervisor */
+                            profile?: string;
+                            /** @default false */
+                            watchChecks?: boolean;
+                            /** @default  */
+                            instructions?: string;
+                            /**
+                             * @default auto
+                             * @enum {string}
+                             */
+                            model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                            /** @default 5 */
+                            limit?: number;
+                        };
                     };
                 };
             };
@@ -5849,6 +6144,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -5870,6 +6185,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -6044,7 +6374,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -6356,7 +6686,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -6554,6 +6884,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -6575,6 +6925,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -6749,7 +7114,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -7098,6 +7463,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -7119,6 +7504,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -7293,7 +7693,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -7617,7 +8017,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -7823,6 +8223,21 @@ export interface paths {
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
                         supervisor?: boolean;
+                        supervisorOptions?: {
+                            /** @default orc-assistant/supervisor */
+                            profile?: string;
+                            /** @default false */
+                            watchChecks?: boolean;
+                            /** @default  */
+                            instructions?: string;
+                            /**
+                             * @default auto
+                             * @enum {string}
+                             */
+                            model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                            /** @default 5 */
+                            limit?: number;
+                        };
                         confirmBusy?: boolean;
                         agentOptions?: {
                             [key: string]: {
@@ -14260,6 +14675,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -14430,6 +14860,21 @@ export interface paths {
                             /** @enum {string} */
                             permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                             supervisor?: boolean;
+                            supervisorOptions?: {
+                                /** @default orc-assistant/supervisor */
+                                profile?: string;
+                                /** @default false */
+                                watchChecks?: boolean;
+                                /** @default  */
+                                instructions?: string;
+                                /**
+                                 * @default auto
+                                 * @enum {string}
+                                 */
+                                model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                /** @default 5 */
+                                limit?: number;
+                            };
                             /**
                              * @default steer
                              * @enum {string}
@@ -14590,6 +15035,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -22683,6 +23143,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -22704,6 +23184,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -22878,7 +23373,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -23209,6 +23704,26 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                request: string;
+                                questions: string[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -23230,6 +23745,21 @@ export interface paths {
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    /** @default 5 */
+                                    limit: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -23404,7 +23934,7 @@ export interface paths {
                                     };
                                     supervisor?: {
                                         /** @enum {string} */
-                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable";
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
                                         model?: string;
                                         costUsd?: number;
                                     };
@@ -38863,6 +39393,7 @@ export interface components {
                 /** Format: uri */
                 url: string;
             };
+            feedback?: string[];
         };
         PullReview: {
             repo: string;

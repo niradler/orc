@@ -67,7 +67,7 @@ export async function detachedRequest(
   opening: string,
   providerId: string | undefined,
   project: string,
-  review?: { instruction: string; signal: AbortSignal },
+  review?: { instruction: string; signal: AbortSignal; model?: string },
 ) {
   const instruction = review?.instruction ?? titleInstruction;
   const revision = providerRevision();
@@ -79,8 +79,13 @@ export async function detachedRequest(
   try {
     const command = await agentCommand(agent, LOCAL_HOST, profile);
     const models = await discoverAgentModels(agent, LOCAL_HOST, cwd, profile.id);
-    const model = models.find(({ id }) =>
-      agent === "claude" ? id === "haiku" : /^gpt-[\d.]+-(terra|luna|mini|nano)$/.test(id),
+    const model = models.find(
+      ({ id }) =>
+        (agent === "claude" ? id === "haiku" : /^gpt-[\d.]+-(terra|luna|mini|nano)$/.test(id)) &&
+        (!review?.model ||
+          review.model === "auto" ||
+          id === review.model ||
+          id.endsWith(`-${review.model}`)),
     )?.id;
     if (!model) return null;
     const args =

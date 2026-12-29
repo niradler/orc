@@ -119,8 +119,53 @@ for (const width of [390, 1440]) {
     }
     await openChatSettings(page, "customize");
     await expect(toggle).toBeChecked();
-    await expect(page.getByTestId("supervisor-cost")).toContainText("2");
+    await expect(page.getByTestId("supervisor-cost")).toContainText("3 model calls");
     if (width === 1440)
       await page.screenshot({ path: testInfo.outputPath("supervisor-light.png") });
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`Supervisor send menu preserves the draft, customizes and pauses at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const panel = page.getByTestId("chat-panel").filter({ visible: true });
+    const input = panel.getByTestId("chat-input");
+    await input.fill("Run the checkout tests.");
+    const send = panel.getByTestId("chat-send-button");
+    if (width === 390) {
+      await send.hover();
+      await page.mouse.down();
+      await expect(page.getByTestId("chat-send-options")).toBeVisible();
+      await page.mouse.up();
+    } else await send.click({ button: "right" });
+    await expect(input).toHaveValue("Run the checkout tests.");
+    await page.screenshot({ path: testInfo.outputPath(`modes-${width}.png`) });
+    await page.getByTestId("chat-mode-supervisor").click();
+    const badge = panel.getByTestId("supervisor-status");
+    await expect(badge).toContainText("Ready");
+    await badge.click();
+    await panel.getByTestId("supervisor-settings").click();
+    await page.getByTestId("supervisor-limit").selectOption("2");
+    await page.getByTestId("supervisor-instructions").fill("Verify the checkout total.");
+    await page.getByTestId("supervisor-save").click();
+    await expect(page.getByTestId("supervisor-save")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(badge).toContainText("0/2");
+    await send.click();
+    await expect(badge).toContainText("Complete");
+    await expect(badge).toContainText("1/2");
+    await page.reload();
+    await expect(badge).toContainText("1/2");
+    await badge.click();
+    await expect(panel.getByTestId("supervisor-details")).toContainText("All 12 passed");
+    await page.screenshot({ path: testInfo.outputPath(`state-${width}.png`) });
+    await panel.getByTestId("supervisor-pause").click();
+    await expect(badge).toHaveCount(0);
+    await input.fill("A new request");
+    await send.press("ArrowDown");
+    await page.getByTestId("chat-mode-queue").click();
+    await expect(input).toHaveValue("A new request");
   });
 }
