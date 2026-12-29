@@ -93,11 +93,15 @@ for (const width of [390, 1440]) {
     const help = page.getByTestId("chat-supervisor-help");
     if (width === 390) await help.click();
     else await help.hover();
-    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText("five follow-ups");
+    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText(
+      "until done or stuck",
+    );
     await page.keyboard.press("Escape");
     await toggle.focus();
     await page.keyboard.press("Tab");
-    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText("five follow-ups");
+    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText(
+      "until done or stuck",
+    );
     await page.keyboard.press("Escape");
     const saved = page.waitForResponse(
       (r) => r.url().includes("/config") && r.request().method() !== "GET",
@@ -148,6 +152,7 @@ for (const width of [390, 1440]) {
     await expect(badge).toContainText("Supervisor on");
     await expect(badge).toContainText("Ready");
     await panel.getByTestId("supervisor-settings").click();
+    await expect(page.getByTestId("supervisor-limit")).toHaveValue("0");
     await page.getByTestId("supervisor-limit").selectOption("2");
     await page.getByTestId("supervisor-instructions").fill("Verify the checkout total.");
     await page.screenshot({ path: testInfo.outputPath(`prompt-${width}.png`) });

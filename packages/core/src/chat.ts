@@ -127,15 +127,18 @@ export const SupervisorOptionsSchema = z.strictObject({
   watchChecks: z.boolean().default(false),
   instructions: z.string().trim().max(2000).default(""),
   model: z.enum(["auto", "terra", "luna", "mini", "nano", "haiku"]).default("auto"),
-  limit: z.number().int().min(1).max(10).default(5),
+  limit: z.number().int().min(0).max(10).default(0),
 });
 export type SupervisorOptions = z.infer<typeof SupervisorOptionsSchema>;
 export const SupervisorStateSchema = z.object({
   request: z.string().max(3000),
   questions: z.array(z.string().max(400)).max(10),
+  followUps: z.number().int().nonnegative().optional(),
+  withoutProgress: z.number().int().nonnegative().optional(),
   history: z
     .array(
       z.object({
+        messageId: z.string().optional(),
         question: z.string().max(400).optional(),
         answer: z.string().max(600),
         decision: z.string(),

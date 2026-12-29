@@ -52,8 +52,8 @@ export function EnableSupervisor() {
         Enable Supervisor
       </button>
       <HelpPopover label="About Supervisor" testId="supervisor-enable-help">
-        A low-cost reviewer can ask the agent to finish work after it stops. Both models can incur
-        costs. Expand Supervisor to customize or pause it.
+        Supervisor follows up while work advances. By default there is no fixed turn limit. Both
+        models can incur costs. Edit prompt sets a limit.
       </HelpPopover>
     </div>
   );
@@ -184,6 +184,7 @@ function SupervisorEditor() {
             value={draft.limit}
             onChange={(e) => setDraft({ ...draft, limit: Number(e.target.value) })}
           >
+            <option value={0}>Until done</option>
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((limit) => (
               <option key={limit}>{limit}</option>
             ))}
@@ -257,8 +258,8 @@ export function SupervisorSettings() {
         </label>
         <HelpPopover label="Supervisor" testId="chat-supervisor-help">
           A low-cost model sees recent messages, tool outcomes and linked work. It can suggest
-          guidance and send up to five follow-ups by default. The worker keeps its permissions. Both
-          models can incur costs. Stop ends this loop.
+          guidance and follow up until done or stuck. Edit prompt sets a limit. Both models can
+          incur costs. Stop ends this loop.
         </HelpPopover>
       </div>
       {state && (
@@ -279,6 +280,8 @@ export function SupervisorStatus() {
   const state = thread?.supervision;
   const now = useNow(30000);
   const work = state?.work;
+  const count = state?.followUps ?? state?.questions.length ?? 0;
+  const limit = config.supervisorOptions?.limit;
   const counts = work
     ? [
         [work.tasks.length, "task"],
@@ -329,7 +332,12 @@ export function SupervisorStatus() {
             Supervisor on
           </span>
           <span>
-            · {status} · {state?.questions.length ?? 0}/{config.supervisorOptions?.limit ?? 5}
+            · {status} ·{" "}
+            {limit
+              ? `${count}/${limit}`
+              : count
+                ? `${count} follow-up${count === 1 ? "" : "s"}`
+                : "Until done"}
           </span>
           <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
         </button>
@@ -365,8 +373,8 @@ export function SupervisorStatus() {
                     <summary className="cursor-pointer">
                       Review history ({state.history.length})
                     </summary>
-                    {state.history.map((entry, index) => (
-                      <div key={entry.question ?? `${entry.decision}-${index}`} className="py-1">
+                    {state.history.map((entry) => (
+                      <div key={entry.messageId ?? entry.question ?? entry.answer} className="py-1">
                         {entry.question && <p>Supervisor · {entry.question}</p>}
                         <p>Reply · {entry.answer}</p>
                         <p>

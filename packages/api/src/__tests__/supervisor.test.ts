@@ -20,7 +20,7 @@ afterAll(() => {
   else process.env.ORC_E2E_CHAT_MOCK = previous;
 });
 
-async function send(content: string, threadId?: string, limit = 5) {
+async function send(content: string, threadId?: string, limit?: number) {
   const res = await req(app, "POST", "/chat/stream", {
     agent: "codex",
     threadId,
@@ -39,7 +39,7 @@ async function read(id: string) {
   return (await req(app, "GET", `/chat/threads/${id}`)).json<ChatThread>();
 }
 async function final(id: string) {
-  const deadline = Date.now() + 4000;
+  const deadline = Date.now() + 10000;
   let chat = await read(id);
   while (chat.supervision?.status === "monitoring" && Date.now() < deadline) {
     await Bun.sleep(25);
@@ -49,15 +49,15 @@ async function final(id: string) {
 }
 
 test("Supervisor retains its assignment over compaction and enforces the saved limit", async () => {
-  const id = await send("Run the checkout tests.", undefined, 1);
+  const id = await send("Repeatedly defer checkout.", undefined, 1);
   const chat = await final(id);
   expect(chat.supervision).toMatchObject({
     status: "limit",
-    request: "Run the checkout tests.",
-    calls: 2,
+    request: "Repeatedly defer checkout.",
+    calls: 3,
   });
   expect(chat.supervision?.questions).toHaveLength(1);
-  expect(chat.messages[0]?.content).toBe("Run the checkout tests.");
+  expect(chat.messages[0]?.content).toBe("Repeatedly defer checkout.");
   expect(chat.config.supervisorOptions?.instructions).toBe("Verify checkout.");
   expect(
     (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisorOptions: { limit: 11 } }))
@@ -86,6 +86,33 @@ test("Supervisor reviews an answer that stops short of acting and remembers both
   ]);
   await send("/compact", id);
   expect((await read(id)).supervision?.history).toEqual(chat.supervision?.history);
+});
+
+test("Supervisor escalates identical offers until the worker executes in the original chat", async () => {
+  const chat = await final(await send("Defer checkout three times."));
+  const nudges = chat.messages.filter((m) => m.automation === "supervisor");
+  expect(nudges).toHaveLength(3);
+  expect(nudges[1]?.content).toContain("Act now");
+  expect(nudges[2]?.content).toContain("Break this down");
+  expect(chat.messages.at(-1)?.content).toContain("All 12 passed");
+  expect(chat.supervision?.status).toBe("accept");
+});
+
+test("Supervisor stops after four ineffective interventions or a concrete blocker", async () => {
+  const stuck = await final(await send("Repeatedly defer checkout."));
+  expect(stuck.supervision).toMatchObject({ status: "stalled", followUps: 4, withoutProgress: 4 });
+  expect(stuck.supervision?.questions.at(-1)).toContain("specific blocker");
+  const blocked = await final(await send("Blocked checkout."));
+  expect(blocked.supervision).toMatchObject({ status: "blocked", followUps: 1 });
+});
+
+test("Supervisor continues while progress advances with bounded memory and checks the last allowed reply", async () => {
+  const chat = await final(await send("Process twelve batches."));
+  expect(chat.supervision).toMatchObject({ status: "accept", followUps: 12 });
+  expect(chat.supervision?.questions).toHaveLength(10);
+  expect(chat.supervision?.history).toHaveLength(11);
+  const last = await final(await send("Run the checkout tests.", undefined, 1));
+  expect(last.supervision).toMatchObject({ status: "accept", followUps: 1 });
 });
 
 const url = "https://github.com/demo/checkout/pull/42";

@@ -4840,14 +4840,7 @@ async function beginTurn(
           touch("text");
           await emit({
             type: "text",
-            text: followUp
-              ? setup.supervision?.request === "Run checkout and report failures." &&
-                setup.supervision.questions.length === 1
-                ? "The checkout suite still needs to run."
-                : "Ran the requested checkout tests. All 12 passed."
-              : input === "Run the checkout tests." || input === "Run checkout and report failures."
-                ? "I can run the requested tests if you like."
-                : input.match(/Reply with exactly:\s*([^.?!\n]+)[.?!]?/i)?.[1]?.trim() || input,
+            text: mockWorkerReply(input, setup.supervision),
           });
         }
         await Bun.sleep(75);
@@ -5764,6 +5757,30 @@ async function beginTurn(
   void execute();
   done.catch(() => {}).finally(() => setup.onSent?.(false));
   return { run, done };
+}
+
+function mockWorkerReply(input: string, state?: Supervision) {
+  const count = state?.followUps ?? state?.questions.length ?? 0;
+  const offer = "I can run the requested tests if you like.";
+  if (
+    state?.request === "Repeatedly defer checkout." ||
+    (state?.request === "Defer checkout three times." && count < 3)
+  )
+    return offer;
+  if (state?.request === "Process twelve batches.")
+    return count < 12 ? `Completed batch ${count + 1}.` : "All batches verified.";
+  if (state?.request === "Blocked checkout." && count)
+    return "Access to checkout requires a user decision.";
+  if (state?.request === "Run checkout and report failures." && count === 1)
+    return "The checkout suite still needs to run.";
+  if (count) return "Ran the requested checkout tests. All 12 passed.";
+  if (
+    input === "Run the checkout tests." ||
+    input === "Run checkout and report failures." ||
+    input === "Blocked checkout."
+  )
+    return offer;
+  return input.match(/Reply with exactly:\s*([^.?!\n]+)[.?!]?/i)?.[1]?.trim() || input;
 }
 
 function startSupervisorFollowUp(

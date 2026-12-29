@@ -199,6 +199,7 @@ async function evaluate(
       progress: state.progress,
       remaining: state.remaining,
       questions: state.questions,
+      withoutProgress: state.withoutProgress ?? 0,
       history: state.history?.slice(-4),
       evidence: state.evidence,
       recent,
@@ -237,6 +238,16 @@ function mockResponse(answer?: string): NonNullable<Awaited<ReturnType<typeof su
       ...usage,
       decision: "prepare",
       guidance: "Verify the requested outcome and report the evidence.",
+    };
+  if (answer === "Access to checkout requires a user decision.")
+    return { ...usage, decision: "blocked", remaining: answer };
+  if (answer.startsWith("Completed batch "))
+    return {
+      ...usage,
+      decision: "continue",
+      advanced: true,
+      progress: answer,
+      question: "Process the next batch.",
     };
   if (answer.startsWith("CI result:"))
     return { ...usage, decision: "continue", question: "Verify the failed checkout checks." };
@@ -277,6 +288,7 @@ export async function reviewStop(
   state.history = [
     ...(chain.history ?? []),
     {
+      messageId: answer.id,
       question: chain.watch ? undefined : chain.questions.at(-1),
       answer: excerpt,
       decision: result.record.decision,
@@ -294,25 +306,42 @@ async function decideStop(
   mock: boolean,
   excerpt: string,
 ): Promise<Review> {
-  if (chain.questions.length >= (thread.config.supervisorOptions?.limit ?? 5))
-    return { record: { decision: "limit" } };
+  const count = chain.followUps ?? chain.questions.length;
   const review = await evaluate(thread, chain, answer, signal, mock);
   if (!review || review.decision === "prepare") return { record: { decision: "unavailable" } };
   const { decision, model, costUsd } = review;
+  const repeated = chain.history?.some((entry) => entry.answer === excerpt);
+  const advanced =
+    review.advanced && !repeated && !!review.progress?.trim() && review.progress !== chain.progress;
   chain.progress = review.progress ?? chain.progress;
   chain.remaining = review.remaining ?? (decision === "accept" ? "" : chain.remaining);
   const record = { decision, model, costUsd };
-  if (review.decision === "waiting" && review.pending) return { record, pending: review.pending };
-  if (review.decision !== "continue" || !review.question) return { record };
-  if (
-    chain.questions.includes(review.question) ||
-    (chain.questions.length > 0 && chain.history?.some((entry) => entry.answer === excerpt)) ||
-    (!chain.history &&
-      chain.questions.length > 0 &&
-      thread.messages.slice(-7).some((m) => m.role === "assistant" && m.content === answer.content))
-  )
+  const limit = thread.config.supervisorOptions?.limit;
+  if (decision === "accept" || decision === "blocked") return { record };
+  if (limit && count >= limit) return { record: { ...record, decision: "limit" } };
+  if (decision === "waiting")
+    return review.pending ? { record, pending: review.pending } : { record };
+
+  // Count unsuccessful interventions, not the initial answer or a CI notification.
+  const misses = advanced ? 0 : (chain.withoutProgress ?? 0) + (count && !chain.watch ? 1 : 0);
+  chain.withoutProgress = misses;
+  const action = review.question;
+  if (!action) return { record: { ...record, decision: "unavailable" } };
+  const prefix = [
+    "",
+    "Act now. Perform the first authorized step and show its result. ",
+    "Break this down. Complete one small, independently verifiable part now. ",
+    "Identify what prevented execution. Try a different authorized approach if available, or report the specific blocker. ",
+  ][misses];
+  if (prefix === undefined) {
+    chain.remaining = chain.remaining || action;
     return { record: { ...record, decision: "stalled" } };
-  return { record, next: { ...chain, questions: [...chain.questions, review.question] } };
+  }
+  const question = prefix.length + action.length <= 400 ? prefix + action : action;
+  return {
+    record,
+    next: { ...chain, followUps: count + 1, questions: [...chain.questions, question].slice(-10) },
+  };
 }
 
 // A watch belongs to one assignment and one commit. Never borrow or cancel a user's watch.

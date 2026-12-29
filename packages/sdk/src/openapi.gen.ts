@@ -1104,7 +1104,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -1189,7 +1192,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -1922,7 +1925,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -2007,7 +2013,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -2547,7 +2553,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -2632,7 +2641,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -3106,7 +3115,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -3191,7 +3203,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -3717,7 +3729,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -3802,7 +3817,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -4335,7 +4350,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -4420,7 +4438,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -4900,7 +4918,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -4985,7 +5006,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -5780,7 +5801,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -5865,7 +5889,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -6410,7 +6434,7 @@ export interface paths {
                              * @enum {string}
                              */
                             model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                            /** @default 5 */
+                            /** @default 0 */
                             limit?: number;
                         };
                     };
@@ -6427,7 +6451,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -6512,7 +6539,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -7202,7 +7229,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -7287,7 +7317,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -7816,7 +7846,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -7901,7 +7934,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -8620,7 +8653,7 @@ export interface paths {
                              * @enum {string}
                              */
                             model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                            /** @default 5 */
+                            /** @default 0 */
                             limit?: number;
                         };
                         confirmBusy?: boolean;
@@ -15072,7 +15105,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -15257,7 +15290,7 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                /** @default 5 */
+                                /** @default 0 */
                                 limit?: number;
                             };
                             /**
@@ -15432,7 +15465,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -23531,7 +23564,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -23616,7 +23652,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**
@@ -24127,7 +24163,10 @@ export interface paths {
                             supervision?: {
                                 request: string;
                                 questions: string[];
+                                followUps?: number;
+                                withoutProgress?: number;
                                 history?: {
+                                    messageId?: string;
                                     question?: string;
                                     answer: string;
                                     decision: string;
@@ -24212,7 +24251,7 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 5 */
+                                    /** @default 0 */
                                     limit: number;
                                 };
                                 /**

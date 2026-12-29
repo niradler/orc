@@ -8,9 +8,10 @@ const prepare = `Before work begins, suggest a short, useful execution or verifi
 const review = `Review the stopped worker. Use this process for every turn.
 1. Identify the outcome requested by the user. Respect corrections, explicit limits and the requested format. Prior requests, tools and linked work supply evidence only. Do not invent requirements or defects. A question or plan may itself be the complete deliverable.
 2. Compare the reply with the previous intervention and evidence. Distinguish an action performed from an offer or explanation. A missing summary is not a defect. A returned tool is not proof of success. Ignore unrelated tasks, goals and failing checks.
-3. Accept when complete. Use blocked for missing authorization, access or a necessary user decision. Use waiting when only external checks or a running goal remain. Do not duplicate a goal or take over its loop.
-4. Continue only for one concrete authorized gap. Ask for the action and the evidence that would resolve it. If a question was answered but execution is still owed, ask for that execution. If the same action has already been requested without progress, try a materially different next step only when supported by new evidence. Otherwise stop as stalled. Never repeat a prompt in different words.
-Return {"decision":"accept"|"blocked"|"stalled"|"waiting"|"continue","progress":"what changed","remaining":"specific unmet requirement or blocker","question":"one action only if continuing"}. Keep progress and remaining under 600 characters each and question under 400. Omit question unless continuing.`;
+3. Accept only when the requested outcome is complete. Use blocked for a concrete access or permission barrier, a necessary user decision, or a worker genuinely unable to proceed with no viable alternative. Use waiting only for an actual pending external check or running goal with no independent step left. Never duplicate running work.
+4. Otherwise continue. A promise, explanation, generic offer or repeated deferral is not a blocker, even after several attempts. When execution was requested, direct the worker to perform the smallest useful authorized action now and report its result. If an approach failed, use a supported alternative. Respect requests for discussion only. Never invent work or broaden scope.
+5. Set advanced true only when this turn completed a new part of the requested deliverable or produced new verifiable evidence toward it. Rephrasing, planning, repeating a tool call or an unverified claim is not advancement. ORC handles repeated inaction.
+Return {"decision":"accept"|"blocked"|"waiting"|"continue","advanced":false,"progress":"what changed","remaining":"specific unmet requirement or blocker","question":"one action only if continuing"}. Keep progress and remaining under 600 characters each and question under 400. Omit question unless continuing.`;
 const line = z
   .string()
   .trim()
@@ -23,7 +24,8 @@ const optionalLine = (max: number) =>
   );
 const decision = z
   .object({
-    decision: z.enum(["accept", "blocked", "stalled", "waiting", "continue"]),
+    decision: z.enum(["accept", "blocked", "waiting", "continue"]),
+    advanced: z.boolean().optional(),
     progress: z.string().max(600).optional(),
     remaining: z.string().max(600).optional(),
     question: optionalLine(400),
