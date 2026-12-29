@@ -1102,6 +1102,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -1969,6 +1970,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -2603,6 +2605,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -3171,6 +3174,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -3791,6 +3795,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -4418,6 +4423,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -4992,6 +4998,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -5881,6 +5888,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -6509,6 +6517,8 @@ export interface paths {
                         model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
+                        /** @enum {boolean} */
+                        clearGoal?: true;
                         supervisor?: boolean;
                         supervisorOptions?: {
                             /** @default orc-assistant/supervisor */
@@ -6537,6 +6547,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -7321,6 +7332,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -7944,6 +7956,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -23668,6 +23681,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -24273,6 +24287,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                goalMessageId?: string;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";

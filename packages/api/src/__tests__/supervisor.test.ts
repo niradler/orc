@@ -141,6 +141,7 @@ for (const mode of [
   "changed head",
   "push during review",
   "question during watch",
+  "report replacement",
   "checks restart",
   "unlinked",
 ]) {
@@ -261,6 +262,12 @@ for (const mode of [
       });
       expect(waiting.supervision?.watch?.head).toBe(revision);
       const store = new MonitorStore(getSqlite());
+      if (mode === "report replacement") {
+        await send("/goal Status only: report the current result.", id);
+        expect((await read(id)).supervision?.status).toBe("paused");
+        expect(store.list(id).some((m) => m.state === "active")).toBe(false);
+        return;
+      }
       if (mode === "question during watch") {
         await send("Did all checkout tests run?", id);
         const updated = await final(id);
@@ -291,3 +298,82 @@ for (const mode of [
     }
   });
 }
+
+test("a session goal replaces prior scope, survives two compactions and clears independently of preferences", async () => {
+  const id = await send("Run the checkout tests.");
+  await final(id);
+  const path = `/chat/threads/${id}/config`;
+  expect((await req(app, "PATCH", path, { supervisor: false })).ok).toBe(true);
+  for (const invalid of ["/goal", "/goal /compact", `/goal ${"x".repeat(3001)}`]) {
+    expect(
+      (
+        await req(app, "POST", "/chat/stream", {
+          threadId: id,
+          messages: [{ role: "user", content: invalid }],
+        })
+      ).status,
+    ).toBe(400);
+  }
+  expect((await read(id)).config.supervisor).toBe(false);
+  await send("/goal Did all checkout tests run?", id);
+  const chat = await final(id);
+  expect(chat.config.supervisor).toBe(true);
+  expect(chat.supervision?.request).toBe("Did all checkout tests run?");
+  expect(chat.messages.filter((m) => m.role === "user").at(-1)?.content).toBe(
+    "Did all checkout tests run?",
+  );
+  await send("/compact", id);
+  await send("/compact", id);
+  expect((await read(id)).supervision?.checklist).toEqual(chat.supervision?.checklist);
+  expect((await req(app, "PATCH", path, { clearGoal: true })).ok).toBe(true);
+  const cleared = await read(id);
+  expect(cleared.supervision).toBeUndefined();
+  expect(cleared.config.supervisor).toBe(false);
+  expect(cleared.config.supervisorOptions?.instructions).toBe("Verify checkout.");
+});
+
+test("status only pauses the existing plan without reviewer calls or follow-ups", async () => {
+  const id = await send("/goal Run the checkout tests.");
+  const before = await final(id);
+  await send("Status only. Do not run anything else.", id);
+  const after = await read(id);
+  if (!before.supervision) throw new Error("Expected an active goal");
+  expect(after.supervision).toEqual({ ...before.supervision, status: "paused" });
+  expect(after.messages.length).toBe(before.messages.length + 2);
+});
+
+test("a fresh slash goal honors its budget, resumes saved evidence and replaces conditional scope", async () => {
+  const response = await req(app, "POST", "/chat/stream", {
+    agent: "codex",
+    supervisorOptions: { limit: 1 },
+    messages: [{ role: "user", content: "/goal Repeatedly defer checkout." }],
+  });
+  expect(response.ok).toBe(true);
+  const event = (await response.text())
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => JSON.parse(line.slice(5)))
+    .find((e) => e.type === "thread");
+  const id = event.thread.id;
+  const before = await final(id);
+  expect(before.supervision?.status).toBe("limit");
+  expect(before.supervision?.questions).toHaveLength(1);
+  expect(before.supervision?.goalMessageId).toBe(before.messages[0]?.id);
+  expect((await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisor: false })).ok).toBe(
+    true,
+  );
+  await send("/compact", id);
+  await send("/compact", id);
+  await send("/goal resume", id);
+  const resumed = await final(id);
+  expect(resumed.supervision?.questions).toEqual(before.supervision?.questions);
+  expect(resumed.supervision?.history?.length).toBe((before.supervision?.history?.length ?? 0) + 1);
+  expect(resumed.supervision?.goalMessageId).toBe(before.supervision?.goalMessageId);
+  expect(resumed.supervision?.status).toBe("limit");
+  const condition = "Verify payment. Do not continue if production access is needed.";
+  await send(`/goal ${condition}`, id);
+  const next = await final(id);
+  expect(next.supervision?.request).toBe(condition);
+  expect(next.supervision?.questions).toEqual([]);
+  expect(next.supervision?.goalMessageId).not.toBe(before.supervision?.goalMessageId);
+});

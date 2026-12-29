@@ -668,6 +668,9 @@ function useChatStore(desktopViewport: boolean) {
           const moved = !!tab.thread?.assistant && tab.thread.id !== event.thread.id;
           return {
             thread: event.thread,
+            ...(event.thread.config.supervisor && !tab.config.supervisor
+              ? { config: { ...tab.config, supervisor: true } }
+              : {}),
             runId: event.runId,
             ...(tab.runId && tab.runId !== event.runId ? { stopRequested: false } : {}),
             ...(moved ? { historyBefore: null } : {}),
@@ -1700,10 +1703,7 @@ function useChatStore(desktopViewport: boolean) {
         update(key, (current) =>
           current.runId === runId && current.streaming && current.queued.length
             ? {
-                queueWarning: message(
-                  cause,
-                  "Could not give the queue priority. Pause Supervisor.",
-                ),
+                queueWarning: message(cause, "Could not give the queue priority. Pause the goal."),
               }
             : {},
         );
@@ -1900,6 +1900,7 @@ function useChatStore(desktopViewport: boolean) {
   const steerInput = useCallback(
     async (key: string, input: string): Promise<"steered" | "unavailable" | "failed"> => {
       const current = find(key);
+      if (/^\/goal(?:\s|$)/.test(input.trim())) return "unavailable";
       if (!current?.streaming || !current.runId || !input.trim() || current.files.length)
         return "unavailable";
       setResponding(true);
@@ -2165,17 +2166,26 @@ function useChatStore(desktopViewport: boolean) {
   const changePreference = useCallback(
     async (
       surface: ChatSurface,
-      patch: Partial<Pick<ChatConfig, "sendWhileRunning" | "supervisor" | "supervisorOptions">>,
+      patch: Partial<Pick<ChatConfig, "sendWhileRunning" | "supervisor" | "supervisorOptions">> & {
+        clearGoal?: true;
+      },
     ) => {
       const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!current) return;
       if (!current.thread) {
+        if (patch.clearGoal) return false;
         update(key, (tab) => ({ config: { ...tab.config, ...patch } }));
         return true;
       }
       try {
         const updated = await api.chat.configure(current.thread.id, patch);
+        if (patch.clearGoal) {
+          update(key, (tab) =>
+            tab.thread?.id === updated.id ? { thread: updated, config: updated.config } : {},
+          );
+          return true;
+        }
         // The stored snapshot may predate the live turn's steering capability.
         update(key, (tab) =>
           tab.thread?.id === updated.id
@@ -2321,6 +2331,7 @@ function useChatStore(desktopViewport: boolean) {
     respondPermission,
     respondQuestion,
     responding,
+    queueFor,
     send,
     deliver,
     cancel,
@@ -2500,6 +2511,7 @@ function useChatSurfaceController(
     (answers: Record<string, string[]>) => store.respondQuestion(surface, answers),
     [store.respondQuestion, surface],
   );
+  const sendGoal = (condition: string) => store.queueFor(activeKey, `/goal ${condition}`, []);
   const send = useCallback((input: string) => store.send(surface, input), [store.send, surface]);
   const deliver = useCallback(
     (input: string) => store.deliver(surface, input),
@@ -2574,6 +2586,7 @@ function useChatSurfaceController(
     question: tab.questions[0] ?? null,
     respondQuestion,
     responding: store.responding,
+    sendGoal,
     send,
     deliver,
     cancel,

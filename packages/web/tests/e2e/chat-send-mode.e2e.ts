@@ -87,26 +87,17 @@ for (const width of [390, 1440]) {
     await panel.getByTestId("chat-send-button").click();
     await expect(panel.getByTestId("chat-message-content").last()).toHaveText("FIRST");
     await expect(panel).toHaveAttribute("data-streaming", "false");
-    await openChatSettings(page, "customize");
-    const toggle = page.getByTestId("chat-supervisor");
-    await expect(toggle).not.toBeChecked();
-    const help = page.getByTestId("chat-supervisor-help");
-    if (width === 390) await help.click();
-    else await help.hover();
-    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText(
-      "until done or stuck",
-    );
-    await page.keyboard.press("Escape");
+    const toggle = panel.getByTestId("supervisor-enable");
     await toggle.focus();
     await page.keyboard.press("Tab");
-    await expect(page.getByTestId("chat-supervisor-help-content")).toContainText(
+    await expect(page.getByTestId("supervisor-enable-help-content")).toContainText(
       "until done or stuck",
     );
     await page.keyboard.press("Escape");
     const saved = page.waitForResponse(
       (r) => r.url().includes("/config") && r.request().method() !== "GET",
     );
-    await toggle.check();
+    await toggle.click();
     expect((await saved).ok()).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`supervisor-${width}.png`) });
     await page.keyboard.press("Escape");
@@ -130,9 +121,8 @@ for (const width of [390, 1440]) {
       await expect(panel.getByTestId("supervisor-decision").last()).toContainText("Accepted");
       await page.screenshot({ path: testInfo.outputPath("review-light.png") });
     }
-    await openChatSettings(page, "customize");
-    await expect(toggle).toBeChecked();
-    await expect(page.getByTestId("supervisor-cost")).toContainText("3 model calls");
+    await panel.getByTestId("supervisor-status").click();
+    await expect(panel.getByTestId("supervisor-details")).toContainText("3 model calls");
     if (width === 1440)
       await page.screenshot({ path: testInfo.outputPath("supervisor-light.png") });
   });
@@ -158,7 +148,7 @@ for (const width of [390, 1440]) {
     await enable.click();
     await expect(input).toHaveValue("Run the checkout tests.");
     const badge = panel.getByTestId("supervisor-status");
-    await expect(badge).toContainText("Supervisor on");
+    await expect(badge).toContainText("Goal");
     await expect(badge).toContainText("Ready");
     await panel.getByTestId("supervisor-settings").click();
     await expect(page.getByTestId("supervisor-limit")).toHaveValue("0");
@@ -196,7 +186,7 @@ for (const width of [390, 1440]) {
       await route.fulfill({ response, json: thread });
     });
     await page.reload();
-    await expect(badge).toContainText("Supervisor on");
+    await expect(badge).toContainText("Goal");
     await expect(badge).toContainText("1/2");
     await badge.click();
     await expect(panel.getByTestId("supervisor-details")).toContainText("All 12 passed");
@@ -248,4 +238,62 @@ test("queued user input takes priority over Supervisor follow-ups @sanity", asyn
         .map((m: { content: string }) => m.content);
     })
     .toEqual(["Process twelve batches. Respond after 1500ms.", correction]);
+});
+
+for (const width of [390, 1440]) {
+  test(`Goal command, edit, reload and clear at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 760 });
+    const panel = page.getByTestId("chat-panel").filter({ visible: true });
+    const input = panel.getByTestId("chat-input");
+    await input.fill("/goal");
+    await panel.getByTestId("chat-send-button").click();
+    await expect(page.getByTestId("goal-condition")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await input.fill("/goal Run the checkout tests.");
+    await panel.getByTestId("chat-send-button").click();
+    const badge = panel.getByTestId("supervisor-status");
+    await expect(badge).toContainText("Complete");
+    await expect(panel.getByTestId("supervisor-decision")).toHaveCount(2);
+    await page.reload();
+    await expect(badge).toContainText("Complete");
+    await input.fill("Keep this draft");
+    await panel.getByTestId("supervisor-settings").click();
+    const condition = page.getByTestId("goal-condition");
+    await expect(condition).toHaveValue("Run the checkout tests.");
+    await condition.fill("Reply with exactly: UPDATED.");
+    await page.getByTestId("goal-start").click();
+    await expect(panel.getByTestId("chat-message-content").last().locator("p")).toHaveText(
+      "UPDATED",
+    );
+    await expect(badge).toContainText("Complete");
+    await expect(input).toHaveValue("Keep this draft");
+    await badge.click();
+    await expect(panel.getByTestId("supervisor-details")).toContainText("UPDATED");
+    await page.screenshot({ path: testInfo.outputPath(`goal-${width}.png`) });
+    await panel.getByTestId("goal-clear").click();
+    await expect(panel.getByTestId("supervisor-enable")).toHaveText("Set goal");
+  });
+}
+
+test("Goal shows the plan while working and a queued replacement owns the next turn", async ({
+  page,
+  request,
+}) => {
+  const panel = page.getByTestId("chat-panel").filter({ visible: true });
+  const input = panel.getByTestId("chat-input");
+  await input.fill("/goal Process twelve batches. Respond after 3000ms.");
+  await panel.getByTestId("chat-send-button").click();
+  await expect(page).toHaveURL(/chatThread=/);
+  const id = new URL(page.url()).searchParams.get("chatThread");
+  await panel.getByTestId("supervisor-status").click();
+  await expect(panel.getByTestId("supervisor-checklist")).toContainText("0/1 met");
+  await panel.getByTestId("supervisor-settings").click();
+  await page.getByTestId("goal-condition").fill("Reply with exactly: REPLACED.");
+  await page.getByTestId("goal-start").click();
+  await expect(panel.getByTestId("chat-message-queue")).toBeVisible();
+  await expect(panel.getByTestId("supervisor-status")).toContainText("Complete");
+  const snapshot = await (await request.get(`/api/chat/threads/${id}`, { headers })).json();
+  expect(snapshot.supervision.request).toBe("Reply with exactly: REPLACED.");
+  expect(snapshot.messages.filter((m: { role: string }) => m.role === "user")).toHaveLength(2);
+  expect(snapshot.messages.at(-1).content).toBe("REPLACED");
 });

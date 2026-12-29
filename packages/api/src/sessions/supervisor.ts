@@ -131,9 +131,11 @@ function diagnosticClues(input: string, result: string | undefined) {
   const output = result?.slice(-4000) ?? "";
   const files = [
     ...new Set(
-      `${input.slice(0, 1200)} ${output}`.match(
-        /[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sql|vue|swift|kt|json|ya?ml|toml|md|csv)\b/gi,
-      ),
+      `${input.slice(0, 1200)} ${output}`
+        .replace(/\\[nrt]/g, " ")
+        .match(
+          /[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sql|vue|swift|kt|json|ya?ml|toml|md|csv)\b/gi,
+        ),
     ),
   ]
     .slice(-4)
@@ -169,8 +171,25 @@ async function evaluate(
   const options = SupervisorOptionsSchema.parse(thread.config.supervisorOptions ?? {});
   const profile = readAgent(options.profile);
   if (!profile || (profile.id !== SUPERVISOR_PROFILE && profile.source !== "user")) return null;
-  const messages = thread.messages.slice(-7);
+  const start = state.goalMessageId ?? previous?.goalMessageId;
+  const window = thread.messages.slice(-7);
+  const boundary = start ? window.findIndex((message) => message.id === start) : -1;
+  const messages = boundary < 0 ? window : window.slice(boundary);
   if (answer && messages.at(-1)?.id !== answer.id) messages.push(answer);
+  // Plans are whole snapshots. Keep the latest one, not stale versions of a changed scope.
+  const activity = messages.flatMap((message) => message.activity ?? []);
+  const workerPlan = activity.findLast((item) => item.type === "plan");
+  const reviews = [
+    ...new Map(
+      activity.filter((item) => item.type === "subagent").map((item) => [item.id, item]),
+    ).values(),
+  ]
+    .slice(-3)
+    .map((item) => ({
+      title: item.title,
+      status: item.status,
+      result: item.text?.slice(-400),
+    }));
   const recent = messages
     .filter((m) => m.automation !== "supervisor")
     .map(({ id, role, content, automation, activity }) => ({
@@ -232,6 +251,13 @@ async function evaluate(
   const input = redactRegisteredSecrets(
     JSON.stringify({
       request: state.request,
+      historicalContext:
+        boundary > 0
+          ? window
+              .slice(0, boundary)
+              .slice(-2)
+              .map((m) => ({ role: m.role, text: m.content.slice(-400) }))
+          : undefined,
       previousAssignment: previous && {
         request: previous.request,
         checklist: previous.checklist,
@@ -246,6 +272,10 @@ async function evaluate(
       history: state.history?.slice(-4),
       evidence: state.evidence,
       recent,
+      workerPlan: workerPlan?.entries
+        .slice(0, 20)
+        .map(({ content, status }) => ({ step: content.slice(0, 180), status })),
+      subagents: reviews.length ? reviews : undefined,
       ...context,
       answer: answer?.content.slice(-3000),
     }),
@@ -336,6 +366,7 @@ export async function prepareSupervision(
   else {
     if (previous && combined && result.continues) {
       state.request = combined;
+      state.goalMessageId = previous.goalMessageId;
       state.evidence = previous.evidence;
       state.progress = previous.progress;
       state.checklist = previous.checklist;

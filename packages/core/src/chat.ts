@@ -136,6 +136,7 @@ export const SupervisorAssessmentSchema = z.object({
 });
 export const SupervisorCriteriaSchema = z.array(z.string().trim().min(1).max(180)).max(5);
 export const SupervisorStateSchema = z.object({
+  goalMessageId: z.string().optional(),
   checklist: z
     .array(SupervisorAssessmentSchema.extend({ requirement: z.string().max(180) }))
     .max(5)

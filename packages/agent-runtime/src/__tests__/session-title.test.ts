@@ -97,6 +97,19 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
         costUsd: 0.002,
       });
     }
+    reviews.push(
+      { decision: "continue", anchor: "retired", question: "Run the retired suite." },
+      { decision: "continue", anchor: "mobile", question },
+    );
+    expect(
+      await supervise(
+        "claude",
+        JSON.stringify({ request: "Check mobile", historicalContext: [{ text: "retired" }] }),
+        "claude",
+        cwd,
+        signal,
+      ),
+    ).toMatchObject({ decision: "continue", attempts: 2, question });
     const partial = { status: "open", evidence: "The mobile suite was filtered out." };
     reviews.push(
       { decision: "accept", assessments: [partial] },

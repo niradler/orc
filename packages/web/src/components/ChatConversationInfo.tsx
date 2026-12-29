@@ -13,7 +13,6 @@ import { useAgentCapabilities } from "@/hooks/useAgentCapabilities";
 import { useChat } from "@/hooks/useChat";
 import { useDesktopPreview } from "@/lib/desktop-preview-context";
 import { THIS_SERVER } from "@/lib/host-labels";
-import { SupervisorSettings } from "./ChatSupervisor";
 
 /** The conversation's own settings: identity, capabilities, permissions and instructions. */
 export function ChatConversationInfo({
@@ -166,7 +165,7 @@ export function ChatConversationInfo({
                 }
               />
             )}
-            <SupervisorSettings key={thread?.id ?? "new"} />
+
             <ChatAgentOptionsEditor key={`${config.agent}:${thread?.id ?? "new"}`} />
             <div className="text-sm">
               <div className="flex items-center gap-1">

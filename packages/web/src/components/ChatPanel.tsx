@@ -162,7 +162,7 @@ import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 import { matchSubagents } from "@/lib/subagent-links";
 import { cn } from "@/lib/utils";
-import { EnableSupervisor, SupervisorStatus } from "./ChatSupervisor";
+import { EnableSupervisor, GoalDialog, SupervisorStatus } from "./ChatSupervisor";
 
 // The highlight layer must wrap text exactly like the textarea above it.
 const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
@@ -348,6 +348,7 @@ export function ChatPanel({
     respondQuestion,
     responding,
     activeKey,
+    workspace: chatWorkspace,
     tabs,
     newTab,
     draft,
@@ -893,6 +894,7 @@ export function ChatPanel({
         : canSteerLive
           ? "Send now"
           : "Queue message";
+  const [goalEditor, setGoalEditor] = useState<string | null>(null);
   const submit = () => {
     if (dictation.busy || scheduledIssue) return;
     if (agentInbox) {
@@ -905,6 +907,17 @@ export function ChatPanel({
       return;
     }
     if (!ready || agentBlocked || (!draft.trim() && !files.length)) return;
+    if (
+      draft.trim() === "/goal" &&
+      !assistant &&
+      !thread?.spawnedBy &&
+      !(thread ? thread.host : chatWorkspace?.host) &&
+      ["codex", "claude"].includes(config.agent)
+    ) {
+      setDraft("");
+      setGoalEditor(activeKey);
+      return;
+    }
     if (!streaming) scroll.pinToBottom();
     // The first message docks the hero composer; animate that one move only.
     if (hero) handoffArmed.current = true;
@@ -2134,6 +2147,10 @@ export function ChatPanel({
                   </Link>
                 </p>
               )}
+              <GoalDialog
+                open={goalEditor === activeKey}
+                onOpenChange={(open) => setGoalEditor(open ? activeKey : null)}
+              />
               {!assistant && !agentInbox && !config.supervisor && (
                 <EnableSupervisor key={activeKey} />
               )}

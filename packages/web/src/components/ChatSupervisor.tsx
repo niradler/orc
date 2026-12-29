@@ -29,7 +29,8 @@ function useSupervisor() {
 }
 
 export function EnableSupervisor() {
-  const { supported, changePreference } = useSupervisor();
+  const { supported, changePreference, thread } = useSupervisor();
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!supported) return null;
   return (
@@ -40,6 +41,10 @@ export function EnableSupervisor() {
         disabled={busy}
         className="flex items-center gap-1 min-h-11 sm:min-h-8 hover:text-foreground"
         onClick={async () => {
+          if (thread?.supervision) {
+            setEditing(true);
+            return;
+          }
           setBusy(true);
           try {
             await changePreference({ supervisor: true });
@@ -49,11 +54,12 @@ export function EnableSupervisor() {
         }}
       >
         <Shield size={15} aria-hidden />
-        Enable Supervisor
+        {thread?.supervision ? "Goal paused · Resume or edit" : "Set goal"}
       </button>
-      <HelpPopover label="About Supervisor" testId="supervisor-enable-help">
-        Supervisor follows up while work advances. By default there is no fixed turn limit. Both
-        models can incur costs. Edit prompt sets a limit.
+      <GoalDialog open={editing} onOpenChange={setEditing} />
+      <HelpPopover label="About goals" testId="supervisor-enable-help">
+        Use your next message as the goal or send /goal with a condition. A reviewer checks progress
+        until done or stuck. Both models can incur costs. Edit goal sets a limit.
       </HelpPopover>
     </div>
   );
@@ -126,7 +132,22 @@ function LinkedWork({ work }: { work: NonNullable<SupervisorState["work"]> }) {
   );
 }
 
-function SupervisorEditor() {
+function SupervisorEditor({ close }: { close: () => void }) {
+  const {
+    thread,
+    draft: message,
+    streaming,
+    sendGoal,
+    ready,
+    files,
+    setDraft: setMessage,
+  } = useChat();
+  const initial =
+    thread?.supervision?.request ??
+    (files.length ? "" : message.trim().replace(/^\/goal(?:\s+|$)/, ""));
+  const [condition, setCondition] = useState(initial);
+  const goal = condition.trim();
+
   const { config, changePreference } = useSupervisor();
   const profiles = useQuery({ queryKey: ["agents"], queryFn: api.agents.list });
   const [draft, setDraft] = useState<SupervisorOptions>(() =>
@@ -140,6 +161,56 @@ function SupervisorEditor() {
     config.agent === "claude" ? ["auto", "haiku"] : ["auto", "terra", "luna", "mini", "nano"];
   return (
     <div className="space-y-2 py-2">
+      <label className="block">
+        Done when
+        <textarea
+          data-testid="goal-condition"
+          className={`${field} mt-1 min-h-20 py-1`}
+          maxLength={3000}
+          value={condition}
+          onChange={(e) => setCondition(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        data-testid="goal-start"
+        className="min-h-11 sm:min-h-8 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50"
+        disabled={!ready || !goal || goal.startsWith("/") || goal.length > 3000 || saving}
+        onClick={async () => {
+          setSaving(true);
+          if (
+            dirty &&
+            !(await changePreference({ supervisorOptions: SupervisorOptionsSchema.parse(draft) }))
+          ) {
+            setSaving(false);
+            return;
+          }
+          await sendGoal(
+            thread?.supervision && !config.supervisor && goal === initial ? "resume" : goal,
+          );
+          if (!thread?.supervision && !files.length && goal === initial)
+            setMessage((current) => (current === message ? "" : current));
+          close();
+        }}
+      >
+        {streaming
+          ? "Queue goal"
+          : thread?.supervision && !config.supervisor && goal === initial
+            ? "Resume goal"
+            : "Send goal"}
+      </button>
+      {thread?.supervision && !config.supervisor && !streaming && (
+        <button
+          type="button"
+          className="ml-3 min-h-11 sm:min-h-8"
+          onClick={async () => {
+            if (await changePreference({ clearGoal: true })) close();
+          }}
+        >
+          Clear goal
+        </button>
+      )}
+      <div className="border-t border-border pt-2 font-medium">Review options</div>
       <label className="block">
         Profile
         <select
@@ -192,7 +263,7 @@ function SupervisorEditor() {
         </label>
       </div>
       <label className="block">
-        Custom Supervisor prompt
+        Custom review prompt
         <textarea
           data-testid="supervisor-instructions"
           className={`${field} py-2`}
@@ -227,48 +298,8 @@ function SupervisorEditor() {
           setSaving(false);
         }}
       >
-        Save instructions and options
+        Save review options
       </button>
-    </div>
-  );
-}
-
-export function SupervisorSettings() {
-  const { config, changePreference, supported, thread } = useSupervisor();
-  const state = thread?.supervision;
-  const [pending, setPending] = useState<boolean | null>(null);
-  if (!supported) return null;
-  return (
-    <div className="text-sm">
-      <div className="flex items-center gap-1">
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-8">
-          <input
-            type="checkbox"
-            data-testid="chat-supervisor"
-            disabled={pending !== null}
-            checked={pending ?? !!config.supervisor}
-            onChange={async (event) => {
-              const enabled = event.target.checked;
-              setPending(enabled);
-              await changePreference({ supervisor: enabled });
-              setPending(null);
-            }}
-          />
-          Supervisor
-        </label>
-        <HelpPopover label="Supervisor" testId="chat-supervisor-help">
-          A low-cost model sees recent messages, tool outcomes and linked work. It can suggest
-          guidance and follow up until done or stuck. Edit prompt sets a limit. Both models can
-          incur costs. Stop ends this loop.
-        </HelpPopover>
-      </div>
-      {state && (
-        <p data-testid="supervisor-cost" className="text-xs text-muted-foreground">
-          {state.calls} model calls ·{" "}
-          {state.unpriced ? "Cost unavailable" : `~$${state.costUsd.toFixed(4)}`}
-        </p>
-      )}
-      {config.supervisor && <SupervisorEditor />}
     </div>
   );
 }
@@ -329,7 +360,7 @@ export function SupervisorStatus() {
         >
           <span className="inline-flex items-center gap-1 font-medium text-foreground">
             <ShieldCheck size={15} className="text-success" aria-hidden />
-            Supervisor on
+            Goal
           </span>
           <span>
             · {status} ·{" "}
@@ -347,30 +378,30 @@ export function SupervisorStatus() {
           onClick={() => setEditing(true)}
           data-testid="supervisor-settings"
         >
-          Edit prompt
+          Edit goal
         </button>
       </div>
+      {!expanded && state && (
+        <p data-testid="goal-summary" className="truncate pb-1">
+          {state.remaining || state.request}
+        </p>
+      )}
       {counts && !expanded && <p className="pb-1">{counts}</p>}
-      <Dialog open={editing} onOpenChange={setEditing}>
-        <DialogContent className="w-[calc(100%-1rem)] min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-md">
-          <DialogTitle>Supervisor</DialogTitle>
-          <DialogDescription>Instructions apply to reviews in this session.</DialogDescription>
-          <SupervisorEditor />
-        </DialogContent>
-      </Dialog>
+      <GoalDialog open={editing} onOpenChange={setEditing} />
       {expanded && (
         <div data-testid="supervisor-details">
           <div className="max-h-[min(35dvh,16rem)] overflow-y-auto pb-1 wrap-break-word">
             {state && (
               <>
-                <p className="line-clamp-3 text-foreground">{state.request}</p>
+                <p className="text-foreground">{state.request}</p>
+                <p>Reviewed from chat and linked evidence</p>
                 {state.guidance && <p>Guidance · {state.guidance}</p>}
                 {state.progress && <p>Progress · {state.progress}</p>}
                 {state.remaining && <p>Remaining · {state.remaining}</p>}
                 {!!state.checklist?.length && (
                   <details data-testid="supervisor-checklist" className="my-1">
                     <summary className="cursor-pointer text-foreground">
-                      Checklist · {state.checklist.filter((item) => item.status === "met").length}/
+                      Plan · {state.checklist.filter((item) => item.status === "met").length}/
                       {state.checklist.filter((item) => item.status !== "excluded").length} met
                     </summary>
                     {state.checklist.map((item) => (
@@ -426,11 +457,41 @@ export function SupervisorStatus() {
               data-testid="supervisor-pause"
               onClick={() => void changePreference({ supervisor: false })}
             >
-              Pause Supervisor
+              Pause goal
             </button>
+            {state && !streaming && (
+              <button
+                type="button"
+                className="min-h-11 sm:min-h-8"
+                data-testid="goal-clear"
+                onClick={() => void changePreference({ clearGoal: true })}
+              >
+                Clear goal
+              </button>
+            )}
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+export function GoalDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto w-[calc(100%-1rem)] min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-md">
+        <DialogTitle>Edit goal</DialogTitle>
+        <DialogDescription>
+          Sending replaces the current goal. Saving options alone keeps it.
+        </DialogDescription>
+        <SupervisorEditor close={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
   );
 }

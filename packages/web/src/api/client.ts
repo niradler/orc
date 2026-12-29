@@ -1167,6 +1167,7 @@ export const api = {
         model?: ChatThread["config"]["model"];
         agentOptions?: ChatThread["config"]["agentOptions"];
         supervisor?: boolean;
+        clearGoal?: true;
         supervisorOptions?: ChatThread["config"]["supervisorOptions"];
         sendWhileRunning?: ChatThread["config"]["sendWhileRunning"];
       },
