@@ -14,6 +14,7 @@ import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import {
   isCheckWait,
+  isSessionGoalWatch,
   type Monitor,
   type MonitorCreateSchema,
   type MonitorSource,
@@ -558,7 +559,7 @@ export async function checkMonitors(
       if ("terminal" in result && result.terminal && store.get(monitor.id).state !== "active")
         disarm(monitor.id);
       if (wait || ("event" in result && result.event) || "error" in result) deliver();
-      if (wait && monitor.label === "Supervisor" && store.get(monitor.id).state !== "active") {
+      if (wait && isSessionGoalWatch(monitor.label) && store.get(monitor.id).state !== "active") {
         const summary = "event" in result ? result.event?.summary : undefined;
         await chatControl().checksSettled?.(
           monitor.session_id,

@@ -324,15 +324,12 @@ test("simultaneous replies keep their text across tab switches without rewriting
   await expect(input).toHaveValue("");
 });
 
-test("Enter steers a live Supervisor chat when the worker supports it", async ({
-  page,
-  request,
-}) => {
+test("Enter steers a live Goal chat when the worker supports it", async ({ page, request }) => {
   await request.patch("/api/settings", {
     headers: { Authorization: `Bearer ${API_SECRET}` },
     data: { chat: ChatSettingsSchema.parse({ agent: "codex", model: "" }) },
   });
-  const thread = fixtureThread(crypto.randomUUID(), "Steer with Supervisor");
+  const thread = fixtureThread(crypto.randomUUID(), "Steer with Goal");
   thread.config.supervisor = true;
   await installInterjectionFixture(page, thread, "steer");
   await gotoView(page, "tasks");
@@ -340,12 +337,12 @@ test("Enter steers a live Supervisor chat when the worker supports it", async ({
   const panel = page.getByTestId("chat-panel").filter({ visible: true });
   const input = panel.getByTestId("chat-input");
   await input.fill("Implement the change");
-  await panel.getByTestId("supervisor-enable").click();
+  await panel.getByTestId("goal-enable").click();
   await panel.getByTestId("chat-send-button").click();
   await expect(
     panel.getByTestId("chat-message-content").filter({ hasText: "Part one." }),
   ).toBeVisible();
-  await expect(panel.getByTestId("supervisor-status")).toBeVisible();
+  await expect(panel.getByTestId("goal-status")).toBeVisible();
   await input.fill("Focus on tests");
   await input.press("Enter");
   await expect

@@ -9,6 +9,7 @@ import {
   type SupervisorState,
 } from "@orcai/core/chat";
 import { githubPullReference } from "@orcai/core/github-sync";
+import { isSessionGoalWatch, SESSION_GOAL_WATCH } from "@orcai/core/monitors";
 import { redactRegisteredSecrets } from "@orcai/core/secret-redactor";
 import { getSqlite } from "@orcai/db/client";
 import { MonitorStore } from "@orcai/db/monitors";
@@ -527,7 +528,7 @@ export function watchChecks(thread: ChatThread, pending: NonNullable<Review["pen
     thread.projectId ?? ref.gateway?.project_id ?? null,
     "supervisor",
     ref.liveId,
-    "Supervisor",
+    SESSION_GOAL_WATCH,
   );
   state.watch = { ...pending, id: monitor.id, expiresAt: monitor.expires_at * 1000 };
 }
@@ -538,7 +539,7 @@ export function cancelWatch(thread: ChatThread) {
   const store = new MonitorStore(getSqlite());
   const active = store
     .list(thread.id)
-    .some((m) => m.id === watch.id && m.state === "active" && m.label === "Supervisor");
+    .some((m) => m.id === watch.id && m.state === "active" && isSessionGoalWatch(m.label));
   if (active) store.stop(watch.id, "supervisor");
   delete thread.supervision?.watch;
 }

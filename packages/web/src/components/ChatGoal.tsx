@@ -18,31 +18,19 @@ import { useNow } from "@/hooks/useNow";
 
 const field =
   "min-h-11 sm:min-h-8 w-full rounded-md border border-control-border bg-background px-2 text-base sm:text-sm";
-function useSupervisor() {
-  const { thread, workspace, config, changePreference, streaming, activity } = useChat();
-  const supported =
-    !(thread ? thread.host : workspace?.host) &&
-    !thread?.spawnedBy &&
-    !thread?.assistant &&
-    ["codex", "claude"].includes(config.agent);
-  return { thread, config, changePreference, streaming, activity, supported };
-}
-
-export function EnableSupervisor() {
-  const { supported, changePreference, thread } = useSupervisor();
-  const [editing, setEditing] = useState(false);
+function EnableGoal({ edit }: { edit: () => void }) {
+  const { changePreference, thread } = useChat();
   const [busy, setBusy] = useState(false);
-  if (!supported) return null;
   return (
     <div className="mx-auto flex w-full max-w-(--chat-width) items-center gap-1 px-1 text-xs text-muted-foreground">
       <button
         type="button"
-        data-testid="supervisor-enable"
+        data-testid="goal-enable"
         disabled={busy}
         className="flex items-center gap-1 min-h-11 sm:min-h-8 hover:text-foreground"
         onClick={async () => {
           if (thread?.supervision) {
-            setEditing(true);
+            edit();
             return;
           }
           setBusy(true);
@@ -56,8 +44,7 @@ export function EnableSupervisor() {
         <Shield size={15} aria-hidden />
         {thread?.supervision ? "Goal paused · Resume or edit" : "Set goal"}
       </button>
-      <GoalDialog open={editing} onOpenChange={setEditing} />
-      <HelpPopover label="About goals" testId="supervisor-enable-help">
+      <HelpPopover label="About goals" testId="goal-enable-help">
         Use your next message as the goal or send /goal with a condition. A reviewer checks progress
         until done or stuck. Both models can incur costs. Edit goal sets a limit.
       </HelpPopover>
@@ -68,7 +55,7 @@ export function EnableSupervisor() {
 function LinkedWork({ work }: { work: NonNullable<SupervisorState["work"]> }) {
   if (!work.tasks.length && !work.pulls.length && !work.issues.length) return null;
   return (
-    <div data-testid="supervisor-work" className="my-1 border-y border-border py-1">
+    <div data-testid="goal-work" className="my-1 border-y border-border py-1">
       <p>
         Linked work ·{" "}
         {new Date(work.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -132,9 +119,11 @@ function LinkedWork({ work }: { work: NonNullable<SupervisorState["work"]> }) {
   );
 }
 
-function SupervisorEditor({ close }: { close: () => void }) {
+function GoalEditor({ close }: { close: () => void }) {
   const {
     thread,
+    config,
+    changePreference,
     draft: message,
     streaming,
     sendGoal,
@@ -148,7 +137,6 @@ function SupervisorEditor({ close }: { close: () => void }) {
   const [condition, setCondition] = useState(initial);
   const goal = condition.trim();
 
-  const { config, changePreference } = useSupervisor();
   const profiles = useQuery({ queryKey: ["agents"], queryFn: api.agents.list });
   const [draft, setDraft] = useState<SupervisorOptions>(() =>
     SupervisorOptionsSchema.parse(config.supervisorOptions ?? {}),
@@ -215,11 +203,11 @@ function SupervisorEditor({ close }: { close: () => void }) {
         Profile
         <select
           className={field}
-          data-testid="supervisor-profile"
+          data-testid="goal-profile"
           value={draft.profile}
           onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
         >
-          <option value={SUPERVISOR_PROFILE}>Supervisor</option>
+          <option value={SUPERVISOR_PROFILE}>Goal reviewer</option>
           {profiles.data?.agents
             .filter((item) => item.source === "user")
             .map((item) => (
@@ -233,7 +221,7 @@ function SupervisorEditor({ close }: { close: () => void }) {
         <label>
           Reviewer model
           <select
-            data-testid="supervisor-model"
+            data-testid="goal-model"
             className={field}
             value={draft.model}
             onChange={(e) =>
@@ -251,7 +239,7 @@ function SupervisorEditor({ close }: { close: () => void }) {
           Max follow-ups
           <select
             className={field}
-            data-testid="supervisor-limit"
+            data-testid="goal-limit"
             value={draft.limit}
             onChange={(e) => setDraft({ ...draft, limit: Number(e.target.value) })}
           >
@@ -265,7 +253,7 @@ function SupervisorEditor({ close }: { close: () => void }) {
       <label className="block">
         Custom review prompt
         <textarea
-          data-testid="supervisor-instructions"
+          data-testid="goal-instructions"
           className={`${field} py-2`}
           rows={3}
           maxLength={2000}
@@ -281,7 +269,7 @@ function SupervisorEditor({ close }: { close: () => void }) {
       <label className="flex min-h-11 items-center gap-2">
         <input
           type="checkbox"
-          data-testid="supervisor-watch"
+          data-testid="goal-watch"
           checked={!!draft.watchChecks}
           onChange={(event) => setDraft({ ...draft, watchChecks: event.target.checked })}
         />
@@ -290,7 +278,7 @@ function SupervisorEditor({ close }: { close: () => void }) {
       <button
         type="button"
         className="min-h-11 sm:min-h-8 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50"
-        data-testid="supervisor-save"
+        data-testid="goal-save"
         disabled={!dirty || saving}
         onClick={async () => {
           setSaving(true);
@@ -304,9 +292,8 @@ function SupervisorEditor({ close }: { close: () => void }) {
   );
 }
 
-export function SupervisorStatus() {
-  const [editing, setEditing] = useState(false);
-  const { thread, config, changePreference, streaming, activity } = useSupervisor();
+function GoalStatus({ edit }: { edit: () => void }) {
+  const { thread, config, changePreference, streaming, activity } = useChat();
   const [expanded, setExpanded] = useState(false);
   const state = thread?.supervision;
   const now = useNow(30000);
@@ -327,9 +314,9 @@ export function SupervisorStatus() {
   const last = activity[activity.length - 1];
   const phase = last?.type === "status" ? last.text : "";
   const status = streaming
-    ? phase.startsWith("Supervisor is checking")
+    ? phase.startsWith("Reviewing the goal")
       ? "Reviewing"
-      : phase.startsWith("Supervisor is preparing")
+      : phase.startsWith("Preparing the goal")
         ? "Preparing"
         : "Monitoring"
     : !state
@@ -354,7 +341,7 @@ export function SupervisorStatus() {
         <button
           className="flex min-h-11 sm:min-h-8 items-center flex-wrap gap-x-1.5 hover:text-foreground"
           type="button"
-          data-testid="supervisor-status"
+          data-testid="goal-status"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
@@ -375,8 +362,8 @@ export function SupervisorStatus() {
         <button
           type="button"
           className="min-h-11 sm:min-h-8 shrink-0 hover:text-foreground"
-          onClick={() => setEditing(true)}
-          data-testid="supervisor-settings"
+          onClick={edit}
+          data-testid="goal-settings"
         >
           Edit goal
         </button>
@@ -387,9 +374,8 @@ export function SupervisorStatus() {
         </p>
       )}
       {counts && !expanded && <p className="pb-1">{counts}</p>}
-      <GoalDialog open={editing} onOpenChange={setEditing} />
       {expanded && (
-        <div data-testid="supervisor-details">
+        <div data-testid="goal-details">
           <div className="max-h-[min(35dvh,16rem)] overflow-y-auto pb-1 wrap-break-word">
             {state && (
               <>
@@ -399,7 +385,7 @@ export function SupervisorStatus() {
                 {state.progress && <p>Progress · {state.progress}</p>}
                 {state.remaining && <p>Remaining · {state.remaining}</p>}
                 {!!state.checklist?.length && (
-                  <details data-testid="supervisor-checklist" className="my-1">
+                  <details data-testid="goal-checklist" className="my-1">
                     <summary className="cursor-pointer text-foreground">
                       Plan · {state.checklist.filter((item) => item.status === "met").length}/
                       {state.checklist.filter((item) => item.status !== "excluded").length} met
@@ -424,13 +410,13 @@ export function SupervisorStatus() {
                 )}
                 {work && <LinkedWork work={work} />}
                 {!!state.history?.length && (
-                  <details data-testid="supervisor-history">
+                  <details data-testid="goal-history">
                     <summary className="cursor-pointer">
                       Review history ({state.history.length})
                     </summary>
                     {state.history.map((entry) => (
                       <div key={entry.messageId ?? entry.question ?? entry.answer} className="py-1">
-                        {entry.question && <p>Supervisor · {entry.question}</p>}
+                        {entry.question && <p>Goal review · {entry.question}</p>}
                         <p>Reply · {entry.answer}</p>
                         <p>
                           Decision · {entry.decision}
@@ -454,7 +440,7 @@ export function SupervisorStatus() {
             <button
               className="min-h-11 sm:min-h-8"
               type="button"
-              data-testid="supervisor-pause"
+              data-testid="goal-pause"
               onClick={() => void changePreference({ supervisor: false })}
             >
               Pause goal
@@ -476,22 +462,27 @@ export function SupervisorStatus() {
   );
 }
 
-export function GoalDialog({
+export function ChatGoal({
   open,
   onOpenChange,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { config } = useChat();
+  const edit = () => onOpenChange(true);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto w-[calc(100%-1rem)] min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-md">
-        <DialogTitle>Edit goal</DialogTitle>
-        <DialogDescription>
-          Sending replaces the current goal. Saving options alone keeps it.
-        </DialogDescription>
-        <SupervisorEditor close={() => onOpenChange(false)} />
-      </DialogContent>
-    </Dialog>
+    <>
+      {config.supervisor ? <GoalStatus edit={edit} /> : <EnableGoal edit={edit} />}
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto w-[calc(100%-1rem)] min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-md">
+          <DialogTitle>Edit goal</DialogTitle>
+          <DialogDescription>
+            Sending replaces the current goal. Saving options alone keeps it.
+          </DialogDescription>
+          <GoalEditor close={() => onOpenChange(false)} />
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

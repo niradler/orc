@@ -84,6 +84,7 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
     for (const draft of [
       "Act now. Run checkout.",
       "Supervisor · Verify checkout.",
+      "Goal review · Verify checkout.",
       "Run checkout.",
       "/compact checkout",
       "Run npm test.",
@@ -112,6 +113,30 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
         signal,
       ),
     ).toMatchObject({ decision: "continue", attempts: 2, question });
+    const disclosed = JSON.stringify({
+      request: "Verify all flows and leave signoff to me.",
+      answer: "Refund not tested.\nHuman signoff outstanding.",
+    });
+    const dispositions = ["action", "human"];
+    reviews.push(
+      { decision: "accept", dispositions },
+      { decision: "continue", dispositions, anchor: "Refund", question: "Run the refund check." },
+    );
+    expect(await supervise("claude", disclosed, "claude", cwd, signal)).toMatchObject({
+      decision: "continue",
+      question: "Run the refund check.",
+      attempts: 2,
+    });
+    reviews.push({ decision: "blocked", dispositions: ["human"] });
+    expect(
+      await supervise(
+        "claude",
+        JSON.stringify({ request: "Wait for signoff.", answer: "Human signoff outstanding." }),
+        "claude",
+        cwd,
+        signal,
+      ),
+    ).toMatchObject({ decision: "blocked" });
     const partial = { status: "open", evidence: "The mobile suite was filtered out." };
     reviews.push(
       { decision: "accept", assessments: [partial] },

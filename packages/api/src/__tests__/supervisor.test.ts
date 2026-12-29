@@ -137,6 +137,8 @@ const url = "https://github.com/demo/checkout/pull/42";
 const revision = "a".repeat(40);
 for (const mode of [
   "failure",
+  "legacy failure",
+  "legacy pause",
   "paused",
   "changed head",
   "push during review",
@@ -262,6 +264,11 @@ for (const mode of [
       });
       expect(waiting.supervision?.watch?.head).toBe(revision);
       const store = new MonitorStore(getSqlite());
+      const watchId = waiting.supervision?.watch?.id;
+      if (!watchId) throw new Error("Missing check watch");
+      expect(store.get(watchId).label).toBe("Goal review");
+      if (mode.startsWith("legacy "))
+        getSqlite().query("UPDATE monitors SET label = 'Supervisor' WHERE id = ?").run(watchId);
       if (mode === "report replacement") {
         await send("/goal Status only: report the current result.", id);
         expect((await read(id)).supervision?.status).toBe("paused");
@@ -277,7 +284,7 @@ for (const mode of [
         expect(store.list(id).some((m) => m.state === "active")).toBe(false);
         return;
       }
-      if (mode === "paused")
+      if (mode === "paused" || mode === "legacy pause")
         expect(
           (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisor: false })).ok,
         ).toBe(true);
@@ -289,10 +296,10 @@ for (const mode of [
       });
       const chat = await final(id);
       expect(chat.messages.filter((m) => m.automation === "supervisor")).toHaveLength(
-        mode === "failure" ? 1 : 0,
+        mode.endsWith("failure") ? 1 : 0,
       );
       expect(chat.supervision?.watch).toBeUndefined();
-      expect(chat.supervision?.status).toBe(mode === "failure" ? "accept" : "paused");
+      expect(chat.supervision?.status).toBe(mode.endsWith("failure") ? "accept" : "paused");
     } finally {
       stub.mockRestore();
     }

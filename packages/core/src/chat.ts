@@ -121,6 +121,24 @@ export function chatAnswerText(question: ChatQuestion, answers: Record<string, s
     })
     .join("\n");
 }
+export function supportsSessionGoal(
+  agent: string,
+  thread?: ChatThread | null,
+  workspace?: ChatWorkspace,
+) {
+  return (
+    !(thread ? thread.host : workspace?.host) &&
+    !thread?.assistant &&
+    !thread?.spawnedBy &&
+    (agent === "codex" || agent === "claude")
+  );
+}
+
+export function isSessionGoalCommand(input: string) {
+  return /^\/goal(?:\s|$)/.test(input.trimStart());
+}
+
+// Keep the profile ID and saved settings stable for existing conversations.
 export const SUPERVISOR_PROFILE = "orc-assistant/supervisor";
 export const SupervisorOptionsSchema = z.strictObject({
   profile: z.string().trim().min(1).max(200).default(SUPERVISOR_PROFILE),

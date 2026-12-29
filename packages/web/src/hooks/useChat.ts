@@ -14,7 +14,9 @@ import {
   type ChatThread,
   type ChatTurn,
   type ChatWorkspace,
+  isSessionGoalCommand,
   ownsChatActivity,
+  supportsSessionGoal,
 } from "@orcai/core/chat";
 import type { ChatAgentOptions } from "@orcai/core/chat-options";
 import { projectForFolder } from "@orcai/core/project-path";
@@ -311,12 +313,23 @@ function canSteer(tab: ChatTab): boolean {
   );
 }
 
+function isGoalSend(tab: ChatTab, input: string) {
+  return (
+    isSessionGoalCommand(input) && supportsSessionGoal(tab.config.agent, tab.thread, tab.workspace)
+  );
+}
+
 /**
  * One predicate for the composer label and the send path: the turn is live, the
  * conversation steers, nothing is attached, and the backend accepted steering.
  */
-function steersLive(tab: ChatTab): boolean {
-  return tab.config.sendWhileRunning === "steer" && tab.files.length === 0 && canSteer(tab);
+function steersLive(tab: ChatTab, input = tab.draft): boolean {
+  return (
+    tab.config.sendWhileRunning === "steer" &&
+    tab.files.length === 0 &&
+    canSteer(tab) &&
+    !isGoalSend(tab, input)
+  );
 }
 
 function useChatStore(desktopViewport: boolean) {
@@ -1591,8 +1604,9 @@ function useChatStore(desktopViewport: boolean) {
               ? {}
               : {
                   sendWhileRunning: config.sendWhileRunning,
-                  supervisor: config.supervisor,
-                  supervisorOptions: config.supervisorOptions,
+                  ...(supportsSessionGoal(config.agent, undefined, workspace)
+                    ? { supervisor: config.supervisor, supervisorOptions: config.supervisorOptions }
+                    : {}),
                 }),
             ...(config.permissionMode && modes.length
               ? {
@@ -1900,7 +1914,7 @@ function useChatStore(desktopViewport: boolean) {
   const steerInput = useCallback(
     async (key: string, input: string): Promise<"steered" | "unavailable" | "failed"> => {
       const current = find(key);
-      if (/^\/goal(?:\s|$)/.test(input.trim())) return "unavailable";
+      if (current && isGoalSend(current, input)) return "unavailable";
       if (!current?.streaming || !current.runId || !input.trim() || current.files.length)
         return "unavailable";
       setResponding(true);
@@ -2004,7 +2018,7 @@ function useChatStore(desktopViewport: boolean) {
       if (checking && !(await checking)) return "failed";
       const current = find(key);
       if (!ready || !current) return "failed";
-      if (steersLive(current)) {
+      if (steersLive(current, input)) {
         const outcome = await steerInput(key, input);
         if (outcome !== "unavailable") return outcome;
       }
@@ -2572,6 +2586,7 @@ function useChatSurfaceController(
     changeModel,
     changePreference,
     canSteerLive: steersLive(tab),
+    supportsGoal: supportsSessionGoal(tab.config.agent, tab.thread, tab.workspace),
     steerAvailable: canSteer(tab),
     applyAgentOptions,
     ready: store.ready,

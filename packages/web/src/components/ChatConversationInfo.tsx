@@ -156,16 +156,13 @@ export function ChatConversationInfo({
               config={config}
               onChange={(next) => void changePermissions(next)}
             />
-            {!config.supervisor && (
-              <ChatSendModeSelect
-                config={config}
-                thread={thread}
-                onChange={(next) =>
-                  void changePreference({ sendWhileRunning: next.sendWhileRunning })
-                }
-              />
-            )}
-
+            <ChatSendModeSelect
+              config={config}
+              thread={thread}
+              onChange={(next) =>
+                void changePreference({ sendWhileRunning: next.sendWhileRunning })
+              }
+            />
             <ChatAgentOptionsEditor key={`${config.agent}:${thread?.id ?? "new"}`} />
             <div className="text-sm">
               <div className="flex items-center gap-1">

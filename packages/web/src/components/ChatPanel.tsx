@@ -162,7 +162,7 @@ import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 import { matchSubagents } from "@/lib/subagent-links";
 import { cn } from "@/lib/utils";
-import { EnableSupervisor, GoalDialog, SupervisorStatus } from "./ChatSupervisor";
+import { ChatGoal } from "./ChatGoal";
 
 // The highlight layer must wrap text exactly like the textarea above it.
 const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
@@ -348,7 +348,7 @@ export function ChatPanel({
     respondQuestion,
     responding,
     activeKey,
-    workspace: chatWorkspace,
+    supportsGoal,
     tabs,
     newTab,
     draft,
@@ -907,13 +907,7 @@ export function ChatPanel({
       return;
     }
     if (!ready || agentBlocked || (!draft.trim() && !files.length)) return;
-    if (
-      draft.trim() === "/goal" &&
-      !assistant &&
-      !thread?.spawnedBy &&
-      !(thread ? thread.host : chatWorkspace?.host) &&
-      ["codex", "claude"].includes(config.agent)
-    ) {
+    if (draft.trim() === "/goal" && supportsGoal && !assistant) {
       setDraft("");
       setGoalEditor(activeKey);
       return;
@@ -1164,7 +1158,7 @@ export function ChatPanel({
         // A quote from your own message is not attributed to the agent.
         agent:
           storedMessages.get(messageId)?.automation === "supervisor"
-            ? "Supervisor"
+            ? "Goal review"
             : entry?.role === "user"
               ? "You"
               : agentLabel(entry?.agent ?? config.agent),
@@ -1538,8 +1532,12 @@ export function ChatPanel({
                     {({ message }) => {
                       const custom = message.metadata.custom;
                       const live = custom.live === true;
-                      const content = typeof custom.content === "string" ? custom.content : "";
                       const stored = storedMessages.get(message.id);
+                      const raw = typeof custom.content === "string" ? custom.content : "";
+                      const content =
+                        stored?.automation === "supervisor"
+                          ? raw.replace(/^Supervisor · /, "")
+                          : raw;
                       if (stored?.automation === "idle_compaction") return null;
                       if (stored?.automation === "handoff") return <AssistantHandoffPrompt />;
                       if (stored && handoffReplies.has(message.id))
@@ -1641,10 +1639,10 @@ export function ChatPanel({
                             >
                               {turn?.supervisor && (
                                 <div
-                                  data-testid="supervisor-decision"
+                                  data-testid="goal-decision"
                                   className="my-1 text-xs text-muted-foreground"
                                 >
-                                  Supervisor ·{" "}
+                                  Goal review ·{" "}
                                   {
                                     {
                                       accept: "Accepted",
@@ -1662,14 +1660,13 @@ export function ChatPanel({
                               <div
                                 data-testid="chat-message-agent"
                                 className={
-                                  stored?.automation === "supervisor" &&
-                                  !content.startsWith("Supervisor · ")
+                                  stored?.automation === "supervisor"
                                     ? "mb-1 text-xs font-medium text-muted-foreground"
                                     : "sr-only"
                                 }
                               >
                                 {stored?.automation === "supervisor"
-                                  ? "Supervisor"
+                                  ? "Goal review"
                                   : isDelivery
                                     ? "Delivery"
                                     : message.role === "user"
@@ -2147,14 +2144,13 @@ export function ChatPanel({
                   </Link>
                 </p>
               )}
-              <GoalDialog
-                open={goalEditor === activeKey}
-                onOpenChange={(open) => setGoalEditor(open ? activeKey : null)}
-              />
-              {!assistant && !agentInbox && !config.supervisor && (
-                <EnableSupervisor key={activeKey} />
+              {supportsGoal && !assistant && !agentInbox && (
+                <ChatGoal
+                  key={activeKey}
+                  open={goalEditor === activeKey}
+                  onOpenChange={(open) => setGoalEditor(open ? activeKey : null)}
+                />
               )}
-              {config.supervisor && !assistant && <SupervisorStatus key={activeKey} />}
               <form
                 ref={composerBox}
                 onSubmit={(event) => {

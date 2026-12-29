@@ -111,3 +111,9 @@ export const MonitorSchema = MonitorCreateFields.extend({
 export type MonitorCreate = z.output<typeof MonitorCreateSchema>;
 export type Monitor = z.infer<typeof MonitorSchema>;
 export type MonitorSource = Monitor["source"];
+
+export const SESSION_GOAL_WATCH = "Goal review";
+// Watches created before the session goal rename can still be pending.
+export function isSessionGoalWatch(label: string | null | undefined) {
+  return label === SESSION_GOAL_WATCH || label === "Supervisor";
+}

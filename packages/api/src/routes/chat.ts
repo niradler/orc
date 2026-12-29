@@ -63,9 +63,11 @@ import {
   ChatWorkspaceSchema,
   chatAnswerText,
   chatSystemPrompt,
+  isSessionGoalCommand,
   nativeChatAgent,
   nativeChatResumeUnavailableReason,
   ownsChatActivity,
+  supportsSessionGoal,
 } from "@orcai/core/chat";
 import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
 import { expandChatCommands } from "@orcai/core/chat-commands";
@@ -613,15 +615,6 @@ function idleCompactionBlocked(thread: ChatThread): boolean {
   )
     return true;
   return hasPendingWork(thread);
-}
-
-function supportsSupervisor(thread: ChatThread) {
-  return (
-    !thread.assistant &&
-    !thread.spawnedBy &&
-    !thread.host &&
-    ["codex", "claude"].includes(thread.config.agent)
-  );
 }
 
 function hasPendingWork(thread: ChatThread): boolean {
@@ -3107,7 +3100,7 @@ app.openapi(
         throw new ForbiddenError("Assistant launch settings are managed in Settings → Assistant.");
     }
     if (body.clearGoal) {
-      if (!supportsSupervisor(thread) || Object.keys(body).length !== 1)
+      if (!supportsSessionGoal(thread.config.agent, thread) || Object.keys(body).length !== 1)
         throw new ValidationError("Clear a local chat goal separately.");
       const key = thread.runtimeId
         ? turnKey(thread.host, thread.backend, thread.runtimeId)
@@ -3119,8 +3112,8 @@ app.openapi(
       thread.config.supervisor = false;
     }
     if (body.supervisor !== undefined || body.supervisorOptions) {
-      if (!supportsSupervisor(thread))
-        throw new ValidationError("Supervisor requires a local Codex or Claude chat.");
+      if (!supportsSessionGoal(thread.config.agent, thread))
+        throw new ValidationError("A goal requires a local Codex or Claude chat.");
       if (body.supervisor !== undefined) thread.config.supervisor = body.supervisor;
       if (
         (body.supervisor === false || body.supervisorOptions?.watchChecks === false) &&
@@ -4117,7 +4110,10 @@ async function openChat(
     .find((message) => message.role === "user")
     ?.content.trim();
   if (!rawInput) throw new ValidationError("A user message is required.");
-  const replaceGoal = !spawnedBy && supportsSupervisor(thread) && /^\/goal(?:\s|$)/.test(rawInput);
+  const replaceGoal =
+    !spawnedBy &&
+    supportsSessionGoal(thread.config.agent, thread) &&
+    isSessionGoalCommand(rawInput);
   const resumeGoal = replaceGoal && rawInput === "/goal resume";
   if (resumeGoal && !thread.supervision)
     throw new ValidationError("There is no saved goal to resume.");
@@ -4144,8 +4140,8 @@ async function openChat(
   if (!body.threadId && body.sendWhileRunning !== undefined)
     thread.config.sendWhileRunning = body.sendWhileRunning;
   if (!body.threadId && (body.supervisor || replaceGoal)) {
-    if (spawnedBy || !supportsSupervisor(thread))
-      throw new ValidationError("Supervisor requires a local Codex or Claude chat.");
+    if (spawnedBy || !supportsSessionGoal(thread.config.agent, thread))
+      throw new ValidationError("A goal requires a local Codex or Claude chat.");
     thread.config.supervisor = true;
     if (body.supervisorOptions) thread.config.supervisorOptions = body.supervisorOptions;
   }
@@ -4290,7 +4286,7 @@ async function openChat(
     ...(!spawnedBy &&
     !reportOnly &&
     thread.config.supervisor &&
-    supportsSupervisor(thread) &&
+    supportsSessionGoal(thread.config.agent, thread) &&
     !input.startsWith("/")
       ? {
           supervision:
@@ -4569,7 +4565,7 @@ async function beginTurn(
       followUp &&
       (stopped || !synced || !thread.config.supervisor || isDraining() || hasPendingWork(thread))
     )
-      throw new ConflictError("Supervisor follow-up is no longer eligible.");
+      throw new ConflictError("Goal follow-up is no longer eligible.");
   } catch (error) {
     active.delete(key);
     runs.delete(runId);
@@ -4752,7 +4748,7 @@ async function beginTurn(
         state.status = "unavailable";
         return;
       }
-      await emit({ type: "system_status", text: "Supervisor is preparing the request…" });
+      await emit({ type: "system_status", text: "Preparing the goal…" });
       try {
         await prepareSupervision(thread, state, controller.signal, mock, priorAssignment);
         if (!stopped && thread.config.supervisor && state.checklist?.length) {
@@ -4763,7 +4759,7 @@ async function beginTurn(
           });
         }
         if (!stopped && thread.config.supervisor && state.guidance) {
-          await emit({ type: "system_status", text: `Supervisor · ${state.guidance}` });
+          await emit({ type: "system_status", text: `Goal review · ${state.guidance}` });
         }
       } catch {
         state.status = "unavailable";
@@ -5607,14 +5603,14 @@ async function beginTurn(
         !commandTurn &&
         !compacted &&
         (!agentOutcome || agentOutcome === "completed") &&
-        supportsSupervisor(thread) &&
+        supportsSessionGoal(thread.config.agent, thread) &&
         thread.runtimeId &&
         assistant.content.trim() &&
         !input.startsWith("/") &&
         eligible() &&
         !run.session?.runningBackgroundTasks?.().length
       ) {
-        publish(run, { type: "system_status", text: "Supervisor is checking the reply…" });
+        publish(run, { type: "system_status", text: "Reviewing the goal…" });
         try {
           review = routed
             ? { record: { decision: "unavailable" } }
@@ -5956,7 +5952,7 @@ async function checksSettled(
     !isDraining() &&
     !signal.aborted &&
     !hasPendingWork(t) &&
-    supportsSupervisor(t);
+    supportsSessionGoal(t.config.agent, t);
   let review: Awaited<ReturnType<typeof reviewStop>> | undefined;
   if (
     ready(thread) &&
