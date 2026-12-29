@@ -311,21 +311,11 @@ if (process.env.ORC_DOCS_CAPTURE === "1") {
     await page
       .getByTestId("flow-gate-comment")
       .fill("48 checks passed. Approve the staged rollout.");
-    await page.getByTestId("flow-gate-comment").blur(); // Fit the complete scrollable SVG into the documentation figure.
+    await page.getByTestId("flow-gate-comment").blur();
     await page.setViewportSize({ width: 1920, height: 1000 });
-    const graph = page.getByTestId("flow-graph");
-    await graph.evaluate((el) => {
-      const svg = el.querySelector("svg");
-      if (!svg) throw Error("Flow diagram missing");
-      el.style.position = "fixed";
-      el.style.inset = "24px auto auto 24px";
-      el.style.maxHeight = "none";
-      el.style.maxWidth = "none";
-      el.style.zIndex = "1000";
-      el.style.width = `${String(svg.viewBox.baseVal.width + 4)}px`;
-      el.scrollLeft = 0;
-      el.scrollTop = 0;
-    });
+    await page.getByTestId("flow-expand").click();
+    const graph = page.getByTestId("flow-fullscreen").getByTestId("flow-diagram");
+    await expect(graph).toBeVisible();
     await graph.screenshot({ path: join(output, "flow.png"), animations: "disabled" });
   });
   test("phone", async ({ page, request }) => {

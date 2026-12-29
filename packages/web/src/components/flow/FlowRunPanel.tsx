@@ -4,7 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 import type { FlowNodeRun, FlowRun } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FlowDetailSheet } from "@/components/flow/FlowDetailSheet";
-import { FlowGraph, FlowGraphLegend } from "@/components/flow/FlowGraph";
+import { FlowGraph } from "@/components/flow/FlowGraph";
 import { HelpPopover } from "@/components/HelpPopover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -129,11 +129,52 @@ function FlowRunBody({
   const selectedNodeId = selection?.nodeId ?? null;
   const definition = useMemo(() => toFlowDefinition(run.definition), [run.definition]);
   const states = useMemo(() => nodeLedgerStates(run), [run]);
+  const { search } = useLocation();
+  const selectedVisit = selectedNodeId
+    ? (states[selectedNodeId]?.runs.find((row) => visitKey(row) === selection?.visit) ??
+      states[selectedNodeId]?.latest)
+    : undefined;
+  const inspector = definition && selectedNodeId && (
+    <div className="space-y-2">
+      {selectedVisit && (
+        <div className="text-sm">
+          <div className="flex flex-wrap gap-x-3 items-center">
+            <span>
+              Visit {selectedVisit.attempt} · {selectedVisit.status.replace(/_/g, " ")}{" "}
+              {selectedVisit.outcome && `→ ${selectedVisit.outcome}`}
+            </span>
+            {selectedVisit.gateway_session_id && (
+              <Link
+                data-testid="flow-step-session"
+                className="inline-flex items-center underline underline-offset-4 max-md:min-h-11"
+                to={`/chat${sessionHomeSearch(search, { viewId: selectedVisit.gateway_session_id })}`}
+              >
+                Open session
+              </Link>
+            )}
+          </div>
+          {selectedVisit.summary && <p className="whitespace-pre-wrap">{selectedVisit.summary}</p>}
+          {selectedVisit.error && <p className="text-error">{selectedVisit.error}</p>}
+        </div>
+      )}
+      <NodeDetail definition={definition} nodeId={selectedNodeId} />
+    </div>
+  );
   const waiting = useMemo(() => awaitingHumanRun(run), [run]);
   const halt = useHaltFlow();
   const [halting, setHalting] = useState(false);
   const [viewingFlow, setViewingFlow] = useState(false);
 
+  const ledger = (
+    <Ledger
+      run={run}
+      definition={definition}
+      selectedVisit={selection?.visit}
+      onSelectVisit={(nodeId, visit) =>
+        setSelection(selection?.visit === visit ? null : { nodeId, visit })
+      }
+    />
+  );
   const flowVars = Object.entries(run.vars).filter(([k]) => !RESERVED_VARS.has(k));
   const metricVars = new Set(run.nodes.map((node) => `${node.node_id}_metric`));
   const metrics = flowVars.filter(
@@ -205,10 +246,11 @@ function FlowRunBody({
           <FlowGraph
             definition={definition}
             states={states}
+            inspector={inspector}
+            fullLog={<div className="p-2">{ledger}</div>}
             selectedNodeId={selectedNodeId}
-            onSelectNode={(nodeId) => setSelection(selectedNodeId === nodeId ? null : { nodeId })}
+            onSelectNode={(nodeId) => setSelection({ nodeId })}
           />
-          <FlowGraphLegend />
         </div>
       ) : (
         <div className="font-body text-sm text-outline">
@@ -216,6 +258,7 @@ function FlowRunBody({
         </div>
       )}
 
+      {inspector}
       {!inline && waiting && (
         <HumanGateForm
           taskId={taskId}
@@ -225,19 +268,7 @@ function FlowRunBody({
         />
       )}
 
-      {definition && selectedNodeId && (
-        <NodeDetail definition={definition} nodeId={selectedNodeId} />
-      )}
-
-      <Ledger
-        run={run}
-        definition={definition}
-        selectedVisit={selection?.visit}
-        onSelectVisit={(nodeId, visit) =>
-          setSelection(selection?.visit === visit ? null : { nodeId, visit })
-        }
-      />
-
+      {ledger}
       {inline && metrics.length > 0 && (
         <div className="space-y-1" data-testid="flow-run-metrics">
           <div className="font-label text-xs font-medium text-outline">Latest recorded metrics</div>
@@ -492,6 +523,10 @@ function NodeDetail({ definition, nodeId }: { definition: FlowGraphDefinition; n
   );
 }
 
+function visitKey(row: FlowNodeRun) {
+  return `${row.node_id}-${row.attempt}-${row.retry}`;
+}
+
 function Ledger({
   run,
   definition,
@@ -515,7 +550,7 @@ function Ledger({
         <div className="space-y-1">
           {run.nodes.map((nodeRun, index) => {
             const { node_id, attempt, retry, gateway_session_id } = nodeRun;
-            const visit = `${node_id}-${attempt}-${retry}`;
+            const visit = visitKey(nodeRun);
             const showReviewer =
               definition?.nodeById[node_id]?.role === "reviewer" &&
               node_id.toLowerCase() !== "reviewer";

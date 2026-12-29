@@ -18,6 +18,12 @@ Queue the task when the project and agent are ready. Open the task to follow its
 
 If a task in `doing` or `queued` has not been updated for longer than the configured worker lifetime limit (`agent_loop.session_max_lifetime_minutes`, 120 minutes by default) and has no active flow, factory run, or worker session, ORC returns it to `todo` and adds a system comment.
 
+## Inspect a run
+
+Open a run and select **Full screen** in the graph toolbar to see every branch. Dashed arrows show return routes. Select a step and use **Zoom in** to center it. **Fit to view** restores the overview. Choose **Steps** for full names and outgoing routes.
+
+On a saved flow run, choose **Log** to see visits in order. Select a visit to inspect its status, outcome and recorded summary. On a task, use the ledger below the graph or **Log** in full screen. **Open session** appears when ORC recorded a session for that visit. Select an earlier visit to inspect its own session.
+
 ## Answer a review request
 
 In the task's **Flow** ledger, select a visit to see its node details. After rework, compare the outcomes and summaries, then choose the **Open session** arrow at the top right of the visit or retry you want. The transcript opens read-only and leaves the human decision pending.

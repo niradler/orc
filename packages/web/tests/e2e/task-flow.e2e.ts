@@ -646,7 +646,13 @@ test.describe("Task flow from the new task dialog", () => {
       const workRow = page.locator('[data-testid="flow-ledger-row"][data-node-id="work"]');
       await expect(workRow).toHaveAttribute("data-node-status", "succeeded", { timeout: 30_000 });
       await expect(workRow).toHaveAttribute("data-node-outcome", "submitted");
-      await expect(workRow.getByTestId("flow-ledger-session-link")).toBeVisible();
+      const session = workRow.getByTestId("flow-ledger-session-link");
+      await expect(session).toBeVisible();
+      await page.locator('[data-testid="flow-graph-node"][data-node-id="work"]').click();
+      await expect(page.getByTestId("flow-step-session")).toHaveAttribute(
+        "href",
+        (await session.getAttribute("href")) ?? "missing",
+      );
       await expect(page.getByTestId("flow-gate-form")).toBeVisible();
       await expect(
         page.locator('[data-testid="flow-graph-node"][data-node-id="approve"]'),

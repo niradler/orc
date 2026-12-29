@@ -323,8 +323,8 @@ export function edgeLabel(edge: FlowGraphEdge): string {
 // ---------------------------------------------------------------------------
 
 export const NODE_W = 168;
-export const NODE_H = 56;
-const H_GAP = 132;
+export const NODE_H = 76;
+const H_GAP = 96;
 const V_GAP = 26;
 const PAD_X = 16;
 const PAD_TOP = 16;
@@ -344,6 +344,7 @@ export type LaidOutEdge = FlowGraphEdge & {
   kind: "forward" | "back" | "self";
   text: string;
   path: string;
+  longRoute?: boolean;
   labelX: number;
   labelY: number;
   /** Index in definition order - edges are evaluated in it, so it is worth showing. */
@@ -476,8 +477,11 @@ function bezier(sx: number, sy: number, tx: number, ty: number): string {
   return `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`;
 }
 
-/** Deterministic left-to-right layered layout. Loopbacks travel under the graph. */
-export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
+/** For portrait views, lay out in transposed coordinates and reflect the paths at render time. */
+export function layoutFlowGraph(def: FlowGraphDefinition, vertical = false): FlowGraphLayout {
+  const depth = vertical ? NODE_H : NODE_W;
+  const breadth = vertical ? NODE_W : NODE_H;
+  const gap = vertical ? 54 : H_GAP;
   const adjacency = outgoing(def);
   const { kinds, discovery } = classifyEdges(def, adjacency);
   const layers = assignLayers(def, kinds);
@@ -521,7 +525,7 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
   const nodes: LaidOutNode[] = [];
   for (const [layer, ids] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
     // Centre short layers against the tallest one so edges stay roughly straight.
-    const offset = ((tallest - ids.length) * (NODE_H + V_GAP)) / 2;
+    const offset = ((tallest - ids.length) * (breadth + V_GAP)) / 2;
     ids.forEach((id, row) => {
       const node = def.nodeById[id];
       if (!node) return;
@@ -529,8 +533,8 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
         ...node,
         layer,
         row,
-        x: PAD_X + layer * (NODE_W + H_GAP),
-        y: topPad + offset + row * (NODE_H + V_GAP),
+        x: PAD_X + layer * (depth + gap),
+        y: topPad + offset + row * (breadth + V_GAP),
       };
       placed.set(id, laid);
       nodes.push(laid);
@@ -538,8 +542,8 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
   }
 
   const layerCount = byLayer.size;
-  const width = PAD_X * 2 + layerCount * NODE_W + Math.max(0, layerCount - 1) * H_GAP;
-  const bodyHeight = topPad + tallest * NODE_H + Math.max(0, tallest - 1) * V_GAP;
+  const width = PAD_X * 2 + layerCount * depth + Math.max(0, layerCount - 1) * gap;
+  const bodyHeight = topPad + tallest * breadth + Math.max(0, tallest - 1) * V_GAP;
   const height = bodyHeight + below.length * ROUTE_HEIGHT + PAD_TOP;
 
   const edges: LaidOutEdge[] = def.edges.map((edge, index) => {
@@ -552,7 +556,7 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
     }
 
     if (kind === "self") {
-      const cx = from.x + NODE_W / 2;
+      const cx = from.x + depth / 2;
       const path =
         `M ${cx - 26} ${from.y} C ${cx - 30} ${from.y - SELF_LANE}, ` +
         `${cx + 30} ${from.y - SELF_LANE}, ${cx + 26} ${from.y}`;
@@ -570,10 +574,10 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
     const lane = laneByEdge.get(edge);
     if (lane !== undefined) {
       const back = kind === "back";
-      const sx = back ? from.x : from.x + NODE_W;
-      const tx = back ? to.x + NODE_W : to.x;
-      const sy = from.y + NODE_H / 2 + (back ? 12 : -12);
-      const ty = to.y + NODE_H / 2 + (back ? 12 : -12);
+      const sx = back ? from.x : from.x + depth;
+      const tx = back ? to.x + depth : to.x;
+      const sy = from.y + breadth / 2 + (back ? 12 : -12);
+      const ty = to.y + breadth / 2 + (back ? 12 : -12);
       const y = back ? bodyHeight + (lane + 1) * ROUTE_HEIGHT : PAD_TOP + lane * ROUTE_HEIGHT;
       const dx = (back ? -1 : 1) * (16 + (lane % 4) * 5);
       const path = `M ${sx} ${sy} q ${dx} 0 ${dx} ${back ? 10 : -10} V ${y} H ${tx - dx} V ${ty + (back ? 10 : -10)} Q ${tx - dx} ${ty} ${tx} ${ty}`;
@@ -584,14 +588,15 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
         index,
         path,
         labelX: (sx + tx) / 2,
+        longRoute: true,
         labelY: y - 4,
       };
     }
 
-    const sx = from.x + NODE_W;
-    const sy = from.y + NODE_H / 2;
+    const sx = from.x + depth;
+    const sy = from.y + breadth / 2;
     const tx = to.x;
-    const ty = to.y + NODE_H / 2;
+    const ty = to.y + breadth / 2;
     return {
       ...edge,
       kind,
@@ -599,10 +604,22 @@ export function layoutFlowGraph(def: FlowGraphDefinition): FlowGraphLayout {
       index,
       path: bezier(sx, sy, tx, ty),
       labelX: (sx + tx) / 2,
-      labelY: (sy + ty) / 2 - 6,
+      labelY: (sy + ty) / 2 - (vertical ? 0 : 6),
     };
   });
 
+  if (vertical) {
+    return {
+      width: height,
+      height: width,
+      nodes: nodes.map((node) => ({ ...node, x: node.y, y: node.x })),
+      edges: edges.map((edge) => ({
+        ...edge,
+        labelX: edge.labelY,
+        labelY: edge.labelX,
+      })),
+    };
+  }
   return { nodes, edges, width, height };
 }
 
