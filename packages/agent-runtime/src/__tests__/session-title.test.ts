@@ -7,7 +7,7 @@ import * as models from "../models";
 import { suggestSessionTitle } from "../session-title";
 import { supervise } from "../supervisor";
 
-test("detached titles preserve the chat account and avoid project-specific provider routing", async () => {
+test("detached requests preserve account routing and rewrite invalid supervisor messages", async () => {
   const root = mkdtempSync(join(userHome(), "orc-title-routing-"));
   const cwd = join(root, "app");
   const saved = { ORC_HOME: process.env.ORC_HOME, AWS_PROFILE: process.env.AWS_PROFILE };
@@ -15,6 +15,7 @@ test("detached titles preserve the chat account and avoid project-specific provi
   const catalog = spyOn(models, "discoverAgentModels").mockResolvedValue([
     { id: "haiku", label: "Haiku" },
   ]);
+  const reviews: unknown[] = [];
   const spawn = spyOn(Bun, "spawn").mockImplementation(((
     args: string[],
     opts: { env: Record<string, string> },
@@ -26,7 +27,7 @@ test("detached titles preserve the chat account and avoid project-specific provi
     expect(args[args.indexOf("--model") + 1]).toBe("haiku");
     const response = args.includes("--output-format")
       ? JSON.stringify({
-          result: JSON.stringify({ decision: "blocked", question: "" }),
+          result: JSON.stringify(reviews.shift() ?? { decision: "blocked", question: "" }),
           total_cost_usd: 0.001,
         })
       : "Review billing totals";
@@ -59,6 +60,55 @@ test("detached titles preserve the chat account and avoid project-specific provi
     expect(command).toHaveBeenCalledTimes(3);
     expect(catalog).toHaveBeenCalledTimes(3);
     expect(spawn).toHaveBeenCalledTimes(2);
+    writeFileSync(settings, "{}");
+    const input = JSON.stringify({
+      request: "Check mobile checkout.",
+      questions: ["Run checkout."],
+    });
+    const question = "Verify mobile checkout at phone width and report the first mismatch.";
+    for (const draft of [
+      "Act now. Run checkout.",
+      "Supervisor · Verify checkout.",
+      "Run checkout.",
+      "/compact checkout",
+      "Run npm test.",
+    ]) {
+      reviews.push(
+        { decision: "continue", anchor: "checkout", question: draft },
+        { decision: "continue", anchor: "mobile checkout", question },
+      );
+      expect(await supervise("claude", input, "claude", cwd, signal)).toMatchObject({
+        decision: "continue",
+        question,
+        attempts: 2,
+        costUsd: 0.002,
+      });
+    }
+    const partial = { status: "open", evidence: "The mobile suite was filtered out." };
+    reviews.push(
+      { decision: "accept", assessments: [partial] },
+      { decision: "continue", assessments: [partial], anchor: "mobile", question },
+    );
+    expect(
+      await supervise(
+        "claude",
+        JSON.stringify({
+          request: "Run mobile checkout",
+          checklist: [{ requirement: "Run mobile checkout" }],
+        }),
+        "claude",
+        cwd,
+        signal,
+      ),
+    ).toMatchObject({ decision: "continue", attempts: 2, question });
+    reviews.push(
+      ...Array(2).fill({
+        decision: "continue",
+        anchor: "invented.ts",
+        question: "Edit invented.ts.",
+      }),
+    );
+    expect(await supervise("claude", input, "claude", cwd, signal)).toBeNull();
   } finally {
     spawn.mockRestore();
     catalog.mockRestore();

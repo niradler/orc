@@ -126,6 +126,36 @@ async function linkedContext(thread: ChatThread, signal: AbortSignal) {
   return { tasks, goals, issues, pulls, monitors };
 }
 
+// Retain diagnostic identifiers without copying shell commands, stack traces or log bodies.
+function diagnosticClues(input: string, result: string | undefined) {
+  const output = result?.slice(-4000) ?? "";
+  const files = [
+    ...new Set(
+      `${input.slice(0, 1200)} ${output}`.match(
+        /[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sql|vue|swift|kt)\b/gi,
+      ),
+    ),
+  ]
+    .slice(-4)
+    .map((name) => name.slice(-120));
+  const codes = [
+    ...new Set(
+      output.match(
+        /\b(?:TS\d{4,5}|ENOENT|EACCES|ECONNREFUSED|ETIMEDOUT|EADDRINUSE|ERR_[A-Z_]+)\b/g,
+      ),
+    ),
+  ].slice(-3);
+  const tests = Array.from(
+    output.matchAll(/(?:^|\n)\s*(?:\(fail\)|FAIL|✗|×)\s+([\w .:/>-]{3,96})/g),
+    (m) => m[1]?.trim(),
+  ).slice(-2);
+  return {
+    ...(files.length ? { files } : {}),
+    ...(codes.length ? { codes } : {}),
+    ...(tests.length ? { tests } : {}),
+  };
+}
+
 async function evaluate(
   thread: ChatThread,
   state: Supervision,
@@ -140,28 +170,33 @@ async function evaluate(
   if (!profile || (profile.id !== SUPERVISOR_PROFILE && profile.source !== "user")) return null;
   const messages = thread.messages.slice(-7);
   if (answer && messages.at(-1)?.id !== answer.id) messages.push(answer);
-  const recent = messages.map(({ id, role, content, automation, activity }) => ({
-    role,
-    automation,
-    content: id === answer?.id ? undefined : content.slice(-1200),
-    tools: activity
-      ?.filter((item) => item.type === "tool")
-      .slice(-6)
-      .map((item) => ({
-        name: item.name.slice(0, 80),
-        outcome: item.isError
-          ? "error"
-          : item.background
-            ? "background"
-            : item.result === undefined
-              ? "unknown"
-              : "returned",
-        counts: item.result
-          ?.slice(-2000)
-          .match(/\b\d+ (?:passed|failed|skipped|pass|fail|errors?|warnings?)\b/gi)
-          ?.slice(-6),
-      })),
-  }));
+  const recent = messages
+    .filter((m) => m.automation !== "supervisor")
+    .map(({ id, role, content, automation, activity }) => ({
+      role,
+      automation,
+      content: id === answer?.id ? undefined : content.slice(-1200),
+      tools: activity
+        ?.filter((item) => item.type === "tool")
+        .slice(-6)
+        .map((item) => ({
+          name: item.name.slice(0, 80),
+          ...diagnosticClues(item.input, item.result),
+          outcome: item.isError
+            ? "error"
+            : item.background
+              ? "background"
+              : item.result === undefined
+                ? "unknown"
+                : "returned",
+          counts: item.result
+            ?.slice(-2000)
+            .match(
+              /\b\d+ (?:passed|failed|skipped|filtered out|pending|cancelled|pass|fail|errors?|warnings?)\b/gi,
+            )
+            ?.slice(-6),
+        })),
+    }));
   const context = await linkedContext(thread, signal);
   if (
     state.watch &&
@@ -196,6 +231,7 @@ async function evaluate(
   const input = redactRegisteredSecrets(
     JSON.stringify({
       request: state.request,
+      checklist: state.checklist,
       progress: state.progress,
       remaining: state.remaining,
       questions: state.questions,
@@ -211,7 +247,7 @@ async function evaluate(
   const pending = context.pulls.filter((p) => p.ci === "pending" && p.state === "open" && p.head);
   const candidate = pending.length === 1 ? pending[0] : undefined;
   const result = mock
-    ? mockResponse(answer?.content)
+    ? mockResponse(answer?.content, state)
     : await supervise(agent, input, thread.config.providerId, thread.cwd, signal, {
         model: options.model,
         phase: answer ? "review" : "prepare",
@@ -220,7 +256,7 @@ async function evaluate(
         ),
       });
   if (result) {
-    state.calls++;
+    state.calls += ("attempts" in result ? result.attempts : undefined) ?? 1;
     state.costUsd += result.costUsd ?? 0;
     if (result.costUsd === undefined) state.unpriced = true;
   }
@@ -231,12 +267,16 @@ async function evaluate(
   };
 }
 
-function mockResponse(answer?: string): NonNullable<Awaited<ReturnType<typeof supervise>>> {
+function mockResponse(
+  answer: string | undefined,
+  state: Supervision,
+): NonNullable<Awaited<ReturnType<typeof supervise>>> {
   const usage = { model: "fixture", costUsd: 0 };
   if (!answer)
     return {
       ...usage,
       decision: "prepare",
+      criteria: [state.request.slice(0, 180)],
       guidance: "Verify the requested outcome and report the evidence.",
     };
   if (answer === "Access to checkout requires a user decision.")
@@ -247,7 +287,7 @@ function mockResponse(answer?: string): NonNullable<Awaited<ReturnType<typeof su
       decision: "continue",
       advanced: true,
       progress: answer,
-      question: "Process the next batch.",
+      question: `Verify batch ${state.questions.length + 1} and process the next outstanding batch.`,
     };
   if (answer.startsWith("CI result:"))
     return { ...usage, decision: "continue", question: "Verify the failed checkout checks." };
@@ -258,7 +298,13 @@ function mockResponse(answer?: string): NonNullable<Awaited<ReturnType<typeof su
     return {
       ...usage,
       decision: "continue",
-      question: "Which requested tests remain? Run them and report the results.",
+      question:
+        [
+          "Run the checkout tests and report the pass and failure counts.",
+          "Which checkout suites are available in the test runner? Run the matching suite.",
+          "Run one checkout case in isolation to locate the first failure.",
+          "What prevents checkout from starting? Capture the failing command and exit code.",
+        ][state.questions.length] ?? "Check the checkout runner configuration.",
       remaining: "Run the requested tests.",
     };
   return { ...usage, decision: "accept", progress: answer.slice(0, 160), remaining: "" };
@@ -272,7 +318,15 @@ export async function prepareSupervision(
 ) {
   const result = await evaluate(thread, state, undefined, signal, mock);
   if (result?.decision !== "prepare") state.status = "unavailable";
-  else state.guidance = result.guidance;
+  else {
+    state.guidance = result.guidance;
+    if (result.criteria?.length)
+      state.checklist = [...new Set(result.criteria)].map((requirement) => ({
+        requirement: redactRegisteredSecrets(requirement).slice(0, 180),
+        status: "open",
+        evidence: "Awaiting first reply",
+      }));
+  }
 }
 
 export async function reviewStop(
@@ -310,6 +364,30 @@ async function decideStop(
   const review = await evaluate(thread, chain, answer, signal, mock);
   if (!review || review.decision === "prepare") return { record: { decision: "unavailable" } };
   const { decision, model, costUsd } = review;
+  if (chain.checklist) {
+    const assessments = mock
+      ? chain.checklist.map(() => ({
+          status:
+            decision === "accept"
+              ? ("met" as const)
+              : decision === "blocked"
+                ? ("blocked" as const)
+                : ("open" as const),
+          evidence: review.remaining || review.progress || excerpt,
+        }))
+      : review.assessments;
+    if (assessments?.length === chain.checklist.length)
+      chain.checklist = chain.checklist.map((item, i) => {
+        const check = assessments[i];
+        return check
+          ? {
+              requirement: item.requirement,
+              status: check.status,
+              evidence: redactRegisteredSecrets(check.evidence).slice(0, 240),
+            }
+          : item;
+      });
+  }
   const repeated = chain.history?.some((entry) => entry.answer === excerpt);
   const advanced =
     review.advanced && !repeated && !!review.progress?.trim() && review.progress !== chain.progress;
@@ -327,20 +405,13 @@ async function decideStop(
   chain.withoutProgress = misses;
   const action = review.question;
   if (!action) return { record: { ...record, decision: "unavailable" } };
-  const prefix = [
-    "",
-    "Act now. Perform the first authorized step and show its result. ",
-    "Break this down. Complete one small, independently verifiable part now. ",
-    "Identify what prevented execution. Try a different authorized approach if available, or report the specific blocker. ",
-  ][misses];
-  if (prefix === undefined) {
+  if (misses >= 4) {
     chain.remaining = chain.remaining || action;
     return { record: { ...record, decision: "stalled" } };
   }
-  const question = prefix.length + action.length <= 400 ? prefix + action : action;
   return {
     record,
-    next: { ...chain, followUps: count + 1, questions: [...chain.questions, question].slice(-10) },
+    next: { ...chain, followUps: count + 1, questions: [...chain.questions, action].slice(-10) },
   };
 }
 

@@ -1102,6 +1102,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -1923,6 +1929,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -2551,6 +2563,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -3113,6 +3131,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -3727,6 +3751,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -4348,6 +4378,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -4916,6 +4952,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -5799,6 +5841,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -6449,6 +6497,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -7227,6 +7281,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -7844,6 +7904,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -23562,6 +23628,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;
@@ -24161,6 +24233,12 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
                                 request: string;
                                 questions: string[];
                                 followUps?: number;

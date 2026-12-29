@@ -1646,7 +1646,15 @@ export function ChatPanel({
                                   {turn.supervisor.model && ` · ${turn.supervisor.model}`}
                                 </div>
                               )}
-                              <div data-testid="chat-message-agent" className="sr-only">
+                              <div
+                                data-testid="chat-message-agent"
+                                className={
+                                  stored?.automation === "supervisor" &&
+                                  !content.startsWith("Supervisor · ")
+                                    ? "mb-1 text-xs font-medium text-muted-foreground"
+                                    : "sr-only"
+                                }
+                              >
                                 {stored?.automation === "supervisor"
                                   ? "Supervisor"
                                   : isDelivery

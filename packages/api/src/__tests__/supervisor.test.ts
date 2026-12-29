@@ -92,8 +92,10 @@ test("Supervisor escalates identical offers until the worker executes in the ori
   const chat = await final(await send("Defer checkout three times."));
   const nudges = chat.messages.filter((m) => m.automation === "supervisor");
   expect(nudges).toHaveLength(3);
-  expect(nudges[1]?.content).toContain("Act now");
-  expect(nudges[2]?.content).toContain("Break this down");
+  expect(nudges.map((m) => m.content)).toEqual(chat.supervision?.questions ?? []);
+  expect(new Set(nudges.map((m) => m.content)).size).toBe(3);
+  for (const nudge of nudges)
+    expect(nudge.content).not.toMatch(/Supervisor|Act now|Break this down/);
   expect(chat.messages.at(-1)?.content).toContain("All 12 passed");
   expect(chat.supervision?.status).toBe("accept");
 });
@@ -101,7 +103,7 @@ test("Supervisor escalates identical offers until the worker executes in the ori
 test("Supervisor stops after four ineffective interventions or a concrete blocker", async () => {
   const stuck = await final(await send("Repeatedly defer checkout."));
   expect(stuck.supervision).toMatchObject({ status: "stalled", followUps: 4, withoutProgress: 4 });
-  expect(stuck.supervision?.questions.at(-1)).toContain("specific blocker");
+  expect(stuck.supervision?.questions.at(-1)).toContain("exit code");
   const blocked = await final(await send("Blocked checkout."));
   expect(blocked.supervision).toMatchObject({ status: "blocked", followUps: 1 });
 });

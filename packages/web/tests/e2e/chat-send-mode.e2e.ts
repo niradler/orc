@@ -114,6 +114,15 @@ for (const width of [390, 1440]) {
     await panel.getByTestId("chat-send-button").click();
     await expect(panel.getByTestId("supervisor-decision").last()).toContainText("Accepted");
     await expect(panel.getByTestId("supervisor-decision")).toHaveCount(2);
+    await expect(
+      panel.getByTestId("chat-message-agent").filter({ hasText: "Supervisor" }).last(),
+    ).toBeInViewport();
+    await expect(
+      panel
+        .getByTestId("chat-message-content")
+        .filter({ hasText: "Run the checkout tests and report" })
+        .last(),
+    ).not.toContainText("Supervisor");
     await page.screenshot({ path: testInfo.outputPath(`review-${width}.png`) });
     if (width === 1440) {
       await page.addInitScript(() => localStorage.setItem("orc_theme", "light"));
@@ -197,9 +206,15 @@ for (const width of [390, 1440]) {
       "https://github.com/demo/checkout/pull/42",
     );
     await page.screenshot({ path: testInfo.outputPath(`state-${width}.png`) });
+    const checks = panel.getByTestId("supervisor-checklist");
+    await expect(checks).toContainText("1/1 met");
+    await checks.locator("summary").click();
+    await expect(checks).toContainText("All 12 passed");
     const history = panel.getByTestId("supervisor-history");
     await history.locator("summary").click();
-    await expect(history).toContainText("Which requested tests remain?");
+    await expect(history).toContainText(
+      "Run the checkout tests and report the pass and failure counts.",
+    );
     await expect(history).toContainText("All 12 passed");
     await panel.getByTestId("supervisor-pause").click();
     await expect(badge).toHaveCount(0);

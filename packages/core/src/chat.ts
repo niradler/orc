@@ -130,7 +130,16 @@ export const SupervisorOptionsSchema = z.strictObject({
   limit: z.number().int().min(0).max(10).default(0),
 });
 export type SupervisorOptions = z.infer<typeof SupervisorOptionsSchema>;
+export const SupervisorAssessmentSchema = z.object({
+  status: z.enum(["open", "met", "blocked", "excluded"]),
+  evidence: z.string().trim().min(1).max(240),
+});
+export const SupervisorCriteriaSchema = z.array(z.string().trim().min(1).max(180)).max(5);
 export const SupervisorStateSchema = z.object({
+  checklist: z
+    .array(SupervisorAssessmentSchema.extend({ requirement: z.string().max(180) }))
+    .max(5)
+    .optional(),
   request: z.string().max(3000),
   questions: z.array(z.string().max(400)).max(10),
   followUps: z.number().int().nonnegative().optional(),

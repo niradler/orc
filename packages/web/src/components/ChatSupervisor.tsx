@@ -367,6 +367,30 @@ export function SupervisorStatus() {
                 {state.guidance && <p>Guidance · {state.guidance}</p>}
                 {state.progress && <p>Progress · {state.progress}</p>}
                 {state.remaining && <p>Remaining · {state.remaining}</p>}
+                {!!state.checklist?.length && (
+                  <details data-testid="supervisor-checklist" className="my-1">
+                    <summary className="cursor-pointer text-foreground">
+                      Checklist · {state.checklist.filter((item) => item.status === "met").length}/
+                      {state.checklist.filter((item) => item.status !== "excluded").length} met
+                    </summary>
+                    {state.checklist.map((item) => (
+                      <div key={item.requirement} className="py-1">
+                        <p className="text-foreground">{item.requirement}</p>
+                        <p>
+                          {
+                            {
+                              met: "Met",
+                              open: "Open",
+                              blocked: "Blocked",
+                              excluded: "Out of scope",
+                            }[item.status]
+                          }{" "}
+                          · {item.evidence}
+                        </p>
+                      </div>
+                    ))}
+                  </details>
+                )}
                 {work && <LinkedWork work={work} />}
                 {!!state.history?.length && (
                   <details data-testid="supervisor-history">
