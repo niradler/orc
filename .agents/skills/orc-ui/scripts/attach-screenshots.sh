@@ -59,7 +59,7 @@ ${SUMMARY}
 
 $(printf '%s\n' "${LINES[@]}")
 
-Nir: approving these desktop and phone states is the remaining UI gate.
+Please review the desktop and phone states for visual signoff before merge.
 EOF
 )"
 

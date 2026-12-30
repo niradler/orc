@@ -64,6 +64,14 @@ const ClaudeResponse = z.object({
       is_enabled: z.boolean(),
       utilization: z.number().finite().nonnegative().nullish(),
       used_credits: z.number().finite().nonnegative().nullish(),
+      currency: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z]{3}$/)
+        .nullish()
+        .catch(null),
+      decimal_places: z.number().int().min(0).max(6).nullish().catch(null),
       monthly_limit: z.number().finite().nonnegative().nullish(),
     })
     .nullish(),
@@ -145,18 +153,20 @@ export function decodeClaudeQuota(body: unknown): UsageQuota["windows"] {
     seven_day_opus: "Opus · 7 days",
     seven_day_sonnet: "Sonnet · 7 days",
   };
-  const windows = (Object.keys(labels) as (keyof typeof labels)[]).flatMap((key) => {
-    const window = limits[key];
-    return window?.utilization != null
-      ? [
-          {
-            label: labels[key],
-            used_percent: window.utilization,
-            resets_at: window.resets_at ? new Date(window.resets_at).toISOString() : null,
-          },
-        ]
-      : [];
-  });
+  const windows: UsageQuota["windows"] = (Object.keys(labels) as (keyof typeof labels)[]).flatMap(
+    (key) => {
+      const window = limits[key];
+      return window?.utilization != null
+        ? [
+            {
+              label: labels[key],
+              used_percent: window.utilization,
+              resets_at: window.resets_at ? new Date(window.resets_at).toISOString() : null,
+            },
+          ]
+        : [];
+    },
+  );
   for (const window of limits.model_scoped ?? []) {
     if (window.utilization == null) continue;
     windows.push({
@@ -191,6 +201,19 @@ export function decodeClaudeQuota(body: unknown): UsageQuota["windows"] {
     if (used != null)
       windows.push({
         label: "Monthly extra usage",
+        ...(extra.monthly_limit &&
+        extra.used_credits != null &&
+        extra.currency &&
+        extra.decimal_places != null
+          ? {
+              credits: {
+                used: extra.used_credits / 10 ** extra.decimal_places,
+                limit: extra.monthly_limit / 10 ** extra.decimal_places,
+                currency: extra.currency,
+                decimal_places: extra.decimal_places,
+              },
+            }
+          : {}),
         used_percent: Math.min(100, used),
         resets_at: null,
       });

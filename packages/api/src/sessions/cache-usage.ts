@@ -1,6 +1,7 @@
 import { OrcError } from "@orcai/core/errors";
 import type { HostRuntime } from "@orcai/core/exec-host";
 import type { CacheTokenUsage, SessionCacheUsage } from "@orcai/core/usage";
+import { claudeUsageTier, type UsageTier } from "@orcai/core/usage";
 import { z } from "zod";
 import { parsePiSession } from "./pi.js";
 import { readTranscriptFile } from "./transcript-source.js";
@@ -8,6 +9,7 @@ import { parseOpenCodeUsage } from "./usage-parsers.js";
 
 const Count = z.number().int().nonnegative();
 const ClaudeUsage = z.object({
+  speed: z.unknown().optional(),
   input_tokens: Count,
   output_tokens: Count.optional(),
   cache_read_input_tokens: Count,
@@ -39,6 +41,7 @@ const CodexUsage = z
   );
 
 export type SessionRequestUsage = {
+  tier?: UsageTier;
   recorded_at: string | null;
   ts: number | null;
   model: string | null;
@@ -544,6 +547,7 @@ export function readSessionUsageDetail(backend: string, bytes: Uint8Array): Sess
           recorded_at: recordedAt,
           ts: recordedAt ? Date.parse(recordedAt) : null,
           model: modelText(message.model),
+          tier: claudeUsageTier(value.speed, tokens.input_tokens),
           input_tokens: value.input_tokens,
           output_tokens: output,
           cache_read_tokens: value.cache_read_input_tokens,

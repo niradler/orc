@@ -207,6 +207,15 @@ function setupDb(sqlite: Database): void {
 
     CREATE INDEX IF NOT EXISTS gateway_sessions_chat_idx ON gateway_sessions(chat_id, updated_at);
 
+    CREATE TABLE IF NOT EXISTS claude_limit_changes (
+      runtime_id TEXT NOT NULL,
+      observed_at INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      resets_at INTEGER,
+      PRIMARY KEY(runtime_id, observed_at)
+    );
+    CREATE INDEX IF NOT EXISTS claude_limit_latest ON claude_limit_changes(observed_at DESC);
+
     CREATE TABLE IF NOT EXISTS usage_events (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES gateway_sessions(id) ON DELETE CASCADE,
@@ -530,6 +539,8 @@ function setupDb(sqlite: Database): void {
     // Legacy rows predate signed receivers and have no usable secret. Keep them
     // disabled until an operator rotates the secret explicitly.
     "UPDATE webhooks SET enabled=0 WHERE secret=''",
+    "ALTER TABLE usage_events ADD COLUMN billing TEXT",
+    "ALTER TABLE usage_events ADD COLUMN tier TEXT NOT NULL DEFAULT 'standard'",
     "ALTER TABLE usage_events ADD COLUMN requests INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE usage_events ADD COLUMN estimated_requests INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE usage_events ADD COLUMN resolution TEXT NOT NULL DEFAULT 'request'",

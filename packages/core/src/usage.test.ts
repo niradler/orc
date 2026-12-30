@@ -68,3 +68,28 @@ test("should keep exact overrides and the longest matching price", () => {
   expect(resolveModelPrice("model-preview-20261209", overrides, priceLookup)).toEqual(specific);
   expect(resolveModelPrice("unknown", overrides, priceLookup)).toBeNull();
 });
+
+test("Claude 5 rates cover aliases, dated models, fast requests and Haiku tiers", () => {
+  for (const [id, input, output, write, read] of [
+    ["opus-5-5", 4, 20, 5, 0.2],
+    ["opus-5-6", 4, 20, 5, 0.2],
+    ["sonnet-5-5", 2, 10, 2.5, 0.1],
+    ["sonnet-5-6", 2, 10, 2.5, 0.1],
+    ["haiku-5-5", 0.1, 0.5, 0.125, 0.01],
+    ["fable-5-2", 8, 40, 10, 0.2],
+  ] as const) {
+    for (const suffix of ["", "[1m]", "-20261209", "-2026-12-09[1m]"])
+      expect(resolveModelPrice(`anthropic/claude-${id}${suffix}`)).toEqual({
+        inputPerMillion: input,
+        outputPerMillion: output,
+        cacheWritePerMillion: write,
+        cacheReadPerMillion: read,
+      });
+  }
+  expect(resolveModelPrice("claude-opus-5-6", null, { tier: "fast" })?.inputPerMillion).toBe(8);
+  expect(resolveModelPrice("claude-haiku-5-5", null, { tier: "long" })?.inputPerMillion).toBe(0.5);
+  expect(
+    resolveModelPrice("claude-opus-5-6", { "claude-opus-5-6": price }, { tier: "fast" }),
+  ).toEqual(price);
+  expect(resolveModelPrice("claude-opus-5-9")).toBeNull();
+});

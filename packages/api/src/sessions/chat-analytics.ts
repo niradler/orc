@@ -14,6 +14,7 @@ import {
 import { agentLabel, codingAgent } from "@orcai/core/coding-agents";
 import { loadConfig } from "@orcai/core/config";
 import { execHostFor, type HostRuntime, hostRuntime } from "@orcai/core/exec-host";
+import type { UsageTier } from "@orcai/core/usage";
 import {
   estimateUsageCost,
   type ModelPricingMap,
@@ -309,6 +310,7 @@ export function readChatAnalytics(
     turnIndex: number | null,
     reqUsage: ChatTurnUsage,
     estimated: boolean,
+    tier: UsageTier = "standard",
   ): number | null => {
     const key = model ?? "";
     let bucket = modelBuckets.get(key);
@@ -331,7 +333,7 @@ export function readChatAnalytics(
     addUsage(bucket.usage, reqUsage);
     bucket.estimated ||= estimated;
 
-    const price = resolveModelPrice(model, pricing, { includeDefaults: !estimated });
+    const price = resolveModelPrice(model, pricing, { includeDefaults: !estimated, tier });
     if (!price) {
       bucket.hasUnpriced = true;
       return null;
@@ -361,7 +363,7 @@ export function readChatAnalytics(
         if (resolvedModel) turnModel = resolvedModel;
         const estimated = req.estimated || Boolean(options.estimatedBackend);
         anyEstimated ||= estimated;
-        const cost = addToModelBucket(resolvedModel, entry.index, reqUsage, estimated);
+        const cost = addToModelBucket(resolvedModel, entry.index, reqUsage, estimated, req.tier);
         if (cost === null) allPriced = false;
         else turnCost = roundUsd(turnCost + cost);
       }
@@ -438,7 +440,7 @@ export function readChatAnalytics(
     const reqUsage = requestToUsage(req);
     const resolvedModel = effectiveModel(null, req.model, fallbackModel);
     const estimated = req.estimated || Boolean(options.estimatedBackend);
-    addToModelBucket(resolvedModel, null, reqUsage, estimated);
+    addToModelBucket(resolvedModel, null, reqUsage, estimated, req.tier);
     addUsage(unattributedTotal, reqUsage);
     unattributedRequests += 1;
   }

@@ -536,6 +536,31 @@ test("should retain every Alibaba allowance rather than only the monthly limit",
   ]);
 });
 
+test("Claude usage credits preserve currency and precision without inventing a budget", () => {
+  const extra_usage = {
+    is_enabled: true,
+    used_credits: 12535,
+    monthly_limit: 25000,
+    currency: "USD",
+    decimal_places: 2,
+  };
+  expect(decodeClaudeQuota({ extra_usage })[0]).toMatchObject({
+    used_percent: expect.closeTo(50.14, 2),
+    credits: { used: 125.35, limit: 250, currency: "USD", decimal_places: 2 },
+  });
+  expect(
+    decodeClaudeQuota({
+      extra_usage: { ...extra_usage, currency: "JPY", decimal_places: 0, used_credits: 30200 },
+    })[0],
+  ).toMatchObject({ used_percent: 100, credits: { used: 30200, limit: 25000 } });
+  expect(
+    decodeClaudeQuota({ extra_usage: { ...extra_usage, decimal_places: null } })[0]?.credits,
+  ).toBeUndefined();
+  expect(
+    decodeClaudeQuota({ extra_usage: { ...extra_usage, currency: "invalid" } })[0]?.credits,
+  ).toBeUndefined();
+});
+
 test("should retain Claude scoped allowances and enabled extra usage", () => {
   const windows = decodeClaudeQuota({
     five_hour: { utilization: 10 },
@@ -1287,4 +1312,72 @@ test("should retain recorded consumption when a readable Claude or Codex transcr
     writeSessionUsage(id, scan.agent, scan.usage, USAGE_EVENT_VERSION, now);
     expect(row()).toEqual(original);
   }
+});
+
+test("Claude report prices only observed extra usage and preserves the split through rollup", async () => {
+  const db = getSqlite();
+  db.run(
+    "INSERT OR IGNORE INTO bridge_chats (id,platform,chat_id) VALUES (?, 'telegram','Imported')",
+    [LIVE_CHAT_ID],
+  );
+  db.run(
+    "INSERT INTO gateway_sessions (id,chat_id,backend,mode,runtime_session_id) VALUES ('bill-test',?,'claude','direct','bill-native')",
+    [LIVE_CHAT_ID],
+  );
+  const start = Date.now() - 10000;
+  const limit = (info: Record<string, unknown>) => ({
+    type: "rate_limit_event",
+    rate_limit_info: { status: "allowed", ...info },
+  });
+  const message = (n: number, speed = "standard") => ({
+    type: "assistant",
+    timestamp: new Date(start + n * 1000).toISOString(),
+    message: {
+      id: `request-${n}`,
+      model: "claude-opus-5-6[1m]",
+      usage: { input_tokens: 1000, output_tokens: 100, speed },
+    },
+  });
+  const usage = parseClaudeUsage(
+    [
+      message(0),
+      limit({ overageStatus: "allowed" }),
+      message(1),
+      limit({ isUsingOverage: true }),
+      message(2, "fast"),
+      limit({ overageInUse: false }),
+      message(3),
+    ]
+      .map((x) => JSON.stringify(x))
+      .join("\n"),
+  );
+  writeSessionUsage("bill-test", "claude", usage);
+  const report = async () =>
+    UsageReportSchema.parse(
+      await (
+        await app.request("/api/usage/report?days=0&session_id=bill-test", { headers })
+      ).json(),
+    );
+  const expected = {
+    total_usd: 0.03,
+    within_plan_usd: 0.012,
+    extra_usage_usd: 0.012,
+    unclassified_usd: 0.006,
+    unpriced_requests: 0,
+  };
+  expect((await report()).cost).toEqual(expected);
+  maintainUsageRetention(Date.now() + (USAGE_RAW_RETENTION_DAYS + 1) * 86400000);
+  expect((await report()).cost).toEqual(expected);
+  db.run(
+    "INSERT INTO claude_limit_changes (runtime_id,observed_at,state,resets_at) VALUES ('bill-native',?,'extra_usage',?)",
+    [start, Math.floor(start / 1000) + 1],
+  );
+  writeSessionUsage(
+    "bill-test",
+    "claude",
+    parseClaudeUsage([message(0), message(2)].map((x) => JSON.stringify(x)).join("\n")),
+  );
+  const result = await report();
+  expect(result.cost).toMatchObject({ extra_usage_usd: 0.006, unclassified_usd: 0.006 });
+  expect(result.claude_limit?.state).toBe("extra_usage");
 });

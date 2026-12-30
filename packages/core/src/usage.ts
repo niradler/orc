@@ -4,7 +4,7 @@ import { z } from "zod";
 export const CLAUDE_TOKENS_VERSION = 2;
 
 /** Bumped when a transcript parser gains a new request field; forces one re-index. */
-export const USAGE_EVENT_VERSION = 2;
+export const USAGE_EVENT_VERSION = 3;
 
 /**
  * Raw request rows are kept for 95 days, just past the largest normal report window
@@ -39,6 +39,14 @@ export const UsageQuotaSchema = z.object({
     z.object({
       label: z.string(),
       used_percent: z.number().min(0).max(100),
+      credits: z
+        .object({
+          used: z.number().finite().nonnegative(),
+          limit: z.number().finite().positive(),
+          currency: z.string().regex(/^[A-Z]{3}$/),
+          decimal_places: z.number().int().min(0).max(6),
+        })
+        .optional(),
       resets_at: z.string().datetime().nullable(),
     }),
   ),
@@ -92,6 +100,28 @@ export const UsageCoverageSchema = z.object({
   estimated_sessions: z.number().int().nonnegative(),
 });
 
+export const ClaudeLimitSchema = z.object({
+  status: z.enum(["allowed", "allowed_warning", "rejected"]),
+  resetsAt: z.number().finite().nonnegative().max(253402300799).optional(),
+  overageStatus: z.enum(["allowed", "allowed_warning", "rejected"]).optional(),
+  isUsingOverage: z.boolean().optional(),
+  overageInUse: z.boolean().optional(),
+});
+
+export function claudeBillingState(limit: z.infer<typeof ClaudeLimitSchema>) {
+  if (limit.isUsingOverage || limit.overageInUse) return "extra_usage";
+  if (limit.status === "rejected") return "rejected";
+  return limit.status === "allowed_warning" ? "approaching" : "within_plan";
+}
+export const UsageCostSchema = z.object({
+  total_usd: z.number().nonnegative(),
+  within_plan_usd: z.number().nonnegative(),
+  extra_usage_usd: z.number().nonnegative(),
+  unclassified_usd: z.number().nonnegative(),
+  unpriced_requests: z.number().int().nonnegative(),
+});
+export type UsageCost = z.infer<typeof UsageCostSchema>;
+
 export const UsageReportSchema = z.object({
   days: z.number().int(),
   since: z.string().datetime().nullable(),
@@ -103,8 +133,17 @@ export const UsageReportSchema = z.object({
   totals: UsageTokenTotalsSchema,
   agents: z.array(UsageAgentBreakdownSchema),
   models: z.array(UsageModelBreakdownSchema),
-  buckets: z.array(UsageBucketSchema),
+  buckets: z.array(UsageBucketSchema.extend({ cost: UsageCostSchema.optional() })),
   coverage: UsageCoverageSchema,
+  cost: UsageCostSchema.optional(),
+  claude_limit: z
+    .object({
+      state: z.enum(["within_plan", "approaching", "extra_usage", "rejected"]),
+      observed_at: z.number(),
+      resets_at: z.number().nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export type UsageHistory = z.infer<typeof UsageHistorySchema>;
@@ -186,7 +225,50 @@ export const ModelPricingMapSchema = z
   .refine((value) => Object.keys(value).length <= 200, "At most 200 model price overrides");
 export type ModelPricingMap = z.infer<typeof ModelPricingMapSchema>;
 
+export type UsageTier = "standard" | "long" | "fast";
+export function claudeUsageTier(speed: unknown, promptTokens: number): UsageTier {
+  if (speed === "fast") return "fast";
+  return promptTokens > 100000 ? "long" : "standard";
+}
+
+// Anthropic standard rates per million tokens, using five-minute cache writes.
 export const DEFAULT_MODEL_PRICING: Readonly<Record<string, ModelPrice>> = {
+  "claude-fable-5-2": {
+    inputPerMillion: 8,
+    outputPerMillion: 40,
+    cacheWritePerMillion: 10,
+    cacheReadPerMillion: 0.2,
+  },
+  "claude-opus-5-6": {
+    inputPerMillion: 4,
+    outputPerMillion: 20,
+    cacheWritePerMillion: 5,
+    cacheReadPerMillion: 0.2,
+  },
+  "claude-opus-5-5": {
+    inputPerMillion: 4,
+    outputPerMillion: 20,
+    cacheWritePerMillion: 5,
+    cacheReadPerMillion: 0.2,
+  },
+  "claude-sonnet-5-6": {
+    inputPerMillion: 2,
+    outputPerMillion: 10,
+    cacheWritePerMillion: 2.5,
+    cacheReadPerMillion: 0.1,
+  },
+  "claude-sonnet-5-5": {
+    inputPerMillion: 2,
+    outputPerMillion: 10,
+    cacheWritePerMillion: 2.5,
+    cacheReadPerMillion: 0.1,
+  },
+  "claude-haiku-5-5": {
+    inputPerMillion: 0.1,
+    outputPerMillion: 0.5,
+    cacheWritePerMillion: 0.125,
+    cacheReadPerMillion: 0.01,
+  },
   "claude-opus-4-6": {
     inputPerMillion: 5,
     outputPerMillion: 25,
@@ -385,7 +467,7 @@ function lookupPriceTable(
 export function resolveModelPrice(
   model: string | null | undefined,
   overrides?: Readonly<Record<string, ModelPrice>> | null,
-  options?: { includeDefaults?: boolean },
+  options?: { includeDefaults?: boolean; tier?: UsageTier },
 ): ModelPrice | null {
   const raw = model?.trim().toLowerCase();
   if (!raw) return null;
@@ -395,7 +477,24 @@ export function resolveModelPrice(
     if (custom) return custom;
   }
   if (options?.includeDefaults === false) return null;
-  return lookupPriceTable(raw, stripped, DEFAULT_MODEL_PRICING);
+  const price = lookupPriceTable(raw, stripped, DEFAULT_MODEL_PRICING);
+  if (!price) return null;
+  const multiplier =
+    options?.tier === "long" && price === DEFAULT_MODEL_PRICING["claude-haiku-5-5"]
+      ? 5
+      : options?.tier === "fast" &&
+          ["claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2"].some(
+            (key) => price === DEFAULT_MODEL_PRICING[key],
+          )
+        ? 2
+        : 1;
+  if (multiplier === 1) return price;
+  return {
+    inputPerMillion: price.inputPerMillion * multiplier,
+    outputPerMillion: price.outputPerMillion * multiplier,
+    cacheReadPerMillion: (price.cacheReadPerMillion ?? price.inputPerMillion) * multiplier,
+    cacheWritePerMillion: (price.cacheWritePerMillion ?? price.inputPerMillion) * multiplier,
+  };
 }
 
 export type TokenCostInput = {

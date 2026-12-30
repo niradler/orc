@@ -42,6 +42,7 @@ import { createLogger } from "@orcai/core/logger";
 import { providerProcessEnvironment } from "@orcai/core/provider-service";
 import { RULE_EVENT_ADAPTERS } from "@orcai/core/rule-events";
 import type { AgentCapabilities } from "@orcai/core/types";
+import { ClaudeLimitSchema, claudeBillingState } from "@orcai/core/usage";
 import { claudeConfigDirectory } from "@orcai/db/agent-memory";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
@@ -1286,6 +1287,22 @@ class ClaudeSDKSession implements AgentSession {
           continue;
         }
         if (msg.type === "rate_limit_event") {
+          const limit = ClaudeLimitSchema.safeParse(msg.rate_limit_info);
+          if (limit.success && msg.session_id) {
+            try {
+              getSqlite()
+                .query(`INSERT OR REPLACE INTO claude_limit_changes
+                (runtime_id, observed_at, state, resets_at) VALUES (?,?,?,?)`)
+                .run(
+                  msg.session_id,
+                  Date.now(),
+                  claudeBillingState(limit.data),
+                  limit.data.resetsAt ?? null,
+                );
+            } catch (error) {
+              logger.warn("Could not record Claude limit state", error);
+            }
+          }
           const event = claudeLimitEvent(msg.rate_limit_info);
           if (event) push(event);
           continue;
