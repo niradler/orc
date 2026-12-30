@@ -14,7 +14,9 @@ import {
   type ChatThread,
   type ChatTurn,
   type ChatWorkspace,
+  isSessionGoalCommand,
   ownsChatActivity,
+  supportsSessionGoal,
 } from "@orcai/core/chat";
 import type { ChatAgentOptions } from "@orcai/core/chat-options";
 import { projectForFolder } from "@orcai/core/project-path";
@@ -311,12 +313,23 @@ function canSteer(tab: ChatTab): boolean {
   );
 }
 
+function isGoalSend(tab: ChatTab, input: string) {
+  return (
+    isSessionGoalCommand(input) && supportsSessionGoal(tab.config.agent, tab.thread, tab.workspace)
+  );
+}
+
 /**
  * One predicate for the composer label and the send path: the turn is live, the
  * conversation steers, nothing is attached, and the backend accepted steering.
  */
-function steersLive(tab: ChatTab): boolean {
-  return tab.config.sendWhileRunning === "steer" && tab.files.length === 0 && canSteer(tab);
+function steersLive(tab: ChatTab, input = tab.draft): boolean {
+  return (
+    tab.config.sendWhileRunning === "steer" &&
+    tab.files.length === 0 &&
+    canSteer(tab) &&
+    !isGoalSend(tab, input)
+  );
 }
 
 function useChatStore(desktopViewport: boolean) {
@@ -668,6 +681,9 @@ function useChatStore(desktopViewport: boolean) {
           const moved = !!tab.thread?.assistant && tab.thread.id !== event.thread.id;
           return {
             thread: event.thread,
+            ...(event.thread.config.supervisor && !tab.config.supervisor
+              ? { config: { ...tab.config, supervisor: true } }
+              : {}),
             runId: event.runId,
             ...(tab.runId && tab.runId !== event.runId ? { stopRequested: false } : {}),
             ...(moved ? { historyBefore: null } : {}),
@@ -1584,7 +1600,14 @@ function useChatStore(desktopViewport: boolean) {
             agentOptions: config.agentOptions,
             // An open conversation keeps its stored choice; only a new one adopts
             // the composer value.
-            ...(thread ? {} : { sendWhileRunning: config.sendWhileRunning }),
+            ...(thread
+              ? {}
+              : {
+                  sendWhileRunning: config.sendWhileRunning,
+                  ...(supportsSessionGoal(config.agent, undefined, workspace)
+                    ? { supervisor: config.supervisor, supervisorOptions: config.supervisorOptions }
+                    : {}),
+                }),
             ...(config.permissionMode && modes.length
               ? {
                   permissionMode: modes.includes(config.permissionMode)
@@ -1679,6 +1702,30 @@ function useChatStore(desktopViewport: boolean) {
     },
     [ready, follow, update, find, releaseQueue, queryClient, scope],
   );
+  // Queued messages can predate the first stream event or survive a reconnect.
+  // Tell each live run once, without moving drafts or attachments off-device.
+  const yielded = useRef(new Set<string>());
+  useEffect(() => {
+    if (!ready) return;
+    const live = new Set<string>();
+    for (const tab of tabs) {
+      const { runId, key } = tab;
+      if (!tab.config.supervisor || !tab.streaming || !runId || !tab.queued.length) continue;
+      live.add(runId);
+      if (yielded.current.has(runId)) continue;
+      void api.chat.yieldToQueue(runId).catch((cause) => {
+        update(key, (current) =>
+          current.runId === runId && current.streaming && current.queued.length
+            ? {
+                queueWarning: message(cause, "Could not give the queue priority. Pause the goal."),
+              }
+            : {},
+        );
+      });
+    }
+    yielded.current = live;
+  }, [tabs, ready, update]);
+
   // Reserve a turn synchronously before opening its stream. Background tabs drain their
   // own queues, and an error or explicit Stop leaves remaining messages pending.
   useEffect(() => {
@@ -1867,6 +1914,7 @@ function useChatStore(desktopViewport: boolean) {
   const steerInput = useCallback(
     async (key: string, input: string): Promise<"steered" | "unavailable" | "failed"> => {
       const current = find(key);
+      if (current && isGoalSend(current, input)) return "unavailable";
       if (!current?.streaming || !current.runId || !input.trim() || current.files.length)
         return "unavailable";
       setResponding(true);
@@ -1970,7 +2018,7 @@ function useChatStore(desktopViewport: boolean) {
       if (checking && !(await checking)) return "failed";
       const current = find(key);
       if (!ready || !current) return "failed";
-      if (steersLive(current)) {
+      if (steersLive(current, input)) {
         const outcome = await steerInput(key, input);
         if (outcome !== "unavailable") return outcome;
       }
@@ -2129,27 +2177,48 @@ function useChatStore(desktopViewport: boolean) {
     },
     [find, setConfig, update],
   );
-  const changeSendMode = useCallback(
-    async (surface: ChatSurface, sendWhileRunning: ChatConfig["sendWhileRunning"]) => {
+  const changePreference = useCallback(
+    async (
+      surface: ChatSurface,
+      patch: Partial<Pick<ChatConfig, "sendWhileRunning" | "supervisor" | "supervisorOptions">> & {
+        clearGoal?: true;
+      },
+    ) => {
       const key = activeKeysRef.current[surface];
       const current = find(key);
       if (!current) return;
-      const previous = current.config.sendWhileRunning;
-      update(key, (tab) => ({ config: { ...tab.config, sendWhileRunning } }));
-      if (!current.thread) return;
+      if (!current.thread) {
+        if (patch.clearGoal) return false;
+        update(key, (tab) => ({ config: { ...tab.config, ...patch } }));
+        return true;
+      }
       try {
-        const updated = await api.chat.configure(current.thread.id, { sendWhileRunning });
+        const updated = await api.chat.configure(current.thread.id, patch);
+        if (patch.clearGoal) {
+          update(key, (tab) =>
+            tab.thread?.id === updated.id ? { thread: updated, config: updated.config } : {},
+          );
+          return true;
+        }
         // The stored snapshot may predate the live turn's steering capability.
         update(key, (tab) =>
           tab.thread?.id === updated.id
-            ? { thread: { ...tab.thread, config: { ...tab.thread.config, sendWhileRunning } } }
+            ? {
+                config: { ...tab.config, ...patch },
+                thread: {
+                  ...tab.thread,
+                  supervision: updated.supervision,
+                  config: { ...tab.thread.config, ...patch },
+                },
+              }
             : {},
         );
+        return true;
       } catch (cause) {
-        update(key, (tab) => ({
-          config: { ...tab.config, sendWhileRunning: previous },
-          error: message(cause, "The send preference could not be saved."),
+        update(key, () => ({
+          error: message(cause, "The session preference could not be saved."),
         }));
+        return false;
       }
     },
     [find, update],
@@ -2267,7 +2336,7 @@ function useChatStore(desktopViewport: boolean) {
     setConfig,
     changePermissions,
     changeModel,
-    changeSendMode,
+    changePreference,
     applyAgentOptions,
     ready,
     openThread,
@@ -2276,6 +2345,7 @@ function useChatStore(desktopViewport: boolean) {
     respondPermission,
     respondQuestion,
     responding,
+    queueFor,
     send,
     deliver,
     cancel,
@@ -2410,10 +2480,9 @@ function useChatSurfaceController(
     (model: string) => store.changeModel(surface, model),
     [store.changeModel, surface],
   );
-  const changeSendMode = useCallback(
-    (sendWhileRunning: ChatConfig["sendWhileRunning"]) =>
-      store.changeSendMode(surface, sendWhileRunning),
-    [store.changeSendMode, surface],
+  const changePreference = useCallback(
+    (patch: Parameters<typeof store.changePreference>[1]) => store.changePreference(surface, patch),
+    [store.changePreference, surface],
   );
   const applyAgentOptions = useCallback(
     (agent: string, options: ChatAgentOptions) => store.applyAgentOptions(surface, agent, options),
@@ -2456,6 +2525,7 @@ function useChatSurfaceController(
     (answers: Record<string, string[]>) => store.respondQuestion(surface, answers),
     [store.respondQuestion, surface],
   );
+  const sendGoal = (condition: string) => store.queueFor(activeKey, `/goal ${condition}`, []);
   const send = useCallback((input: string) => store.send(surface, input), [store.send, surface]);
   const deliver = useCallback(
     (input: string) => store.deliver(surface, input),
@@ -2514,8 +2584,9 @@ function useChatSurfaceController(
     setConfig,
     changePermissions,
     changeModel,
-    changeSendMode,
+    changePreference,
     canSteerLive: steersLive(tab),
+    supportsGoal: supportsSessionGoal(tab.config.agent, tab.thread, tab.workspace),
     steerAvailable: canSteer(tab),
     applyAgentOptions,
     ready: store.ready,
@@ -2530,6 +2601,7 @@ function useChatSurfaceController(
     question: tab.questions[0] ?? null,
     respondQuestion,
     responding: store.responding,
+    sendGoal,
     send,
     deliver,
     cancel,

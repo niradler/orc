@@ -1101,6 +1101,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -1121,6 +1188,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -1279,7 +1363,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -1292,6 +1376,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -1806,6 +1896,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/runs/{id}/yield": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suppress automatic follow-ups on this run for queued user input */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The run yielded or has already finished */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/runs/{id}/steer": {
         parameters: {
             query?: never;
@@ -1842,6 +1972,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -1862,6 +2059,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -2020,7 +2234,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2033,6 +2247,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -2390,6 +2610,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -2410,6 +2697,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -2568,7 +2872,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -2581,6 +2885,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -2872,6 +3182,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -2892,6 +3269,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -3050,7 +3444,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -3063,6 +3457,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -3406,6 +3806,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -3426,6 +3893,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -3584,7 +4068,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -3597,6 +4081,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -3947,6 +4437,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -3967,6 +4524,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -4125,7 +4699,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4138,6 +4712,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -4435,6 +5015,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -4455,6 +5102,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -4613,7 +5277,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -4626,6 +5290,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -5238,6 +5908,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -5258,6 +5995,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -5416,7 +6170,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5429,6 +6183,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -5781,6 +6541,25 @@ export interface paths {
                         model?: string;
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
+                        /** @enum {boolean} */
+                        clearGoal?: true;
+                        supervisor?: boolean;
+                        supervisorOptions?: {
+                            /** @default orc-assistant/supervisor */
+                            profile?: string;
+                            /** @default false */
+                            watchChecks?: boolean;
+                            /** @default  */
+                            instructions?: string;
+                            /**
+                             * @default auto
+                             * @enum {string}
+                             */
+                            model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                            limit?: number;
+                            messagesPerStop?: number;
+                            maxStops?: number;
+                        };
                     };
                 };
             };
@@ -5792,6 +6571,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -5812,6 +6658,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -5970,7 +6833,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -5983,6 +6846,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -6276,7 +7145,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -6289,6 +7158,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -6484,6 +7359,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -6504,6 +7446,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -6662,7 +7621,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -6675,6 +7634,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -7021,6 +7986,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -7041,6 +8073,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -7199,7 +8248,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -7212,6 +8261,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -7517,7 +8572,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -7530,6 +8585,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -7732,6 +8793,23 @@ export interface paths {
                         permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                         /** @enum {string} */
                         sendWhileRunning?: "steer" | "queue";
+                        supervisor?: boolean;
+                        supervisorOptions?: {
+                            /** @default orc-assistant/supervisor */
+                            profile?: string;
+                            /** @default false */
+                            watchChecks?: boolean;
+                            /** @default  */
+                            instructions?: string;
+                            /**
+                             * @default auto
+                             * @enum {string}
+                             */
+                            model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                            limit?: number;
+                            messagesPerStop?: number;
+                            maxStops?: number;
+                        };
                         confirmBusy?: boolean;
                         agentOptions?: {
                             [key: string]: {
@@ -14168,6 +15246,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -14337,6 +15432,23 @@ export interface paths {
                             autoApprove?: boolean;
                             /** @enum {string} */
                             permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                            supervisor?: boolean;
+                            supervisorOptions?: {
+                                /** @default orc-assistant/supervisor */
+                                profile?: string;
+                                /** @default false */
+                                watchChecks?: boolean;
+                                /** @default  */
+                                instructions?: string;
+                                /**
+                                 * @default auto
+                                 * @enum {string}
+                                 */
+                                model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                limit?: number;
+                                messagesPerStop?: number;
+                                maxStops?: number;
+                            };
                             /**
                              * @default steer
                              * @enum {string}
@@ -14496,6 +15608,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -22589,6 +23718,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -22609,6 +23805,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -22767,7 +23980,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -22780,6 +23993,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -23108,6 +24327,73 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            supervision?: {
+                                goalMessageId?: string;
+                                checklist?: {
+                                    /** @enum {string} */
+                                    status: "open" | "met" | "blocked" | "excluded";
+                                    evidence: string;
+                                    requirement: string;
+                                }[];
+                                request: string;
+                                questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
+                                followUps?: number;
+                                withoutProgress?: number;
+                                history?: {
+                                    messageId?: string;
+                                    question?: string;
+                                    answer: string;
+                                    decision: string;
+                                    remaining?: string;
+                                }[];
+                                watch?: {
+                                    id: string;
+                                    url: string;
+                                    head: string;
+                                    expiresAt?: number;
+                                };
+                                progress?: string;
+                                remaining?: string;
+                                guidance?: string;
+                                evidence?: string[];
+                                links?: string[];
+                                work?: {
+                                    checkedAt: number;
+                                    tasks: {
+                                        id: string;
+                                        title: string;
+                                        status: string;
+                                        progress: number;
+                                    }[];
+                                    goals: {
+                                        id: string;
+                                        taskId: string;
+                                        objective: string;
+                                        status: string;
+                                        iteration: number;
+                                        limit: number;
+                                        lastExit: number | null;
+                                        haltReason?: string;
+                                    }[];
+                                    pulls: {
+                                        url: string;
+                                        title?: string;
+                                        state: string;
+                                        head?: string;
+                                        ci?: string;
+                                        decision?: string | null;
+                                        feedbackCount?: number;
+                                    }[];
+                                    issues: string[];
+                                };
+                                /** @enum {string} */
+                                status: "monitoring" | "accept" | "blocked" | "stalled" | "limit" | "unavailable" | "paused" | "waiting";
+                                costUsd: number;
+                                unpriced: boolean;
+                                calls: number;
+                            };
                             /** Format: uuid */
                             id: string;
                             title: string;
@@ -23128,6 +24414,23 @@ export interface paths {
                                 autoApprove: boolean;
                                 /** @enum {string} */
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
+                                supervisor?: boolean;
+                                supervisorOptions?: {
+                                    /** @default orc-assistant/supervisor */
+                                    profile: string;
+                                    /** @default false */
+                                    watchChecks: boolean;
+                                    /** @default  */
+                                    instructions: string;
+                                    /**
+                                     * @default auto
+                                     * @enum {string}
+                                     */
+                                    model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
+                                };
                                 /**
                                  * @default steer
                                  * @enum {string}
@@ -23286,7 +24589,7 @@ export interface paths {
                                 /** @enum {string} */
                                 role: "user" | "assistant";
                                 /** @enum {string} */
-                                automation?: "idle_compaction" | "handoff";
+                                automation?: "idle_compaction" | "handoff" | "supervisor";
                                 content: string;
                                 timestamp: number;
                                 turn?: {
@@ -23299,6 +24602,12 @@ export interface paths {
                                     idleCompaction?: {
                                         preTokens?: number;
                                         postTokens?: number;
+                                    };
+                                    supervisor?: {
+                                        /** @enum {string} */
+                                        decision: "accept" | "continue" | "blocked" | "stalled" | "limit" | "unavailable" | "waiting";
+                                        model?: string;
+                                        costUsd?: number;
                                     };
                                     usage?: {
                                         input_tokens: number;
@@ -38806,6 +40115,7 @@ export interface components {
                 /** Format: uri */
                 url: string;
             };
+            feedback?: string[];
         };
         PullReview: {
             repo: string;

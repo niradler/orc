@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   appendFileSync,
   mkdirSync,
@@ -43,6 +43,7 @@ import { reconcileChatTurnLeases } from "../chat-recovery";
 import { drainChatTurns, setChatTurnLimits } from "../routes/chat";
 import type { createApp } from "../server";
 import { LIVE_CHAT_ID } from "../session-watcher";
+import * as supervisor from "../sessions/supervisor";
 import { activeTurns, runChatTurn, turnKey } from "../sessions/turns";
 import { setupTestApp, teardownTestApp } from "./helpers";
 
@@ -3281,6 +3282,57 @@ describe("native chat runtime", () => {
       reader.releaseLock();
     }
   });
+
+  for (const answer of ["approved", "denied"] as const) {
+    test(`goal review after a permission is ${answer}`, async () => {
+      const prepare = spyOn(supervisor, "prepareSupervision").mockResolvedValue(undefined);
+      const review = spyOn(supervisor, "reviewStop").mockResolvedValue({
+        record: { decision: "accept" },
+      });
+      waitPermission = true;
+      try {
+        const response = await request("/chat/stream", {
+          supervisor: true,
+          messages: [{ role: "user", content: "Verify checkout after reading context." }],
+        });
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("No stream");
+        let text = "";
+        const decoder = new TextDecoder();
+        while (!text.includes('"permission_request"')) {
+          const part = await reader.read();
+          if (part.done) throw new Error("Expected a permission request");
+          text += decoder.decode(part.value);
+        }
+        const opened = text
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => JSON.parse(line.slice(5)))
+          .find((event) => event.type === "thread");
+        expect(review).not.toHaveBeenCalled();
+        expect(
+          (
+            await request(`/chat/runs/${opened.runId}/permission`, {
+              requestId: "permission-1",
+              decision: answer,
+            })
+          ).status,
+        ).toBe(200);
+        while (!(await reader.read()).done) {}
+        reader.releaseLock();
+        expect(prepare).toHaveBeenCalledTimes(1);
+        expect(review).toHaveBeenCalledTimes(answer === "approved" ? 1 : 0);
+        const saved = (await (
+          await request(`/chat/threads/${opened.thread.id}`)
+        ).json()) as ChatThread;
+        expect(saved.supervision?.status).toBe(answer === "approved" ? "accept" : "paused");
+      } finally {
+        waitPermission = false;
+        prepare.mockRestore();
+        review.mockRestore();
+      }
+    });
+  }
 
   test("permission replies unblock the correct run and concurrent sends are refused", async () => {
     waitPermission = true;

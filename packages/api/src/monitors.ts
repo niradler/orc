@@ -14,6 +14,7 @@ import { ulid } from "@orcai/core/ids";
 import { createLogger } from "@orcai/core/logger";
 import {
   isCheckWait,
+  isSessionGoalWatch,
   type Monitor,
   type MonitorCreateSchema,
   type MonitorSource,
@@ -31,6 +32,7 @@ import { linkedPullDeps } from "./git/pull-review.js";
 import { listSessionAssociations } from "./sessions/associations.js";
 import { spawnChain } from "./sessions/control.js";
 import { type ResolvedSession, resolveSessionRef, sessionPermission } from "./sessions/resolve.js";
+import { chatControl } from "./sessions/turns.js";
 
 const logger = createLogger("api:monitors");
 
@@ -557,6 +559,15 @@ export async function checkMonitors(
       if ("terminal" in result && result.terminal && store.get(monitor.id).state !== "active")
         disarm(monitor.id);
       if (wait || ("event" in result && result.event) || "error" in result) deliver();
+      if (wait && isSessionGoalWatch(monitor.label) && store.get(monitor.id).state !== "active") {
+        const summary = "event" in result ? result.event?.summary : undefined;
+        await chatControl().checksSettled?.(
+          monitor.session_id,
+          monitor.id,
+          summary ?? null,
+          signal,
+        );
+      }
     }),
   );
   return superseded;

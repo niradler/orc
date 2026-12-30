@@ -23,6 +23,12 @@ export type ChatTurnOptions = {
 };
 
 export type ChatControl = {
+  checksSettled?: (
+    threadId: string,
+    monitorId: string,
+    summary: string | null,
+    signal: AbortSignal,
+  ) => Promise<void>;
   desktopClient?: (threadId: string) => string | undefined;
   currentAssistant?: (instanceId: string) => ChatThread;
   turn(target: ChatTarget, prompt: string, options?: ChatTurnOptions): Promise<void> | null;

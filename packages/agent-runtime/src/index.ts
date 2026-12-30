@@ -61,3 +61,4 @@ import "./a2a.js";
 import "./agentapi.js";
 
 export { beginManagerTurn, buildOrcMcpServer, verifiedManager } from "./orc-mcp.js";
+export { supervise } from "./supervisor.js";

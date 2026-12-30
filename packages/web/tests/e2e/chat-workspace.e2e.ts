@@ -739,3 +739,24 @@ test("synced sessions can supply missing checkout details before chat resume", a
   await expect(page.getByTestId("chat-message-content")).toContainText("Synced native history");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("a local Goal does not reject an ordinary message after switching to SSH", async ({
+  page,
+}) => {
+  await workspaceFixture(page);
+  const sends: Record<string, unknown>[] = [];
+  await page.route("**/api/chat/stream", (route) => {
+    sends.push(route.request().postDataJSON());
+    return route.fulfill({ status: 400, json: { error: "Captured SSH launch" } });
+  });
+  await openChat(page);
+  await page.getByTestId("goal-enable").click();
+  await expect(page.getByTestId("goal-status")).toBeVisible();
+  await page.getByTestId("chat-input").fill("Read the workspace");
+  await chooseWorkspaceHost(page, "lab");
+  await expect(page.getByTestId("goal-status")).toHaveCount(0);
+  await page.getByTestId("chat-send-button").click();
+  await expect.poll(() => sends[0]?.workspace).toMatchObject({ host: "lab" });
+  expect(sends[0]).not.toHaveProperty("supervisor");
+  expect(sends[0]).not.toHaveProperty("supervisorOptions");
+});

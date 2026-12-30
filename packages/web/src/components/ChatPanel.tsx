@@ -162,6 +162,7 @@ import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 import { matchSubagents } from "@/lib/subagent-links";
 import { cn } from "@/lib/utils";
+import { ChatGoal } from "./ChatGoal";
 
 // The highlight layer must wrap text exactly like the textarea above it.
 const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
@@ -347,6 +348,7 @@ export function ChatPanel({
     respondQuestion,
     responding,
     activeKey,
+    supportsGoal,
     tabs,
     newTab,
     draft,
@@ -491,14 +493,22 @@ export function ChatPanel({
   }, [runElsewhere, refresh, thread, session.data?.running, session.refetch]);
   const followedAutomaticTurn = useRef<string | null>(null);
   useEffect(() => {
-    const runId = session.data?.backgroundRunId ?? session.data?.idleCompactionRunId;
+    // The tail read can land between the automatic turn's claim and completion.
+    // Attach even when the corresponding session invalidation was coalesced.
+    const pending =
+      thread?.turn?.origin === "system" &&
+      thread.turn.status === "running" &&
+      messages[messages.length - 1]?.automation === "supervisor";
+    const runId = pending
+      ? thread.turn?.runId
+      : (session.data?.backgroundRunId ?? session.data?.idleCompactionRunId);
     if (
       !thread ||
       !runId ||
       session.data?.running ||
       refreshing ||
       streaming ||
-      runId === thread.turn?.runId ||
+      (runId === thread.turn?.runId && !pending) ||
       runId === followedAutomaticTurn.current
     )
       return;
@@ -507,6 +517,7 @@ export function ChatPanel({
   }, [
     refresh,
     refreshing,
+    messages,
     session.data?.idleCompactionRunId,
     session.data?.backgroundRunId,
     session.data?.running,
@@ -883,6 +894,7 @@ export function ChatPanel({
         : canSteerLive
           ? "Send now"
           : "Queue message";
+  const [goalEditor, setGoalEditor] = useState<string | null>(null);
   const submit = () => {
     if (dictation.busy || scheduledIssue) return;
     if (agentInbox) {
@@ -895,6 +907,11 @@ export function ChatPanel({
       return;
     }
     if (!ready || agentBlocked || (!draft.trim() && !files.length)) return;
+    if (draft.trim() === "/goal" && supportsGoal && !assistant) {
+      setDraft("");
+      setGoalEditor(activeKey);
+      return;
+    }
     if (!streaming) scroll.pinToBottom();
     // The first message docks the hero composer; animate that one move only.
     if (hero) handoffArmed.current = true;
@@ -1139,11 +1156,16 @@ export function ChatPanel({
         threadId: thread?.id,
         title: thread?.title ?? "New chat",
         // A quote from your own message is not attributed to the agent.
-        agent: entry?.role === "user" ? "You" : agentLabel(entry?.agent ?? config.agent),
+        agent:
+          storedMessages.get(messageId)?.automation === "supervisor"
+            ? "Goal review"
+            : entry?.role === "user"
+              ? "You"
+              : agentLabel(entry?.agent ?? config.agent),
         timestamp: entry?.timestamp ?? Date.now(),
       };
     },
-    [config.agent, messageSources, thread?.id, thread?.title],
+    [config.agent, storedMessages, messageSources, thread?.id, thread?.title],
   );
   const draftSegments = useMemo(
     () => commandSegments(draft, promptMenu.commandNames),
@@ -1510,8 +1532,12 @@ export function ChatPanel({
                     {({ message }) => {
                       const custom = message.metadata.custom;
                       const live = custom.live === true;
-                      const content = typeof custom.content === "string" ? custom.content : "";
                       const stored = storedMessages.get(message.id);
+                      const raw = typeof custom.content === "string" ? custom.content : "";
+                      const content =
+                        stored?.automation === "supervisor"
+                          ? raw.replace(/^Supervisor · /, "")
+                          : raw;
                       if (stored?.automation === "idle_compaction") return null;
                       if (stored?.automation === "handoff") return <AssistantHandoffPrompt />;
                       if (stored && handoffReplies.has(message.id))
@@ -1611,14 +1637,43 @@ export function ChatPanel({
                                   : undefined
                               }
                             >
-                              <div data-testid="chat-message-agent" className="sr-only">
-                                {isDelivery
-                                  ? "Delivery"
-                                  : message.role === "user"
-                                    ? "You"
-                                    : typeof custom.agent === "string"
-                                      ? custom.agent
-                                      : "Assistant"}
+                              {turn?.supervisor && (
+                                <div
+                                  data-testid="goal-decision"
+                                  className="my-1 text-xs text-muted-foreground"
+                                >
+                                  Goal review ·{" "}
+                                  {
+                                    {
+                                      accept: "Accepted",
+                                      continue: "Follow-up requested",
+                                      blocked: "Needs input",
+                                      stalled: "No progress",
+                                      limit: "Follow-up limit reached",
+                                      unavailable: "Review unavailable",
+                                      waiting: "Waiting for checks",
+                                    }[turn.supervisor.decision]
+                                  }
+                                  {turn.supervisor.model && ` · ${turn.supervisor.model}`}
+                                </div>
+                              )}
+                              <div
+                                data-testid="chat-message-agent"
+                                className={
+                                  stored?.automation === "supervisor"
+                                    ? "mb-1 text-xs font-medium text-muted-foreground"
+                                    : "sr-only"
+                                }
+                              >
+                                {stored?.automation === "supervisor"
+                                  ? "Goal review"
+                                  : isDelivery
+                                    ? "Delivery"
+                                    : message.role === "user"
+                                      ? "You"
+                                      : typeof custom.agent === "string"
+                                        ? custom.agent
+                                        : "Assistant"}
                               </div>
                               <div
                                 data-testid="chat-message-content"
@@ -2089,6 +2144,13 @@ export function ChatPanel({
                   </Link>
                 </p>
               )}
+              {supportsGoal && !assistant && !agentInbox && (
+                <ChatGoal
+                  key={activeKey}
+                  open={goalEditor === activeKey}
+                  onOpenChange={(open) => setGoalEditor(open ? activeKey : null)}
+                />
+              )}
               <form
                 ref={composerBox}
                 onSubmit={(event) => {
@@ -2340,18 +2402,18 @@ export function ChatPanel({
                         </button>
                       </ActionHelp>
                     )}
-                    <ActionHelp label={sendLabel}>
+                    <ActionHelp label={sendLabel} touchHelp={false}>
                       <button
                         type="submit"
+                        data-testid="chat-send-button"
+                        aria-label={sendLabel}
+                        className="chat-send-button inline-flex min-h-8 min-w-8 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
                         disabled={
                           dictation.busy ||
                           (agentInbox
                             ? !draft.trim() || !!files.length || queueToAgent.isPending
                             : !ready || agentBlocked || (!draft.trim() && !files.length))
                         }
-                        data-testid="chat-send-button"
-                        aria-label={sendLabel}
-                        className="chat-send-button inline-flex min-h-8 min-w-8 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
                       >
                         <ArrowUp size={18} />
                       </button>
