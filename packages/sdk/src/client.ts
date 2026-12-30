@@ -66,6 +66,7 @@ import type {
   PortProxySettings,
 } from "@orcai/core/port-proxy";
 import type { PackageDiscovery } from "@orcai/core/primitive-types";
+import type { ImportResult, ProjectBundle } from "@orcai/core/project-bundle";
 import type {
   ProjectSecretCheck,
   ProjectSecretCheckResult,
@@ -254,7 +255,11 @@ async function call<T>(
     const res = await fetch(url, {
       method,
       headers,
-      ...(headers["X-ORC-Memory-Operator"] ? { redirect: "error" as const } : {}),
+      ...(headers["X-ORC-Memory-Operator"] ||
+      path === "/api/import" ||
+      path.startsWith("/api/memory-transfer/")
+        ? { redirect: "error" as const }
+        : {}),
       ...(body !== undefined ? { body: form ? body : JSON.stringify(body) } : {}),
     });
 
@@ -668,23 +673,66 @@ export function createOrcClient(options?: OrcClientOptions) {
           project_id,
         }),
 
-      previewImport: (project_id: string, dir: string) =>
-        c<MemoryImportPreview>("POST", "/memory-transfer/import/preview", { project_id, dir }),
+      previewImport: (
+        project_id: string,
+        files: string | Array<{ file: string; content: string }>,
+        dir?: string,
+      ) =>
+        c<MemoryImportPreview>("POST", "/memory-transfer/import/preview", {
+          project_id,
+          ...(typeof files === "string" ? { dir: files } : { files }),
+          ...(dir ? { dir } : {}),
+        }),
 
       importNative: (
         project_id: string,
-        dir: string,
+        files: string | Array<{ file: string; content: string }>,
         memories: Array<{ name: string; replace?: boolean | undefined }>,
-      ) => c<MemoryImportResult>("POST", "/memory-transfer/import", { project_id, dir, memories }),
+        dir?: string,
+      ) =>
+        c<MemoryImportResult>("POST", "/memory-transfer/import", {
+          project_id,
+          ...(typeof files === "string" ? { dir: files } : { files }),
+          memories,
+          ...(dir ? { dir } : {}),
+        }),
 
-      previewExport: (project_id: string, dir: string, names?: string[]) =>
-        c<MemoryExportPlan>("POST", "/memory-transfer/export/preview", { project_id, dir, names }),
+      previewExport: (
+        project_id: string,
+        files: string | Array<{ file: string; content: string }>,
+        names?: string[],
+        dir?: string,
+        index?: boolean,
+      ) =>
+        c<MemoryExportPlan>("POST", "/memory-transfer/export/preview", {
+          project_id,
+          ...(typeof files === "string" ? { dir: files } : { files }),
+          names,
+          ...(dir ? { dir } : {}),
+          ...(index ? { index } : {}),
+        }),
 
       exportNative: (
         project_id: string,
-        dir: string,
-        input: { names?: string[] | undefined; overwrite?: string[] | undefined } = {},
-      ) => c<MemoryExportResult>("POST", "/memory-transfer/export", { project_id, dir, ...input }),
+        files: string | Array<{ file: string; content: string }>,
+        input: {
+          names?: string[] | undefined;
+          overwrite?: string[] | undefined;
+          dir?: string | undefined;
+          index?: string | null | undefined;
+          maintain_index?: boolean | undefined;
+        } = {},
+      ) =>
+        c<
+          MemoryExportResult & {
+            files?: Array<{ name: string; file: string; content: string; replaced: boolean }>;
+            index_content?: string | null;
+          }
+        >("POST", "/memory-transfer/export", {
+          project_id,
+          ...(typeof files === "string" ? { dir: files } : { files }),
+          ...input,
+        }),
     },
 
     scratchpads: {
@@ -1053,6 +1101,12 @@ export function createOrcClient(options?: OrcClientOptions) {
             created_at: string;
           }[];
         }>("GET", `/projects/${id}/comments`),
+    },
+
+    transfer: {
+      exportProject: (project: string) => c<ProjectBundle>("POST", "/export", { project }),
+      exportTask: (task: string) => c<ProjectBundle>("POST", "/export", { task }),
+      importBundle: (bundle: ProjectBundle) => c<ImportResult>("POST", "/import", bundle),
     },
 
     usage: {

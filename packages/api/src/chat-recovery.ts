@@ -103,6 +103,7 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
       if (!parked && thread.turn.status !== "running") return;
       const lease = thread.turn;
       thread.turn = { ...lease, status: "interrupted" };
+      if (thread.supervision) thread.supervision.status = "paused";
       if (lease.backgroundTasks?.length) {
         thread.lostBackgroundWork = {
           at: now,

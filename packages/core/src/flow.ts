@@ -151,6 +151,71 @@ export const FlowJoinSchema = z.strictObject({
 });
 export type FlowJoin = z.infer<typeof FlowJoinSchema>;
 
+// Only accept JSON Schema keywords we can enforce locally. Keep references,
+// executable patterns and combinatorial alternatives out of flow definitions.
+export type OutputField =
+  | {
+      type: "object";
+      properties: Record<string, OutputField>;
+      required?: string[] | undefined;
+      additionalProperties?: boolean | undefined;
+    }
+  | { type: "array"; items: OutputField }
+  | { type: "string"; enum?: string[] | undefined }
+  | { type: "number" | "integer" | "boolean" | "null" };
+
+const fieldName = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((key) => !(key in Object.prototype), "Reserved field name");
+const outputObject = z
+  .strictObject({
+    type: z.literal("object"),
+    properties: z.record(
+      fieldName,
+      z.lazy((): z.ZodType<OutputField> => outputField),
+    ),
+    required: z.array(fieldName).optional(),
+    additionalProperties: z.boolean().optional(),
+  })
+  .refine(
+    (o) => o.required?.every((k) => k in o.properties) ?? true,
+    "Required fields must be declared in properties",
+  );
+const outputField = z.discriminatedUnion("type", [
+  outputObject,
+  z.strictObject({
+    type: z.literal("array"),
+    items: z.lazy((): z.ZodType<OutputField> => outputField),
+  }),
+  z.strictObject({ type: z.literal("string"), enum: z.array(z.string()).min(1).optional() }),
+  z.strictObject({ type: z.enum(["number", "integer", "boolean", "null"]) }),
+]);
+
+export const LoopPositionSchema = z.object({
+  gate: z.string(),
+  first_visit: z.number().int().positive(),
+  index: z.number().int().nonnegative(),
+  retry: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative().nullable(),
+});
+export type LoopPosition = z.infer<typeof LoopPositionSchema>;
+
+const LoopSchema = z.union([
+  z.strictObject({
+    count: z.union([z.number().int().nonnegative(), z.strictObject({ var: z.string().min(1) })]),
+  }),
+  z.strictObject({ while: FlowConditionSchema }),
+  z.strictObject({
+    for_each: fieldName,
+    max_parallel: z.number().int().min(1).max(32).optional(),
+    max_retries: z.number().int().min(0).max(20).optional(),
+    collect: fieldName.optional(),
+    retry_on: z.array(z.string().min(1)).min(1).optional(),
+  }),
+]);
+
 export const FlowNodeSchema = z.strictObject({
   kind: FlowNodeKindSchema,
   description: z.string().optional(),
@@ -184,7 +249,10 @@ export const FlowNodeSchema = z.strictObject({
   command: z.string().min(1).max(4000).optional(),
   metric_pattern: z.string().max(500).optional(),
 
+  loop: LoopSchema.optional(),
+
   // routing
+  output_schema: outputObject.optional(),
   require_summary: z.boolean().optional(),
   outcomes: z.array(z.string().min(1)).optional(),
   routing: z.enum(["first", "all"]).optional(),
@@ -199,6 +267,35 @@ export const FlowNodeSchema = z.strictObject({
   vars: z.record(z.string(), z.unknown()).optional(),
 });
 export type FlowNode = z.infer<typeof FlowNodeSchema>;
+
+export type CollectionLoop = Extract<NonNullable<FlowNode["loop"]>, { for_each: string }>;
+
+export function managesItems(loop: NonNullable<FlowNode["loop"]>): loop is CollectionLoop {
+  return (
+    "for_each" in loop &&
+    (loop.max_parallel !== undefined ||
+      loop.max_retries !== undefined ||
+      loop.collect !== undefined ||
+      loop.retry_on !== undefined)
+  );
+}
+
+export function reportVarsError(node: FlowNode | undefined, vars: unknown): string | null {
+  if (!node?.output_schema) return null;
+  const result = z
+    .fromJSONSchema(node.output_schema as z.core.JSONSchema.JSONSchema)
+    .safeParse(vars);
+  if (result.success) return null;
+  const issue = result.error.issues[0];
+  const path = ["vars", ...(issue?.path ?? [])].join(".");
+  return `Invalid ${path}: ${issue?.message ?? "expected output_schema"}. Correct vars and report again.`;
+}
+
+export function reportVarsPrompt(node: FlowNode | undefined) {
+  return node?.output_schema
+    ? `Include vars matching this JSON Schema in your report. Correct rejected vars and report again on this step.\n${JSON.stringify(node.output_schema)}`
+    : "";
+}
 
 export const FlowEdgeSchema = z.strictObject({
   from: z.string().min(1),
@@ -298,6 +395,70 @@ export function validateFlowGraph(def: FlowDefinition): FlowValidationIssue[] {
 
   for (const [id, node] of Object.entries(def.nodes)) {
     const outs = outgoing.get(id) ?? [];
+
+    if (node.output_schema && node.kind !== "agent") {
+      issues.push({
+        path: `nodes.${id}.output_schema`,
+        message: "Only agents can declare an output schema",
+      });
+    }
+    if (node.loop) {
+      const path = `nodes.${id}.loop`;
+      if (node.kind !== "gate" || node.routing === "all" || node.outcomes) {
+        issues.push({
+          path,
+          message: "loop requires a gate with first routing and fixed outcomes",
+        });
+      }
+      if (
+        outs.length !== 2 ||
+        !["body", "done"].every((outcome) =>
+          outs.some((e) => e.when && "outcome" in e.when && e.when.outcome === outcome),
+        )
+      ) {
+        issues.push({ path, message: "loop needs exactly two edges with outcomes body and done" });
+      }
+      if ("for_each" in node.loop) {
+        const source = node.loop.for_each;
+        const output = node.loop.collect ?? `${id}_results`;
+        const names = [source, `${id}_index`, `${id}_item`, `${id}_retry`, output];
+        if (new Set(names).size !== names.length)
+          issues.push({
+            path,
+            message: "Loop source, bindings and result must have distinct names",
+          });
+      }
+      if (managesItems(node.loop)) {
+        const body = outs.find(
+          (e) => e.when && "outcome" in e.when && e.when.outcome === "body",
+        )?.to;
+        const worker = body && def.nodes[body];
+        if (
+          !body ||
+          !worker ||
+          !["agent", "job", "subflow"].includes(worker.kind) ||
+          worker.join ||
+          worker.routing === "all" ||
+          worker.inputs?.resume_from !== undefined ||
+          incoming.get(body)?.length !== 1 ||
+          outgoing.get(body)?.some((e) => e.to !== id) ||
+          node.join ||
+          def.entry === body
+        ) {
+          issues.push({
+            path,
+            message:
+              "Collection body must be one dedicated agent, Job or subflow returning directly to the loop. Use a subflow for multiple steps.",
+          });
+        }
+      }
+      if ("while" in node.loop) {
+        for (const referenced of visitsNodesIn(node.loop.while)) {
+          if (!def.nodes[referenced])
+            issues.push({ path, message: `visits references unknown node "${referenced}"` });
+        }
+      }
+    }
 
     if (node.kind === "terminal") {
       if (outs.length > 0) {

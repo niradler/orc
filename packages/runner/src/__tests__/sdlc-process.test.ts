@@ -262,6 +262,7 @@ describe("shared SDLC delivery process", () => {
       expect(worker.prompt).toContain("## Workflow: orc-sdlc");
       expect(worker.prompt.match(/## Workflow: orc-sdlc/g)).toHaveLength(1);
       expect(worker.prompt).toContain("Assigned role: worker");
+      expect(worker.prompt).toContain("attempt 1 of at most 3");
       expect(worker.prompt).toContain(legacyMarkers["orc-worker-base"]);
       expect(worker.prompt).toContain(legacyMarkers["orc-memory-review"]);
       expect(worker.prompt).toContain(legacyMarkers["orc-coder"]);

@@ -2,6 +2,18 @@
 
 Open ORC Desktop or run `orc daemon start`. Use `orc <command> --help` for flags. For scripts, put `--json` before the command group.
 
+## Open ORC in your browser
+
+With ORC running, use `orc open` to open the local dashboard. To start a fresh chat in your terminal’s current folder, run the following command there.
+
+```sh
+orc .
+```
+
+Check the folder beside the composer. The agent starts when you send the first message. Your previous chats stay available.
+
+Both commands use the running local daemon’s port, falling back to the configured port. Use `orc --port 7701 open` to target a different local instance. Add `--print` to either command to print the link without opening a browser. The `orc .` link includes the full folder path.
+
 ## Global options
 
 These go before the command: `orc --json task list`.
@@ -81,9 +93,19 @@ Task IDs accept the full ULID or its last 6 characters.
 | `orc task review <id>` | Submit for review |
 | `orc task approve <id>` | `-c, --comment` |
 | `orc task reject <id>` | `-r, --reason` |
+| `orc task move <id>` | `--to <url>` (required): destination API base such as `https://orc.example.com` or loopback `127.0.0.1:7700`. Use HTTPS for remote hosts and set `ORC_TO_SECRET` or pass `--to-secret <secret>` for destination authentication. Copies the task, its comments and links, then deletes it here. See [Move a project to the server](./self-hosted.md#move-a-project-to-the-server) |
 | `orc task delete <id>` | |
 
 Status values: `todo`, `doing`, `review`, `changes_requested`, `blocked`, `done`, `cancelled`.
+
+## Export and import
+
+Move a project between two ORC installations. Secrets are left out and listed for re-entry. See [Move a project to the server](./self-hosted.md#move-a-project-to-the-server).
+
+| Command | Main flags |
+| --- | --- |
+| `orc export` | `-p, --project <name>` (required). Writes the bundle JSON to stdout, so redirect it to a file |
+| `orc import <file>` | Bundle file, or `-` to read stdin. Prints what was imported, what needs re-entry and the new webhook secrets |
 
 ## Flows
 
@@ -146,8 +168,8 @@ Use the persistent agent instance ID for grants. Revoking access takes effect on
 | `orc mem history <name>` | |
 | `orc mem revert <name> <change-id>` | `-r, --reason`, `--expected-change-id` |
 | `orc mem sources` | List native memory folders (Claude Code, Codex) |
-| `orc mem import [dir]` | `-n, --name <names...>`, `--all`, `--replace <names...>` |
-| `orc mem export [dir]` | `-n`, `--overwrite <names...>`, `--overwrite-all`, `--dry-run` |
+| `orc mem import [dir]` | `-n, --name <names...>`, `--all`, `--replace <names...>`. Reads the folder on the machine running the CLI and sends the file contents |
+| `orc mem export [dir]` | `-n`, `--overwrite <names...>`, `--overwrite-all`, `--dry-run`. Writes the folder on the machine running the CLI |
 
 ## Knowledge bases
 

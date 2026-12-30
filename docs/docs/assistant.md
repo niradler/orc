@@ -2,7 +2,7 @@
 
 Open **Assistant** in the workspace header to manage work across projects. Use **Chat** when you want to work directly with a coding agent in a checkout.
 
-Ask “What can you do?” for examples based on your configured integrations, messaging channels and permissions. Assistant uses an agent profile in `.apm/agents/assistant.agent.md`. Look for it under **Agents**. The reusable memory review procedure remains under **Skills** as **memory-digest**. You can ask Assistant to save a preference, manage a knowledge base, create a shared pad, render a chart, coordinate workers, design a flow or draft guardrail rules with you. For human decisions, ask it to send a request to Notifications and, when configured, alert you through Slack or Telegram.
+Ask “What can you do?” for examples based on your configured integrations, messaging channels and permissions. Assistant uses an agent profile in `.apm/agents/assistant.agent.md`. Open **Agents** to find Assistant and the built-in **memory-digest** reviewer. You can ask Assistant to save a preference, manage a knowledge base, create a shared pad, render a chart, coordinate workers, design a flow or draft guardrail rules with you. For human decisions, ask it to send a request to Notifications and, when configured, alert you through Slack or Telegram.
 
 ## Scheduled routines
 

@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { FlowGraph, type GraphState } from "./FlowGraph";
 
+import { LoopProgress } from "./LoopProgress";
 import { RunProgress } from "./RunProgress";
 
 const live = new Set(["running", "queued", "waiting", "uncertain"]);
@@ -30,6 +31,11 @@ function stateMap(run: FactoryRun) {
     const previous = states[step.node_id];
     const count =
       (previous?.count ?? 0) + (live.has(step.status) && run.status === "running" ? 1 : 0);
+    if (previous?.count) {
+      previous.count = count;
+      previous.visits = Math.max(previous.visits, step.attempt);
+      continue;
+    }
     states[step.node_id] = {
       status: step.status,
       visits: Math.max(previous?.visits ?? 0, step.attempt),
@@ -109,7 +115,8 @@ function RunDetails({
       : undefined) ??
     run.steps[run.steps.length - 1]?.node_id;
   const visits = run.steps.filter((step) => step.node_id === selected).reverse();
-  if (visit) visits.unshift(...visits.splice(visits.indexOf(visit), 1));
+  const focus = visit ?? stages.find((s) => s.node_id === selected);
+  if (focus) visits.unshift(...visits.splice(visits.indexOf(focus), 1));
   const tasks = [...new Set([...(run.task_id ? [run.task_id] : []), ...run.task_ids])];
   if (!graph) return <p className="text-error">Run definition unavailable.</p>;
   const limit = run.definition.limits;
@@ -118,7 +125,7 @@ function RunDetails({
       data-testid="factory-run"
       className="min-w-0 space-y-3 py-2 text-sm [overflow-wrap:anywhere]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+      <div className="flex items-start justify-between gap-1">
         <div>
           <div className="flex flex-wrap items-center gap-x-3">
             <h2 className="font-medium text-base">
@@ -151,7 +158,7 @@ function RunDetails({
             {project?.name ?? run.project_id} · Run {run.id} · {formatUnixTime(run.started_at)}
           </div>
         </div>
-        <div className="flex gap-2 flex-wrap items-center">
+        <div className="shrink-0">
           {!stale && run.status === "running" && <CancelRun run={run} />}
         </div>
       </div>
@@ -188,6 +195,58 @@ function RunDetails({
         </div>
       )}
       <FlowGraph
+        progress={
+          <LoopProgress
+            graph={graph}
+            steps={run.steps}
+            running={run.status === "running"}
+            selected={visits[0]?.id}
+            select={selectVisit}
+          />
+        }
+        log={
+          <div className="divide-y divide-border" data-testid="factory-log">
+            {run.steps.length === 0 && <p className="p-3">No visits yet</p>}
+            {run.steps.map((step) => (
+              <button
+                key={step.id}
+                data-testid="factory-log-entry"
+                type="button"
+                aria-pressed={visits[0]?.id === step.id}
+                onClick={() => selectVisit(step.id)}
+                className="block w-full min-h-11 px-4 py-2 text-left hover:bg-surface-low aria-pressed:bg-surface-highest"
+              >
+                <span className="flex flex-wrap items-baseline gap-x-3">
+                  <strong className="font-medium">{step.node_id}</strong>
+                  <span className="text-xs text-muted-foreground">Visit {step.attempt}</span>
+                  <span>
+                    {step.status}
+                    {step.outcome && ` → ${step.outcome}`}
+                  </span>
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {formatUnixTime(step.started_at)}
+                  </span>
+                </span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {step.summary || step.reason || step.phase}
+                </span>
+              </button>
+            ))}
+          </div>
+        }
+        inspector={
+          selected && (
+            <div>
+              <strong>{selected}</strong> · {graph.nodeById[selected]?.kind}
+              <p>{graph.nodeById[selected]?.description}</p>
+              {visits[0] ? (
+                <Visit key={visits[0].id} step={visits[0]} run={run} outcomes={[]} stale />
+              ) : (
+                <p>No visits yet</p>
+              )}
+            </div>
+          )
+        }
         definition={graph}
         states={stateMap(run)}
         selectedNodeId={selected}
@@ -372,10 +431,10 @@ function Visit({
           {step.session_id && (
             <Link
               data-testid="factory-session"
-              className="inline-flex items-center underline max-sm:min-h-11"
+              className="inline-flex items-center font-medium text-primary underline underline-offset-4 max-sm:min-h-11"
               to={`/chat?sessionLive=${encodeURIComponent(step.session_id)}`}
             >
-              Session {step.session_id}
+              Open session
             </Link>
           )}
         </div>

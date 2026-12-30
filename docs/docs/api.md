@@ -106,8 +106,10 @@ All paths below are under `/api` unless shown otherwise. `GET /openapi.json` lis
 | `GET` | `/tasks/{id}/goal` | The goal attached to a task, or null |
 | `GET` | `/tags` | Unique tags across resources |
 | `GET` | `/search` | Search all projects and resources |
+| `POST` | `/export` | Bundle a project (`{"project": "<name or id>"}`) or one task (`{"task": "<id>"}`) with managed credentials removed. Review free text before sharing. `needs_reentry` lists what was left out |
+| `POST` | `/import` | Import a trusted bundle from `/export`. Jobs, task auto-start, new channels, new webhooks and imported rules start disabled. Returns counts, skipped items, secrets issued for new webhooks and the `needs_reentry` list |
 
-Use `GET /workspaces` to check the execution folder before starting work. See [workspace settings](./configuration.md#project-workspace-environment) for setup scripts, environment variables and ports.
+Use `GET /workspaces` to check the execution folder before starting work. See [workspace settings](./configuration.md#project-workspace-environment) for setup scripts, environment variables and ports. See [Move a project to the server](./self-hosted.md#move-a-project-to-the-server) for the transfer flow.
 
 ### Memory
 
@@ -119,7 +121,7 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 | `POST` | `/memories/{name}/revert` | Revert a change |
 | `GET` | `/memory-limits` | Size limits |
 | `GET` | `/memory-transfer/sources` | Native memory folders |
-| `POST` | `/memory-transfer/import`, `/memory-transfer/export` (+ `/preview`) | Import / export native memory files |
+| `POST` | `/memory-transfer/import`, `/memory-transfer/export` (+ `/preview`) | Import / export native memory files. Send `dir` to read a folder on the server, or `files: [{file, content}]` with contents the client read; with `files` set, `dir` is only a label |
 
 ### Knowledge bases
 
@@ -185,7 +187,7 @@ Use `GET /workspaces` to check the execution folder before starting work. See [w
 
 ### Jobs, webhooks and channels
 
-For a project agent job, set `action.memory_digest` to `{"stale_days":30}` to check memory activity before scheduled reviews. ORC supplies the current project name and threshold to the worker. Omit this field for an ordinary agent job. A manual run always requests a review.
+For a project agent job, set `action.memory_digest` to `{"stale_days":30}` to check memory activity before scheduled reviews. ORC uses the built-in `orc-assistant/memory-digest` agent profile unless you specify another profile. It supplies the current project name and threshold to the worker. Omit `memory_digest` for an ordinary agent job. A manual run always requests a review.
 
 For example, use this action on a local Git project with a configured Pi model. Select a model explicitly if the provider has no default.
 
@@ -195,7 +197,8 @@ For example, use this action on a local Git project with a configured Pi model. 
   "agent": "pi",
   "permissions": "read_only",
   "mcp": "meta",
-  "prompt": "Read the memory-digest skill with skill_read and follow it exactly.",
+  "profile": "orc-assistant/memory-digest",
+  "prompt": "Review this project's memories and report the results.",
   "memory_digest": { "stale_days": 30, "native_mode": "learn" }
 }
 ```
@@ -394,10 +397,10 @@ All endpoints use the authenticated `/api/factory` prefix. See
 | --- | --- |
 | `GET /flows`, `GET /flows/{id}` | Browse by optional `project_id` or read a revision. |
 | `POST /drafts`, `GET /drafts/{id}` | Preview a definition with `project_id`, optional edit `flow_id` and `revision`, or `copy_from`. Retrieve changes and current validation errors. |
-| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. No dispatch occurs. |
+| `POST /drafts/{id}/simulate` | Supply `outcomes` as arrays in visit order and optional `input`. The trace includes `executions` used and `loops` with the estimated base cost, retry allowance and remaining budget at entry. No dispatch occurs. |
 | `POST /drafts/{id}/save` | Save the reviewed draft. Preview again after a revision conflict. |
 | `POST /runs` | Supply `project_id`, `flow_id` and a unique `key` per start. Optional `revision`, `input`, `task_id` and `budget` with `seconds` and `tokens`. Reusing the key returns the original run. |
-| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. |
+| `GET /runs`, `GET /runs/{id}` | Filter by project, task or flow ID using `project_id`, `task_id` or `flow_id`. Read a run with its steps, evidence, linked tasks and budget usage. Loop steps can include `loop` with the gate, first visit, zero-based index, retry number and known total. |
 | `POST /runs/{id}/answer` | Send a human decision with `step_id` and `outcome`. Reconciling an uncertain effect also requires a verified `summary`. |
 | `POST /runs/{id}/cancel` | Cancel an active run and its children. |
 | `POST /events` | Supply `project_id`, `flow_id`, delivery `key`, `event`, `correlation` and optional `payload`. Duplicate and unmatched events return `accepted: false`. |

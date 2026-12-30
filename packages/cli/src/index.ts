@@ -14,6 +14,7 @@ import { flowCommand } from "./commands/flow.js";
 import { jobCommand } from "./commands/job.js";
 import { kbCommand, kbParserWorkerCommand } from "./commands/kb.js";
 import { memCommand } from "./commands/mem.js";
+import { openCommand } from "./commands/open.js";
 import { padCommand } from "./commands/pad.js";
 import { projectCommand } from "./commands/project.js";
 import { rulesCommand } from "./commands/rules.js";
@@ -22,6 +23,7 @@ import { sessionCommand } from "./commands/session.js";
 import { skillCommand } from "./commands/skill.js";
 import { statusCommand } from "./commands/status.js";
 import { taskCommand } from "./commands/task.js";
+import { exportCommand, importCommand } from "./commands/transfer.js";
 
 type GlobalOpts = {
   db?: string;
@@ -68,10 +70,14 @@ const program = new Command()
   });
 
 program.addCommand(taskCommand());
+program.addCommand(exportCommand());
+program.addCommand(importCommand());
 program.addCommand(attentionCommand());
 program.addCommand(rulesCommand());
 program.addCommand(projectCommand());
 program.addCommand(memCommand());
+program.addCommand(openCommand("open"));
+program.addCommand(openCommand("."));
 program.addCommand(padCommand());
 program.addCommand(jobCommand());
 program.addCommand(sessionCommand());

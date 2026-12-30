@@ -22,7 +22,7 @@ export function ChatConversationInfo({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { config, changePermissions, changeSendMode, thread } = useChat();
+  const { config, changePermissions, changePreference, thread } = useChat();
   const preview = useDesktopPreview();
   const capabilities = useAgentCapabilities(config.agent, thread);
   return (
@@ -159,7 +159,9 @@ export function ChatConversationInfo({
             <ChatSendModeSelect
               config={config}
               thread={thread}
-              onChange={(next) => void changeSendMode(next.sendWhileRunning)}
+              onChange={(next) =>
+                void changePreference({ sendWhileRunning: next.sendWhileRunning })
+              }
             />
             <ChatAgentOptionsEditor key={`${config.agent}:${thread?.id ?? "new"}`} />
             <div className="text-sm">

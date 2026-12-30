@@ -98,6 +98,8 @@ cd packages/api && bun test src/__tests__/projects.test.ts  # one file
 
 Tests use real SQLite and real processes, not mocks of the code under test. A test cleans up its own temp folders, including on failure.
 
+A test that spawns an API server as a child process and only exercises its HTTP routes gives it `ORC_DB_PATH=:memory:`. A database file in a temp folder can stay locked by the exited child for a minute or more late in a full run on Windows, so the teardown cannot remove the folder within any hook timeout.
+
 ### Production port isolation
 
 Tests must never dial the production API port (the config default, `7700`). `setupTestApp` serves the app in-process, but outbound dialers — human-request waiters, built-in rule actions, spec discovery, MCP connections — resolve `ORC_API_BASE` and would otherwise fall back to that default. The `@orcai/api` and `@orcai/mcp` suites therefore preload an isolated base through their `bunfig.toml` (`src/__tests__/_api-isolation.ts`): a loopback probe that always answers 404 (api) or 503 (mcp), so these calls fail fast instead of retrying. A test that needs a live API sets `ORC_API_BASE` to its own fixture server and restores the previous value afterwards.

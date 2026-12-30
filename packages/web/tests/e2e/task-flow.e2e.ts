@@ -259,6 +259,69 @@ test.describe("touch review history", () => {
 });
 
 for (const width of [1440, 390]) {
+  test(`task graph follows a live parallel visit and preserves retry selection at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const task = await createTask(request, "Verify checkout on desktop and phone");
+    try {
+      const id = await seedReviewHistory(request, task.id);
+      const path = `/tasks/${task.id}/flow`;
+      const run = await apiGet<FlowRunResponse>(request, path);
+      const nodes = run.nodes.map((row, index) => {
+        if (index === 0) return { ...row, status: "running", outcome: null, summary: null };
+        if (index === 4) return { ...row, summary: `Evidence ${"a".repeat(80)}` };
+        return row;
+      });
+      await page.route(`**/api${path}*`, (route) =>
+        route.fulfill({
+          json: {
+            ...run,
+            nodes,
+            active: [
+              { nodeId: "review", attempt: 1 },
+              { nodeId: "sign_off", attempt: 1 },
+            ],
+          },
+        }),
+      );
+      await openTask(page, task.id);
+      const panel = page.getByTestId("flow-run-panel");
+      const review = panel.locator('[data-testid="flow-graph-node"][data-node-id="review"]');
+      await expect(review).toHaveAttribute("data-node-state", "active");
+      await review.click();
+      await expect(panel.getByTestId("flow-step-session")).toHaveAttribute(
+        "href",
+        new RegExp(`sessionView=${id}-visit-00`),
+      );
+      if (process.env.ORC_SCREENSHOT_DIR) {
+        await panel
+          .getByTestId("flow-graph")
+          .evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await captureLedger(page, `task-${width}`);
+      }
+      await panel.getByTestId("flow-expand").click();
+      const dialog = page.getByTestId("flow-fullscreen");
+      await expect(dialog.getByTestId("flow-step-session")).toBeVisible();
+      if (process.env.ORC_SCREENSHOT_DIR) await captureLedger(page, `full-task-${width}`);
+      await dialog.getByTestId("flow-log").click();
+      await dialog.getByTestId("flow-ledger-select").nth(4).click();
+      await expect(dialog.getByTestId("flow-step-inspector")).toContainText("Visit 2, retry 1");
+      await dialog.getByTestId("flow-collapse").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(panel.getByTestId("flow-step-session")).toHaveAttribute(
+        "href",
+        new RegExp(`sessionView=${id}-visit-04`),
+      );
+      await expect(panel.getByTestId("flow-step-inspector")).toContainText("Visit 2, retry 1");
+      expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(panel.getByTestId("flow-gate-form")).toBeVisible();
+    } finally {
+      await apiDelete(request, `/tasks/${task.id}`);
+    }
+  });
+
   test(`review history opens the recorded visit without resuming chat at ${width}px`, async ({
     page,
     request,
@@ -646,7 +709,13 @@ test.describe("Task flow from the new task dialog", () => {
       const workRow = page.locator('[data-testid="flow-ledger-row"][data-node-id="work"]');
       await expect(workRow).toHaveAttribute("data-node-status", "succeeded", { timeout: 30_000 });
       await expect(workRow).toHaveAttribute("data-node-outcome", "submitted");
-      await expect(workRow.getByTestId("flow-ledger-session-link")).toBeVisible();
+      const session = workRow.getByTestId("flow-ledger-session-link");
+      await expect(session).toBeVisible();
+      await page.locator('[data-testid="flow-graph-node"][data-node-id="work"]').click();
+      await expect(page.getByTestId("flow-step-session")).toHaveAttribute(
+        "href",
+        (await session.getAttribute("href")) ?? "missing",
+      );
       await expect(page.getByTestId("flow-gate-form")).toBeVisible();
       await expect(
         page.locator('[data-testid="flow-graph-node"][data-node-id="approve"]'),
@@ -699,4 +768,84 @@ test.describe("queued tasks on the board", () => {
       await apiDelete(request, `/tasks/${task.id}`);
     }
   });
+});
+
+for (const width of [1440, 390]) {
+  test(`task loop inspection follows each review at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const task = await createTask(request, "Approve both documentation passes");
+    try {
+      const definition = {
+        name: "two-passes",
+        entry: "next",
+        nodes: {
+          next: { kind: "gate", loop: { count: 2 } },
+          review: { kind: "human", prompt: "Accept this pass?", task_status: "review" },
+          done: { kind: "terminal", task_status: "done" },
+        },
+        edges: [
+          { from: "next", to: "review", when: { outcome: "body" } },
+          { from: "next", to: "done", when: { outcome: "done" } },
+          { from: "review", to: "next", when: { outcome: "approve" } },
+        ],
+      };
+      await apiPost(request, `/tasks/${task.id}/flow`, { definition, start: true });
+      await openTask(page, task.id);
+      const panel = page.getByTestId("flow-run-panel");
+      await expect(panel.getByTestId("loop-toggle")).toContainText("0/2 completed");
+      await pickOutcome(page, "approve");
+      await page.getByTestId("flow-gate-submit").click();
+      await expect(panel.getByTestId("loop-toggle")).toContainText("1/2 completed");
+      await panel.getByTestId("flow-expand").click();
+      const dialog = page.getByTestId("flow-fullscreen");
+      await dialog.getByTestId("loop-toggle").click();
+      await dialog.getByTestId("loop-visit").first().click();
+      await expect(dialog.getByTestId("flow-step-inspector")).toContainText("Visit 1");
+      await expect(dialog.getByTestId("flow-step-inspector")).toContainText("approve");
+      await captureLedger(page, `loop-task-${width}`);
+      await dialog.getByTestId("flow-collapse").click();
+      await pickOutcome(page, "approve");
+      await page.getByTestId("flow-gate-submit").click();
+      await expect(panel.getByTestId("loop-toggle")).toContainText("2/2 completed");
+    } finally {
+      await apiDelete(request, `/tasks/${task.id}`);
+    }
+  });
+}
+
+test("nested loop inspection counts outer passes independently of inner visits", async ({
+  page,
+  request,
+}) => {
+  const task = await createTask(request, "Verify repeated review");
+  try {
+    const definition = {
+      name: "two-rounds",
+      entry: "round",
+      nodes: {
+        round: { kind: "gate", loop: { count: 2 } },
+        each: { kind: "gate", loop: { count: 1 } },
+        review: { kind: "human", prompt: "Accept this pass?", task_status: "review" },
+        done: { kind: "terminal", task_status: "done" },
+      },
+      edges: [
+        { from: "round", to: "each", when: { outcome: "body" } },
+        { from: "round", to: "done", when: { outcome: "done" } },
+        { from: "each", to: "review", when: { outcome: "body" } },
+        { from: "each", to: "round", when: { outcome: "done" } },
+        { from: "review", to: "each", when: { outcome: "approve" } },
+      ],
+    };
+    await apiPost(request, `/tasks/${task.id}/flow`, { definition, start: true });
+    await openTask(page, task.id);
+    const outer = page.getByTestId("loop-toggle").filter({ hasText: "round" });
+    await expect(outer).toContainText("1 pending");
+    await pickOutcome(page, "approve");
+    await page.getByTestId("flow-gate-submit").click();
+    await expect(outer).toContainText("1/2 completed");
+    await expect(outer).not.toContainText("pending");
+    await expect(page.getByTestId("loop-toggle").filter({ hasText: "each" })).toHaveCount(2);
+  } finally {
+    await apiDelete(request, `/tasks/${task.id}`);
+  }
 });

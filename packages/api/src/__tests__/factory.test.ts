@@ -354,3 +354,115 @@ test("a flow gate asks in plain words and names its flow", async () => {
       .get(request?.id ?? ""),
   ).toEqual({ body: "Flow qa-review" });
 });
+
+test("collection subflows resume after restart without replaying a completed item", async () => {
+  const flow_id = await save({
+    name: "item-decision",
+    entry: "ask",
+    nodes: { ask: { kind: "human", prompt: "Accept?" }, done },
+    edges: [edge("ask", "done", "approve")],
+  });
+  const parent = await save({
+    name: "batch-decisions",
+    entry: "next",
+    nodes: {
+      next: { kind: "gate", loop: { for_each: "rows", max_parallel: 2, collect: "results" } },
+      sub: { kind: "subflow", flow_id },
+      done,
+    },
+    edges: [
+      edge("next", "sub", "body"),
+      edge("next", "done", "done"),
+      edge("sub", "next", "passed"),
+    ],
+  });
+  const rows = ["first", "second", "third"];
+  const run = await post("runs", {
+    project_id,
+    flow_id: parent,
+    key: "batch-decisions",
+    input: { rows },
+  });
+  const state = (id: string) =>
+    JSON.parse(
+      getSqlite()
+        .query<{ state: string }, [string]>("SELECT state FROM factory_runs WHERE id=?")
+        .get(id)?.state ?? "{}",
+    );
+  const children = async () =>
+    (await view(run.id)).steps
+      .filter((s) => s.node_id === "sub")
+      .sort((a, b) => a.attempt - b.attempt)
+      .map((s) => s.child_id);
+  async function approve(index: number) {
+    const id = (await children())[index];
+    if (!id) throw Error("missing child");
+    expect(state(id).vars.next_item).toBe(rows[index]);
+    expect(state(id).vars.rows).toBeUndefined();
+    await post(`runs/${id}/answer`, { step_id: (await view(id)).steps[0]?.id, outcome: "approve" });
+    await drainFactory();
+  }
+  await drainFactory();
+  expect(await children()).toHaveLength(2);
+  await approve(1);
+  const launched = await children();
+  expect(launched).toHaveLength(3);
+  expect(state(run.id).vars.results).toBeUndefined();
+  closeDb();
+  await drainFactory();
+  expect(await children()).toEqual(launched);
+  await approve(2);
+  await approve(0);
+  expect((await view(run.id)).status).toBe("completed");
+  expect(await children()).toEqual(launched);
+  expect(
+    state(run.id).vars.results.map(
+      (r: { vars: { sub_result: { next_item: string } } }) => r.vars.sub_result.next_item,
+    ),
+  ).toEqual(rows);
+});
+
+test("loop simulation estimates each invocation with no child runs or input echo", async () => {
+  const before = getSqlite().query("SELECT COUNT(*) AS n FROM factory_runs").get();
+  const draft = await post("drafts", {
+    project_id,
+    definition: {
+      name: "sample-batch",
+      entry: "round",
+      limits: { max_parallel: 2, max_node_executions: 24 },
+      nodes: {
+        round: { kind: "gate", loop: { count: { var: "rounds" } } },
+        next: { kind: "gate", loop: { for_each: "rows", max_parallel: 4, max_retries: 1 } },
+        check: { kind: "agent", prompt: "Inspect one item", outcomes: ["ok", "failed"] },
+        done,
+      },
+      edges: [
+        edge("round", "next", "body"),
+        edge("round", "done", "done"),
+        edge("next", "check", "body"),
+        edge("next", "round", "done"),
+        { from: "check", to: "next" },
+      ],
+    },
+  });
+  expect(draft.errors).toEqual([]);
+  const simulate = (rows: unknown, check: string[] = []) =>
+    post(`drafts/${draft.id}/simulate`, { input: { rows, rounds: 2 }, outcomes: { check } });
+  const trace = await simulate(["private-a", "private-b"], ["failed", "ok", "ok", "ok", "ok"]);
+  expect(trace.status).toBe("completed");
+  expect(trace.executions).toBe(14);
+  expect(JSON.stringify(trace)).not.toContain("private-");
+  expect(trace.loops).toEqual([
+    { gate: "round", total: 2, base: null, retries: 0, remaining: 24, parallel: 1 },
+    { gate: "next", total: 2, base: 5, retries: 2, remaining: 23, parallel: 2 },
+    { gate: "next", total: 2, base: 5, retries: 2, remaining: 16, parallel: 2 },
+  ]);
+  const empty = await simulate([]);
+  expect(empty.status).toBe("completed");
+  expect(empty.executions).toBe(5);
+  expect(empty.loops[1]).toMatchObject({ total: 0, base: 1, retries: 0 });
+  const invalid = await simulate("not an array");
+  expect(invalid.reason).toBe("invalid_loop_input:next");
+  expect(invalid.loops).toHaveLength(1);
+  expect(getSqlite().query("SELECT COUNT(*) AS n FROM factory_runs").get()).toEqual(before);
+});

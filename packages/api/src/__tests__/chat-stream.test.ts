@@ -356,6 +356,81 @@ describe("/chat/stream account switching", () => {
     return { threadId, runId, drain };
   }
 
+  test("Supervisor resumes the same session once and accepts the next reply", async () => {
+    const first = await app.request("/api/chat/stream", {
+      method: "POST",
+      headers: AUTH,
+      body: JSON.stringify({
+        agent: "codex",
+        supervisor: true,
+        messages: [{ role: "user", content: "I can run the requested tests if you like." }],
+      }),
+    });
+    const id = await threadOf(first);
+    const read = async () =>
+      (await (
+        await app.request(`/api/chat/threads/${id}`, { headers: AUTH })
+      ).json()) as ChatThread;
+    const until = Date.now() + 3000;
+    let state = await read();
+    while (state.messages.length < 4 && Date.now() < until) {
+      await Bun.sleep(20);
+      state = await read();
+    }
+    expect(
+      state.messages.map((m) => m.turn?.supervisor?.decision ?? m.automation ?? m.role),
+    ).toEqual(["user", "continue", "supervisor", "accept"]);
+    expect(state.turn?.origin).toBe("system");
+  });
+
+  test("yielding to a queued question keeps the assignment and finishes the worker turn", async () => {
+    const request = "Process twelve batches. Respond after 500ms.";
+    const post = (path: string, body?: string) =>
+      app.request(`/api/chat/${path}`, {
+        method: "POST",
+        headers: AUTH,
+        ...(body ? { body } : {}),
+      });
+    const first = await post("stream", streamBody(request, { agent: "codex", supervisor: true }));
+    const { threadId, runId, drain } = await readUntilThread(first);
+    expect((await post(`runs/${runId}/yield`)).status).toBe(200);
+    await drain();
+    const next = await post(
+      "stream",
+      streamBody("Did all checkout tests run?", { agent: "codex", threadId }),
+    );
+    await next.text();
+    const state = (await (
+      await app.request(`/api/chat/threads/${threadId}`, { headers: AUTH })
+    ).json()) as ChatThread;
+    expect(state.messages[1]?.turn?.outcome).toBe("completed");
+    expect(state.messages[2]?.content).toBe("Did all checkout tests run?");
+    expect(state.supervision?.request).toContain(request);
+  });
+
+  test("Supervisor respects explicit cancellation", async () => {
+    const first = await app.request("/api/chat/stream", {
+      method: "POST",
+      headers: AUTH,
+      body: JSON.stringify({
+        agent: "codex",
+        supervisor: true,
+        messages: [{ role: "user", content: "Respond after 3000ms" }],
+      }),
+    });
+    const { threadId, runId, drain } = await readUntilThread(first);
+    expect(
+      (await app.request(`/api/chat/runs/${runId}/cancel`, { method: "POST", headers: AUTH }))
+        .status,
+    ).toBe(200);
+    await drain();
+    const state = (await (
+      await app.request(`/api/chat/threads/${threadId}`, { headers: AUTH })
+    ).json()) as ChatThread;
+    expect(state.messages.at(-1)?.turn?.outcome).toBe("stopped");
+    expect(state.messages.at(-1)?.turn?.supervisor).toBeUndefined();
+  });
+
   test("replays bounded prior context after the native session is replaced", () => {
     const messages = Array.from({ length: 240 }, (_, index) => ({
       id: `m-${index}`,

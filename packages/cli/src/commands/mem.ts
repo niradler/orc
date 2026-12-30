@@ -1,5 +1,7 @@
-import { join, resolve } from "node:path";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { userHome } from "@orcai/core/home";
+import { listNativeMemorySources, memoryContentName, writeAtomic } from "@orcai/db/memory-transfer";
 import { createOrcClient } from "@orcai/sdk/client";
 import type { ApiResult, Memory, MemoryListSort, UpdateMemoryInput } from "@orcai/sdk/types";
 import { Command } from "commander";
@@ -257,8 +259,8 @@ export function memCommand() {
     )
     .option("-p, --project <name>", "Project name (defaults to the active project)")
     .action(async (opts: { project?: string }) => {
-      const { client, project } = await projectFrom(opts);
-      const data = unwrap(await client.memories.nativeSources(project.id));
+      const { project } = await projectFrom(opts);
+      const data = { sources: listNativeMemorySources(project.name) };
       if (isJson()) return jsonOut(data);
       if (data.sources.length === 0) return console.log("No native memory folders found.");
       for (const source of data.sources)
@@ -283,8 +285,10 @@ export function memCommand() {
         opts: { name?: string[]; all?: boolean; replace?: string[]; project?: string },
       ) => {
         const { client, project } = await projectFrom(opts);
-        const dir = await nativeDir(client, project, dirArg);
-        const preview = unwrap(await client.memories.previewImport(project.id, dir));
+        const dir = nativeDir(project, dirArg);
+        const preview = unwrap(
+          await client.memories.previewImport(project.id, readMemoryFiles(dir), dir),
+        );
         if (!opts.all && !opts.name && !opts.replace) {
           if (isJson()) return jsonOut(preview);
           console.log(preview.dir);
@@ -308,7 +312,9 @@ export function memCommand() {
           ...(replace.has(name) ? { replace: true } : {}),
         }));
         if (!items.length) fail("No new memories to import");
-        const result = unwrap(await client.memories.importNative(project.id, dir, items));
+        const result = unwrap(
+          await client.memories.importNative(project.id, readMemoryFiles(dir), items, dir),
+        );
         if (isJson()) return jsonOut(result);
         for (const name of result.imported) console.log(`Imported ${name}`);
         for (const name of result.replaced) console.log(`Replaced ${name}`);
@@ -341,8 +347,17 @@ export function memCommand() {
         },
       ) => {
         const { client, project } = await projectFrom(opts);
-        const dir = await nativeDir(client, project, dirArg);
-        const plan = unwrap(await client.memories.previewExport(project.id, dir, opts.name));
+        const dir = nativeDir(project, dirArg);
+        const index = memoryIndex(dir);
+        const plan = unwrap(
+          await client.memories.previewExport(
+            project.id,
+            readMemoryFiles(dir),
+            opts.name,
+            dir,
+            index.maintain,
+          ),
+        );
         if (opts.dryRun) {
           if (isJson()) return jsonOut(plan);
           console.log(plan.dir);
@@ -356,10 +371,17 @@ export function memCommand() {
           ? plan.memories.filter((item) => item.can_overwrite).map((item) => item.name)
           : opts.overwrite;
         const result = unwrap(
-          await client.memories.exportNative(project.id, dir, { names: opts.name, overwrite }),
+          await client.memories.exportNative(project.id, readMemoryFiles(dir), {
+            names: opts.name,
+            overwrite,
+            dir,
+            index: index.content,
+            maintain_index: index.maintain,
+          }),
         );
-        if (isJson()) return jsonOut(result);
-        for (const item of result.exported)
+        const written = writeMemoryExport(dir, result, overwrite ?? [], index);
+        if (isJson()) return jsonOut({ ...result, exported: written });
+        for (const item of written)
           console.log(
             `${item.replaced ? "Replaced" : "Exported"} ${item.name} -> ${item.file}${item.backup ? ` (backup ${item.backup})` : ""}`,
           );
@@ -394,15 +416,73 @@ function matchText(match: { name: string; level: string; score: number; where: s
   return `${match.level} to ${match.name} ${where} (${Math.round(match.score * 100)}%)`;
 }
 
+function readMemoryFiles(dir: string): Array<{ file: string; content: string }> {
+  if (!existsSync(dir)) return [];
+  const names = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .filter((name) => /\.md$/i.test(name) && name.toLowerCase() !== "memory.md")
+    .sort();
+  if (names.length > 256) fail("Folder has more than 256 memory files");
+  return names.map((file) => {
+    const path = join(dir, memoryContentName(file));
+    if (lstatSync(path).size > 65536) fail("Memory file exceeds 64 KiB");
+    return { file, content: readFileSync(path, "utf8") };
+  });
+}
+
+function memoryIndex(dir: string): { maintain: boolean; content: string | null } {
+  const index = join(dir, "MEMORY.md");
+  const claudeRoot = join(process.env.CLAUDE_CONFIG_DIR ?? join(userHome(), ".claude"), "projects");
+  const claude = basename(dir) === "memory" && dirname(dirname(dir)) === claudeRoot;
+  const exists = existsSync(index);
+  if (exists && !lstatSync(index).isFile()) fail("Expected a regular MEMORY.md file");
+  return { maintain: exists || claude, content: exists ? readFileSync(index, "utf8") : null };
+}
+
+function writeMemoryExport(
+  dir: string,
+  result: {
+    files?: Array<{ name: string; file: string; content: string; replaced: boolean }> | undefined;
+    index_content?: string | null | undefined;
+    index_updated?: boolean | undefined;
+  },
+  overwrite: string[],
+  index: ReturnType<typeof memoryIndex>,
+): Array<{ name: string; file: string; replaced: boolean; backup?: string }> {
+  mkdirSync(dir, { recursive: true });
+  const written = [];
+  for (const file of result.files ?? []) {
+    const path = join(dir, memoryContentName(file.file));
+    let backup: string | undefined;
+    if (file.replaced) {
+      if (!overwrite.includes(file.name) || !lstatSync(path).isFile())
+        fail("Unapproved memory replacement");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      backup = join(userHome(), ".orc", "memory-export-backups", stamp, basename(path));
+      mkdirSync(dirname(backup), { recursive: true });
+      copyFileSync(path, backup);
+    }
+    writeAtomic(path, file.content, !file.replaced);
+    written.push({
+      name: file.name,
+      file: path,
+      replaced: file.replaced,
+      ...(backup ? { backup } : {}),
+    });
+  }
+  if (result.index_content && index.maintain) {
+    if (memoryIndex(dir).content !== index.content) fail("MEMORY.md changed during export");
+    writeAtomic(join(dir, "MEMORY.md"), result.index_content, index.content === null);
+  }
+  return written;
+}
+
 /** The given folder, or the Claude memory folder matching the project. */
-async function nativeDir(
-  client: ReturnType<typeof createOrcClient>,
-  project: { id: string; name: string },
-  dir: string | undefined,
-): Promise<string> {
+function nativeDir(project: { id: string; name: string }, dir: string | undefined): string {
   if (dir) return resolve(dir.startsWith("~/") ? join(userHome(), dir.slice(2)) : dir);
   if (project.id === "@global") fail("Pass the folder explicitly for global imports");
-  const { sources } = unwrap(await client.memories.nativeSources(project.id));
+  const sources = listNativeMemorySources(project.name);
   const match = sources.find((source) => source.project_match);
   if (!match)
     fail(`No Claude memory folder matches project ${project.name}; pass the folder explicitly`);

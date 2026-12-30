@@ -219,6 +219,7 @@ test("simultaneous replies keep their text across tab switches without rewriting
   page,
 }) => {
   const first = fixtureThread(crypto.randomUUID(), "First stream");
+  first.config.supervisor = true;
   const second = fixtureThread(crypto.randomUUID(), "Second stream");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(
@@ -302,7 +303,9 @@ test("simultaneous replies keep their text across tab switches without rewriting
     mimeType: "text/plain",
     buffer: Buffer.from("next draft"),
   });
+  const yielded = page.waitForResponse(`**/api/chat/runs/${first.id}/yield`);
   await refused.fulfill({ status: 409, json: { error: "Queue instead" } });
+  expect((await yielded).ok()).toBe(true);
   await expect(page.getByTestId("chat-queued-message")).toHaveCount(1);
   await expect(page.getByTestId("chat-attachments")).toContainText("next.txt");
   await page.getByTestId("chat-remove-attachment").click();
@@ -319,6 +322,33 @@ test("simultaneous replies keep their text across tab switches without rewriting
   await expect(input).toHaveValue("Retry in the first tab");
   await select(second.title);
   await expect(input).toHaveValue("");
+});
+
+test("Enter steers a live Goal chat when the worker supports it", async ({ page, request }) => {
+  await request.patch("/api/settings", {
+    headers: { Authorization: `Bearer ${API_SECRET}` },
+    data: { chat: ChatSettingsSchema.parse({ agent: "codex", model: "" }) },
+  });
+  const thread = fixtureThread(crypto.randomUUID(), "Steer with Goal");
+  thread.config.supervisor = true;
+  await installInterjectionFixture(page, thread, "steer");
+  await gotoView(page, "tasks");
+  await page.goto("/tasks?chat=open");
+  const panel = page.getByTestId("chat-panel").filter({ visible: true });
+  const input = panel.getByTestId("chat-input");
+  await input.fill("Implement the change");
+  await panel.getByTestId("goal-enable").click();
+  await panel.getByTestId("chat-send-button").click();
+  await expect(
+    panel.getByTestId("chat-message-content").filter({ hasText: "Part one." }),
+  ).toBeVisible();
+  await expect(panel.getByTestId("goal-status")).toBeVisible();
+  await input.fill("Focus on tests");
+  await input.press("Enter");
+  await expect
+    .poll(async () => (await transcript(page)).map((entry) => entry.text).join(" | "))
+    .toContain("Part one. | Focus on tests");
+  await expect(panel.getByTestId("chat-message-queue")).toHaveCount(0);
 });
 
 for (const width of [390, 1440]) {

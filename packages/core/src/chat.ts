@@ -121,6 +121,141 @@ export function chatAnswerText(question: ChatQuestion, answers: Record<string, s
     })
     .join("\n");
 }
+export function supportsSessionGoal(
+  agent: string,
+  thread?: ChatThread | null,
+  workspace?: ChatWorkspace,
+) {
+  return (
+    !(thread ? thread.host : workspace?.host) &&
+    !thread?.assistant &&
+    !thread?.spawnedBy &&
+    (agent === "codex" || agent === "claude")
+  );
+}
+
+export function isSessionGoalCommand(input: string) {
+  return /^\/goal(?:\s|$)/.test(input.trimStart());
+}
+
+// Keep the profile ID and saved settings stable for existing conversations.
+export const SUPERVISOR_PROFILE = "orc-assistant/supervisor";
+export const SupervisorOptionsSchema = z.strictObject({
+  profile: z.string().trim().min(1).max(200).default(SUPERVISOR_PROFILE),
+  watchChecks: z.boolean().default(false),
+  instructions: z.string().trim().max(2000).default(""),
+  model: z.enum(["auto", "terra", "luna", "mini", "nano", "haiku"]).default("auto"),
+  limit: z.number().int().min(0).max(10).optional(),
+  messagesPerStop: z.number().int().min(1).max(10).optional(),
+  maxStops: z.number().int().min(1).max(10).optional(),
+});
+export type SupervisorOptions = z.infer<typeof SupervisorOptionsSchema>;
+export function goalBudget(options?: SupervisorOptions) {
+  // Older chats saved one total cap (zero meant unlimited). Keep it until the user edits the limits.
+  if (
+    options?.limit !== undefined &&
+    options.maxStops === undefined &&
+    options.messagesPerStop === undefined
+  )
+    return { messagesPerStop: options.limit, maxStops: 1, legacy: true };
+  return {
+    messagesPerStop: options?.messagesPerStop ?? 8,
+    maxStops: options?.maxStops ?? 5,
+    legacy: false,
+  };
+}
+
+export const SupervisorAssessmentSchema = z.object({
+  status: z.enum(["open", "met", "blocked", "excluded"]),
+  evidence: z.string().trim().min(1).max(240),
+});
+export const SupervisorCriteriaSchema = z.array(z.string().trim().min(1).max(180)).max(5);
+export const SupervisorStateSchema = z.object({
+  goalMessageId: z.string().optional(),
+  checklist: z
+    .array(SupervisorAssessmentSchema.extend({ requirement: z.string().max(180) }))
+    .max(5)
+    .optional(),
+  request: z.string().max(3000),
+  questions: z.array(z.string().max(400)).max(10),
+  stops: z.number().int().nonnegative().optional(),
+  stopMessages: z.number().int().nonnegative().optional(),
+  followUps: z.number().int().nonnegative().optional(),
+  withoutProgress: z.number().int().nonnegative().optional(),
+  history: z
+    .array(
+      z.object({
+        messageId: z.string().optional(),
+        question: z.string().max(400).optional(),
+        answer: z.string().max(600),
+        decision: z.string(),
+        remaining: z.string().max(600).optional(),
+      }),
+    )
+    .max(11)
+    .optional(),
+  watch: z
+    .object({ id: z.string(), url: z.string(), head: z.string(), expiresAt: z.number().optional() })
+    .optional(),
+  progress: z.string().max(600).optional(),
+  remaining: z.string().max(600).optional(),
+  guidance: z.string().max(500).optional(),
+  evidence: z.array(z.string().max(256)).max(12).optional(),
+  links: z.array(z.string().max(350)).max(6).optional(),
+  work: z
+    .object({
+      checkedAt: z.number(),
+      tasks: z
+        .array(
+          z.object({ id: z.string(), title: z.string(), status: z.string(), progress: z.number() }),
+        )
+        .max(3),
+      goals: z
+        .array(
+          z.object({
+            id: z.string(),
+            taskId: z.string(),
+            objective: z.string(),
+            status: z.string(),
+            iteration: z.number(),
+            limit: z.number(),
+            lastExit: z.number().nullable(),
+            haltReason: z.string().optional(),
+          }),
+        )
+        .max(3),
+      pulls: z
+        .array(
+          z.object({
+            url: z.string(),
+            title: z.string().optional(),
+            state: z.string(),
+            head: z.string().optional(),
+            ci: z.string().optional(),
+            decision: z.string().nullable().optional(),
+            feedbackCount: z.number().optional(),
+          }),
+        )
+        .max(3),
+      issues: z.array(z.string()).max(3),
+    })
+    .optional(),
+  status: z.enum([
+    "monitoring",
+    "accept",
+    "blocked",
+    "stalled",
+    "limit",
+    "unavailable",
+    "paused",
+    "waiting",
+  ]),
+  costUsd: z.number().nonnegative(),
+  unpriced: z.boolean(),
+  calls: z.number().int().nonnegative(),
+});
+export type SupervisorState = z.infer<typeof SupervisorStateSchema>;
+
 export const ChatSettingsSchema = z
   .object({
     providerId: z
@@ -148,6 +283,8 @@ export const ChatSettingsSchema = z
     permissionMode: ChatPermissionModeSchema.optional(),
     // What Enter/Send does while a response is running: join the live turn where the
     // backend accepts steering, or hold the message for the next turn.
+    supervisor: z.boolean().optional(),
+    supervisorOptions: SupervisorOptionsSchema.optional(),
     sendWhileRunning: z.enum(["steer", "queue"]).default("steer"),
     agentOptions: ChatAgentOptionsMapSchema.default({}),
     mcp: z.enum(["orc", "native"]).default("orc"),
@@ -662,6 +799,21 @@ export const ChatTurnSchema = z.object({
   outcome: z.enum(["completed", "stopped", "failed", "interrupted"]).optional(),
   error: z.string().max(2000).optional(),
   idleCompaction: CompactionContextSchema.optional(),
+  supervisor: z
+    .object({
+      decision: z.enum([
+        "accept",
+        "continue",
+        "blocked",
+        "stalled",
+        "limit",
+        "unavailable",
+        "waiting",
+      ]),
+      model: z.string().optional(),
+      costUsd: z.number().nonnegative().optional(),
+    })
+    .optional(),
   // Frozen at turn end so a finished turn's token figure does not keep drifting
   // as the session records later requests.
   usage: z
@@ -678,7 +830,7 @@ export type ChatTurn = z.infer<typeof ChatTurnSchema>;
 export const ChatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(["user", "assistant"]),
-  automation: z.enum(["idle_compaction", "handoff"]).optional(),
+  automation: z.enum(["idle_compaction", "handoff", "supervisor"]).optional(),
   content: z.string(),
   timestamp: z.number(),
   turn: ChatTurnSchema.optional(),
@@ -991,6 +1143,7 @@ export const ChatAssistantSchema = z.object({
 export type ChatAssistant = z.infer<typeof ChatAssistantSchema>;
 
 export const ChatThreadSchema = z.object({
+  supervision: SupervisorStateSchema.optional(),
   id: z.string().uuid(),
   title: z.string(),
   config: ChatSettingsSchema,

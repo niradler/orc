@@ -55,6 +55,37 @@ test("should watch a missing resource directory and its later file changes", asy
   }
 }, 10_000);
 
+test("resource directories created in the registration turn each get a live watch", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orc-registration-"));
+  const stops: Array<() => void> = [];
+  const targets = Array.from({ length: 12 }, (_, i) => join(root, String(i), "skills"));
+  const changed = new Set<string>();
+  const updated = new Set<string>();
+  try {
+    for (const [i, target] of targets.entries()) {
+      mkdirSync(join(root, String(i)));
+      stops.push(
+        watchResourcePath(target, () => {
+          if (changed.has(target)) {
+            updated.add(target);
+            return;
+          }
+          changed.add(target);
+          // A subscriber may write immediately in response to discovery.
+          writeFileSync(join(target, "SKILL.md"), "Second");
+        }),
+      );
+      mkdirSync(target);
+      writeFileSync(join(target, "SKILL.md"), "First");
+    }
+    await waitForChange(() => changed.size, targets.length - 1);
+    await waitForChange(() => updated.size, targets.length - 1);
+  } finally {
+    for (const stop of stops) stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 10000);
+
 test("should detect local process exit", async () => {
   const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 800)"], {
     stdout: "ignore",
@@ -302,11 +333,15 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     await observeCheckout(LOCAL_HOST, plain);
     // Checkouts observed by earlier suites reopen here and report ready asynchronously.
     const before = await waitForQuiet(() => files);
+    writeFileSync(join(plain, "deep", "direct-child.txt"), "x");
     writeFileSync(join(plain, "deep", "nested", "ignored.txt"), "x");
     await Bun.sleep(400);
     expect(files).toBe(before);
     writeFileSync(join(plain, "top.txt"), "x");
     await waitForChange(() => files, before);
+    const beforeNewDirectory = await waitForQuiet(() => files);
+    mkdirSync(join(plain, "visible"));
+    await waitForChange(() => files, beforeNewDirectory);
     const nested = join(repo, ".orc", "worktrees", "feature");
     mkdirSync(nested, { recursive: true });
     expect(Bun.spawnSync(["git", "init", "-q", nested]).exitCode).toBe(0);
@@ -350,3 +385,43 @@ test("should watch a plain folder shallowly and a Git work tree recursively", as
     rmSync(repo, { recursive: true, force: true });
   }
 }, 15_000);
+
+test.skipIf(process.platform === "linux")(
+  "should keep the event loop responsive while watching and releasing a large checkout",
+  async () => {
+    setupTestApp();
+    const repo = mkdtempSync(join(tmpdir(), "orc-large-watch-"));
+    for (let index = 0; index < 1000; index++)
+      mkdirSync(join(repo, `package-${index % 20}`, `folder-${index}`), { recursive: true });
+    expect(Bun.spawnSync(["git", "init", "-q", repo]).exitCode).toBe(0);
+    let files = 0;
+    const unsubscribe = changes.subscribe((change) => {
+      if (change.resources.includes("files")) files++;
+    });
+    let last = performance.now();
+    let longest = 0;
+    const heartbeat = setInterval(() => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+    }, 5);
+    let release = retainChangeSources();
+    try {
+      await observeCheckout(LOCAL_HOST, repo);
+      const before = await waitForQuiet(() => files);
+      writeFileSync(join(repo, "package-19", "folder-999", "seen.txt"), "x");
+      await waitForChange(() => files, before);
+      release();
+      await Bun.sleep(50);
+      release = retainChangeSources();
+      expect(longest).toBeLessThan(250);
+    } finally {
+      release();
+      clearInterval(heartbeat);
+      unsubscribe();
+      teardownTestApp();
+      rmSync(repo, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);

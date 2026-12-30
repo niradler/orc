@@ -852,12 +852,26 @@ test("factory preview blocks invalid and stale saves and links a frozen run", as
       .getByTestId("attention-open-flow")
       .click();
     await expect(page).toHaveURL(new RegExp(`/flows/runs/${run.id}\\?step=${run.steps[0].id}`));
+    const graphObserver = await page.context().newPage();
+    await graphObserver.goto(`/flows/runs/${run.id}`);
+    await graphObserver.getByTestId("flow-expand").click();
+    const nodes = graphObserver.getByTestId("flow-fullscreen").getByTestId("flow-graph-node");
+    await expect(nodes.filter({ hasText: "review" })).toHaveAttribute(
+      "data-node-state",
+      "awaiting_human",
+    );
     await page.getByTestId("factory-outcome").selectOption("request_changes");
     await page.getByTestId("factory-answer").click();
     await page.getByTestId("confirm-dialog-confirm").click();
     await expect(page.getByTestId("factory-status")).toHaveText("completed");
     await expect(progress).toHaveAttribute("data-flow-status", "completed");
     await expect(progress).toContainText("Changes requested");
+    await expect(nodes.filter({ hasText: "review" })).toHaveAttribute(
+      "data-node-state",
+      "succeeded",
+    );
+    await expect(nodes.filter({ hasText: "done" })).toHaveAttribute("data-node-state", "succeeded");
+    await graphObserver.close();
     await observer.close();
     await page.goto(`/flows/runs/${run.id}?step=${run.steps[0].id}`);
     await expect(page.getByTestId("factory-stage-detail")).toContainText("request_changes");
@@ -2180,3 +2194,174 @@ test("a chat diagram draws once and keeps the page width steady while the chat r
   expect(probe.widths).toEqual([1272, 1276, 1280]);
   await expect(diagram).toBeVisible();
 });
+
+for (const [width, theme] of [
+  [1440, "dark"],
+  [390, "dark"],
+  [390, "light"],
+  [1440, "light"],
+] as const) {
+  test(`saved loop inspection and sample simulation at ${width}px in ${theme}`, async ({
+    page,
+    request,
+  }, info) => {
+    test.setTimeout(45000);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.addInitScript((value) => localStorage.setItem("orc_theme", value), theme);
+    const { id: project_id } = await apiPost<{ id: string }>(request, "/projects", {
+      name: tid("handbook"),
+    });
+    const draft = (definition: unknown) =>
+      apiPost<{ id: string; flow_id: string; errors: string[] }>(request, "/factory/drafts", {
+        project_id,
+        definition,
+      });
+    const save = (id: string) => apiPost(request, `/factory/drafts/${id}/save`, {});
+    const capture = async (name: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      const file = `loop-${name}-${width}-${theme}.png`;
+      await page.screenshot({
+        path: process.env.ORC_SCREENSHOT_DIR
+          ? `${process.env.ORC_SCREENSHOT_DIR}/${file}`
+          : info.outputPath(file),
+      });
+    };
+    try {
+      const done = { kind: "terminal" };
+      const child = await draft({
+        name: "read-section",
+        entry: "read",
+        nodes: { read: { kind: "human", prompt: "Accept this section?" }, done },
+        edges: [{ from: "read", to: "done", when: { outcome: "approve" } }],
+      });
+      await save(child.id);
+      const plan = await draft({
+        name: "review-handbook",
+        entry: "sections",
+        nodes: {
+          sections: {
+            kind: "gate",
+            loop: { for_each: "chapters", max_parallel: 2, max_retries: 1, collect: "reviews" },
+          },
+          review: { kind: "subflow", flow_id: child.flow_id },
+          done,
+        },
+        edges: [
+          { from: "sections", to: "review", when: { outcome: "body" } },
+          { from: "sections", to: "done", when: { outcome: "done" } },
+          { from: "review", to: "sections", when: { outcome: "passed" } },
+        ],
+      });
+      expect(plan.errors).toEqual([]);
+      const spec = {
+        root: "preview",
+        elements: { preview: { type: "FlowPreview", props: { draftId: plan.id } } },
+      };
+      await mockApi(
+        page,
+        [],
+        `\`\`\`orc-ui\n${JSON.stringify(spec)}\n\`\`\``,
+        "Review handbook chapters in pairs.",
+        project_id,
+      );
+      await page.goto(`/tasks?chat=full&chatThread=${THREAD}`);
+      await expect(page.getByTestId("loop-summary")).toContainText("Up to 2 in parallel");
+      await expect(page.getByTestId("loop-summary")).toContainText("1 retry per item");
+      await page.getByTestId("flow-expand").click();
+      const full = page.getByTestId("flow-fullscreen");
+      await expect(full.getByTestId("loop-summary")).toContainText("For each item in chapters");
+      await capture("draft");
+      await full.getByTestId("flow-collapse").click();
+      await page.getByTestId("flow-simulate").click();
+      const input = page.getByTestId("loop-input");
+      const apply = page.getByTestId("loop-apply");
+      const estimate = page.getByTestId("loop-estimate");
+      await expect(estimate).toContainText("7 loop executions + up to 3 retries");
+      const help = page.getByTestId("loop-input-help");
+      const content = page.getByTestId("loop-input-help-content");
+      if (width === 390) await help.click();
+      else {
+        await help.hover();
+        await expect(content).toBeVisible();
+        await page.mouse.move(0, 0);
+        await help.focus();
+      }
+      await expect(content).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(content).toBeHidden();
+      await input.fill("[");
+      await apply.click();
+      await expect(page.getByTestId("flow-simulation")).toContainText("Enter a JSON object");
+      await input.fill(JSON.stringify({ chapters: Array(12).fill(1) }));
+      await apply.click();
+      await expect(estimate).toContainText("Loop exceeds");
+      await input.fill('{"chapters":["Setup","Usage"]}');
+      await apply.click();
+      await expect(estimate).toContainText("5 loop executions + up to 2 retries");
+      await page
+        .getByTestId("flow-simulation")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await capture("simulation");
+      for (let i = 0; i < 2; i++) {
+        await page.getByTestId("flow-simulate-outcome").filter({ hasText: "passed" }).click();
+        await expect(page.getByTestId("flow-simulation-path")).toContainText(
+          i === 0 ? "review → review" : "done",
+        );
+      }
+      await expect(page.getByTestId("flow-simulation-result")).toContainText("completed");
+      await save(plan.id);
+      const run = await apiPost<FactoryRun>(request, "/factory/runs", {
+        project_id,
+        flow_id: plan.flow_id,
+        key: tid("loop"),
+        input: { chapters: ["Setup", "Usage", "Examples"] },
+      });
+      await page.goto(`/flows/runs/${run.id}`);
+      const toggle = page.getByTestId("loop-toggle");
+      await expect(toggle).toContainText("0/3 completed");
+      await toggle.click();
+      const visits = page.getByTestId("loop-visit");
+      await expect(visits).toHaveCount(2);
+      async function childAt(attempt: number) {
+        const read = async () =>
+          (await apiGet<FactoryRun>(request, `/factory/runs/${run.id}`)).steps.find(
+            (step) => step.node_id === "review" && step.attempt === attempt,
+          )?.child_id;
+        await expect.poll(read).toBeTruthy();
+        return apiGet<FactoryRun>(request, `/factory/runs/${await read()}`);
+      }
+      const approve = async (attempt: number) => {
+        const child = await childAt(attempt);
+        await apiPost(request, `/factory/runs/${child.id}/answer`, {
+          step_id: child.steps[0]?.id,
+          outcome: "approve",
+        });
+      };
+      await apiPost(request, `/factory/runs/${(await childAt(2)).id}/cancel`, {});
+      await expect(visits).toHaveCount(3);
+      await expect(toggle).toContainText("1 retrying");
+      await approve(1);
+      await expect(toggle).toContainText("1/3 completed");
+      await expect(visits).toHaveCount(4);
+      await visits.filter({ hasText: "retry 1" }).click();
+      await expect(page.getByTestId("factory-visit").first()).toContainText("Visit 3");
+      await expect(page.getByTestId("factory-child").first()).toContainText((await childAt(3)).id);
+      await page
+        .getByTestId("loop-progress")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.mouse.move(0, 0);
+      await capture("live");
+      await approve(4);
+      await approve(3);
+      await expect(toggle).toContainText("3/3 completed");
+      await page.reload();
+      await expect(toggle).toContainText("3/3 completed");
+      await toggle.click();
+      await expect(visits).toHaveCount(4);
+    } finally {
+      await apiDelete(request, `/projects/${project_id}?ttl_days=0`);
+    }
+  });
+}
