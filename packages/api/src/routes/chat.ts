@@ -5889,7 +5889,7 @@ function mockWorkerReply(input: string, state?: Supervision) {
     (state?.request === "Defer checkout three times." && count < 3)
   )
     return offer;
-  if (state?.request.startsWith("Process twelve batches."))
+  if (state?.request.startsWith("Process twelve batches"))
     return count < 12 ? `Completed batch ${count + 1}.` : "All batches verified.";
   if (state?.request === "Blocked checkout." && count)
     return "Access to checkout requires a user decision.";

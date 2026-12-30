@@ -4,6 +4,7 @@ import {
   type ChatMessage,
   type ChatThread,
   type ChatTurn,
+  goalBudget,
   SUPERVISOR_PROFILE,
   SupervisorOptionsSchema,
   type SupervisorState,
@@ -322,14 +323,19 @@ function mockResponse(
     };
   if (answer === "Access to checkout requires a user decision.")
     return { ...usage, decision: "blocked", remaining: answer };
-  if (answer.startsWith("Completed batch "))
+  if (answer.startsWith("Completed batch ")) {
+    const count = state.followUps ?? 0;
     return {
       ...usage,
       decision: "continue",
       advanced: true,
+      resolvedPrevious:
+        state.request.includes("distinct gaps") ||
+        (state.request === "Process twelve batches." && count % 3 === 0),
       progress: answer,
-      question: `Verify batch ${state.questions.length + 1} and process the next outstanding batch.`,
+      question: `Verify batch ${count + 1} and process the next outstanding batch.`,
     };
+  }
   if (answer.startsWith("CI result:"))
     return { ...usage, decision: "continue", question: "Verify the failed checkout checks." };
   if (answer === "The checkout suite still needs to run.")
@@ -369,6 +375,9 @@ export async function prepareSupervision(
       state.request = combined;
       state.goalMessageId = previous.goalMessageId;
       state.evidence = previous.evidence;
+      state.followUps = previous.followUps ?? previous.questions.length;
+      state.stops = previous.stops;
+      state.stopMessages = previous.stopMessages;
       state.progress = previous.progress;
       state.checklist = previous.checklist;
     }
@@ -447,13 +456,20 @@ async function decideStop(
   chain.progress = review.progress ?? chain.progress;
   chain.remaining = review.remaining ?? (decision === "accept" ? "" : chain.remaining);
   const record = { decision, model, costUsd };
-  const limit = thread.config.supervisorOptions?.limit;
   if (decision === "accept" || decision === "blocked") return { record };
-  if (limit && count >= limit) return { record: { ...record, decision: "limit" } };
   if (decision === "waiting")
     return review.pending ? { record, pending: review.pending } : { record };
 
-  // Count unsuccessful interventions, not the initial answer or a CI notification.
+  const budget = goalBudget(thread.config.supervisorOptions);
+  // Advancing part of the same work must not refill its message budget.
+  const newStop =
+    count === 0 || (!budget.legacy && (chain.watch || (advanced && review.resolvedPrevious)));
+  const stops = (chain.stops ?? (count ? 1 : 0)) + (newStop ? 1 : 0);
+  const stopMessages = newStop ? 1 : (chain.stopMessages ?? count) + 1;
+  if (stops > budget.maxStops || (budget.messagesPerStop && stopMessages > budget.messagesPerStop))
+    return { record: { ...record, decision: "limit" } };
+
+  // Count unsuccessful prompts, not the initial answer or a CI notification.
   const misses = advanced ? 0 : (chain.withoutProgress ?? 0) + (count && !chain.watch ? 1 : 0);
   chain.withoutProgress = misses;
   const action = review.question;
@@ -464,7 +480,13 @@ async function decideStop(
   }
   return {
     record,
-    next: { ...chain, followUps: count + 1, questions: [...chain.questions, action].slice(-10) },
+    next: {
+      ...chain,
+      stops,
+      stopMessages,
+      followUps: count + 1,
+      questions: [...chain.questions, action].slice(-10),
+    },
   };
 }
 

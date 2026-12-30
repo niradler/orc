@@ -1111,6 +1111,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -1199,8 +1201,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -1979,6 +1982,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -2067,8 +2072,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -2614,6 +2620,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -2702,8 +2710,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -3183,6 +3192,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -3271,8 +3282,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -3804,6 +3816,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -3892,8 +3906,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -4432,6 +4447,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -4520,8 +4537,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -5007,6 +5025,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -5095,8 +5115,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -5897,6 +5918,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -5985,8 +6008,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -6532,8 +6556,9 @@ export interface paths {
                              * @enum {string}
                              */
                             model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                            /** @default 0 */
                             limit?: number;
+                            messagesPerStop?: number;
+                            maxStops?: number;
                         };
                     };
                 };
@@ -6556,6 +6581,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -6644,8 +6671,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -7341,6 +7369,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -7429,8 +7459,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -7965,6 +7996,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -8053,8 +8086,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -8772,8 +8806,9 @@ export interface paths {
                              * @enum {string}
                              */
                             model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                            /** @default 0 */
                             limit?: number;
+                            messagesPerStop?: number;
+                            maxStops?: number;
                         };
                         confirmBusy?: boolean;
                         agentOptions?: {
@@ -15224,8 +15259,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -15409,8 +15445,9 @@ export interface paths {
                                  * @enum {string}
                                  */
                                 model?: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                /** @default 0 */
                                 limit?: number;
+                                messagesPerStop?: number;
+                                maxStops?: number;
                             };
                             /**
                              * @default steer
@@ -15584,8 +15621,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -23690,6 +23728,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -23778,8 +23818,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer
@@ -24296,6 +24337,8 @@ export interface paths {
                                 }[];
                                 request: string;
                                 questions: string[];
+                                stops?: number;
+                                stopMessages?: number;
                                 followUps?: number;
                                 withoutProgress?: number;
                                 history?: {
@@ -24384,8 +24427,9 @@ export interface paths {
                                      * @enum {string}
                                      */
                                     model: "auto" | "terra" | "luna" | "mini" | "nano" | "haiku";
-                                    /** @default 0 */
-                                    limit: number;
+                                    limit?: number;
+                                    messagesPerStop?: number;
+                                    maxStops?: number;
                                 };
                                 /**
                                  * @default steer

@@ -20,12 +20,17 @@ afterAll(() => {
   else process.env.ORC_E2E_CHAT_MOCK = previous;
 });
 
-async function send(content: string, threadId?: string, limit?: number) {
+async function send(
+  content: string,
+  threadId?: string,
+  limit?: number,
+  budget?: { messagesPerStop: number; maxStops: number },
+) {
   const res = await req(app, "POST", "/chat/stream", {
     agent: "codex",
     threadId,
     supervisor: true,
-    supervisorOptions: { limit, watchChecks: true, instructions: "Verify checkout." },
+    supervisorOptions: { limit, ...budget, watchChecks: true, instructions: "Verify checkout." },
     messages: [{ role: "user", content }],
   });
   expect(res.status).toBe(200);
@@ -60,6 +65,7 @@ test("a completion question carries the assignment across compaction without rew
   expect(chat.supervision?.request).toContain(question);
   expect(chat.messages.at(-2)?.content).toBe(question);
   expect(chat.supervision?.questions).toEqual([]);
+  expect(chat.supervision).toMatchObject({ stops: 1, stopMessages: 1, followUps: 1 });
   await send("Cancel checkout. Only explain invoices.", id);
   expect((await final(id)).supervision?.request).toBe("Cancel checkout. Only explain invoices.");
 });
@@ -79,6 +85,11 @@ test("Supervisor retains its assignment over compaction and enforces the saved l
     (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisorOptions: { limit: 11 } }))
       .status,
   ).toBe(400);
+  for (const supervisorOptions of [{ maxStops: 0 }, { messagesPerStop: 11 }]) {
+    expect(
+      (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisorOptions })).status,
+    ).toBe(400);
+  }
   await send("/compact", id);
   expect((await read(id)).supervision).toEqual(chat.supervision);
 });
@@ -124,9 +135,61 @@ test("Supervisor stops after four ineffective interventions or a concrete blocke
   expect(blocked.supervision).toMatchObject({ status: "blocked", followUps: 1 });
 });
 
+test("Goal caps prompts for the same unresolved gap at eight", async () => {
+  const partial = await final(await send("Process twelve batches without closing a gap."));
+  expect(partial.supervision).toMatchObject({
+    status: "limit",
+    followUps: 8,
+    stops: 1,
+    stopMessages: 8,
+  });
+});
+
+test("Goal caps distinct interventions at five", async () => {
+  const different = await final(await send("Process twelve batches as distinct gaps."));
+  expect(different.supervision).toMatchObject({
+    status: "limit",
+    followUps: 5,
+    stops: 5,
+    stopMessages: 1,
+  });
+});
+
+test("Goal resets the message counter only on a new gap and accepts the last reply", async () => {
+  const mixed = await final(
+    await send("Process twelve batches.", undefined, undefined, {
+      messagesPerStop: 3,
+      maxStops: 2,
+    }),
+  );
+  expect(mixed.supervision).toMatchObject({
+    status: "limit",
+    followUps: 6,
+    stops: 2,
+    stopMessages: 3,
+  });
+  const finalReply = await final(
+    await send("Run checkout and report failures.", undefined, undefined, {
+      messagesPerStop: 2,
+      maxStops: 1,
+    }),
+  );
+  expect(finalReply.supervision).toMatchObject({
+    status: "accept",
+    followUps: 2,
+    stops: 1,
+    stopMessages: 2,
+  });
+});
+
 test("Supervisor continues while progress advances with bounded memory and checks the last allowed reply", async () => {
   const chat = await final(await send("Process twelve batches."));
-  expect(chat.supervision).toMatchObject({ status: "accept", followUps: 12 });
+  expect(chat.supervision).toMatchObject({
+    status: "accept",
+    followUps: 12,
+    stops: 4,
+    stopMessages: 3,
+  });
   expect(chat.supervision?.questions).toHaveLength(10);
   expect(chat.supervision?.history).toHaveLength(11);
   const last = await final(await send("Run the checkout tests.", undefined, 1));

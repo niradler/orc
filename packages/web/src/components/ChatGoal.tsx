@@ -1,5 +1,6 @@
 import type { SupervisorState } from "@orcai/core/chat";
 import {
+  goalBudget,
   SUPERVISOR_PROFILE,
   type SupervisorOptions,
   SupervisorOptionsSchema,
@@ -145,6 +146,7 @@ function GoalEditor({ close }: { close: () => void }) {
   const dirty =
     JSON.stringify(draft) !==
     JSON.stringify(SupervisorOptionsSchema.parse(config.supervisorOptions ?? {}));
+  const budget = goalBudget(draft);
   const models =
     config.agent === "claude" ? ["auto", "haiku"] : ["auto", "terra", "luna", "mini", "nano"];
   return (
@@ -198,26 +200,33 @@ function GoalEditor({ close }: { close: () => void }) {
           Clear goal
         </button>
       )}
-      <div className="border-t border-border pt-2 font-medium">Review options</div>
-      <label className="block">
-        Profile
-        <select
-          className={field}
-          data-testid="goal-profile"
-          value={draft.profile}
-          onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
-        >
-          <option value={SUPERVISOR_PROFILE}>Goal reviewer</option>
-          {profiles.data?.agents
-            .filter((item) => item.source === "user")
-            .map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-        </select>
-      </label>
+      <div className="flex items-center gap-1 border-t border-border pt-1 font-medium">
+        Review options
+        <HelpPopover label="Goal limits" testId="goal-limits-help">
+          Each automatic prompt counts as one message. A new stop counts when the prior gap is
+          resolved and another needs work. Goal stops early for completion, a blocker or stalled
+          progress.
+        </HelpPopover>
+      </div>
       <div className="grid grid-cols-2 gap-2">
+        <label className="block">
+          Profile
+          <select
+            className={field}
+            data-testid="goal-profile"
+            value={draft.profile}
+            onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
+          >
+            <option value={SUPERVISOR_PROFILE}>Goal reviewer</option>
+            {profiles.data?.agents
+              .filter((item) => item.source === "user")
+              .map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+          </select>
+        </label>
         <label>
           Reviewer model
           <select
@@ -235,21 +244,37 @@ function GoalEditor({ close }: { close: () => void }) {
             ))}
           </select>
         </label>
-        <label>
-          Max follow-ups
-          <select
-            className={field}
-            data-testid="goal-limit"
-            value={draft.limit}
-            onChange={(e) => setDraft({ ...draft, limit: Number(e.target.value) })}
-          >
-            <option value={0}>Until done</option>
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((limit) => (
-              <option key={limit}>{limit}</option>
-            ))}
-          </select>
-        </label>
+        {(["messagesPerStop", "maxStops"] as const).map((key) => (
+          <label key={key}>
+            {key === "messagesPerStop" ? "Messages per stop" : "Stops per goal"}
+            <select
+              className={field}
+              data-testid={key === "messagesPerStop" ? "goal-limit" : "goal-stops"}
+              value={budget[key]}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  limit: undefined,
+                  messagesPerStop: budget.messagesPerStop || goalBudget().messagesPerStop,
+                  maxStops: budget.maxStops,
+                  [key]: Number(e.target.value),
+                })
+              }
+            >
+              {!budget[key] && <option value={0}>Until done</option>}
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+        ))}
       </div>
+      {budget.legacy && (
+        <p className="text-xs text-muted-foreground">
+          Saved total limit · {budget.messagesPerStop || "Until done"}. Changing either limit
+          switches to per-stop limits.
+        </p>
+      )}
       <label className="block">
         Custom review prompt
         <textarea
@@ -299,7 +324,9 @@ function GoalStatus({ edit }: { edit: () => void }) {
   const now = useNow(30000);
   const work = state?.work;
   const count = state?.followUps ?? state?.questions.length ?? 0;
-  const limit = config.supervisorOptions?.limit;
+  const budget = goalBudget(config.supervisorOptions);
+  const stops = state?.stops ?? (count ? 1 : 0);
+  const messages = state?.stopMessages ?? count;
   const counts = work
     ? [
         [work.tasks.length, "task"],
@@ -351,11 +378,11 @@ function GoalStatus({ edit }: { edit: () => void }) {
           </span>
           <span>
             · {status} ·{" "}
-            {limit
-              ? `${count}/${limit}`
-              : count
-                ? `${count} follow-up${count === 1 ? "" : "s"}`
-                : "Until done"}
+            {budget.legacy
+              ? budget.messagesPerStop
+                ? `${count}/${budget.messagesPerStop} prompts`
+                : `${count} prompts`
+              : `${stops}/${budget.maxStops} stops · ${messages}/${budget.messagesPerStop} msgs`}
           </span>
           <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
         </button>

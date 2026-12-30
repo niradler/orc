@@ -153,17 +153,25 @@ for (const width of [390, 1440]) {
     await expect(page.getByTestId("goal-profile").locator("option:checked")).toHaveText(
       "Goal reviewer",
     );
-    await expect(page.getByTestId("goal-limit")).toHaveValue("0");
+    await expect(page.getByTestId("goal-limit")).toHaveValue("8");
+    await expect(page.getByTestId("goal-stops")).toHaveValue("5");
+    await page.screenshot({ path: testInfo.outputPath(`defaults-${width}.png`) });
+    const limitsHelp = page.getByTestId("goal-limits-help");
+    if (width === 390) await limitsHelp.click();
+    else await limitsHelp.hover();
+    await expect(page.getByTestId("goal-limits-help-content")).toContainText("automatic prompt");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("goal-stops").selectOption("3");
     await page.getByTestId("goal-limit").selectOption("2");
     await page.getByTestId("goal-instructions").fill("Verify the checkout total.");
     await page.screenshot({ path: testInfo.outputPath(`prompt-${width}.png`) });
     await page.getByTestId("goal-save").click();
     await expect(page.getByTestId("goal-save")).toBeDisabled();
     await page.keyboard.press("Escape");
-    await expect(badge).toContainText("0/2");
+    await expect(badge).toContainText("0/3 stops · 0/2 msgs");
     await send.click();
     await expect(badge).toContainText("Complete");
-    await expect(badge).toContainText("1/2");
+    await expect(badge).toContainText("1/3 stops · 1/2 msgs");
     const id = new URL(page.url()).searchParams.get("chatThread");
     await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
       const response = await route.fetch();
@@ -189,7 +197,7 @@ for (const width of [390, 1440]) {
     });
     await page.reload();
     await expect(badge).toContainText("Goal");
-    await expect(badge).toContainText("1/2");
+    await expect(badge).toContainText("1/3 stops · 1/2 msgs");
     await badge.click();
     await expect(panel.getByTestId("goal-details")).toContainText("All 12 passed");
     await expect(panel.getByTestId("goal-work")).toContainText("Pass mobile checks");

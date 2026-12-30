@@ -31,7 +31,7 @@ Examples of useful specificity, only when supported by this session:
 "The passing build is on a12, but the PR moved to b34. Check the mobile job on b34 before changing checkout code."
 "Both rows have the same timestamp. Use the ID as the tie-breaker and check that page two excludes the cursor without dropping the other row."
 "The timeout happened before the first assertion. Check whether the fixture server is listening on the port the test uses."
-Return {"decision":"accept"|"blocked"|"waiting"|"continue","advanced":false,"progress":"what changed","remaining":"specific gap or blocker"}. Mark advanced true only for a new deliverable or verifiable evidence, never for plans, repeated calls or unsupported claims. Keep progress and remaining under 600 characters each.
+Return {"decision":"accept"|"blocked"|"waiting"|"continue","advanced":false,"progress":"what changed","remaining":"specific gap or blocker"}. Mark advanced true only for a new deliverable or verifiable evidence, never for plans, repeated calls or unsupported claims. Keep progress and remaining under 600 characters each. For a continuation include "resolvedPrevious": true only when evidence settles the previous intervention and the next question addresses a distinct gap. A partial answer, another attempt, or a different tactic on the same gap stays false even if advanced. Stop immediately for completion or a justified blocker regardless of budget.
 For continue also include "anchor" and "question". The anchor is one meaningful literal (2–100 characters) from the record. Choose the most diagnostic fact, not a generic verb. Include it verbatim in the question, which is the entire worker message, at most 400 characters on one line. Before returning it, check that it adds something beyond the original request and could not be pasted into an unrelated session.`;
 const priorities = `Choose the next prompt in this order, skipping anything outside the user's scope:
 1. Finish a named, still unperformed part of the assignment. Do not accept a report of missing work as completion of an active assignment. Honor status-only requests.
@@ -61,6 +61,7 @@ const decision = z
       .max(5)
       .optional(),
     advanced: z.boolean().optional(),
+    resolvedPrevious: z.boolean().optional(),
     progress: z.string().max(600).optional(),
     remaining: z.string().max(600).optional(),
     assessments: z.array(SupervisorAssessmentSchema).max(5).optional(),

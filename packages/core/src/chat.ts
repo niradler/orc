@@ -145,9 +145,26 @@ export const SupervisorOptionsSchema = z.strictObject({
   watchChecks: z.boolean().default(false),
   instructions: z.string().trim().max(2000).default(""),
   model: z.enum(["auto", "terra", "luna", "mini", "nano", "haiku"]).default("auto"),
-  limit: z.number().int().min(0).max(10).default(0),
+  limit: z.number().int().min(0).max(10).optional(),
+  messagesPerStop: z.number().int().min(1).max(10).optional(),
+  maxStops: z.number().int().min(1).max(10).optional(),
 });
 export type SupervisorOptions = z.infer<typeof SupervisorOptionsSchema>;
+export function goalBudget(options?: SupervisorOptions) {
+  // Older chats saved one total cap (zero meant unlimited). Keep it until the user edits the limits.
+  if (
+    options?.limit !== undefined &&
+    options.maxStops === undefined &&
+    options.messagesPerStop === undefined
+  )
+    return { messagesPerStop: options.limit, maxStops: 1, legacy: true };
+  return {
+    messagesPerStop: options?.messagesPerStop ?? 8,
+    maxStops: options?.maxStops ?? 5,
+    legacy: false,
+  };
+}
+
 export const SupervisorAssessmentSchema = z.object({
   status: z.enum(["open", "met", "blocked", "excluded"]),
   evidence: z.string().trim().min(1).max(240),
@@ -161,6 +178,8 @@ export const SupervisorStateSchema = z.object({
     .optional(),
   request: z.string().max(3000),
   questions: z.array(z.string().max(400)).max(10),
+  stops: z.number().int().nonnegative().optional(),
+  stopMessages: z.number().int().nonnegative().optional(),
   followUps: z.number().int().nonnegative().optional(),
   withoutProgress: z.number().int().nonnegative().optional(),
   history: z
