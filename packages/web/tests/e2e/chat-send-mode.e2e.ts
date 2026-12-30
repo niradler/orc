@@ -150,6 +150,8 @@ for (const width of [390, 1440]) {
     await expect(badge).toContainText("Goal");
     await expect(badge).toContainText("Ready");
     await panel.getByTestId("goal-settings").click();
+    await expect(page.getByTestId("goal-profile")).toHaveCount(0);
+    await page.getByTestId("goal-options").click();
     await expect(page.getByTestId("goal-profile").locator("option:checked")).toHaveText(
       "Supervisor",
     );
@@ -168,10 +170,12 @@ for (const width of [390, 1440]) {
     await page.getByTestId("goal-save").click();
     await expect(page.getByTestId("goal-save")).toBeDisabled();
     await page.keyboard.press("Escape");
-    await expect(badge).toContainText("0/3 stops · 0/2 msgs");
+    await badge.click();
+    await expect(panel.getByTestId("goal-budget")).toContainText("0/3 stops · 0/2 messages");
+    await badge.click();
     await send.click();
     await expect(badge).toContainText("Complete");
-    await expect(badge).toContainText("1/3 stops · 1/2 msgs");
+    await expect(badge).toContainText("1/1 met");
     const id = new URL(page.url()).searchParams.get("chatThread");
     await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
       const response = await route.fetch();
@@ -197,9 +201,11 @@ for (const width of [390, 1440]) {
     });
     await page.reload();
     await expect(badge).toContainText("Goal");
-    await expect(badge).toContainText("1/3 stops · 1/2 msgs");
+    await expect(badge).toContainText("1/1 met");
     await badge.click();
+    await expect(panel.getByTestId("goal-budget")).toContainText("1/3 stops · 1/2 messages");
     await expect(panel.getByTestId("goal-details")).toContainText("All 12 passed");
+    await panel.getByTestId("goal-work").locator("summary").click();
     await expect(panel.getByTestId("goal-work")).toContainText("Pass mobile checks");
     await expect(panel.getByTestId("goal-work").getByRole("link").last()).toHaveAttribute(
       "href",
@@ -275,6 +281,7 @@ for (const width of [390, 1440]) {
     await expect(badge).toContainText("Complete");
     await expect(input).toHaveValue("Keep this draft");
     await badge.click();
+    await panel.getByTestId("goal-request").locator("summary").click();
     await expect(panel.getByTestId("goal-details")).toContainText("UPDATED");
     await page.screenshot({ path: testInfo.outputPath(`goal-${width}.png`) });
     await panel.getByTestId("goal-clear").click();
@@ -332,5 +339,43 @@ for (const width of [390, 1440]) {
     await panel.getByTestId("goal-status").click();
     await expect(panel.getByTestId("goal-details")).toContainText("Last follow-up");
     await page.screenshot({ path: testInfo.outputPath("follow-up.png") });
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`Goal exposes a blocker and keeps controls reachable at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 760 });
+    const panel = page.getByTestId("chat-panel").filter({ visible: true });
+    await panel.getByTestId("chat-input").fill("/goal Blocked checkout.");
+    await panel.getByTestId("chat-send-button").click();
+    const status = panel.getByTestId("goal-status");
+    await expect(status).toContainText("Needs input");
+    const id = new URL(page.url()).searchParams.get("chatThread");
+    await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
+      const response = await route.fetch();
+      const thread = await response.json();
+      thread.supervision.request = "Verify checkout totals and test refunds. ".repeat(40);
+      await route.fulfill({ response, json: thread });
+    });
+    await page.reload();
+    await expect(panel.getByTestId("goal-summary")).toContainText("requires a user decision");
+    await page.screenshot({ path: testInfo.outputPath("blocked.png") });
+    await status.click();
+    await expect(panel.getByTestId("goal-details")).toContainText("Why it stopped");
+    await panel.getByTestId("goal-request").locator("summary").click();
+    const scroll = panel.getByTestId("goal-scroll");
+    expect(
+      await scroll.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        return el.scrollTop > 0 && el.scrollWidth <= el.clientWidth;
+      }),
+    ).toBe(true);
+    await expect(panel.getByTestId("goal-clear")).toBeInViewport();
+    await expect(panel.getByTestId("goal-pause")).toBeInViewport();
+    await panel.getByTestId("goal-settings").click();
+    await expect(page.getByTestId("goal-model")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("editor.png") });
   });
 }

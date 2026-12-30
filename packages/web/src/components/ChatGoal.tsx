@@ -7,7 +7,16 @@ import {
 } from "@orcai/core/chat";
 import { githubIssueWebUrl, githubPullReference } from "@orcai/core/github-sync";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Shield, ShieldCheck } from "lucide-react";
+import {
+  ChevronDown,
+  Circle,
+  CircleAlert,
+  CircleCheck,
+  Clock3,
+  Shield,
+  SlidersHorizontal,
+  Target,
+} from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/api/client";
@@ -56,9 +65,12 @@ function EnableGoal({ edit }: { edit: () => void }) {
 function LinkedWork({ work }: { work: NonNullable<SupervisorState["work"]> }) {
   if (!work.tasks.length && !work.pulls.length && !work.issues.length) return null;
   return (
-    <div data-testid="goal-work" className="my-1 border-y border-border py-1">
-      <p>
-        Linked work ·{" "}
+    <details data-testid="goal-work">
+      <summary className="cursor-pointer text-foreground">
+        Linked work ({work.tasks.length + work.pulls.length + work.issues.length})
+      </summary>
+      <p className="text-xs">
+        Checked at{" "}
         {new Date(work.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
       </p>
       {work.tasks.map((task) => (
@@ -116,7 +128,7 @@ function LinkedWork({ work }: { work: NonNullable<SupervisorState["work"]> }) {
           </a>
         </p>
       ))}
-    </div>
+    </details>
   );
 }
 
@@ -138,7 +150,12 @@ function GoalEditor({ close }: { close: () => void }) {
   const [condition, setCondition] = useState(initial);
   const goal = condition.trim();
 
-  const profiles = useQuery({ queryKey: ["agents"], queryFn: api.agents.list });
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const profiles = useQuery({
+    enabled: optionsOpen,
+    queryKey: ["agents"],
+    queryFn: api.agents.list,
+  });
   const [draft, setDraft] = useState<SupervisorOptions>(() =>
     SupervisorOptionsSchema.parse(config.supervisorOptions ?? {}),
   );
@@ -154,6 +171,7 @@ function GoalEditor({ close }: { close: () => void }) {
       <label className="block">
         Done when
         <textarea
+          placeholder="Describe the outcome and how to verify it"
           data-testid="goal-condition"
           className={`${field} mt-1 min-h-20 py-1`}
           maxLength={3000}
@@ -163,157 +181,213 @@ function GoalEditor({ close }: { close: () => void }) {
       </label>
       <button
         type="button"
-        data-testid="goal-start"
-        className="min-h-11 sm:min-h-8 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50"
-        disabled={!ready || !goal || goal.startsWith("/") || goal.length > 3000 || saving}
-        onClick={async () => {
-          setSaving(true);
-          if (
-            dirty &&
-            !(await changePreference({ supervisorOptions: SupervisorOptionsSchema.parse(draft) }))
-          ) {
-            setSaving(false);
-            return;
-          }
-          await sendGoal(
-            thread?.supervision && !config.supervisor && goal === initial ? "resume" : goal,
-          );
-          if (!thread?.supervision && !files.length && goal === initial)
-            setMessage((current) => (current === message ? "" : current));
-          close();
-        }}
+        aria-expanded={optionsOpen}
+        data-testid="goal-options"
+        onClick={() => setOptionsOpen(!optionsOpen)}
+        className="flex min-h-11 w-full items-center gap-2 text-sm hover:text-foreground"
       >
-        {streaming
-          ? "Queue goal"
-          : thread?.supervision && !config.supervisor && goal === initial
-            ? "Resume goal"
-            : "Send goal"}
+        <SlidersHorizontal size={15} /> Supervisor settings
+        <span className="ml-auto text-muted-foreground capitalize">{draft.model}</span>
+        <ChevronDown size={15} className={optionsOpen ? "rotate-180" : ""} />
       </button>
-      {thread?.supervision && !config.supervisor && !streaming && (
+      {optionsOpen && (
+        <div className="space-y-2 text-sm">
+          <div className="flex items-center gap-1 border-t border-border pt-1 font-medium">
+            Limits and model
+            <HelpPopover label="Goal limits" testId="goal-limits-help">
+              Each automatic prompt counts as one message. A new stop counts when the prior gap is
+              resolved and another needs work. Goal stops early for completion, a blocker or stalled
+              progress. Only the worker can run commands.
+            </HelpPopover>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              Profile
+              <select
+                className={field}
+                data-testid="goal-profile"
+                value={draft.profile}
+                onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
+              >
+                <option value={SUPERVISOR_PROFILE}>Supervisor</option>
+                {profiles.data?.agents
+                  .filter((item) => item.source === "user")
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Supervisor model
+              <select
+                data-testid="goal-model"
+                className={field}
+                value={draft.model}
+                onChange={(e) =>
+                  setDraft({ ...draft, model: e.target.value as SupervisorOptions["model"] })
+                }
+              >
+                {models.map((m) => (
+                  <option value={m} key={m}>
+                    {m === "auto" ? "Auto · low cost" : m[0]?.toUpperCase() + m.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(["messagesPerStop", "maxStops"] as const).map((key) => (
+              <label key={key}>
+                {key === "messagesPerStop" ? "Messages per stop" : "Stops per goal"}
+                <select
+                  className={field}
+                  data-testid={key === "messagesPerStop" ? "goal-limit" : "goal-stops"}
+                  value={budget[key]}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      limit: undefined,
+                      messagesPerStop: budget.messagesPerStop || goalBudget().messagesPerStop,
+                      maxStops: budget.maxStops,
+                      [key]: Number(e.target.value),
+                    })
+                  }
+                >
+                  {!budget[key] && <option value={0}>Until done</option>}
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          {budget.legacy && (
+            <p className="text-xs text-muted-foreground">
+              Saved total limit · {budget.messagesPerStop || "Until done"}. Changing either limit
+              switches to per-stop limits.
+            </p>
+          )}
+          <label className="block">
+            Custom review prompt
+            <textarea
+              data-testid="goal-instructions"
+              className={`${field} py-2`}
+              rows={3}
+              maxLength={2000}
+              placeholder="Require evidence for each failing test."
+              value={draft.instructions}
+              onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+            />
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              data-testid="goal-watch"
+              checked={!!draft.watchChecks}
+              onChange={(event) => setDraft({ ...draft, watchChecks: event.target.checked })}
+            />
+            Resume after linked PR checks
+          </label>
+          <button
+            type="button"
+            className="min-h-11 sm:min-h-8 rounded-md border border-border px-3 text-foreground disabled:opacity-50"
+            data-testid="goal-save"
+            disabled={!dirty || saving}
+            onClick={async () => {
+              setSaving(true);
+              await changePreference({ supervisorOptions: SupervisorOptionsSchema.parse(draft) });
+              setSaving(false);
+            }}
+          >
+            Save settings only
+          </button>
+        </div>
+      )}
+      <div className="flex flex-row-reverse items-center justify-between border-t border-border pt-3">
         <button
           type="button"
-          className="ml-3 min-h-11 sm:min-h-8"
+          data-testid="goal-start"
+          className="min-h-11 sm:min-h-8 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50"
+          disabled={!ready || !goal || goal.startsWith("/") || goal.length > 3000 || saving}
           onClick={async () => {
-            if (await changePreference({ clearGoal: true })) close();
+            setSaving(true);
+            if (
+              dirty &&
+              !(await changePreference({ supervisorOptions: SupervisorOptionsSchema.parse(draft) }))
+            ) {
+              setSaving(false);
+              return;
+            }
+            await sendGoal(
+              thread?.supervision && !config.supervisor && goal === initial ? "resume" : goal,
+            );
+            if (!thread?.supervision && !files.length && goal === initial)
+              setMessage((current) => (current === message ? "" : current));
+            close();
           }}
         >
-          Clear goal
+          {streaming
+            ? "Queue goal"
+            : thread?.supervision && !config.supervisor && goal === initial
+              ? "Resume goal"
+              : "Send goal"}
         </button>
-      )}
-      <div className="flex items-center gap-1 border-t border-border pt-1 font-medium">
-        Review options
-        <HelpPopover label="Goal limits" testId="goal-limits-help">
-          Each automatic prompt counts as one message. A new stop counts when the prior gap is
-          resolved and another needs work. Goal stops early for completion, a blocker or stalled
-          progress.
-        </HelpPopover>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="block">
-          Profile
-          <select
-            className={field}
-            data-testid="goal-profile"
-            value={draft.profile}
-            onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
+        {thread?.supervision && !config.supervisor && !streaming && (
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-destructive min-h-11 sm:min-h-8"
+            onClick={async () => {
+              if (await changePreference({ clearGoal: true })) close();
+            }}
           >
-            <option value={SUPERVISOR_PROFILE}>Supervisor</option>
-            {profiles.data?.agents
-              .filter((item) => item.source === "user")
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Supervisor model
-          <select
-            data-testid="goal-model"
-            className={field}
-            value={draft.model}
-            onChange={(e) =>
-              setDraft({ ...draft, model: e.target.value as SupervisorOptions["model"] })
-            }
-          >
-            {models.map((m) => (
-              <option value={m} key={m}>
-                {m === "auto" ? "Auto · low cost" : m[0]?.toUpperCase() + m.slice(1)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {(["messagesPerStop", "maxStops"] as const).map((key) => (
-          <label key={key}>
-            {key === "messagesPerStop" ? "Messages per stop" : "Stops per goal"}
-            <select
-              className={field}
-              data-testid={key === "messagesPerStop" ? "goal-limit" : "goal-stops"}
-              value={budget[key]}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  limit: undefined,
-                  messagesPerStop: budget.messagesPerStop || goalBudget().messagesPerStop,
-                  maxStops: budget.maxStops,
-                  [key]: Number(e.target.value),
-                })
-              }
-            >
-              {!budget[key] && <option value={0}>Until done</option>}
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </label>
-        ))}
+            Clear goal
+          </button>
+        )}
       </div>
-      {budget.legacy && (
-        <p className="text-xs text-muted-foreground">
-          Saved total limit · {budget.messagesPerStop || "Until done"}. Changing either limit
-          switches to per-stop limits.
-        </p>
-      )}
-      <label className="block">
-        Custom review prompt
-        <textarea
-          data-testid="goal-instructions"
-          className={`${field} py-2`}
-          rows={3}
-          maxLength={2000}
-          placeholder="Require evidence for each failing test."
-          value={draft.instructions}
-          onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
-        />
-      </label>
-      <p className="text-xs text-muted-foreground">
-        Supervisor tools · Off. ORC provides linked work and tool outcomes. Only the worker can run
-        commands.
-      </p>
-      <label className="flex min-h-11 items-center gap-2">
-        <input
-          type="checkbox"
-          data-testid="goal-watch"
-          checked={!!draft.watchChecks}
-          onChange={(event) => setDraft({ ...draft, watchChecks: event.target.checked })}
-        />
-        Resume after linked PR checks
-      </label>
-      <button
-        type="button"
-        className="min-h-11 sm:min-h-8 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50"
-        data-testid="goal-save"
-        disabled={!dirty || saving}
-        onClick={async () => {
-          setSaving(true);
-          await changePreference({ supervisorOptions: SupervisorOptionsSchema.parse(draft) });
-          setSaving(false);
-        }}
-      >
-        Save review options
-      </button>
     </div>
+  );
+}
+
+function GoalPlan({
+  items,
+  met,
+  total,
+}: {
+  items: NonNullable<SupervisorState["checklist"]>;
+  met: number;
+  total: number;
+}) {
+  return (
+    <details data-testid="goal-checklist" className="my-1">
+      <summary className="cursor-pointer text-foreground">
+        Plan · {met}/{total} met
+      </summary>
+      {items.map((item) => (
+        <div key={item.requirement} className="flex gap-2 py-1.5">
+          {item.status === "met" ? (
+            <CircleCheck size={15} className="mt-0.5 shrink-0 text-success" />
+          ) : item.status === "blocked" ? (
+            <CircleAlert size={15} className="mt-0.5 shrink-0 text-warning" />
+          ) : (
+            <Circle size={15} className="mt-0.5 shrink-0" />
+          )}
+          <div className="min-w-0">
+            <p className="text-foreground">{item.requirement}</p>
+            <p>
+              {
+                {
+                  met: "Met",
+                  open: "Open",
+                  blocked: "Blocked",
+                  excluded: "Out of scope",
+                }[item.status]
+              }{" "}
+              · {item.evidence}
+            </p>
+          </div>
+        </div>
+      ))}
+    </details>
   );
 }
 
@@ -327,17 +401,6 @@ function GoalStatus({ edit }: { edit: () => void }) {
   const budget = goalBudget(config.supervisorOptions);
   const stops = state?.stops ?? (count ? 1 : 0);
   const messages = state?.stopMessages ?? count;
-  const counts = work
-    ? [
-        [work.tasks.length, "task"],
-        [work.goals.length, "goal"],
-        [work.pulls.length, "PR"],
-        [work.issues.length, "issue"],
-      ]
-        .filter(([n]) => n)
-        .map(([n, label]) => `${n} ${label}${n === 1 ? "" : "s"}`)
-        .join(" · ")
-    : "";
   const last = activity[activity.length - 1];
   const phase = last?.type === "status" ? last.text : "";
   const status = !state
@@ -362,28 +425,63 @@ function GoalStatus({ edit }: { edit: () => void }) {
           paused: "Paused",
           unavailable: "Unavailable",
         }[state.status];
+  const done = !streaming && state?.status === "accept";
+  const attention =
+    !streaming && state && ["blocked", "stalled", "limit", "unavailable"].includes(state.status);
+  const Icon = done
+    ? CircleCheck
+    : attention
+      ? CircleAlert
+      : state?.status === "waiting"
+        ? Clock3
+        : Target;
+  const checklist = state?.checklist ?? [];
+  const total = checklist.filter((item) => item.status !== "excluded").length;
+  const met = checklist.filter((item) => item.status === "met").length;
+  const question = state?.questions[state.questions.length - 1];
+  const reason = state?.remaining || checklist.find((item) => item.status === "blocked")?.evidence;
+  const summary = attention
+    ? reason ||
+      (state.status === "unavailable"
+        ? "Check the supervisor model and provider."
+        : state.status === "limit"
+          ? "The follow-up budget is exhausted."
+          : "The worker made no further progress.")
+    : done
+      ? state?.progress || state?.request
+      : question || reason || state?.request;
+  const budgetText = budget.legacy
+    ? budget.messagesPerStop
+      ? `${count}/${budget.messagesPerStop} prompts`
+      : `${count} prompts`
+    : `${stops}/${budget.maxStops} stops · ${messages}/${budget.messagesPerStop} messages`;
   return (
     <div className="mx-auto w-full max-w-(--chat-width) px-1 text-xs text-muted-foreground">
       <div className="flex items-center justify-between gap-2">
         <button
-          className="flex min-h-11 sm:min-h-8 items-center flex-wrap gap-x-1.5 hover:text-foreground"
+          className="flex min-h-11 sm:min-h-8 min-w-0 items-center gap-2 hover:text-foreground"
           type="button"
           data-testid="goal-status"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
-          <span className="inline-flex items-center gap-1 font-medium text-foreground">
-            <ShieldCheck size={15} className="text-success" aria-hidden />
-            Goal
+          <Icon
+            size={16}
+            aria-hidden
+            className={done ? "text-success" : attention ? "text-warning" : "text-foreground"}
+          />
+          <span className="font-medium text-foreground">Goal</span>
+          <span
+            aria-live="polite"
+            className={attention ? "text-warning" : done ? "text-success" : ""}
+          >
+            {status}
           </span>
-          <span>
-            · {status} ·{" "}
-            {budget.legacy
-              ? budget.messagesPerStop
-                ? `${count}/${budget.messagesPerStop} prompts`
-                : `${count} prompts`
-              : `${stops}/${budget.maxStops} stops · ${messages}/${budget.messagesPerStop} msgs`}
-          </span>
+          {total > 0 && (
+            <span className="tabular-nums">
+              {met}/{total} met
+            </span>
+          )}
           <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
         </button>
         <button
@@ -395,82 +493,96 @@ function GoalStatus({ edit }: { edit: () => void }) {
           Edit goal
         </button>
       </div>
-      {!expanded && state && (
-        <p data-testid="goal-summary" className="truncate pb-1">
-          {state.remaining || state.request}
+      {!expanded && summary && (
+        <p
+          data-testid="goal-summary"
+          className={
+            attention ? "line-clamp-3 pb-1 text-foreground wrap-anywhere" : "truncate pb-1"
+          }
+        >
+          {question && !attention && !done && (
+            <span className="text-foreground">Last follow-up · </span>
+          )}
+          {summary}
         </p>
       )}
-      {counts && !expanded && <p className="pb-1">{counts}</p>}
       {expanded && (
-        <div data-testid="goal-details">
-          <div className="max-h-[min(35dvh,16rem)] overflow-y-auto pb-1 wrap-break-word">
+        <div data-testid="goal-details" className="border-t border-border">
+          <div
+            data-testid="goal-scroll"
+            className="max-h-[min(35dvh,18rem)] overflow-y-auto overscroll-contain py-2 pr-1 space-y-2 text-sm wrap-anywhere [&_summary]:py-2 sm:[&_summary]:py-1"
+          >
             {state && (
               <>
-                <p className="text-foreground">{state.request}</p>
-                {state.questions.length > 0 && (
-                  <p>Last follow-up · {state.questions[state.questions.length - 1]}</p>
+                {reason && !done && (
+                  <p>
+                    <span
+                      aria-live="polite"
+                      className={attention ? "text-warning" : "text-foreground"}
+                    >
+                      {attention ? "Why it stopped" : "Remaining"} ·{" "}
+                    </span>
+                    {reason}
+                  </p>
                 )}
-                {streaming && state.status === "monitoring" && (
-                  <p>The supervisor checks the result when the worker finishes.</p>
+                {state.progress && (
+                  <p>
+                    <span className="text-foreground">Progress · </span>
+                    {state.progress}
+                  </p>
                 )}
-                {state.guidance && <p>Guidance · {state.guidance}</p>}
-                {state.progress && <p>Progress · {state.progress}</p>}
-                {state.remaining && <p>Remaining · {state.remaining}</p>}
-                {!!state.checklist?.length && (
-                  <details data-testid="goal-checklist" className="my-1">
-                    <summary className="cursor-pointer text-foreground">
-                      Plan · {state.checklist.filter((item) => item.status === "met").length}/
-                      {state.checklist.filter((item) => item.status !== "excluded").length} met
-                    </summary>
-                    {state.checklist.map((item) => (
-                      <div key={item.requirement} className="py-1">
-                        <p className="text-foreground">{item.requirement}</p>
-                        <p>
-                          {
-                            {
-                              met: "Met",
-                              open: "Open",
-                              blocked: "Blocked",
-                              excluded: "Out of scope",
-                            }[item.status]
-                          }{" "}
-                          · {item.evidence}
-                        </p>
-                      </div>
-                    ))}
-                  </details>
+                {question && (
+                  <p>
+                    <span className="text-foreground">Last follow-up · </span>
+                    {question}
+                  </p>
                 )}
+                <details data-testid="goal-request">
+                  <summary className="cursor-pointer text-foreground">Assignment</summary>
+                  <p className="whitespace-pre-wrap py-1">{state.request}</p>
+                  {state.guidance && <p>Guidance · {state.guidance}</p>}
+                </details>
+                {checklist.length > 0 && <GoalPlan items={checklist} met={met} total={total} />}
                 {work && <LinkedWork work={work} />}
                 {!!state.history?.length && (
                   <details data-testid="goal-history">
-                    <summary className="cursor-pointer">
+                    <summary className="cursor-pointer text-foreground">
                       Review history ({state.history.length})
                     </summary>
-                    {state.history.map((entry) => (
-                      <div key={entry.messageId ?? entry.question ?? entry.answer} className="py-1">
-                        {entry.question && <p>Goal review · {entry.question}</p>}
-                        <p>Reply · {entry.answer}</p>
-                        <p>
-                          Decision · {entry.decision}
-                          {entry.remaining && ` · ${entry.remaining}`}
-                        </p>
-                      </div>
-                    ))}
+                    {state.history
+                      .slice()
+                      .reverse()
+                      .map((entry) => (
+                        <div
+                          key={entry.messageId ?? entry.question ?? entry.answer}
+                          className="border-l border-border pl-2 my-2"
+                        >
+                          {entry.question && <p>Goal review · {entry.question}</p>}
+                          <p>Reply · {entry.answer}</p>
+                          <p>
+                            Decision · {entry.decision}
+                            {entry.remaining && ` · ${entry.remaining}`}
+                          </p>
+                        </div>
+                      ))}
                   </details>
                 )}
                 {state.links?.map((link) => (
                   <p key={link}>{link}</p>
                 ))}
-                <p>
+                <p className="text-xs">
                   {state.calls} model calls ·{" "}
                   {state.unpriced ? "Cost unavailable" : `~$${state.costUsd.toFixed(4)}`}
                 </p>
               </>
             )}
           </div>
-          <div className="flex gap-4 text-foreground">
+          <div className="flex items-center gap-3 border-t border-border text-foreground">
+            <span className="mr-auto text-muted-foreground tabular-nums" data-testid="goal-budget">
+              {budgetText}
+            </span>
             <button
-              className="min-h-11 sm:min-h-8"
+              className="min-h-11 sm:min-h-8 shrink-0"
               type="button"
               data-testid="goal-pause"
               onClick={() => void changePreference({ supervisor: false })}
