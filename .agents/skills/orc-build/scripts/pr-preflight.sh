@@ -111,7 +111,7 @@ if (( API_ROUTES_CHANGED )); then
 fi
 
 if (( WEB_UI_CHANGED )); then
-  warn "Inspect desktop and phone screenshots locally. Open the ready PR, then attach approved images before merge."
+  warn "Inspect desktop and phone demo screenshots locally and attach them to the ready PR. Visual signoff is required before merge."
 fi
 
 while IFS= read -r img; do

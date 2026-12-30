@@ -1,13 +1,13 @@
-# UI screenshot capture and Nir approval gate
+# UI screenshot capture and visual signoff before merge
 
 Every PR that changes user-visible UI must include visual proof of the changed states for Nir to review and approve before merge. Passing unit/E2E tests or token lint does **not** replace visual inspection.
 
 ## Before and after review
 
-Show Nir the comparison locally first. Label both images **Before** and
-**After** on the comparison itself, including the revision or mock label.
-Wait for agreement on the final version before uploading screenshots to
-the PR. Keep intermediate iterations local and publish only the agreed set.
+Inspect the comparison locally. Label both images **Before** and **After**
+on the comparison itself, including the revision or mock label. Keep intermediate
+iterations local. Attach the verified demo images to the PR without requesting
+upload approval unless Nir explicitly asks to review them locally first.
 
 Use this format for design proposals and the final PR review. Show the proposal
 before substantial visual changes. A mock must be clearly labeled. For final
@@ -70,9 +70,9 @@ Read every captured PNG directly and audit it cold before attaching:
 
 Fix any visual defect first, re-run tests, and re-capture before posting.
 
-## 3. Attach to the PR and flag Nir's approval gate
+## 3. Attach to the PR and request visual signoff before merge
 
-After local approval, upload the agreed screenshots in a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
+After local inspection, upload the final demo screenshots in a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
 
 ```bash
 bash .agents/skills/orc-ui/scripts/attach-screenshots.sh <pr-number> \
@@ -83,5 +83,5 @@ bash .agents/skills/orc-ui/scripts/attach-screenshots.sh <pr-number> \
 
 - **Never commit approval screenshots to the repository.**
 - Only update `docs/public/screens/` when a `docs/docs/` page actively references that screenshot (and recapture stale docs screenshots from demo data in the same PR).
-- State the revision Nir reviewed and any outstanding hands-on testing in the PR comment.
-- After a UI change, repeat the local comparison and approval before updating the PR images.
+- State the revision captured and any outstanding hands-on testing in the PR comment.
+- After a UI change, repeat the local comparison and inspection before updating the PR images.

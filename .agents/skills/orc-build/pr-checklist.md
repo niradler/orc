@@ -19,7 +19,7 @@
 
 Verify the base, non-draft status and head SHA against the tested commit. Return the PR link.
 Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals) for pending UI review.
-Attach only approved images via `gh pr comment --attach` and link the evidence comment from the PR.
+Unless Nir requests local review first, attach inspected demo screenshots via `gh pr comment --attach` and link the evidence comment from the PR.
 
 ## PR format
 

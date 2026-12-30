@@ -19,7 +19,7 @@ Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals) and t
 - [ ] 4. Verify (verify.md: targeted tests -> ci:changed -> ci:pr)
 - [ ] 5. Capture and inspect local desktop and phone evidence for UI changes.
 - [ ] 6. Run PR preflight, push the feature branch through the gate, open or update a ready PR, verify its head and return its link.
-- [ ] 7. Attach approved UI evidence to the PR. Track pending visual signoff separately.
+- [ ] 7. Attach inspected demo screenshots to the PR. Track pending visual signoff separately.
 ```
 
 ### 1. Explore and align
@@ -71,7 +71,7 @@ Then follow [pr-checklist.md](pr-checklist.md) for commit hygiene, PR title/body
 - [code-craft.md](code-craft.md) — package boundaries, contracts, docs over comments, private `./.examples/` rules
 - [verify.md](verify.md) — what gets a test, test ladder, CI scoping, Playwright E2E, server binding, teardown hygiene
 - [pr-checklist.md](pr-checklist.md) — PR template, branch rules, docs and SDK sync
-- `orc-ui` — web design system, shared components, and Nir's screenshot approval gate
+- `orc-ui` — web design system, shared components, and visual signoff before merge
 - `orc-code-review` — independent review protocol (never self-approve)
 - `orc-maintenance` — post-merge worktree cleanup, disk upkeep, orphan screenshot audit, docs deploy
 

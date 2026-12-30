@@ -1,7 +1,7 @@
 ---
 
 name: orc-ui
-description: Design, build, test, and visually verify ORC web UI changes following DESIGN.md, shared React/Tailwind patterns, desktop and phone parity, and Nir's mandatory screenshot approval gate. Use when creating or modifying anything in packages/web, styling, layouts, components, or reviewing UI states.
+description: Design, build, test, and visually verify ORC web UI changes following DESIGN.md, shared React/Tailwind patterns, desktop and phone parity, and visual signoff before merge. Use when creating or modifying anything in packages/web, styling, layouts, components, or reviewing UI states.
 ---
 
 # ORC UI craft and visual approval
@@ -31,7 +31,7 @@ First check whether the request belongs in chat or an existing view. Reuse the w
 - **Compact disclosure**: secondary lists start as a quiet collapsed summary, expand to slim rows, and open editors on demand.
 - **Help lives in `HelpPopover`**: keep long explanations and field guidance behind an info icon (`<= 260` characters, enforced by `packages/web/tests/unit/copy-budget.test.ts`), working on hover, keyboard focus, tap, and Escape/outside dismiss. Keep labels, values, concise status, validation errors, and essential action warnings visible.
 - **Desktop and phone parity**: same actions and logic on both. Phone defaults to compact lists, full-width detail sheets, 44px touch targets, and `/notifications` as a full page (never a modal).
-- **Visual signoff before merge**. Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals). Capture and inspect synthetic demo screenshots, open the ready PR and show the labeled comparison locally. Attach only agreed images with `gh pr comment --attach`. Never publish real workspace data or commit approval screenshots.
+- **Visual signoff before merge**. Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals). Capture and inspect synthetic demo screenshots, open the ready PR and show the labeled comparison locally. Attach inspected demo images without waiting for signoff using `gh pr comment --attach`. Never publish real workspace data or commit approval screenshots.
 
 ## References and scripts
 
