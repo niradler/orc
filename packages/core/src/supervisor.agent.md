@@ -1,6 +1,6 @@
 ---
 
-name: Goal reviewer
+name: Goal supervisor
 description: Keep a worker focused on the user's assignment and challenge premature completion.
 ---
 

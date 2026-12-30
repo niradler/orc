@@ -46,8 +46,8 @@ function EnableGoal({ edit }: { edit: () => void }) {
         {thread?.supervision ? "Goal paused · Resume or edit" : "Set goal"}
       </button>
       <HelpPopover label="About goals" testId="goal-enable-help">
-        Use your next message as the goal or send /goal with a condition. A reviewer checks progress
-        until done or stuck. Both models can incur costs. Edit goal sets a limit.
+        Use your next message as the goal or send /goal with a condition. A supervisor checks
+        progress until done or stuck. Both models can incur costs. Edit goal sets a limit.
       </HelpPopover>
     </div>
   );
@@ -217,7 +217,7 @@ function GoalEditor({ close }: { close: () => void }) {
             value={draft.profile}
             onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
           >
-            <option value={SUPERVISOR_PROFILE}>Goal reviewer</option>
+            <option value={SUPERVISOR_PROFILE}>Goal supervisor</option>
             {profiles.data?.agents
               .filter((item) => item.source === "user")
               .map((item) => (
@@ -228,7 +228,7 @@ function GoalEditor({ close }: { close: () => void }) {
           </select>
         </label>
         <label>
-          Reviewer model
+          Supervisor model
           <select
             data-testid="goal-model"
             className={field}
@@ -288,7 +288,7 @@ function GoalEditor({ close }: { close: () => void }) {
         />
       </label>
       <p className="text-xs text-muted-foreground">
-        Reviewer tools · Off. ORC provides linked work and tool outcomes. Only the worker can run
+        Supervisor tools · Off. ORC provides linked work and tool outcomes. Only the worker can run
         commands.
       </p>
       <label className="flex min-h-11 items-center gap-2">

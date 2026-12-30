@@ -402,7 +402,7 @@ test("a session goal replaces prior scope, survives two compactions and clears i
   expect(cleared.config.supervisorOptions?.instructions).toBe("Verify checkout.");
 });
 
-test("status only pauses the existing plan without reviewer calls or follow-ups", async () => {
+test("status only pauses the existing plan without supervisor calls or follow-ups", async () => {
   const id = await send("/goal Run the checkout tests.");
   const before = await final(id);
   await send("Status only. Do not run anything else.", id);

@@ -4263,7 +4263,7 @@ async function openChat(
         })}\n\n${input}`
       : input;
   if (replaceGoal) thread.config.supervisor = true;
-  // A report-only turn must not dispatch another worker, even if the reviewer
+  // A report-only turn must not dispatch another worker, even if the supervisor
   // would challenge the report. Preserve the existing plan for the next turn.
   const reportOnly =
     /^(?:status|report|summary)[ -]only(?:[.,!?:\s]|$)|^(?:do not|don't) (?:continue|run anything else)[.!]?$/i.test(
