@@ -407,7 +407,9 @@ function GoalStatus({ edit }: { edit: () => void }) {
             {state && (
               <>
                 <p className="text-foreground">{state.request}</p>
-                {state.questions.length > 0 && <p>Last follow-up · {state.questions.at(-1)}</p>}
+                {state.questions.length > 0 && (
+                  <p>Last follow-up · {state.questions[state.questions.length - 1]}</p>
+                )}
                 {streaming && state.status === "monitoring" && (
                   <p>The supervisor checks the result when the worker finishes.</p>
                 )}
