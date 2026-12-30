@@ -1843,6 +1843,12 @@ function publishThreadSnapshot(run: ChatRun): void {
   run.events.splice(0, run.events.length - 2);
 }
 
+function pausesGoal(input: string) {
+  return /^(?:(?:status|report|summary)[ -]only(?:[.,!?:\s]|$)|(?:stop|cancel|pause)(?: (?:the |this )?goal)?[.!]?\s*$|(?:do not|don't) (?:continue|run anything else)[.!]?$)/i.test(
+    input.trim(),
+  );
+}
+
 function steerable(
   run: ChatRun | undefined,
 ): run is ChatRun & { session: AgentSession & Required<Pick<AgentSession, "steer">> } {
@@ -1926,9 +1932,10 @@ async function steerRun(
       run.thread.messages = run.thread.messages.filter((entry) => entry.id !== requestId);
       throw error;
     }
-    // A human interjection supersedes the request under review, even when
-    // the native transport refuses it and the browser falls back to queueing.
-    if (!origin || origin.kind === "human") run.supervisorController?.abort();
+    // Successful steers belong to this worker turn. Only yield for an explicit
+    // pause, a refused delivery or an unconfirmed steer at the idle boundary.
+    if ((!origin || origin.kind === "human") && pausesGoal(input))
+      run.supervisorController?.abort();
     // Record at dispatch: the moment the human sent the message is its place in the
     // transcript, independent of when (or whether) the agent acknowledges delivery.
     const sealed = await recordInterjection(run, message);
@@ -1948,6 +1955,7 @@ async function steerRun(
     try {
       await steer(expandChatInput(input, run.thread.projectId ?? null));
     } catch (error) {
+      if (!origin || origin.kind === "human") run.supervisorController?.abort();
       if (error instanceof SteerNotConsumedError) {
         // The agent confirmed it did not take the text: roll the intent back so
         // the client can queue the same message without duplicating it.
@@ -3119,8 +3127,10 @@ app.openapi(
         (body.supervisor === false || body.supervisorOptions?.watchChecks === false) &&
         thread.supervision
       ) {
-        if (body.supervisor === false || thread.supervision.watch)
+        if (body.supervisor === false || thread.supervision.watch) {
           thread.supervision.status = "paused";
+          thread.supervision.endedAt = Date.now();
+        }
         cancelWatch(thread);
       }
       if (body.supervisorOptions) thread.config.supervisorOptions = body.supervisorOptions;
@@ -4142,7 +4152,6 @@ async function openChat(
   if (!body.threadId && (body.supervisor || replaceGoal)) {
     if (spawnedBy || !supportsSessionGoal(thread.config.agent, thread))
       throw new ValidationError("A goal requires a local Codex or Claude chat.");
-    thread.config.supervisor = true;
     if (body.supervisorOptions) thread.config.supervisorOptions = body.supervisorOptions;
   }
   // The switch mutates the shared thread, so every check that can reject the request
@@ -4265,16 +4274,20 @@ async function openChat(
   if (replaceGoal) thread.config.supervisor = true;
   // A report-only turn must not dispatch another worker, even if the supervisor
   // would challenge the report. Preserve the existing plan for the next turn.
-  const reportOnly =
-    /^(?:status|report|summary)[ -]only(?:[.,!?:\s]|$)|^(?:do not|don't) (?:continue|run anything else)[.!]?$/i.test(
-      input,
-    );
-  if (reportOnly && thread.config.supervisor) {
+  const reportOnly = pausesGoal(input);
+  const continuingGoal =
+    thread.config.supervisor &&
+    thread.supervision &&
+    ["blocked", "waiting", "monitoring"].includes(thread.supervision.status);
+  if (reportOnly && (replaceGoal || continuingGoal)) {
     if (replaceGoal) {
       cancelWatch(thread);
       thread.supervision = assignment(thread, input);
     }
-    if (thread.supervision) thread.supervision.status = "paused";
+    if (thread.supervision) {
+      thread.supervision.status = "paused";
+      thread.supervision.endedAt = Date.now();
+    }
   }
   const started = beginTurn(thread, agentInput, {
     replaceGoal,
@@ -4285,13 +4298,18 @@ async function openChat(
     title: input,
     ...(!spawnedBy &&
     !reportOnly &&
-    thread.config.supervisor &&
+    (replaceGoal || continuingGoal) &&
     supportsSessionGoal(thread.config.agent, thread) &&
     !input.startsWith("/")
       ? {
           supervision:
-            resumeGoal && thread.supervision
-              ? { ...thread.supervision, watch: undefined, status: "monitoring" as const }
+            (resumeGoal || !replaceGoal) && thread.supervision
+              ? {
+                  ...thread.supervision,
+                  watch: undefined,
+                  endedAt: undefined,
+                  status: "monitoring" as const,
+                }
               : assignment(thread, input),
         }
       : {}),
@@ -4495,7 +4513,8 @@ async function beginTurn(
   active.add(key);
   let nativeKey: string | undefined;
   const runId = crypto.randomUUID();
-  const followUp = !setup.resumeGoal && !!setup.supervision?.questions.length;
+  const followUp = setup.origin === "system" && !!setup.supervision;
+  const ordinaryPrompt = !!setup.supervision && !setup.replaceGoal && !followUp;
   let stopped = false;
   let halt = () => {};
   let stopFallback: ReturnType<typeof setTimeout> | undefined;
@@ -4573,7 +4592,6 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
-  const priorAssignment = setup.replaceGoal ? undefined : thread.supervision;
   if (thread.supervision?.watch && !setup.idleCompaction) {
     cancelWatch(thread);
     if (!setup.supervision) thread.supervision.status = "paused";
@@ -4738,7 +4756,7 @@ async function beginTurn(
       if (
         !state ||
         setup.resumeGoal ||
-        followUp ||
+        !setup.replaceGoal ||
         !thread.config.supervisor ||
         stopped ||
         controller.signal.aborted
@@ -4750,7 +4768,7 @@ async function beginTurn(
       }
       await emit({ type: "system_status", text: "Preparing the goal…" });
       try {
-        await prepareSupervision(thread, state, controller.signal, mock, priorAssignment);
+        await prepareSupervision(thread, state, controller.signal, mock);
         if (!stopped && thread.config.supervisor && state.checklist?.length) {
           await emit({
             type: "thread",
@@ -4943,7 +4961,7 @@ async function beginTurn(
           touch("text");
           await emit({
             type: "text",
-            text: mockWorkerReply(input, setup.supervision),
+            text: mockWorkerReply(input, ordinaryPrompt ? undefined : setup.supervision),
           });
         }
         await Bun.sleep(75);
@@ -5175,9 +5193,9 @@ async function beginTurn(
           : null;
         if (recoveryNote && !setup.background) delete thread.lostBackgroundWork;
         const withRecovery = recoveryNote ? `${recoveryNote}\n\n${message}` : message;
-        const advice = thread.config.supervisor && !followUp && setup.supervision?.guidance;
+        const advice = thread.config.supervisor && setup.replaceGoal && setup.supervision?.guidance;
         const plan =
-          thread.config.supervisor && !followUp && !routed
+          thread.config.supervisor && setup.replaceGoal && !routed
             ? setup.supervision?.checklist
             : undefined;
         const prefix = [
@@ -5190,7 +5208,7 @@ async function beginTurn(
             : null,
           thread.config.supervisor &&
           setup.supervision &&
-          !followUp &&
+          setup.replaceGoal &&
           !routed &&
           !input.trimStart().startsWith("/")
             ? "For substantial work, end your reply with a short summary of changes, verification results and remaining work or blockers. Respect the user's requested response format. Skip this for simple answers."
@@ -5588,6 +5606,13 @@ async function beginTurn(
         !isDraining() &&
         !controller.signal.aborted &&
         !run.lateMessages.length &&
+        !thread.messages.some(
+          (message) =>
+            run.steering.has(message.id) &&
+            message.activity?.some(
+              (item) => item.type === "status" && item.id === `steering:${message.id}`,
+            ),
+        ) &&
         !run.pending.size &&
         // Reviewing the outcome of an approved tool grants no further permission.
         // A denial, question or withdrawn request still yields the turn.
@@ -5626,10 +5651,10 @@ async function beginTurn(
           review?.record.decision === "continue"
             ? "monitoring"
             : (review?.record.decision ?? "paused");
-        // Yielding to a queued question is not an explicit pause. Let the
-        // next preparation decide if the user is continuing the assignment.
+        // A queued user turn takes priority. Review the saved goal once the queue drains.
         if (!review && !stopped && thread.config.supervisor && run.userMessageQueued)
           state.status = "waiting";
+        if (state.status !== "monitoring" && state.status !== "waiting") state.endedAt = Date.now();
         thread.supervision = state;
       }
       const turnOutcome = timedOut
@@ -5987,6 +6012,7 @@ async function checksSettled(
   delete next.watch;
   next.status =
     review?.record.decision === "continue" ? "monitoring" : (review?.record.decision ?? "paused");
+  if (!review?.next) next.endedAt = Date.now();
   current.supervision = next;
   store().saveTurn(current, current.turn.epoch ?? 0);
   changes.publish("sessions");

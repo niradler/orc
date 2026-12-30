@@ -31,6 +31,7 @@ export function assignment(thread: ChatThread, request: string): Supervision {
   const previous = thread.supervision;
   return {
     request: request.slice(0, 3000),
+    startedAt: Date.now(),
     questions: [],
     status: "monitoring",
     costUsd: previous?.costUsd ?? 0,
@@ -166,14 +167,14 @@ async function evaluate(
   answer: ChatMessage | undefined,
   signal: AbortSignal,
   mock: boolean,
-  previous?: Supervision,
 ) {
-  const agent = thread.config.agent;
-  if (agent !== "codex" && agent !== "claude") return null;
   const options = SupervisorOptionsSchema.parse(thread.config.supervisorOptions ?? {});
+  const agent = options.agent ?? thread.config.agent;
+  if (agent !== "codex" && agent !== "claude") return null;
+  const provider = agent === thread.config.agent ? thread.config.providerId : undefined;
   const profile = readAgent(options.profile);
   if (!profile || (profile.id !== SUPERVISOR_PROFILE && profile.source !== "user")) return null;
-  const start = state.goalMessageId ?? previous?.goalMessageId;
+  const start = state.goalMessageId;
   const window = thread.messages.slice(-7);
   const boundary = start ? window.findIndex((message) => message.id === start) : -1;
   const messages = boundary < 0 ? window : window.slice(boundary);
@@ -260,12 +261,6 @@ async function evaluate(
               .slice(-2)
               .map((m) => ({ role: m.role, text: m.content.slice(-400) }))
           : undefined,
-      previousAssignment: previous && {
-        request: previous.request,
-        checklist: previous.checklist,
-        progress: previous.progress,
-        remaining: previous.remaining,
-      },
       checklist: state.checklist,
       progress: state.progress,
       remaining: state.remaining,
@@ -292,7 +287,7 @@ async function evaluate(
   };
   const result = mock
     ? mockResponse(answer?.content, state)
-    : await supervise(agent, input, thread.config.providerId, thread.cwd, signal, {
+    : await supervise(agent, input, provider, thread.cwd, signal, {
         onUsage: recordUsage,
         model: options.model,
         phase: answer ? "review" : "prepare",
@@ -317,12 +312,16 @@ function mockResponse(
     return {
       ...usage,
       decision: "prepare",
-      continues: state.request === "Did all checkout tests run?",
       criteria: [state.request.slice(0, 180)],
       guidance: "Verify the requested outcome and report the evidence.",
     };
   if (answer === "Access to checkout requires a user decision.")
     return { ...usage, decision: "blocked", remaining: answer };
+  if (
+    state.request.startsWith("Process twelve batches") &&
+    answer === "Did all checkout tests run?"
+  )
+    return { ...usage, decision: "continue", question: "Continue the unfinished batch checks." };
   if (answer.startsWith("Completed batch ")) {
     const count = state.followUps ?? 0;
     return {
@@ -362,33 +361,19 @@ export async function prepareSupervision(
   state: Supervision,
   signal: AbortSignal,
   mock: boolean,
-  prior?: Supervision,
 ) {
-  // Never splice a clipped instruction into a new assignment. A pause ends continuity.
-  const combined = prior && `${prior.request}\n\nLatest user message: ${state.request}`;
-  const previous =
-    combined && combined.length <= 3000 && prior?.status !== "paused" ? prior : undefined;
-  const result = await evaluate(thread, state, undefined, signal, mock, previous);
-  if (result?.decision !== "prepare") state.status = "unavailable";
-  else {
-    if (previous && combined && result.continues) {
-      state.request = combined;
-      state.goalMessageId = previous.goalMessageId;
-      state.evidence = previous.evidence;
-      state.followUps = previous.followUps ?? previous.questions.length;
-      state.stops = previous.stops;
-      state.stopMessages = previous.stopMessages;
-      state.progress = previous.progress;
-      state.checklist = previous.checklist;
-    }
-    state.guidance = result.guidance;
-    if (result.criteria?.length)
-      state.checklist = [...new Set(result.criteria)].map((requirement) => ({
-        requirement: redactRegisteredSecrets(requirement).slice(0, 180),
-        status: "open",
-        evidence: "Awaiting first reply",
-      }));
+  const result = await evaluate(thread, state, undefined, signal, mock);
+  if (result?.decision !== "prepare") {
+    state.status = "unavailable";
+    return;
   }
+  state.guidance = result.guidance;
+  if (result.criteria?.length)
+    state.checklist = [...new Set(result.criteria)].map((requirement) => ({
+      requirement: redactRegisteredSecrets(requirement).slice(0, 180),
+      status: "open",
+      evidence: "Awaiting first reply",
+    }));
 }
 
 export async function reviewStop(
@@ -405,7 +390,11 @@ export async function reviewStop(
     ...(chain.history ?? []),
     {
       messageId: answer.id,
-      question: chain.watch ? undefined : chain.questions.at(-1),
+      question:
+        !chain.watch &&
+        thread.messages.findLast((m) => m.role === "user")?.automation === "supervisor"
+          ? chain.questions.at(-1)
+          : undefined,
       answer: excerpt,
       decision: result.record.decision,
       remaining: state.remaining,

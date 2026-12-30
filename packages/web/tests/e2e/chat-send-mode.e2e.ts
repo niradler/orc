@@ -22,7 +22,7 @@ for (const width of [390, 1440]) {
     page,
     request,
   }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
     const release = await holdChatStream(page);
     try {
@@ -79,27 +79,18 @@ for (const width of [390, 1440]) {
 
 for (const width of [390, 1440]) {
   test(`@sanity Goal follows up in the same chat at ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
     await panel.getByTestId("chat-input").fill("Reply with exactly: FIRST.");
     await panel.getByTestId("chat-send-button").click();
     await expect(panel.getByTestId("chat-message-content").last()).toHaveText("FIRST");
     await expect(panel).toHaveAttribute("data-streaming", "false");
-    const toggle = panel.getByTestId("goal-enable");
-    await toggle.focus();
-    await page.keyboard.press("Tab");
-    await expect(page.getByTestId("goal-enable-help-content")).toContainText("until done or stuck");
-    await page.keyboard.press("Escape");
-    const saved = page.waitForResponse(
-      (r) => r.url().includes("/config") && r.request().method() !== "GET",
-    );
-    await toggle.click();
-    expect((await saved).ok()).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`goal-${width}.png`) });
-    await page.keyboard.press("Escape");
-    await panel.getByTestId("chat-input").fill("Run the checkout tests.");
+    await expect(panel.getByTestId("goal-enable")).toHaveCount(0);
+    await expect(panel.getByTestId("goal-status")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("idle.png") });
+    await panel.getByTestId("chat-input").fill("/goal Run the checkout tests.");
     await panel.getByTestId("chat-send-button").click();
-    await expect(panel.getByTestId("goal-decision").last()).toContainText("Accepted");
+    await expect(panel.getByTestId("goal-decision").last()).toContainText("Goal complete");
     await expect(panel.getByTestId("goal-decision")).toHaveCount(2);
     await expect(
       panel.getByTestId("chat-message-agent").filter({ hasText: "Goal review" }).last(),
@@ -115,11 +106,17 @@ for (const width of [390, 1440]) {
     if (width === 1440) {
       await page.addInitScript(() => localStorage.setItem("orc_theme", "light"));
       await page.reload();
-      await expect(panel.getByTestId("goal-decision").last()).toContainText("Accepted");
+      await expect(panel.getByTestId("goal-decision").last()).toContainText("Goal complete");
       await page.screenshot({ path: testInfo.outputPath("review-light.png") });
     }
-    await panel.getByTestId("goal-status").click();
-    await expect(panel.getByTestId("goal-details")).toContainText("3 model calls");
+    await panel.getByTestId("goal-receipt").click();
+    await expect(page.getByTestId("goal-details")).toContainText("3 model calls");
+    await page.keyboard.press("Escape");
+    await panel.getByTestId("chat-input").fill("Reply with exactly: SECOND.");
+    await panel.getByTestId("chat-send-button").click();
+    await expect(panel.getByTestId("chat-message-content").last()).toHaveText("SECOND");
+    await expect(panel.getByTestId("goal-decision")).toHaveCount(2);
+    await expect(panel.getByTestId("goal-status")).toHaveCount(0);
     await openChatSettings(page, "customize");
     await expect(page.getByTestId("chat-send-mode")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -131,25 +128,30 @@ for (const width of [390, 1440]) {
   test(`Goal control preserves the draft, customizes and pauses at ${width}px`, async ({
     page,
   }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
     const input = panel.getByTestId("chat-input");
-    await input.fill("Run the checkout tests.");
+    await input.fill("/goa");
+    const option = page.getByTestId("chat-prompt-option").filter({ hasText: "Set an outcome" });
+    await option.click();
+    await expect(input).toHaveValue("/goal ");
     const send = panel.getByTestId("chat-send-button");
-    const enable = panel.getByTestId("goal-enable");
-    await expect(send).not.toHaveAttribute("aria-haspopup", "dialog");
-    await page.screenshot({ path: testInfo.outputPath(`enable-${width}.png`) });
-    const help = panel.getByTestId("goal-enable-help");
+    await send.click();
+    const badge = panel.getByTestId("goal-receipt");
+    await page.getByTestId("goal-condition").fill("Run the checkout tests.");
+    await page.screenshot({ path: testInfo.outputPath("new.png") });
+    const help = page.getByTestId("goal-help");
     if (width === 390) await help.click();
-    else await help.hover();
-    await expect(page.getByTestId("goal-enable-help-content")).toContainText("costs");
+    else await help.focus();
+    await expect(page.getByTestId("goal-help-content")).toContainText("incur costs");
     await page.keyboard.press("Escape");
-    await enable.click();
-    await expect(input).toHaveValue("Run the checkout tests.");
-    const badge = panel.getByTestId("goal-status");
-    await expect(badge).toContainText("Goal");
-    await expect(badge).toContainText("Ready");
-    await panel.getByTestId("goal-settings").click();
+    await page.getByTestId("goal-agent-model-button").click();
+    await page.screenshot({ path: testInfo.outputPath("picker.png") });
+    await page.getByTestId("chat-picker-tab-agent").click();
+    await page.getByTestId("goal-agent-option-codex").click();
+    await expect(page.getByTestId("goal-model-option-custom")).toHaveCount(0);
+    await page.getByTestId("goal-model-option-terra").click();
+    await expect(page.getByTestId("goal-model-current")).toHaveText("Terra");
     await expect(page.getByTestId("goal-profile")).toHaveCount(0);
     await page.getByTestId("goal-options").click();
     await expect(page.getByTestId("goal-profile").locator("option:checked")).toHaveText(
@@ -167,14 +169,8 @@ for (const width of [390, 1440]) {
     await page.getByTestId("goal-limit").selectOption("2");
     await page.getByTestId("goal-instructions").fill("Verify the checkout total.");
     await page.screenshot({ path: testInfo.outputPath(`prompt-${width}.png`) });
-    await page.getByTestId("goal-save").click();
-    await expect(page.getByTestId("goal-save")).toBeDisabled();
-    await page.keyboard.press("Escape");
-    await badge.click();
-    await expect(panel.getByTestId("goal-budget")).toContainText("0/3 stops · 0/2 messages");
-    await badge.click();
-    await send.click();
-    await expect(badge).toContainText("Complete");
+    await page.getByTestId("goal-start").click();
+    await expect(badge).toContainText("Goal complete");
     await expect(badge).toContainText("1/1 met");
     const id = new URL(page.url()).searchParams.get("chatThread");
     await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
@@ -203,29 +199,27 @@ for (const width of [390, 1440]) {
     await expect(badge).toContainText("Goal");
     await expect(badge).toContainText("1/1 met");
     await badge.click();
-    await expect(panel.getByTestId("goal-budget")).toContainText("1/3 stops · 1/2 messages");
-    await expect(panel.getByTestId("goal-details")).toContainText("All 12 passed");
-    await panel.getByTestId("goal-work").locator("summary").click();
-    await expect(panel.getByTestId("goal-work")).toContainText("Pass mobile checks");
-    await expect(panel.getByTestId("goal-work").getByRole("link").last()).toHaveAttribute(
+    await expect(page.getByTestId("goal-budget")).toContainText("1/3 stops · 1/2 messages");
+    await expect(page.getByTestId("goal-details")).toContainText("All 12 passed");
+    await page.getByTestId("goal-work").locator("summary").click();
+    await expect(page.getByTestId("goal-work")).toContainText("Pass mobile checks");
+    await expect(page.getByTestId("goal-work").getByRole("link").last()).toHaveAttribute(
       "href",
       "https://github.com/demo/checkout/pull/42",
     );
     await page.screenshot({ path: testInfo.outputPath(`state-${width}.png`) });
-    const checks = panel.getByTestId("goal-checklist");
+    const checks = page.getByTestId("goal-checklist");
     await expect(checks).toContainText("1/1 met");
-    await checks.locator("summary").click();
+    await expect(checks).toBeVisible();
     await expect(checks).toContainText("All 12 passed");
-    const history = panel.getByTestId("goal-history");
+    const history = page.getByTestId("goal-history");
     await history.locator("summary").click();
     await expect(history).toContainText(
       "Run the checkout tests and report the pass and failure counts.",
     );
     await expect(history).toContainText("All 12 passed");
-    await panel.getByTestId("goal-pause").click();
-    await expect(badge).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await input.fill("A new request");
-    await expect(enable).toBeVisible();
     await expect(input).toHaveValue("A new request");
   });
 }
@@ -233,8 +227,7 @@ for (const width of [390, 1440]) {
 test("queued user input takes priority over Goal follow-ups @sanity", async ({ page, request }) => {
   const panel = page.getByTestId("chat-panel").filter({ visible: true });
   const input = panel.getByTestId("chat-input");
-  await input.fill("Process twelve batches. Respond after 1500ms.");
-  await panel.getByTestId("goal-enable").click();
+  await input.fill("/goal Process twelve batches. Respond after 1500ms.");
   await panel.getByTestId("chat-send-button").click();
   await expect(page).toHaveURL(/chatThread=/);
   const id = new URL(page.url()).searchParams.get("chatThread");
@@ -264,13 +257,14 @@ for (const width of [390, 1440]) {
     await page.keyboard.press("Escape");
     await input.fill("/goal Run the checkout tests.");
     await panel.getByTestId("chat-send-button").click();
-    const badge = panel.getByTestId("goal-status");
-    await expect(badge).toContainText("Complete");
+    const badge = panel.getByTestId("goal-receipt");
+    await expect(badge).toContainText("Goal complete");
     await expect(panel.getByTestId("goal-decision")).toHaveCount(2);
     await page.reload();
-    await expect(badge).toContainText("Complete");
+    await expect(badge).toContainText("Goal complete");
     await input.fill("Keep this draft");
-    await panel.getByTestId("goal-settings").click();
+    await badge.click();
+    await page.getByTestId("goal-settings").click();
     const condition = page.getByTestId("goal-condition");
     await expect(condition).toHaveValue("Run the checkout tests.");
     await condition.fill("Reply with exactly: UPDATED.");
@@ -278,14 +272,17 @@ for (const width of [390, 1440]) {
     await expect(panel.getByTestId("chat-message-content").last().locator("p")).toHaveText(
       "UPDATED",
     );
-    await expect(badge).toContainText("Complete");
+    await expect(badge).toContainText("Goal complete");
     await expect(input).toHaveValue("Keep this draft");
     await badge.click();
-    await panel.getByTestId("goal-request").locator("summary").click();
-    await expect(panel.getByTestId("goal-details")).toContainText("UPDATED");
+
+    await expect(page.getByTestId("goal-details")).toContainText("UPDATED");
     await page.screenshot({ path: testInfo.outputPath(`goal-${width}.png`) });
-    await panel.getByTestId("goal-clear").click();
-    await expect(panel.getByTestId("goal-enable")).toHaveText("Set goal");
+    await page.getByTestId("goal-clear").click();
+    await page.getByTestId("goal-delete").click();
+    await expect(badge).toHaveCount(0);
+    await expect(panel.getByTestId("goal-status")).toHaveCount(0);
+    await expect(input).toHaveValue("Keep this draft");
   });
 }
 
@@ -299,13 +296,14 @@ test("Goal shows the plan while working and a queued replacement owns the next t
   await panel.getByTestId("chat-send-button").click();
   await expect(page).toHaveURL(/chatThread=/);
   const id = new URL(page.url()).searchParams.get("chatThread");
+  await expect(panel.getByTestId("goal-elapsed")).toBeVisible();
   await panel.getByTestId("goal-status").click();
-  await expect(panel.getByTestId("goal-checklist")).toContainText("0/1 met");
-  await panel.getByTestId("goal-settings").click();
+  await expect(page.getByTestId("goal-checklist")).toContainText("0/1 met");
+  await page.getByTestId("goal-settings").click();
   await page.getByTestId("goal-condition").fill("Reply with exactly: REPLACED.");
   await page.getByTestId("goal-start").click();
   await expect(panel.getByTestId("chat-message-queue")).toBeVisible();
-  await expect(panel.getByTestId("goal-status")).toContainText("Complete");
+  await expect(panel.getByTestId("goal-receipt")).toContainText("Goal complete");
   const snapshot = await (await request.get(`/api/chat/threads/${id}`, { headers })).json();
   expect(snapshot.supervision.request).toBe("Reply with exactly: REPLACED.");
   expect(snapshot.messages.filter((m: { role: string }) => m.role === "user")).toHaveLength(2);
@@ -313,17 +311,18 @@ test("Goal shows the plan while working and a queued replacement owns the next t
 });
 
 for (const width of [390, 1440]) {
-  test(`Set goal during an ordinary reply queues an explicit assignment at ${width}px`, async ({
+  test(`Goal command during an ordinary reply queues an explicit assignment at ${width}px`, async ({
     page,
   }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
     const release = await holdChatStream(page);
     try {
       await panel.getByTestId("chat-input").fill("Reply with exactly: FIRST.");
       await panel.getByTestId("chat-send-button").click();
       await expect(page).toHaveURL(/chatThread=/);
-      await panel.getByTestId("goal-enable").click();
+      await panel.getByTestId("chat-input").fill("/goal");
+      await panel.getByTestId("chat-send-button").click();
       await page.screenshot({ path: testInfo.outputPath("during-reply.png") });
       await expect(page.getByTestId("goal-start")).toHaveText("Queue goal", { timeout: 2000 });
       await page.getByTestId("goal-condition").fill("Run the checkout tests.");
@@ -335,9 +334,12 @@ for (const width of [390, 1440]) {
     } finally {
       await release();
     }
-    await expect(panel.getByTestId("goal-status")).toContainText("Complete");
-    await panel.getByTestId("goal-status").click();
-    await expect(panel.getByTestId("goal-details")).toContainText("Last follow-up");
+    await expect(panel.getByTestId("goal-receipt")).toContainText("Goal complete");
+    await panel.getByTestId("goal-receipt").click();
+    await page.getByTestId("goal-history").locator("summary").click();
+    await expect(page.getByTestId("goal-details")).toContainText(
+      "Run the checkout tests and report",
+    );
     await page.screenshot({ path: testInfo.outputPath("follow-up.png") });
   });
 }
@@ -346,36 +348,89 @@ for (const width of [390, 1440]) {
   test(`Goal exposes a blocker and keeps controls reachable at ${width}px`, async ({
     page,
   }, testInfo) => {
-    await page.setViewportSize({ width, height: 760 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     const panel = page.getByTestId("chat-panel").filter({ visible: true });
     await panel.getByTestId("chat-input").fill("/goal Blocked checkout.");
     await panel.getByTestId("chat-send-button").click();
     const status = panel.getByTestId("goal-status");
     await expect(status).toContainText("Needs input");
     const id = new URL(page.url()).searchParams.get("chatThread");
+    let preview = true;
     await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
       const response = await route.fetch();
       const thread = await response.json();
-      thread.supervision.request = "Verify checkout totals and test refunds. ".repeat(40);
+      if (preview) {
+        thread.supervision.startedAt = Date.now() - 411000;
+        thread.supervision.endedAt = Date.now();
+        thread.supervision.request =
+          "Verify checkout totals and test refunds on desktop and mobile.";
+        thread.supervision.remaining = "Choose a test account for the mobile refund.";
+        thread.supervision.checklist = [
+          {
+            requirement: "Verify checkout totals",
+            status: "met",
+            evidence: "Desktop and mobile matched.",
+          },
+          {
+            requirement: "Test desktop refunds",
+            status: "met",
+            evidence: "The full amount was returned.",
+          },
+          {
+            requirement: "Test mobile refunds",
+            status: "blocked",
+            evidence: thread.supervision.remaining,
+          },
+        ];
+        const [user, worker, review, answer] = thread.messages;
+        user.content = thread.supervision.request;
+        worker.content =
+          "Checkout totals match on both devices. The desktop refund test passed. I can run the mobile case next.";
+        review.content =
+          "Mobile refunds are still untested. Run that case and check the balance after the refund.";
+        answer.content = "Which account should I use for the mobile refund test?";
+        return route.fulfill({ response, json: thread });
+      }
+      thread.supervision.request = `Verify checkout totals and test refunds on desktop and mobile. ${"Check that refunded balances return to zero. ".repeat(32)}`;
       await route.fulfill({ response, json: thread });
     });
+    await page.reload();
+    await expect(status).toContainText("2/3 met");
+    await expect(status).toContainText("6m 51s");
+    await page.screenshot({ path: testInfo.outputPath("progress.png") });
+    await status.click();
+    await expect(page.getByTestId("goal-checklist")).toContainText("Test mobile refunds");
+    await page.screenshot({ path: testInfo.outputPath("plan.png") });
+    await page.keyboard.press("Escape");
+    preview = false;
     await page.reload();
     await expect(panel.getByTestId("goal-summary")).toContainText("requires a user decision");
     await page.screenshot({ path: testInfo.outputPath("blocked.png") });
     await status.click();
-    await expect(panel.getByTestId("goal-details")).toContainText("Why it stopped");
-    await panel.getByTestId("goal-request").locator("summary").click();
-    const scroll = panel.getByTestId("goal-scroll");
+    await page.screenshot({ path: testInfo.outputPath("sheet.png") });
+    await expect(page.getByTestId("goal-details")).toContainText("Why it stopped");
+
+    await expect(page.getByTestId("goal-checklist")).toBeInViewport();
+    await page.getByTestId("goal-more").click();
+    const scroll = page.getByTestId("goal-details");
     expect(
       await scroll.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
         return el.scrollTop > 0 && el.scrollWidth <= el.clientWidth;
       }),
     ).toBe(true);
-    await expect(panel.getByTestId("goal-clear")).toBeInViewport();
-    await expect(panel.getByTestId("goal-pause")).toBeInViewport();
-    await panel.getByTestId("goal-settings").click();
+    await expect(page.getByTestId("goal-clear")).toBeInViewport();
+    await expect(page.getByTestId("goal-pause")).toBeInViewport();
+    await page.getByTestId("goal-settings").click();
     await expect(page.getByTestId("goal-model")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("editor.png") });
+    await page.keyboard.press("Escape");
+    await status.click();
+    await page.getByTestId("goal-pause").click();
+    await expect(status).toContainText("Paused");
+    await status.click();
+    await expect(page.getByTestId("goal-resume")).toBeEnabled();
+    await page.getByTestId("goal-resume").click();
+    await expect(status).toContainText("Needs input");
   });
 }

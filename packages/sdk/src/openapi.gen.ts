@@ -1103,6 +1103,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -1190,6 +1192,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -1974,6 +1978,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -2061,6 +2067,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -2612,6 +2620,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -2699,6 +2709,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -3184,6 +3196,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -3271,6 +3285,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -3808,6 +3824,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -3895,6 +3913,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -4439,6 +4459,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -4526,6 +4548,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -5017,6 +5041,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -5104,6 +5130,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -5910,6 +5938,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -5997,6 +6027,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -6545,6 +6577,8 @@ export interface paths {
                         clearGoal?: true;
                         supervisor?: boolean;
                         supervisorOptions?: {
+                            /** @enum {string} */
+                            agent?: "codex" | "claude";
                             /** @default orc-assistant/supervisor */
                             profile?: string;
                             /** @default false */
@@ -6573,6 +6607,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -6660,6 +6696,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -7361,6 +7399,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -7448,6 +7488,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -7988,6 +8030,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -8075,6 +8119,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -8795,6 +8841,8 @@ export interface paths {
                         sendWhileRunning?: "steer" | "queue";
                         supervisor?: boolean;
                         supervisorOptions?: {
+                            /** @enum {string} */
+                            agent?: "codex" | "claude";
                             /** @default orc-assistant/supervisor */
                             profile?: string;
                             /** @default false */
@@ -15248,6 +15296,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -15434,6 +15484,8 @@ export interface paths {
                             permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                             supervisor?: boolean;
                             supervisorOptions?: {
+                                /** @enum {string} */
+                                agent?: "codex" | "claude";
                                 /** @default orc-assistant/supervisor */
                                 profile?: string;
                                 /** @default false */
@@ -15610,6 +15662,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -23747,6 +23801,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -23834,6 +23890,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */
@@ -24356,6 +24414,8 @@ export interface paths {
                         "application/json": {
                             supervision?: {
                                 goalMessageId?: string;
+                                startedAt?: number;
+                                endedAt?: number;
                                 checklist?: {
                                     /** @enum {string} */
                                     status: "open" | "met" | "blocked" | "excluded";
@@ -24443,6 +24503,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
                                     /** @default false */

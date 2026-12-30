@@ -181,6 +181,7 @@ export function AgentModelPicker({
   ready = true,
   streaming = false,
   modelsDisabled = false,
+  allowCustomModel = true,
   defaultModelLabel = "Agent default",
   onOpen,
   fetching = false,
@@ -222,6 +223,7 @@ export function AgentModelPicker({
   streaming?: boolean;
   modelsDisabled?: boolean;
   defaultModelLabel?: string;
+  allowCustomModel?: boolean;
   onOpen?: () => void;
   fetching?: boolean;
   warning?: string | null | undefined;
@@ -654,7 +656,7 @@ export function AgentModelPicker({
                   ))}
                 </TooltipProvider>
               </div>
-              {custom ? (
+              {!allowCustomModel ? null : custom ? (
                 <form
                   className="flex min-w-0 gap-1 px-1 py-1"
                   onSubmit={(event) => {

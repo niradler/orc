@@ -22,7 +22,7 @@ export function useChatPromptMenu(
   input: RefObject<HTMLTextAreaElement | null>,
   projectId: string | null,
 ) {
-  const { config, thread, workspace } = useChat();
+  const { config, thread, workspace, supportsGoal } = useChat();
   const { data: ssh } = useSsh();
   const picked = workspace?.host === undefined ? (ssh?.host ?? null) : workspace.host;
   const remote = isRemoteHost(picked);
@@ -93,6 +93,18 @@ export function useChatPromptMenu(
     title: prompt.title,
     description: prompt.description,
   }));
+  if (
+    supportsGoal &&
+    command?.start === 0 &&
+    !promptOptions.some((option) => option.name === "goal")
+  )
+    promptOptions.unshift({
+      name: "goal",
+      kind: "prompt",
+      source: "ORC",
+      title: "Goal",
+      description: "Set an outcome to pursue in this chat.",
+    });
   const orcNames = new Set(promptOptions.map((option) => option.name));
   const skillOptions: CommandOption[] = (skills.data?.skills ?? [])
     .filter((skill) => !orcNames.has(skill.name))
@@ -161,10 +173,11 @@ export function useChatPromptMenu(
   const commandNames = useMemo(
     () =>
       new Set([
+        ...(supportsGoal ? ["goal"] : []),
         ...(prompts.data?.prompts ?? []).map((prompt) => prompt.name),
         ...(skills.data?.skills ?? []).map((skill) => skill.name),
       ]),
-    [prompts.data, skills.data],
+    [prompts.data, skills.data, supportsGoal],
   );
 
   function syncCaret() {
@@ -210,7 +223,8 @@ export function useChatPromptMenu(
       setDismissed(dismissKey);
       return true;
     }
-    if (!matches.length) return false;
+    if (!matches.length || (event.key === "Enter" && supportsGoal && draft.trim() === "/goal"))
+      return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
