@@ -29,7 +29,14 @@ async function hasProjectRouting(agent: "claude" | "codex", project: string, hom
       const path = join(folder, file);
       try {
         const info = await lstat(path);
-        if (agent === "codex" || !info.isFile() || info.size > 256 * 1024) return true;
+        if (!info.isFile() || info.size > 256 * 1024) return true;
+        if (agent === "codex") {
+          // Detached Codex runs outside the project with MCP disabled. Only
+          // tool definitions are known to leave provider routing unchanged.
+          const config = Bun.TOML.parse(await readFile(path, "utf8"));
+          if (Object.keys(config).some((key) => key !== "mcp_servers")) return true;
+          continue;
+        }
         const settings = JSON.parse(await readFile(path, "utf8"));
         if (Object.keys(settings).some((key) => !["$schema", "permissions", "hooks"].includes(key)))
           return true;

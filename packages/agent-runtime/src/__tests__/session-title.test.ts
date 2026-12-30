@@ -62,6 +62,19 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
     expect(command).toHaveBeenCalledTimes(3);
     expect(catalog).toHaveBeenCalledTimes(3);
     expect(spawn).toHaveBeenCalledTimes(2);
+    const config = join(root, ".codex", "config.toml");
+    const tools =
+      '[mcp_servers.orc]\ncommand = "fixture"\n[mcp_servers.orc.tools.tool_invoke]\napproval_mode = "prompt"';
+    const review = () => supervise("codex", "{}", "codex", cwd, signal, { model: "terra" });
+    for (const text of ['model_provider = "custom"\n' + tools, "[broken", "[profiles.work]"]) {
+      writeFileSync(config, text);
+      expect(await review()).toBeNull();
+    }
+    expect(command).toHaveBeenCalledTimes(3);
+    writeFileSync(config, tools);
+    // The fixture catalog has no Terra model. Reaching discovery proves routing allowed the request.
+    await review();
+    expect(catalog).toHaveBeenCalledTimes(4);
     writeFileSync(settings, "{}");
     const input = JSON.stringify({
       request: "Check mobile checkout.",
