@@ -90,6 +90,9 @@ async function consult(
   options: Options,
 ) {
   const context = JSON.parse(input);
+  const repeated =
+    context.replyToFollowUp &&
+    context.answer?.trim().slice(-600) === context.history?.at(-1)?.answer;
   const instruction = [
     options.instructions,
     boundary,
@@ -97,6 +100,11 @@ async function consult(
     options.phase !== "prepare" && context.checklist?.length ? assess : undefined,
     options.phase !== "prepare" ? priorities : undefined,
     context.disclosures?.length ? disclosures : undefined,
+    repeated || (context.replyToFollowUp && context.withoutProgress)
+      ? context.withoutProgress
+        ? "If still stuck on the same authorized action, diagnose the obstacle. Ask the worker to try a different concrete check and report the observed result or exact failure. Never ask for the whole deliverable again. Stop for a real permission or decision."
+        : "The worker repeated its answer. If action is still warranted, request just one observable step that unlocks the task, such as finding the first failing case or inspecting the input schema. Omit the other deliverables from this prompt. Do not rephrase the previous question."
+      : undefined,
   ]
     .filter(Boolean)
     .join("\n");
@@ -264,8 +272,7 @@ export async function supervise(
           ...usage,
         };
       }
-      problem =
-        "Use 1–5 short single-line criteria under 180 characters each. Preserve the continuation decision if applicable. Omit guidance.";
+      problem = "Use 1–5 short single-line criteria under 180 characters each. Omit guidance.";
     } else {
       const parsed = decision.transform(respectBlocker).safeParse(result.data);
       problem = !parsed.success

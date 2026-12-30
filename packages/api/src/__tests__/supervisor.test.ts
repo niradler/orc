@@ -165,6 +165,20 @@ test("Supervisor escalates identical offers until the worker executes in the ori
   expect(chat.supervision?.status).toBe("accept");
 });
 
+test("ordinary replies never count as failed automatic interventions", async () => {
+  const id = await send("Blocked checkout.");
+  const first = await final(id);
+  expect(first.supervision?.status).toBe("blocked");
+  for (let i = 0; i < 4; i++) {
+    await send("I can run the requested tests if you like.", id);
+    const state = (await final(id)).supervision;
+    expect(state?.status).toBe("blocked");
+    expect(state?.withoutProgress).toBe(0);
+    expect(state?.history?.at(-2)?.question).toBeUndefined();
+    expect(state?.goalMessageId).toBe(first.supervision?.goalMessageId);
+  }
+});
+
 test("Supervisor stops after four ineffective interventions or a concrete blocker", async () => {
   const stuck = await final(await send("Repeatedly defer checkout."));
   expect(stuck.supervision).toMatchObject({ status: "stalled", followUps: 4, withoutProgress: 4 });

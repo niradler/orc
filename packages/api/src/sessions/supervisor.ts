@@ -167,6 +167,7 @@ async function evaluate(
   answer: ChatMessage | undefined,
   signal: AbortSignal,
   mock: boolean,
+  replyToFollowUp = false,
 ) {
   const options = SupervisorOptionsSchema.parse(thread.config.supervisorOptions ?? {});
   const agent = options.agent ?? thread.config.agent;
@@ -265,6 +266,7 @@ async function evaluate(
       progress: state.progress,
       remaining: state.remaining,
       questions: state.questions,
+      replyToFollowUp,
       withoutProgress: state.withoutProgress ?? 0,
       history: state.history?.slice(-4),
       evidence: state.evidence,
@@ -384,17 +386,15 @@ export async function reviewStop(
   mock: boolean,
 ): Promise<Review> {
   const excerpt = redactRegisteredSecrets(answer.content).trim().slice(-600);
-  const result = await decideStop(thread, chain, answer, signal, mock, excerpt);
+  const replyToFollowUp =
+    !chain.watch && thread.messages.findLast((m) => m.role === "user")?.automation === "supervisor";
+  const result = await decideStop(thread, chain, answer, signal, mock, excerpt, replyToFollowUp);
   const state = result.next ?? chain;
   state.history = [
     ...(chain.history ?? []),
     {
       messageId: answer.id,
-      question:
-        !chain.watch &&
-        thread.messages.findLast((m) => m.role === "user")?.automation === "supervisor"
-          ? chain.questions.at(-1)
-          : undefined,
+      question: replyToFollowUp ? chain.questions.at(-1) : undefined,
       answer: excerpt,
       decision: result.record.decision,
       remaining: state.remaining,
@@ -410,9 +410,10 @@ async function decideStop(
   signal: AbortSignal,
   mock: boolean,
   excerpt: string,
+  replyToFollowUp: boolean,
 ): Promise<Review> {
   const count = chain.followUps ?? chain.questions.length;
-  const review = await evaluate(thread, chain, answer, signal, mock);
+  const review = await evaluate(thread, chain, answer, signal, mock, replyToFollowUp);
   if (!review || review.decision === "prepare") return { record: { decision: "unavailable" } };
   const { decision, model, costUsd } = review;
   if (chain.checklist) {
@@ -458,8 +459,8 @@ async function decideStop(
   if (stops > budget.maxStops || (budget.messagesPerStop && stopMessages > budget.messagesPerStop))
     return { record: { ...record, decision: "limit" } };
 
-  // Count unsuccessful prompts, not the initial answer or a CI notification.
-  const misses = advanced ? 0 : (chain.withoutProgress ?? 0) + (count && !chain.watch ? 1 : 0);
+  // Side conversations and CI notifications do not consume a failed attempt.
+  const misses = advanced ? 0 : (chain.withoutProgress ?? 0) + (replyToFollowUp ? 1 : 0);
   chain.withoutProgress = misses;
   const action = review.question;
   if (!action) return { record: { ...record, decision: "unavailable" } };
