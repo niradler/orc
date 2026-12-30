@@ -409,8 +409,8 @@ All endpoints use the authenticated `/api/factory` prefix. See
 
 | GET route | Use |
 | --- | --- |
-| `/api/usage/report` | Compare requests by agent, model and time period. Check coverage before comparing totals. |
-| `/api/usage/quotas` | Read provider allowances and reset windows. |
+| `/api/usage/report` | Filter by `agent`, `model`, `session_id`, `project_id` and time period. The report and each time bucket include estimated `cost` in USD split by plan, extra usage and unclassified requests. Check `unpriced_requests` and coverage. The latest observed `claude_limit` uses milliseconds for `observed_at` and Unix seconds for `resets_at`. |
+| `/api/usage/quotas` | Read provider allowances and reset windows. Claude’s monthly window can include `credits` with `used` and `limit` in major currency units, `currency` and `decimal_places`. |
 | `/api/sessions/live/{id}/cache` | Inspect recorded prompt-cache usage for one session. |
 
 ### Desktop preview

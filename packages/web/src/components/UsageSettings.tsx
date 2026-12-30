@@ -26,6 +26,11 @@ import { Button } from "@/components/ui/button";
 import { formatTokenCount } from "@/lib/live-sessions";
 import { cn } from "@/lib/utils";
 
+const costUsd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
 const count = new Intl.NumberFormat();
 const agentNames: Record<string, string> = {
   codex: "Codex",
@@ -616,6 +621,55 @@ export function UsageSettings({ active }: { active: boolean }) {
             />
           </dl>
 
+          {data.cost && totals.requests > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums"
+              data-testid="usage-cost"
+            >
+              <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                Estimated cost{" "}
+                {data.cost.unpriced_requests === totals.requests
+                  ? "unavailable"
+                  : costUsd.format(data.cost.total_usd)}
+                <HelpPopover label="Estimated cost" testId="usage-cost-help">
+                  Token prices include five-minute cache writes. Claude reports when extra usage is
+                  active. Unclassified costs lack a plan signal. Check provider billing for actual
+                  charges.
+                </HelpPopover>
+              </span>
+              {data.cost.unpriced_requests < totals.requests && (
+                <>
+                  <span>Within plan {costUsd.format(data.cost.within_plan_usd)}</span>
+                  <span>Extra usage {costUsd.format(data.cost.extra_usage_usd)}</span>
+                  {data.cost.unclassified_usd > 0 && (
+                    <span>Unclassified {costUsd.format(data.cost.unclassified_usd)}</span>
+                  )}
+                </>
+              )}
+              {data.cost.unpriced_requests > 0 && (
+                <span>
+                  {count.format(data.cost.unpriced_requests)} unpriced{" "}
+                  {data.cost.unpriced_requests === 1 ? "request" : "requests"}
+                </span>
+              )}
+            </div>
+          )}
+          {data.claude_limit && (
+            <div data-testid="usage-limit" className="text-xs text-muted-foreground">
+              Claude ·{" "}
+              {
+                {
+                  within_plan: "Within plan",
+                  approaching: "Approaching limit",
+                  extra_usage: "Extra usage active",
+                  rejected: "Limit reached",
+                }[data.claude_limit.state]
+              }{" "}
+              · observed {new Date(data.claude_limit.observed_at).toLocaleString()}
+              {data.claude_limit.resets_at != null &&
+                ` · reset ${new Date(data.claude_limit.resets_at * 1000).toLocaleString()}`}
+            </div>
+          )}
           {(data.coverage.unindexed_sessions > 0 || totals.estimated_requests > 0) && (
             <div className="flex items-center gap-1 text-xs text-muted-foreground">
               <span>

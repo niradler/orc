@@ -1,11 +1,17 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { loadConfig } from "@orcai/core/config";
 import {
   CLAUDE_TOKENS_VERSION,
+  estimateUsageCost,
+  resolveModelPrice,
+  roundUsd,
   USAGE_EVENT_VERSION,
   USAGE_SOURCE_BACKENDS,
+  type UsageCost,
   UsageHistorySchema,
   UsageQuotasSchema,
   UsageReportSchema,
+  type UsageTier,
 } from "@orcai/core/usage";
 import { getSqlite } from "@orcai/db/client";
 import { createRouter } from "../lib/router.js";
@@ -44,6 +50,16 @@ const NUMBER_COLUMNS = `
   coalesce(sum(other_tokens), 0) AS other_tokens,
   coalesce(sum(total_tokens), 0) AS total_tokens
 `;
+
+function emptyCost(): UsageCost {
+  return {
+    total_usd: 0,
+    within_plan_usd: 0,
+    extra_usage_usd: 0,
+    unclassified_usd: 0,
+    unpriced_requests: 0,
+  };
+}
 
 function usageRows(
   select: string,
@@ -155,6 +171,7 @@ app.openapi(
         granularity: z.enum(["day", "hour"]).default("day"),
         agent: z.string().max(64).optional(),
         model: z.string().max(200).optional(),
+        session_id: z.string().trim().min(1).max(128).optional(),
         project_id: z
           .string()
           .max(64)
@@ -188,6 +205,10 @@ app.openapi(
           : [];
     const projectBinds = projectId && projectId !== "unassigned" ? [projectId] : [];
 
+    if (query.session_id) {
+      projectClause.push("session_id = ?");
+      projectBinds.push(query.session_id);
+    }
     const where = (extra: string[] = [], binds: (string | number)[] = []) => {
       const clauses = [...(sinceMs === null ? [] : ["ts >= ?"]), ...projectClause, ...extra];
       const values = [...(sinceMs === null ? [] : [sinceMs]), ...projectBinds, ...binds];
@@ -246,6 +267,73 @@ app.openapi(
       "bucket",
     );
 
+    const cost = emptyCost();
+    const costs = new Map<string, UsageCost>();
+    const overrides = loadConfig().preferences.model_pricing;
+    const pricedRows = getSqlite()
+      .query<
+        UsageNumberRow & {
+          bucket: string;
+          tier: UsageTier;
+          billing: string | null;
+          estimated: number;
+        },
+        (string | number)[]
+      >(
+        `SELECT ${bucket} AS bucket, model,tier,billing,estimated,${NUMBER_COLUMNS}
+       FROM usage_events ${totalsWhere.sql} GROUP BY bucket,model,tier,billing,estimated,(other_tokens > 0)`,
+      )
+      .iterate(...totalsWhere.binds);
+    for (const row of pricedRows) {
+      const entry = costs.get(row.bucket) ?? emptyCost();
+      costs.set(row.bucket, entry);
+      const price = resolveModelPrice(row.model, overrides, {
+        includeDefaults: !row.estimated,
+        tier: row.tier,
+      });
+      if (!price || row.other_tokens) {
+        entry.unpriced_requests += row.requests;
+        cost.unpriced_requests += row.requests;
+        continue;
+      }
+      const usd = estimateUsageCost(
+        {
+          input: row.input_tokens,
+          output: row.output_tokens,
+          reasoning: row.reasoning_tokens,
+          cacheRead: row.cache_read_tokens,
+          cacheWrite: row.cache_write_tokens,
+        },
+        price,
+      );
+      const field =
+        row.billing === "extra_usage"
+          ? "extra_usage_usd"
+          : row.billing === "within_plan" || row.billing === "approaching"
+            ? "within_plan_usd"
+            : "unclassified_usd";
+      for (const target of [entry, cost]) {
+        target.total_usd = roundUsd(target.total_usd + usd);
+        target[field] = roundUsd(target[field] + usd);
+      }
+    }
+    const latest =
+      agent && agent !== "claude"
+        ? null
+        : getSqlite()
+            .query<
+              {
+                state: "within_plan" | "approaching" | "extra_usage" | "rejected";
+                observed_at: number;
+                resets_at: number | null;
+              },
+              (string | number)[]
+            >(`SELECT state,observed_at,resets_at FROM claude_limit_changes
+      WHERE runtime_id IN (SELECT runtime_session_id FROM gateway_sessions WHERE backend='claude'
+        AND id IN (SELECT session_id FROM usage_events ${totalsWhere.sql}))
+      ORDER BY observed_at DESC LIMIT 1`)
+            .get(...totalsWhere.binds);
+
     // Sessions with no ledger rows cannot be attributed to a model.
     const coverage = model
       ? null
@@ -268,6 +356,7 @@ app.openapi(
                  AND (? IS NULL OR created_at >= ?)
                  ${agent ? "AND backend = ?" : ""}
                  ${projectId === "unassigned" ? "AND project_id IS NULL" : projectId ? "AND project_id = ?" : ""}
+                 ${query.session_id ? "AND id = ?" : ""}
                  AND NOT EXISTS (SELECT 1 FROM usage_events WHERE session_id = gateway_sessions.id)
              )
              SELECT
@@ -311,6 +400,8 @@ app.openapi(
       since: since?.toISOString() ?? null,
       granularity,
       filters: { agent, model },
+      cost,
+      claude_limit: latest,
       totals: totals ?? empty,
       agents: agents.map((row) => ({ ...row, agent: row.agent ?? "unknown" })),
       models: models.map((row) => ({
@@ -318,7 +409,11 @@ app.openapi(
         agent: row.agent ?? "unknown",
         model: row.model ?? null,
       })),
-      buckets: buckets.map((row) => ({ ...row, bucket: row.bucket ?? "" })),
+      buckets: buckets.map((row) => ({
+        ...row,
+        bucket: row.bucket ?? "",
+        cost: costs.get(row.bucket ?? "") ?? emptyCost(),
+      })),
       coverage: {
         indexed_sessions: totals?.sessions ?? 0,
         unindexed_sessions: coverage?.unindexed_sessions ?? 0,

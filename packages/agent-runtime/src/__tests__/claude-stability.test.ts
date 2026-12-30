@@ -23,6 +23,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
     const stream = (async function* () {
       yield { type: "system", subtype: "init", session_id: "m-1", model: "claude-opus-4-6" };
+      yield { type:"rate_limit_event", session_id:"m-1", rate_limit_info:{status:"allowed", isUsingOverage:true, resetsAt:1900000000} };
       yield { type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text: "ignored" }] } };
       yield { type: "assistant", message: { model: "qwen4-max", content: [{ type: "text", text: "Hello from Qwen" }] } };
       yield { type: "result", subtype: "success", session_id: "m-1", is_error: false, usage: { output_tokens: 10 }, duration_ms: 42 };
@@ -31,6 +32,8 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 const { loadConfig } = await import(${JSON.stringify(new URL("../../../core/src/config.ts", import.meta.url).href)});
+const {createTestDb,getSqlite}=await import("@orcai/db/client");
+createTestDb();
 const config = loadConfig();
 loadConfig({ rules: { ...config.rules, enabled: false }, preferences: {} });
 await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
@@ -40,11 +43,13 @@ try {
   await session.send("hi");
   const events = [];
   for await (const event of session.events()) events.push(event);
+  console.log("LIMIT:"+JSON.stringify(getSqlite().query("SELECT state,resets_at FROM claude_limit_changes WHERE runtime_id=?").get("m-1")));
   console.log("OUT:" + JSON.stringify(events));
 } finally { await session.close(); }
 `;
   const res = runScript(script);
   expect(res.exitCode).toBe(0);
+  expect(res.stdout).toContain('LIMIT:{"state":"extra_usage","resets_at":1900000000}');
   const line = res.stdout.split("\n").find((l) => l.startsWith("OUT:"));
   const events = JSON.parse((line ?? "OUT:[]").slice(4)) as {
     type: string;
