@@ -331,13 +331,20 @@ test("Enter steers a live Goal chat when the worker supports it", async ({ page,
   });
   const thread = fixtureThread(crypto.randomUUID(), "Steer with Goal");
   thread.config.supervisor = true;
+  thread.supervision = {
+    request: "Implement the change",
+    questions: [],
+    status: "monitoring",
+    calls: 1,
+    costUsd: 0,
+    unpriced: false,
+  };
   await installInterjectionFixture(page, thread, "steer");
   await gotoView(page, "tasks");
   await page.goto("/tasks?chat=open");
   const panel = page.getByTestId("chat-panel").filter({ visible: true });
   const input = panel.getByTestId("chat-input");
-  await input.fill("Implement the change");
-  await panel.getByTestId("goal-enable").click();
+  await input.fill("/goal Implement the change");
   await panel.getByTestId("chat-send-button").click();
   await expect(
     panel.getByTestId("chat-message-content").filter({ hasText: "Part one." }),

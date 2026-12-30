@@ -140,15 +140,25 @@ export function isSessionGoalCommand(input: string) {
 
 // Keep the profile ID and saved settings stable for existing conversations.
 export const SUPERVISOR_PROFILE = "orc-assistant/supervisor";
-export const SupervisorOptionsSchema = z.strictObject({
-  profile: z.string().trim().min(1).max(200).default(SUPERVISOR_PROFILE),
-  watchChecks: z.boolean().default(false),
-  instructions: z.string().trim().max(2000).default(""),
-  model: z.enum(["auto", "terra", "luna", "mini", "nano", "haiku"]).default("auto"),
-  limit: z.number().int().min(0).max(10).optional(),
-  messagesPerStop: z.number().int().min(1).max(10).optional(),
-  maxStops: z.number().int().min(1).max(10).optional(),
-});
+export const SupervisorOptionsSchema = z
+  .strictObject({
+    agent: z.enum(["codex", "claude"]).optional(),
+    profile: z.string().trim().min(1).max(200).default(SUPERVISOR_PROFILE),
+    watchChecks: z.boolean().default(false),
+    instructions: z.string().trim().max(2000).default(""),
+    model: z.enum(["auto", "terra", "luna", "mini", "nano", "haiku"]).default("auto"),
+    limit: z.number().int().min(0).max(10).optional(),
+    messagesPerStop: z.number().int().min(1).max(10).optional(),
+    maxStops: z.number().int().min(1).max(10).optional(),
+  })
+  .refine(
+    ({ agent, model }) =>
+      !agent || model === "auto" || (agent === "claude" ? model === "haiku" : model !== "haiku"),
+    {
+      path: ["model"],
+      message: "Choose a supported model for the supervisor agent.",
+    },
+  );
 export type SupervisorOptions = z.infer<typeof SupervisorOptionsSchema>;
 export function goalBudget(options?: SupervisorOptions) {
   // Older chats saved one total cap (zero meant unlimited). Keep it until the user edits the limits.
@@ -172,6 +182,8 @@ export const SupervisorAssessmentSchema = z.object({
 export const SupervisorCriteriaSchema = z.array(z.string().trim().min(1).max(180)).max(5);
 export const SupervisorStateSchema = z.object({
   goalMessageId: z.string().optional(),
+  startedAt: z.number().int().nonnegative().optional(),
+  endedAt: z.number().int().nonnegative().optional(),
   checklist: z
     .array(SupervisorAssessmentSchema.extend({ requirement: z.string().max(180) }))
     .max(5)

@@ -3292,8 +3292,7 @@ describe("native chat runtime", () => {
       waitPermission = true;
       try {
         const response = await request("/chat/stream", {
-          supervisor: true,
-          messages: [{ role: "user", content: "Verify checkout after reading context." }],
+          messages: [{ role: "user", content: "/goal Verify checkout after reading context." }],
         });
         const reader = response.body?.getReader();
         if (!reader) throw new Error("No stream");
@@ -4499,9 +4498,13 @@ test("a tool result after a steer updates the sealed segment instead of a namele
   hangTurn = "tool";
   narrateBeforeTool = true;
   completeHungTool = true;
+  const prepare = spyOn(supervisor, "prepareSupervision").mockResolvedValue(undefined);
+  const review = spyOn(supervisor, "reviewStop").mockResolvedValue({
+    record: { decision: "accept" },
+  });
   const response = await request("/chat/stream", {
     agent: "codex",
-    messages: [{ role: "user", content: "long build" }],
+    messages: [{ role: "user", content: "/goal long build" }],
   });
   const reader = response.body?.getReader();
   if (!reader) throw new Error("No stream");
@@ -4566,7 +4569,12 @@ test("a tool result after a steer updates the sealed segment instead of a namele
     expect(saved.messages.at(-1)?.content).toBe("Build finished.");
     expect(saved.messages.at(-1)?.turn?.outcome).toBe("completed");
     expect(JSON.stringify(saved.messages)).not.toContain('"name":"Tool"');
+    expect(saved.supervision?.request).toBe("long build");
+    expect(saved.supervision?.status).toBe("accept");
+    expect(review).toHaveBeenCalledTimes(1);
   } finally {
+    prepare.mockRestore();
+    review.mockRestore();
     hangTurn = undefined;
     narrateBeforeTool = false;
     completeHungTool = false;

@@ -362,8 +362,7 @@ describe("/chat/stream account switching", () => {
       headers: AUTH,
       body: JSON.stringify({
         agent: "codex",
-        supervisor: true,
-        messages: [{ role: "user", content: "I can run the requested tests if you like." }],
+        messages: [{ role: "user", content: "/goal I can run the requested tests if you like." }],
       }),
     });
     const id = await threadOf(first);
@@ -391,7 +390,7 @@ describe("/chat/stream account switching", () => {
         headers: AUTH,
         ...(body ? { body } : {}),
       });
-    const first = await post("stream", streamBody(request, { agent: "codex", supervisor: true }));
+    const first = await post("stream", streamBody(`/goal ${request}`, { agent: "codex" }));
     const { threadId, runId, drain } = await readUntilThread(first);
     expect((await post(`runs/${runId}/yield`)).status).toBe(200);
     await drain();
@@ -400,12 +399,23 @@ describe("/chat/stream account switching", () => {
       streamBody("Did all checkout tests run?", { agent: "codex", threadId }),
     );
     await next.text();
-    const state = (await (
-      await app.request(`/api/chat/threads/${threadId}`, { headers: AUTH })
-    ).json()) as ChatThread;
+    const read = async () =>
+      (await (
+        await app.request(`/api/chat/threads/${threadId}`, { headers: AUTH })
+      ).json()) as ChatThread;
+    const deadline = Date.now() + 3500;
+    let state = await read();
+    while (state.supervision?.status === "monitoring" && Date.now() < deadline) {
+      await Bun.sleep(20);
+      state = await read();
+    }
+    expect(state.supervision).toMatchObject({ status: "limit", followUps: 8 });
     expect(state.messages[1]?.turn?.outcome).toBe("completed");
     expect(state.messages[2]?.content).toBe("Did all checkout tests run?");
-    expect(state.supervision?.request).toContain(request);
+    expect(state.supervision?.request).toBe(request);
+    expect(state.messages[2]?.automation).toBeUndefined();
+    expect(state.messages[3]?.content).toBe("Did all checkout tests run?");
+    expect(state.messages[4]?.automation).toBe("supervisor");
   });
 
   test("Supervisor respects explicit cancellation", async () => {
@@ -414,8 +424,7 @@ describe("/chat/stream account switching", () => {
       headers: AUTH,
       body: JSON.stringify({
         agent: "codex",
-        supervisor: true,
-        messages: [{ role: "user", content: "Respond after 3000ms" }],
+        messages: [{ role: "user", content: "/goal Respond after 3000ms" }],
       }),
     });
     const { threadId, runId, drain } = await readUntilThread(first);

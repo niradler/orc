@@ -750,8 +750,10 @@ test("a local Goal does not reject an ordinary message after switching to SSH", 
     return route.fulfill({ status: 400, json: { error: "Captured SSH launch" } });
   });
   await openChat(page);
-  await page.getByTestId("goal-enable").click();
-  await expect(page.getByTestId("goal-status")).toBeVisible();
+  await page.getByTestId("chat-input").fill("/goal");
+  await page.getByTestId("chat-send-button").click();
+  await expect(page.getByTestId("goal-condition")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByTestId("chat-input").fill("Read the workspace");
   await chooseWorkspaceHost(page, "lab");
   await expect(page.getByTestId("goal-status")).toHaveCount(0);

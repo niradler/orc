@@ -62,6 +62,19 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
     expect(command).toHaveBeenCalledTimes(3);
     expect(catalog).toHaveBeenCalledTimes(3);
     expect(spawn).toHaveBeenCalledTimes(2);
+    const config = join(root, ".codex", "config.toml");
+    const tools =
+      '[mcp_servers.orc]\ncommand = "fixture"\n[mcp_servers.orc.tools.tool_invoke]\napproval_mode = "prompt"';
+    const review = () => supervise("codex", "{}", "codex", cwd, signal, { model: "terra" });
+    for (const text of [`model_provider = "custom"\n${tools}`, "[broken", "[profiles.work]"]) {
+      writeFileSync(config, text);
+      expect(await review()).toBeNull();
+    }
+    expect(command).toHaveBeenCalledTimes(3);
+    writeFileSync(config, tools);
+    // The fixture catalog has no Terra model. Reaching discovery proves routing allowed the request.
+    await review();
+    expect(catalog).toHaveBeenCalledTimes(4);
     writeFileSync(settings, "{}");
     const input = JSON.stringify({
       request: "Check mobile checkout.",
@@ -113,6 +126,30 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
         signal,
       ),
     ).toMatchObject({ decision: "continue", attempts: 2, question });
+    const offer = "I can run the checkout tests if you like.";
+    for (const [replyToFollowUp, withoutProgress, expected] of [
+      [false, 0, undefined],
+      [true, 0, "one observable step"],
+      [true, 1, "diagnose the obstacle"],
+    ] as const) {
+      reviews.push({ decision: "blocked" });
+      await supervise(
+        "claude",
+        JSON.stringify({
+          answer: offer,
+          history: [{ answer: offer }],
+          replyToFollowUp,
+          withoutProgress,
+        }),
+        "claude",
+        cwd,
+        signal,
+      );
+      const args = spawn.mock.calls.at(-1)?.[0] as string[];
+      const prompt = args[args.indexOf("--system-prompt") + 1];
+      if (expected) expect(prompt).toContain(expected);
+      else expect(prompt).not.toContain("one observable step");
+    }
     const disclosed = JSON.stringify({
       request: "Verify all flows and leave signoff to me.",
       answer: "Refund not tested.\nHuman signoff outstanding.",
@@ -162,6 +199,22 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
         JSON.stringify({
           request: "Run mobile checkout",
           checklist: [{ requirement: "Run mobile checkout" }],
+        }),
+        "claude",
+        cwd,
+        signal,
+      ),
+    ).toMatchObject({ decision: "continue", attempts: 2, question });
+    reviews.push(
+      { decision: "accept" },
+      { decision: "continue", dispositions: ["action"], anchor: "mobile", question },
+    );
+    expect(
+      await supervise(
+        "claude",
+        JSON.stringify({
+          request: "Run the mobile checkout tests",
+          answer: "I can do that if you like.",
         }),
         "claude",
         cwd,

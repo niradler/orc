@@ -162,7 +162,7 @@ import { inspectorFileParams } from "@/lib/session-home";
 import { isRequestSnoozed, pendingRequestsForSession } from "@/lib/snooze";
 import { matchSubagents } from "@/lib/subagent-links";
 import { cn } from "@/lib/utils";
-import { ChatGoal } from "./ChatGoal";
+import { ChatGoal, GoalReceipt } from "./ChatGoal";
 
 // The highlight layer must wrap text exactly like the textarea above it.
 const composerText = "p-2 text-base leading-relaxed [scrollbar-gutter:stable]";
@@ -894,7 +894,10 @@ export function ChatPanel({
         : canSteerLive
           ? "Send now"
           : "Queue message";
-  const [goalEditor, setGoalEditor] = useState<string | null>(null);
+  const [goalView, setGoalView] = useState<{ key: string; view: "edit" | "details" } | null>(null);
+  const goal = thread?.supervision;
+  const receiptId =
+    goal?.status === "accept" ? goal.history?.[goal.history.length - 1]?.messageId : undefined;
   const submit = () => {
     if (dictation.busy || scheduledIssue) return;
     if (agentInbox) {
@@ -909,7 +912,7 @@ export function ChatPanel({
     if (!ready || agentBlocked || (!draft.trim() && !files.length)) return;
     if (draft.trim() === "/goal" && supportsGoal && !assistant) {
       setDraft("");
-      setGoalEditor(activeKey);
+      setGoalView({ key: activeKey, view: "edit" });
       return;
     }
     if (!streaming) scroll.pinToBottom();
@@ -1632,31 +1635,13 @@ export function ChatPanel({
                           >
                             <div
                               className={
-                                message.role === "user" && !isDelivery
-                                  ? "ml-auto w-fit max-w-[90%] rounded-2xl bg-surface px-4 py-2"
-                                  : undefined
+                                stored?.automation === "supervisor"
+                                  ? "my-2 border-l-2 border-control-border pl-3 text-sm text-on-surface-variant"
+                                  : message.role === "user" && !isDelivery
+                                    ? "ml-auto w-fit max-w-[90%] rounded-2xl bg-surface px-4 py-2"
+                                    : undefined
                               }
                             >
-                              {turn?.supervisor && (
-                                <div
-                                  data-testid="goal-decision"
-                                  className="my-1 text-xs text-muted-foreground"
-                                >
-                                  Goal review ·{" "}
-                                  {
-                                    {
-                                      accept: "Accepted",
-                                      continue: "Follow-up requested",
-                                      blocked: "Needs input",
-                                      stalled: "No progress",
-                                      limit: "Follow-up limit reached",
-                                      unavailable: "Review unavailable",
-                                      waiting: "Waiting for checks",
-                                    }[turn.supervisor.decision]
-                                  }
-                                  {turn.supervisor.model && ` · ${turn.supervisor.model}`}
-                                </div>
-                              )}
                               <div
                                 data-testid="chat-message-agent"
                                 className={
@@ -1728,6 +1713,41 @@ export function ChatPanel({
                                 )}
                               </div>
                             </div>
+                            {turn?.supervisor && (
+                              <div
+                                data-testid="goal-decision"
+                                className="text-xs text-muted-foreground"
+                              >
+                                {receiptId === message.id && goal ? (
+                                  <GoalReceipt
+                                    state={goal}
+                                    open={() => setGoalView({ key: activeKey, view: "details" })}
+                                  />
+                                ) : (
+                                  <span
+                                    className={
+                                      turn.supervisor.decision === "continue" ||
+                                      goal?.history?.[goal.history.length - 1]?.messageId ===
+                                        message.id
+                                        ? "sr-only"
+                                        : ""
+                                    }
+                                  >
+                                    {
+                                      {
+                                        accept: "Goal complete",
+                                        continue: "Follow-up requested",
+                                        blocked: "Needs input",
+                                        stalled: "No progress",
+                                        limit: "Follow-up limit reached",
+                                        unavailable: "Review unavailable",
+                                        waiting: "Waiting for checks",
+                                      }[turn.supervisor.decision]
+                                    }
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {!live &&
                               !isDelivery &&
                               (message.role === "user" ||
@@ -2147,8 +2167,8 @@ export function ChatPanel({
               {supportsGoal && !assistant && !agentInbox && (
                 <ChatGoal
                   key={activeKey}
-                  open={goalEditor === activeKey}
-                  onOpenChange={(open) => setGoalEditor(open ? activeKey : null)}
+                  view={goalView?.key === activeKey ? goalView.view : null}
+                  onView={(view) => setGoalView(view ? { key: activeKey, view } : null)}
                 />
               )}
               <form

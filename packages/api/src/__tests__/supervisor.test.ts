@@ -29,9 +29,10 @@ async function send(
   const res = await req(app, "POST", "/chat/stream", {
     agent: "codex",
     threadId,
-    supervisor: true,
     supervisorOptions: { limit, ...budget, watchChecks: true, instructions: "Verify checkout." },
-    messages: [{ role: "user", content }],
+    messages: [
+      { role: "user", content: threadId || content.startsWith("/") ? content : `/goal ${content}` },
+    ],
   });
   expect(res.status).toBe(200);
   const data = (await res.text())
@@ -54,20 +55,52 @@ async function final(id: string) {
 }
 
 test("a completion question carries the assignment across compaction without rewriting the worker message", async () => {
-  const request = "Run the checkout tests.";
+  const request = "Blocked checkout.";
   const id = await send(request);
   await final(id);
   await send("/compact", id);
   const question = "Did all checkout tests run?";
   await send(question, id);
   const chat = await final(id);
-  expect(chat.supervision?.request).toContain(request);
-  expect(chat.supervision?.request).toContain(question);
+  expect(chat.supervision?.request).toBe(request);
+  expect(chat.supervision?.history?.at(-1)?.question).toBeUndefined();
   expect(chat.messages.at(-2)?.content).toBe(question);
-  expect(chat.supervision?.questions).toEqual([]);
+  expect(chat.supervision?.history?.[0]?.decision).toBe("continue");
   expect(chat.supervision).toMatchObject({ stops: 1, stopMessages: 1, followUps: 1 });
-  await send("Cancel checkout. Only explain invoices.", id);
-  expect((await final(id)).supervision?.request).toBe("Cancel checkout. Only explain invoices.");
+  await send("Only explain invoices.", id);
+  expect((await final(id)).supervision).toEqual(chat.supervision);
+});
+
+test("only /goal begins or replaces a goal even after acceptance or an unrelated turn", async () => {
+  const res = await req(app, "POST", "/chat/stream", {
+    agent: "codex",
+    supervisor: true,
+    messages: [{ role: "user", content: "Ordinary chat" }],
+  });
+  const data = (await res.text())
+    .split("\n")
+    .find((line) => line.startsWith("data:") && line.includes('"type":"thread"'));
+  if (!data) throw new Error("Missing chat thread");
+  const id = JSON.parse(data.slice(5)).thread.id;
+  expect((await read(id)).supervision).toBeUndefined();
+  await send("/goal Run the checkout tests.", id);
+  const done = await final(id);
+  expect(done.supervision?.status).toBe("accept");
+  await send("Did all checkout tests run?", id);
+  const ordinary = await final(id);
+  expect(ordinary.supervision).toEqual(done.supervision);
+  expect(ordinary.messages.at(-1)?.turn?.supervisor).toBeUndefined();
+  await send("/goal Blocked checkout.", id);
+  const blocked = await final(id);
+  expect(blocked.supervision?.status).toBe("blocked");
+  await send("Only explain invoices.", id);
+  const other = await final(id);
+  expect(other.supervision?.request).toBe("Blocked checkout.");
+  expect(other.supervision?.calls).toBe((blocked.supervision?.calls ?? 0) + 1);
+  expect(other.supervision?.startedAt).toBe(blocked.supervision?.startedAt);
+  expect(other.messages.at(-2)).toMatchObject({ role: "user", content: "Only explain invoices." });
+  expect(other.messages.at(-2)?.automation).toBeUndefined();
+  expect(other.messages.at(-1)?.content).toBe("Only explain invoices.");
 });
 
 test("Supervisor retains its assignment over compaction and enforces the saved limit", async () => {
@@ -85,7 +118,12 @@ test("Supervisor retains its assignment over compaction and enforces the saved l
     (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisorOptions: { limit: 11 } }))
       .status,
   ).toBe(400);
-  for (const supervisorOptions of [{ maxStops: 0 }, { messagesPerStop: 11 }]) {
+  for (const supervisorOptions of [
+    { maxStops: 0 },
+    { messagesPerStop: 11 },
+    { agent: "codex", model: "haiku" },
+    { agent: "claude", model: "terra" },
+  ]) {
     expect(
       (await req(app, "PATCH", `/chat/threads/${id}/config`, { supervisorOptions })).status,
     ).toBe(400);
@@ -125,6 +163,20 @@ test("Supervisor escalates identical offers until the worker executes in the ori
     expect(nudge.content).not.toMatch(/Supervisor|Act now|Break this down/);
   expect(chat.messages.at(-1)?.content).toContain("All 12 passed");
   expect(chat.supervision?.status).toBe("accept");
+});
+
+test("ordinary replies never count as failed automatic interventions", async () => {
+  const id = await send("Blocked checkout.");
+  const first = await final(id);
+  expect(first.supervision?.status).toBe("blocked");
+  for (let i = 0; i < 4; i++) {
+    await send("I can run the requested tests if you like.", id);
+    const state = (await final(id)).supervision;
+    expect(state?.status).toBe("blocked");
+    expect(state?.withoutProgress).toBe(0);
+    expect(state?.history?.at(-2)?.question).toBeUndefined();
+    expect(state?.goalMessageId).toBe(first.supervision?.goalMessageId);
+  }
 });
 
 test("Supervisor stops after four ineffective interventions or a concrete blocker", async () => {
@@ -308,7 +360,7 @@ for (const mode of [
     };
     const stub = spyOn(pulls, "linkedPullDeps").mockReturnValue(deps);
     try {
-      await send("Waiting for CI.", id);
+      await send("/goal Waiting for CI.", id);
       const waiting = await read(id);
       expect(waiting.supervision?.work).toMatchObject({
         tasks: [{ id: taskId, status: "doing", title: "Verify totals" }],
@@ -341,8 +393,8 @@ for (const mode of [
       if (mode === "question during watch") {
         await send("Did all checkout tests run?", id);
         const updated = await final(id);
-        expect(updated.supervision?.request).toContain("Waiting for CI.");
-        expect(updated.supervision?.request).toContain("Did all checkout tests run?");
+        expect(updated.supervision?.request).toBe("Waiting for CI.");
+        expect(updated.messages.at(-2)?.content).toBe("Did all checkout tests run?");
         expect(updated.supervision?.watch).toBeUndefined();
         expect(store.list(id).some((m) => m.state === "active")).toBe(false);
         return;
@@ -403,12 +455,16 @@ test("a session goal replaces prior scope, survives two compactions and clears i
 });
 
 test("status only pauses the existing plan without supervisor calls or follow-ups", async () => {
-  const id = await send("/goal Run the checkout tests.");
+  const id = await send("/goal Blocked checkout.");
   const before = await final(id);
   await send("Status only. Do not run anything else.", id);
   const after = await read(id);
   if (!before.supervision) throw new Error("Expected an active goal");
-  expect(after.supervision).toEqual({ ...before.supervision, status: "paused" });
+  expect(after.supervision).toEqual({
+    ...before.supervision,
+    status: "paused",
+    endedAt: expect.any(Number),
+  });
   expect(after.messages.length).toBe(before.messages.length + 2);
 });
 

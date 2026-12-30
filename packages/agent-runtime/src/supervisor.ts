@@ -13,9 +13,10 @@ Think through what the user would need to ask next if nobody drove the work. Wha
 - For a claimed improvement, include a realistic comparison against the previous approach and a case where the new behavior should do nothing.
 - For substantial changes requested as production ready, reserve one distinct outcome for a focused review of the change and verification of any fixes. Keep it separate from testing and PR delivery. Use independent review when available and authorized. A self-review is sufficient unless the user explicitly requires otherwise. Never require delegation on your own.
 Keep a clear distinction between the result and one possible way to verify it. Examples are alternatives, not additional gates. For broad requests choose the most informative check for each risk. Do not require specific artifacts, comment formats, logs, commands, branches or test names unless the user or project requires them. Never add features, external actions, permissions, artificial process gates or human approval requirements. Separate independent work from decisions only the user can make. The original request reaches the worker unchanged. Optional "guidance" may highlight a concrete source or high-risk check. Omit generic advice.`;
-const continuity = `When previousAssignment is present, decide whether the latest user message continues that same job. Return "continues":true for a clear continuation, correction, challenge to the worker’s behavior, or question checking completion of that job. Resolve short references from recent user turns together. Feedback on premature stopping or missing verification continues the same unfinished job even if phrased as a question. Preserve the underlying task as a criterion, not just the request for an explanation. In that case include the still applicable outcomes in criteria, respecting the latest scope. "Did you run all the tests?" can expose unfinished authorized work. A previous acceptance is not proof. Never revive cancelled work. For an unrelated job, a standalone question, a pause, cancellation, explicit status-only request, or uncertainty, omit continues and evaluate only the new request. A question never grants new authority.`;
 const assess = `Return "assessments" with one entry per checklist item, in the original order: {"status":"met"|"open"|"blocked"|"excluded","evidence":"short specific result, gap or reason (1–240 characters)"}. Compare the current delivery with the plan. Check applicable pending and failed workerPlan steps, unresolved subagent findings and missing verification before accepting. A marked-complete step or a code review request alone is not proof. Ignore obsolete or unrelated plans. Reconcile equivalent proof and scope changes. A new risk revealed by the work belongs under the affected outcome. Recheck prior judgments when newer evidence contradicts them. A plan or promise alone cannot meet an execution requirement. Use excluded only for a mistaken or superseded requirement. Accept only with every item met or excluded. If work remains, target the most important open item. Never pursue an excluded item. If any item is blocked, stop for the user unless a separate open deliverable can be completed without the missing input. Only for that independent work, include "independentItem" with its 1-based checklist number. Rewording an existing question or guessing the user's choice is not independent work.`;
 const review = `Decide whether another turn would materially improve the result. Then, only if needed, write the exact message to send.
+The saved request is the goal. Ordinary chat may interrupt it. Use the latest user corrections and answers, but never substitute a side question for the goal. A successful side reply does not establish completion. When the worker is idle, return to the next unfinished, authorized outcome, preserving earlier evidence. Honor cancellations, pauses, changed permission boundaries and requests to report only. Do not restart work that the user stopped.
+When a worker answers your question, check the original outcome again. An explanation, offer or promise does not complete a requested action. If the action is authorized and feasible, ask for the actual result. Accept as soon as the evidence supports the requested outcome. Never ask for a confidence statement or another round of checks just for reassurance.
 Which question would a careful user have to ask next? Compare the intended change to the actual delivery. Include high-value omissions even if the worker did not mention them. Distinguish work the user expects the worker to finish from work reserved to the user. A request to let the user try something is a handoff, never permission to switch environments, enable a feature on their data or deploy.
 Do not audit for its own sake. Credit specific passing results without asking to paste logs or repeat commands. A pending external check or human signoff does not prevent independent work. If an authorized check is explicitly listed as not run or outstanding, ask to run that named check now, before asking for any other proof. Once only waiting or a user decision remains, stop.
 Read history and recent messages oldest to newest. The answer is the newest worker reply. Earlier defects, prior commits and checklist evidence are snapshots. If newer concrete results and the latest review resolve a defect, credit the fix. Never present a superseded finding as a current fact. Distinguish “not shown here” from “never run”. When the latest result addresses the risk, accept equivalent evidence instead of requesting every example in the plan. Do not turn a previous follow-up of your own into a new requirement. An empty pulls list means no linked data, not that a PR is missing. Do not require raw logs, extra process or new feature cases beyond the user's scope.
@@ -71,7 +72,6 @@ const decision = z
   })
   .refine((value) => value.decision !== "continue" || !!value.question);
 const advice = z.object({
-  continues: z.boolean().optional(),
   guidance: optionalLine(500),
   criteria: SupervisorCriteriaSchema.optional(),
 });
@@ -90,14 +90,21 @@ async function consult(
   options: Options,
 ) {
   const context = JSON.parse(input);
+  const repeated =
+    context.replyToFollowUp &&
+    context.answer?.trim().slice(-600) === context.history?.at(-1)?.answer;
   const instruction = [
     options.instructions,
     boundary,
     options.phase === "prepare" ? prepare : review,
-    options.phase === "prepare" && context.previousAssignment ? continuity : undefined,
     options.phase !== "prepare" && context.checklist?.length ? assess : undefined,
     options.phase !== "prepare" ? priorities : undefined,
     context.disclosures?.length ? disclosures : undefined,
+    repeated || (context.replyToFollowUp && context.withoutProgress)
+      ? context.withoutProgress
+        ? "If still stuck on the same authorized action, diagnose the obstacle. Ask the worker to try a different concrete check and report the observed result or exact failure. Never ask for the whole deliverable again. Stop for a real permission or decision."
+        : "The worker repeated its answer. If action is still warranted, request just one observable step that unlocks the task, such as finding the first failing case or inspecting the input schema. Omit the other deliverables from this prompt. Do not rephrase the previous question."
+      : undefined,
   ]
     .filter(Boolean)
     .join("\n");
@@ -239,7 +246,7 @@ export async function supervise(
       const candidates = context.answer
         .split(/\r?\n/)
         .filter((line: string) =>
-          /\b(?:outstanding|unverified|untested|skipped|not (?:yet |been )?(?:run|tested|verified|checked|completed)|filtered out|remain(?:s|ing)?|haven['’]t|didn['’]t)\b/i.test(
+          /\b(?:outstanding|unverified|untested|skipped|if you (?:want|like)|would you like me to|still need(?:s)? to|not (?:yet |been )?(?:run|tested|verified|checked|completed)|filtered out|remain(?:s|ing)?|haven['’]t|didn['’]t)\b/i.test(
             line,
           ),
         )
@@ -261,13 +268,11 @@ export async function supervise(
         return {
           decision: "prepare" as const,
           criteria,
-          continues: parsed.data.continues,
           guidance: guidance && usableMessage(guidance) ? guidance : undefined,
           ...usage,
         };
       }
-      problem =
-        "Use 1–5 short single-line criteria under 180 characters each. Preserve the continuation decision if applicable. Omit guidance.";
+      problem = "Use 1–5 short single-line criteria under 180 characters each. Omit guidance.";
     } else {
       const parsed = decision.transform(respectBlocker).safeParse(result.data);
       problem = !parsed.success
