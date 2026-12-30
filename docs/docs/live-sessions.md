@@ -24,6 +24,8 @@ In a local Codex or Claude chat, select **Set goal** above the composer. Your dr
 
 You can also send `/goal Verify all checkout flows, fix failures and report the final counts. Do not merge.` This replaces the previous assignment. A replacement during a reply waits in the queue. Type `/goal` alone to open the editor. **Edit goal** lets you change **Done when** and send the replacement. The supervisor uses the conversation and linked evidence. For a separate task with a required command check, use `goal_create`.
 
+During a reply, **Set goal** opens the editor. Enter the outcome and select **Queue goal** to start it on the next turn. **Worker running** means the supervisor is waiting for the reply to finish. Expand **Goal** to see the last follow-up.
+
 While the worker responds, send a correction with **Steer** to reach it immediately when supported. A queued message gets the next turn before another automatic follow-up. Neither action turns off Goal for future requests.
 
 Select **Edit goal** beside the indicator. Under **Custom review prompt**, try “Require test results before accepting a fix.” Choose a profile and low-cost supervisor model. **Messages per stop** defaults to 8 automatic prompts for one unresolved gap. **Stops per goal** defaults to 5 interventions. Each setting accepts 1–10. A partial answer stays in the same stop. When evidence resolves that gap and another one needs work, the next prompt starts a new stop. A related user message keeps the budget. A replacement goal starts fresh. Older chats keep their saved total limit until you change either limit. Select **Save review options**. These choices belong to this chat. Supervisor tools are off, including when you use a custom profile. The worker keeps its existing permissions.

@@ -20,7 +20,7 @@ import { useNow } from "@/hooks/useNow";
 const field =
   "min-h-11 sm:min-h-8 w-full rounded-md border border-control-border bg-background px-2 text-base sm:text-sm";
 function EnableGoal({ edit }: { edit: () => void }) {
-  const { changePreference, thread } = useChat();
+  const { changePreference, thread, streaming } = useChat();
   const [busy, setBusy] = useState(false);
   return (
     <div className="mx-auto flex w-full max-w-(--chat-width) items-center gap-1 px-1 text-xs text-muted-foreground">
@@ -30,7 +30,7 @@ function EnableGoal({ edit }: { edit: () => void }) {
         disabled={busy}
         className="flex items-center gap-1 min-h-11 sm:min-h-8 hover:text-foreground"
         onClick={async () => {
-          if (thread?.supervision) {
+          if (streaming || thread?.supervision) {
             edit();
             return;
           }
@@ -340,16 +340,16 @@ function GoalStatus({ edit }: { edit: () => void }) {
     : "";
   const last = activity[activity.length - 1];
   const phase = last?.type === "status" ? last.text : "";
-  const status = streaming
-    ? phase.startsWith("Reviewing the goal")
-      ? "Reviewing"
-      : phase.startsWith("Preparing the goal")
-        ? "Preparing"
-        : "Monitoring"
-    : !state
-      ? "Ready"
+  const status = !state
+    ? "Ready for next message"
+    : streaming
+      ? phase.startsWith("Reviewing the goal")
+        ? "Reviewing"
+        : phase.startsWith("Preparing the goal")
+          ? "Preparing"
+          : "Worker running"
       : {
-          monitoring: "Monitoring",
+          monitoring: "Awaiting result",
           accept: "Complete",
           blocked: "Needs input",
           waiting: state.watch
@@ -407,7 +407,10 @@ function GoalStatus({ edit }: { edit: () => void }) {
             {state && (
               <>
                 <p className="text-foreground">{state.request}</p>
-                <p>Reviewed from chat and linked evidence</p>
+                {state.questions.length > 0 && <p>Last follow-up · {state.questions.at(-1)}</p>}
+                {streaming && state.status === "monitoring" && (
+                  <p>The supervisor checks the result when the worker finishes.</p>
+                )}
                 {state.guidance && <p>Guidance · {state.guidance}</p>}
                 {state.progress && <p>Progress · {state.progress}</p>}
                 {state.remaining && <p>Remaining · {state.remaining}</p>}
@@ -496,7 +499,7 @@ export function ChatGoal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { config } = useChat();
+  const { config, streaming } = useChat();
   const edit = () => onOpenChange(true);
   return (
     <>
@@ -505,7 +508,9 @@ export function ChatGoal({
         <DialogContent className="max-h-[90dvh] overflow-y-auto w-[calc(100%-1rem)] min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-md">
           <DialogTitle>Edit goal</DialogTitle>
           <DialogDescription>
-            Sending replaces the current goal. Saving options alone keeps it.
+            {streaming
+              ? "Queue a goal for the next turn. The current reply continues."
+              : "Sending replaces the current goal. Saving options alone keeps it."}
           </DialogDescription>
           <GoalEditor close={() => onOpenChange(false)} />
         </DialogContent>

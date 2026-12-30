@@ -168,6 +168,22 @@ test("detached requests preserve account routing and rewrite invalid supervisor 
         signal,
       ),
     ).toMatchObject({ decision: "continue", attempts: 2, question });
+    reviews.push(
+      { decision: "accept" },
+      { decision: "continue", dispositions: ["action"], anchor: "mobile", question },
+    );
+    expect(
+      await supervise(
+        "claude",
+        JSON.stringify({
+          request: "Run the mobile checkout tests",
+          answer: "I can do that if you like.",
+        }),
+        "claude",
+        cwd,
+        signal,
+      ),
+    ).toMatchObject({ decision: "continue", attempts: 2, question });
     const mixed = JSON.stringify({
       request: "Run mobile checkout locally and wait for a target before deployment",
       checklist: [

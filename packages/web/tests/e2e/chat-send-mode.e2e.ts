@@ -304,3 +304,33 @@ test("Goal shows the plan while working and a queued replacement owns the next t
   expect(snapshot.messages.filter((m: { role: string }) => m.role === "user")).toHaveLength(2);
   expect(snapshot.messages.at(-1).content).toBe("REPLACED");
 });
+
+for (const width of [390, 1440]) {
+  test(`Set goal during an ordinary reply queues an explicit assignment at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const panel = page.getByTestId("chat-panel").filter({ visible: true });
+    const release = await holdChatStream(page);
+    try {
+      await panel.getByTestId("chat-input").fill("Reply with exactly: FIRST.");
+      await panel.getByTestId("chat-send-button").click();
+      await expect(page).toHaveURL(/chatThread=/);
+      await panel.getByTestId("goal-enable").click();
+      await page.screenshot({ path: testInfo.outputPath("during-reply.png") });
+      await expect(page.getByTestId("goal-start")).toHaveText("Queue goal", { timeout: 2000 });
+      await page.getByTestId("goal-condition").fill("Run the checkout tests.");
+      await page.getByTestId("goal-start").click();
+      await expect(panel.getByTestId("chat-message-queue")).toContainText(
+        "Run the checkout tests.",
+      );
+      await expect(panel.getByTestId("goal-status")).toHaveCount(0);
+    } finally {
+      await release();
+    }
+    await expect(panel.getByTestId("goal-status")).toContainText("Complete");
+    await panel.getByTestId("goal-status").click();
+    await expect(panel.getByTestId("goal-details")).toContainText("Last follow-up");
+    await page.screenshot({ path: testInfo.outputPath("follow-up.png") });
+  });
+}
