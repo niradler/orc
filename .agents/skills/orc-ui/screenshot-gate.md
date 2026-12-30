@@ -1,6 +1,6 @@
 # UI screenshot capture and visual signoff before merge
 
-Every PR that changes user-visible UI must include visual proof of the changed states for Nir to review and approve before merge. Passing unit/E2E tests or token lint does **not** replace visual inspection.
+Every PR that changes user-visible UI must include visual proof of the changed states for visual review and approval before merge. Passing unit/E2E tests or token lint does **not** replace visual inspection.
 
 ## Before and after review
 

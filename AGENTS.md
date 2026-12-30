@@ -22,7 +22,7 @@ extra agents, production changes, publication, or imply hook enforcement.
 
 ## Delivery and approvals
 
-When Nir asks to fix or implement something in ORC, carry the work through a
+When the user asks to fix or implement something in ORC, carry the work through a
 ready-for-review PR unless he limits the scope. For example, “fix this” includes
 validating the change, committing it, pushing the feature branch through the
 normal pre-push gate and opening or updating a non-draft PR against `master`.
@@ -85,7 +85,7 @@ direction. A direct push to `master` always requires fresh consent for that push
   helper, browser profile or artifact set for a retry, and always clean up the
   ones you created. Check available space before large builds. Tests must clean their owned temporary directories and
   compiled binaries in teardown, including failure paths, after children exit.
-  After verified publication, retire redundant generated outputs within Nir's
+  After verified publication, retire redundant generated outputs within the user's
   cleanup authorization. Preserve active checkpoints and the bounded recovery
   points required by the release protocol; keep concise evidence instead of
   duplicate build trees, archives and logs.
@@ -96,7 +96,7 @@ direction. A direct push to `master` always requires fresh consent for that push
   `host`). Never rely on a server's default bind address or use `0.0.0.0`, `::`
   or `--host` without an address. Verify actual listener addresses after launch.
   Do not request Windows Firewall/public-network approval or change firewall
-  rules for local validation. Public/LAN binding requires Nir's explicit request.
+  rules for local validation. Public/LAN binding requires the user's explicit request.
   For port recovery, dev commands and Windows process details, see
   [docs/internal/development-reference.md](docs/internal/development-reference.md).
 - Read [DESIGN.md](DESIGN.md) before web UI work. Follow its compact,

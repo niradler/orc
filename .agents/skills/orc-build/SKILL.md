@@ -30,7 +30,7 @@ Treat the approved HLD and later user corrections as the scope. For each require
 
 - Read the issue and trace every affected caller, schema, route, and test before editing.
 - When comparing architectures, interaction models, or edge cases, you may inspect local reference projects in `./.examples/` (see [code-craft.md](code-craft.md#private-local-references-examples) for the strict zero-leak rule).
-- If you hit a blocker, a real design trade-off, or missing approval for creating/deleting files, stop and surface concise options to Nir before writing code.
+- If you hit a blocker, a real design trade-off, or missing approval for creating/deleting files, stop and surface concise options to the user before writing code.
 
 ### 2. Isolate the workspace
 

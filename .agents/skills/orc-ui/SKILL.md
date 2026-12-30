@@ -22,7 +22,7 @@ First check whether the request belongs in chat or an existing view. Reuse the w
   session from the list, check the latest reply and bottom composer, then test
   queued work and read-only history separately against DESIGN.md. Check that
   each screenshot shows the intended route and state. Fix defects before attaching.
-- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and flag Nir's visual signoff gate. Label each state and keep the PR preview links current.
+- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and request visual signoff before merge. Label each state and keep the PR preview links current.
 ```
 
 ## Non-negotiable rules
@@ -37,7 +37,7 @@ First check whether the request belongs in chat or an existing view. Reuse the w
 
 - [design-system.md](design-system.md) — palette tokens, typography, shapes, spacing, elevation, and `HelpPopover` copy budget
 - [patterns.md](patterns.md) — shared ORC components, forms, chat/session list exceptions, mobile rules, and unit/E2E test structure
-- [screenshot-gate.md](screenshot-gate.md) — demo-data capture recipe, self-inspection checklist, and Nir's visual approval workflow
+- [screenshot-gate.md](screenshot-gate.md) — demo-data capture recipe, self-inspection checklist, and the visual approval workflow
 - `scripts/attach-screenshots.sh` — validates local screenshots are untracked and attaches them directly to a PR via `gh pr comment --attach` with the standard demo-data and signoff header
 - `../orc-design/SKILL.md` — evidence-based design audit and polish method, plus the lesson ledger
 
