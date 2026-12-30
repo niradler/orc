@@ -6,8 +6,10 @@ Every PR that changes user-visible UI must include visual proof of the changed s
 
 Inspect the comparison locally. Label both images **Before** and **After**
 on the comparison itself, including the revision or mock label. Keep intermediate
-iterations local. Attach the verified demo images to the PR without requesting
-upload approval unless Nir explicitly asks to review them locally first.
+iterations local. Attach local screenshots directly to the PR without asking for approval.
+Honor explicit requests for local review first. Ask before attaching images
+separately, for example to a file host. If attachment fails, keep the files
+local while troubleshooting.
 
 Use this format for design proposals and the final PR review. Show the proposal
 before substantial visual changes. A mock must be clearly labeled. For final
@@ -59,7 +61,7 @@ PW_SHARDS=1 ORC_SCREENSHOT_DIR=/tmp/orc-pr-screens \
   bun packages/web/scripts/run-e2e.ts tests/e2e/<spec>.e2e.ts
 ```
 
-## 2. Self-inspect every image before uploading
+## 2. Self-inspect every image before attaching
 
 Read every captured PNG directly and audit it cold before attaching:
 - Does hierarchy read cleanly without excessive borders, fills, or visual clutter?
@@ -72,7 +74,7 @@ Fix any visual defect first, re-run tests, and re-capture before posting.
 
 ## 3. Attach to the PR and request visual signoff before merge
 
-After local inspection, upload the final demo screenshots in a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
+After local inspection, attach the local demo screenshots directly to a PR comment using `scripts/attach-screenshots.sh` (or `gh pr comment <pr> --attach '<path>#<alt>'` directly):
 
 ```bash
 bash .agents/skills/orc-ui/scripts/attach-screenshots.sh <pr-number> \

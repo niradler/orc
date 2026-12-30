@@ -19,7 +19,7 @@ Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals) and t
 - [ ] 4. Verify (verify.md: targeted tests -> ci:changed -> ci:pr)
 - [ ] 5. Capture and inspect local desktop and phone evidence for UI changes.
 - [ ] 6. Run PR preflight, push the feature branch through the gate, open or update a ready PR, verify its head and return its link.
-- [ ] 7. Attach inspected demo screenshots to the PR. Track pending visual signoff separately.
+- [ ] 7. Attach inspected local demo screenshots directly to the PR without asking. Separate image uploads require approval. Track pending visual signoff separately.
 ```
 
 ### 1. Explore and align

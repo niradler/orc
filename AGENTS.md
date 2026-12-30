@@ -32,9 +32,10 @@ any concrete blocker in the handoff. Investigation and review alone do not
 authorize publishing changes.
 
 For UI changes, inspect desktop and phone screenshots with synthetic demo data
-locally. Open the ready PR and attach the verified screenshots without asking
-for separate upload approval. Never publish real workspace data. If Nir asks
-to review images locally first, keep them local until he approves the upload.
+locally. Open the ready PR and attach local files directly with
+`gh pr comment --attach` without asking for approval. Honor explicit requests
+for local review first. Get approval before uploading image files separately,
+such as to a file host. Never publish real workspace data.
 Obtain visual signoff before merge. Merging, releasing and deploying each require separate
 direction. A direct push to `master` always requires fresh consent for that push.
 
