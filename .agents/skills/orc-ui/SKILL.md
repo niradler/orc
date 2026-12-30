@@ -1,7 +1,7 @@
 ---
 
 name: orc-ui
-description: Design, build, test, and visually verify ORC web UI changes following DESIGN.md, shared React/Tailwind patterns, desktop and phone parity, and Nir's mandatory screenshot approval gate. Use when creating or modifying anything in packages/web, styling, layouts, components, or reviewing UI states.
+description: Design, build, test, and visually verify ORC web UI changes following DESIGN.md, shared React/Tailwind patterns, desktop and phone parity, and visual signoff before merge. Use when creating or modifying anything in packages/web, styling, layouts, components, or reviewing UI states.
 ---
 
 # ORC UI craft and visual approval
@@ -21,8 +21,8 @@ First check whether the request belongs in chat or an existing view. Reuse the w
 - [ ] 6. Inspect the whole viewport at actual size. For chat, open a populated
   session from the list, check the latest reply and bottom composer, then test
   queued work and read-only history separately against DESIGN.md. Check that
-  each screenshot shows the intended route and state. Fix defects before uploading.
-- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and flag Nir's visual signoff gate. Label each state and keep the PR preview links current.
+  each screenshot shows the intended route and state. Fix defects before attaching.
+- [ ] 7. Attach screenshots via scripts/attach-screenshots.sh and request visual signoff before merge. Label each state and keep the PR preview links current.
 ```
 
 ## Non-negotiable rules
@@ -31,14 +31,14 @@ First check whether the request belongs in chat or an existing view. Reuse the w
 - **Compact disclosure**: secondary lists start as a quiet collapsed summary, expand to slim rows, and open editors on demand.
 - **Help lives in `HelpPopover`**: keep long explanations and field guidance behind an info icon (`<= 260` characters, enforced by `packages/web/tests/unit/copy-budget.test.ts`), working on hover, keyboard focus, tap, and Escape/outside dismiss. Keep labels, values, concise status, validation errors, and essential action warnings visible.
 - **Desktop and phone parity**: same actions and logic on both. Phone defaults to compact lists, full-width detail sheets, 44px touch targets, and `/notifications` as a full page (never a modal).
-- **Visual signoff before merge**. Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals). Capture and inspect synthetic demo screenshots, open the ready PR and show the labeled comparison locally. Attach only agreed images with `gh pr comment --attach`. Never publish real workspace data or commit approval screenshots.
+- **Visual signoff before merge**. Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals). Capture and inspect synthetic demo screenshots, open the ready PR and show the labeled comparison locally. Attach local demo screenshots directly with `gh pr comment --attach` without asking. Separate image uploads require approval. Never publish real workspace data or commit approval screenshots.
 
 ## References and scripts
 
 - [design-system.md](design-system.md) — palette tokens, typography, shapes, spacing, elevation, and `HelpPopover` copy budget
 - [patterns.md](patterns.md) — shared ORC components, forms, chat/session list exceptions, mobile rules, and unit/E2E test structure
-- [screenshot-gate.md](screenshot-gate.md) — demo-data capture recipe, self-inspection checklist, and Nir's visual approval workflow
-- `scripts/attach-screenshots.sh` — validates local screenshots are untracked and uploads them to a PR via `gh pr comment --attach` with the standard demo-data and signoff header
+- [screenshot-gate.md](screenshot-gate.md) — demo-data capture recipe, self-inspection checklist, and the visual approval workflow
+- `scripts/attach-screenshots.sh` — validates local screenshots are untracked and attaches them directly to a PR via `gh pr comment --attach` with the standard demo-data and signoff header
 - `../orc-design/SKILL.md` — evidence-based design audit and polish method, plus the lesson ledger
 
 ## Keep this skill true

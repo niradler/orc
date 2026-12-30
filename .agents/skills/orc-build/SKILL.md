@@ -19,7 +19,7 @@ Follow [Delivery and approvals](../../../AGENTS.md#delivery-and-approvals) and t
 - [ ] 4. Verify (verify.md: targeted tests -> ci:changed -> ci:pr)
 - [ ] 5. Capture and inspect local desktop and phone evidence for UI changes.
 - [ ] 6. Run PR preflight, push the feature branch through the gate, open or update a ready PR, verify its head and return its link.
-- [ ] 7. Attach approved UI evidence to the PR. Track pending visual signoff separately.
+- [ ] 7. Attach inspected local demo screenshots directly to the PR without asking. Separate image uploads require approval. Track pending visual signoff separately.
 ```
 
 ### 1. Explore and align
@@ -30,7 +30,7 @@ Treat the approved HLD and later user corrections as the scope. For each require
 
 - Read the issue and trace every affected caller, schema, route, and test before editing.
 - When comparing architectures, interaction models, or edge cases, you may inspect local reference projects in `./.examples/` (see [code-craft.md](code-craft.md#private-local-references-examples) for the strict zero-leak rule).
-- If you hit a blocker, a real design trade-off, or missing approval for creating/deleting files, stop and surface concise options to Nir before writing code.
+- If you hit a blocker, a real design trade-off, or missing approval for creating/deleting files, stop and surface concise options to the user before writing code.
 
 ### 2. Isolate the workspace
 
@@ -71,7 +71,7 @@ Then follow [pr-checklist.md](pr-checklist.md) for commit hygiene, PR title/body
 - [code-craft.md](code-craft.md) — package boundaries, contracts, docs over comments, private `./.examples/` rules
 - [verify.md](verify.md) — what gets a test, test ladder, CI scoping, Playwright E2E, server binding, teardown hygiene
 - [pr-checklist.md](pr-checklist.md) — PR template, branch rules, docs and SDK sync
-- `orc-ui` — web design system, shared components, and Nir's screenshot approval gate
+- `orc-ui` — web design system, shared components, and visual signoff before merge
 - `orc-code-review` — independent review protocol (never self-approve)
 - `orc-maintenance` — post-merge worktree cleanup, disk upkeep, orphan screenshot audit, docs deploy
 
