@@ -151,7 +151,7 @@ for (const width of [390, 1440]) {
     await expect(badge).toContainText("Ready");
     await panel.getByTestId("goal-settings").click();
     await expect(page.getByTestId("goal-profile").locator("option:checked")).toHaveText(
-      "Goal supervisor",
+      "Supervisor",
     );
     await expect(page.getByTestId("goal-limit")).toHaveValue("8");
     await expect(page.getByTestId("goal-stops")).toHaveValue("5");

@@ -217,7 +217,7 @@ function GoalEditor({ close }: { close: () => void }) {
             value={draft.profile}
             onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
           >
-            <option value={SUPERVISOR_PROFILE}>Goal supervisor</option>
+            <option value={SUPERVISOR_PROFILE}>Supervisor</option>
             {profiles.data?.agents
               .filter((item) => item.source === "user")
               .map((item) => (
