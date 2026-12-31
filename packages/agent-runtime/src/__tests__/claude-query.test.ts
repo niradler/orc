@@ -375,7 +375,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     const stream = (async function* () {
       if (options.resume === "late") yield {type:"system",subtype:"init",session_id:"late"};
       yield {
-        type:"result",subtype:"error_during_execution",session_id:options.resume,
+        type:"result",subtype:"error_during_execution",session_id:options.resume === "older-cli" ? "replacement" : options.resume,
         is_error:true,num_turns:0,duration_api_ms:0,
         errors:["No conversation found with session ID: " + options.resume],
       };
@@ -388,16 +388,23 @@ const config = loadConfig();
 loadConfig({rules:{...config.rules,enabled:false}});
 await import(${JSON.stringify(new URL("../claude-sdk.ts", import.meta.url).href)});
 const {createBackend} = await import(${JSON.stringify(new URL("../registry.ts", import.meta.url).href)});
-for (const id of ["missing", "late"]) {
+for (const id of ["missing", "older-cli", "late"]) {
   const session = await createBackend("claude").resumeSession(id,{cwd:process.cwd(),orcMcp:false,executionHost:null});
   try {
     await session.send("Fixture request");
     const events = await Array.fromAsync(session.events());
     if (!events.some(event => event.type === "error")) throw new Error("No normalized error");
     const retryable = events.some(event => event.type === "error" && event.nativeSessionUnavailable);
-    if (retryable !== (id === "missing")) throw new Error("Wrong resume classification");
+    if (retryable !== (id !== "late")) throw new Error("Wrong resume classification: " + id);
   } finally { await session.close(); }
 }
+const {NativeSessionUnavailableError} = await import(${JSON.stringify(new URL("../types.ts", import.meta.url).href)});
+const session = await createBackend("claude").resumeSession("older-cli",{cwd:process.cwd(),orcMcp:false,executionHost:null});
+try {
+  session.setGoal(null);
+  const error = await session.send("Fixture request").then(() => null, error => error);
+  if (!(error instanceof NativeSessionUnavailableError)) throw new Error("Clearing a goal hid the lost session: " + error);
+} finally { await session.close(); }
 `;
   const result = Bun.spawnSync([process.execPath, "-e", script], {
     cwd: resolve(import.meta.dir, "../.."),

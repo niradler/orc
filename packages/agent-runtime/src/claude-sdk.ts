@@ -1653,7 +1653,6 @@ class ClaudeSDKSession implements AgentSession {
             turn &&
             !turn.stopping &&
             this.runtimeSessionId &&
-            msg.session_id === this.runtimeSessionId &&
             msg.subtype === "error_during_execution" &&
             msg.is_error &&
             msg.num_turns === 0 &&
