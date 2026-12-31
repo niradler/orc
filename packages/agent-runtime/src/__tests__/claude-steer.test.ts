@@ -49,7 +49,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
     return {
       [Symbol.asyncIterator]: () => stream,
       setPermissionMode: async (mode) => { handle.modes.push(mode); },
-      interrupt: async (options) => { handle.interrupts++; handle.interruptOptions = options; await handle.onInterrupt(handle); },
+      async interrupt(options) { if (!this) throw new TypeError("interrupt lost its query"); handle.interrupts++; handle.interruptOptions = options; await handle.onInterrupt(handle); },
       return: async () => {
         handle.closed++;
         handle.finish();

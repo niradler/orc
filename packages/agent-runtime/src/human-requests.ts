@@ -541,6 +541,7 @@ export function withHumanRequests(
     ...(session.setModel
       ? { setModel: (model: string) => session.setModel?.(model) ?? Promise.resolve() }
       : {}),
+    ...(session.setGoal ? { setGoal: session.setGoal.bind(session) } : {}),
     ...(session.runningBackgroundTasks
       ? { runningBackgroundTasks: session.runningBackgroundTasks.bind(session) }
       : {}),

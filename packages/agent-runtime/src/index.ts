@@ -36,16 +36,22 @@ export type {
   AgentBackend,
   AgentBackendName,
   AgentEvent,
+  AgentGoalUpdate,
   AgentSession,
   AgentUnexpectedExit,
   BackendDescription,
   BackendKind,
   ImageAttachment,
+  LivePermissionMode,
   PermissionResult,
   PromptCacheObservation,
   SessionOpts,
 } from "./types.js";
-export { NativeSessionUnavailableError, SteerNotConsumedError } from "./types.js";
+export {
+  NativeSessionUnavailableError,
+  permissionModeAllows,
+  SteerNotConsumedError,
+} from "./types.js";
 
 // Registration order matters: `claude` is the in-process SDK backend, and
 // claude-cli / codex-cli register under their own names so they are selectable

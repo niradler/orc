@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +21,9 @@ import { reconcileChatTurnLeases } from "../chat-recovery.js";
 import { chatStatus, drainChatTurns, setChatTurnLimits, stopChat } from "../routes/chat.js";
 import type { createApp } from "../server.js";
 import { chatHistory } from "../sessions/chat-history.js";
+import * as supervisor from "../sessions/supervisor.js";
 import { parseTranscriptContent, readTranscriptBytes } from "../sessions/transcript.js";
+import { chatControl } from "../sessions/turns.js";
 import { req as appReq, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let tempDir: string;
@@ -488,6 +490,151 @@ describe("session stability (#565, #566, #567)", () => {
       expect(store.get(threadId)?.turn?.backgroundTasks).toBeUndefined();
     } finally {
       registerBackend("claude", () => originalClaude);
+    }
+  });
+
+  for (const [name, configure, reviews, status] of [
+    ["reviewed once background work reports back", {}, 1, "accept"],
+    ["left alone when goals are turned off meanwhile", { supervisor: false }, 0, "paused"],
+  ] as const) {
+    test(`a goal is ${name}`, async () => {
+      const prepare = spyOn(supervisor, "prepareSupervision").mockResolvedValue(undefined);
+      const review = spyOn(supervisor, "reviewStop").mockResolvedValue({
+        record: { decision: "accept" },
+      });
+      const hooks: { wake?: (event: "tasks" | "turn") => void } = {};
+      let running = true;
+      const task = {
+        id: "build",
+        kind: "shell",
+        description: "long build",
+        startedAt: Date.now(),
+        status: "running",
+      } as const;
+      let turns = 0;
+      const session: AgentSession = {
+        id: "resident-goal",
+        reusable: true,
+        alive: () => true,
+        getRuntimeSessionId: () => "native-goal",
+        runningBackgroundTasks: () => (running ? [task] : []),
+        onResidentEvent(listener) {
+          hooks.wake = listener;
+          return () => {
+            delete hooks.wake;
+          };
+        },
+        send: async () => {},
+        respondPermission: () => {},
+        close: async () => {},
+        async *events(): AsyncIterable<AgentEvent> {
+          yield { type: "text", data: ++turns === 1 ? "Build started." : "Build passed." };
+          yield { type: "result", data: { runtimeSessionId: "native-goal", durationMs: 10 } };
+        },
+      };
+      registerBackend("claude", () => ({
+        name: "claude",
+        preflight: async () => ({ ok: true }),
+        stop: async () => {},
+        startSession: async () => session,
+        resumeSession: async () => session,
+      }));
+      try {
+        const threadId = await parseSseThreadId(
+          await req("POST", "/chat/stream", {
+            agent: "claude",
+            workspace: { cwd: workDir },
+            messages: [{ role: "user", content: "/goal Run the long build and report it." }],
+          }),
+        );
+        const store = new ChatStore(getSqlite());
+        expect(review).not.toHaveBeenCalled();
+        expect(store.get(threadId)?.supervision?.status).toBe("waiting");
+        if ("supervisor" in configure) {
+          const thread = store.get(threadId);
+          if (!thread) throw new Error("No thread");
+          thread.config.supervisor = false;
+          if (thread.supervision) thread.supervision.status = "paused";
+          store.save(thread);
+        }
+        running = false;
+        hooks.wake?.("tasks");
+        hooks.wake?.("turn");
+        const completed = await waitFor(() => {
+          const thread = store.get(threadId);
+          return thread?.turn?.origin === "system" && thread.turn.status === "completed"
+            ? thread
+            : null;
+        });
+        expect(completed.messages.at(-1)?.content).toBe("Build passed.");
+        expect(completed.messages.filter((m) => m.role === "user")).toHaveLength(1);
+        expect(review).toHaveBeenCalledTimes(reviews);
+        expect(completed.supervision?.status).toBe(status);
+      } finally {
+        registerBackend("claude", () => originalClaude);
+        prepare.mockRestore();
+        review.mockRestore();
+      }
+    });
+  }
+
+  test("a goal waits for a child session and is reviewed after its report", async () => {
+    const prepare = spyOn(supervisor, "prepareSupervision").mockResolvedValue(undefined);
+    const review = spyOn(supervisor, "reviewStop").mockResolvedValue({
+      record: { decision: "accept" },
+    });
+    let turns = 0;
+    const session: AgentSession = {
+      id: "goal-parent",
+      alive: () => true,
+      getRuntimeSessionId: () => "native-goal-parent",
+      send: async () => {},
+      respondPermission: () => {},
+      close: async () => {},
+      async *events(): AsyncIterable<AgentEvent> {
+        yield { type: "text", data: ++turns === 1 ? "Child started." : "Child result merged." };
+        yield { type: "result", data: { runtimeSessionId: "native-goal-parent", durationMs: 10 } };
+      },
+    };
+    registerBackend("claude", () => ({
+      name: "claude",
+      preflight: async () => ({ ok: true }),
+      stop: async () => {},
+      startSession: async () => session,
+      resumeSession: async () => session,
+    }));
+    getSqlite()
+      .query(
+        `INSERT INTO gateway_sessions (id, chat_id, backend, mode, status, role, parent_session_id, runtime_session_id, created_at, updated_at)
+         VALUES ('goal-child', '__live-sessions__', 'claude', 'agent:claude', 'running', 'worker', 'native-goal-parent', 'native-goal-child', unixepoch(), unixepoch())`,
+      )
+      .run();
+    try {
+      const threadId = await parseSseThreadId(
+        await req("POST", "/chat/stream", {
+          agent: "claude",
+          workspace: { cwd: workDir },
+          messages: [{ role: "user", content: "/goal Delegate the audit and merge its result." }],
+        }),
+      );
+      const store = new ChatStore(getSqlite());
+      expect(review).not.toHaveBeenCalled();
+      expect(store.get(threadId)?.supervision?.status).toBe("waiting");
+      getSqlite()
+        .query("UPDATE gateway_sessions SET status = 'idle' WHERE id = 'goal-child'")
+        .run();
+      await chatControl().turn({ threadId }, "Audit finished.", {
+        origin: "system",
+        deliveries: [
+          { id: "report", kind: "child_outcome", title: "Audit", summary: "Audit finished." },
+        ],
+      });
+      expect(review).toHaveBeenCalledTimes(1);
+      expect(store.get(threadId)?.supervision?.status).toBe("accept");
+    } finally {
+      registerBackend("claude", () => originalClaude);
+      prepare.mockRestore();
+      review.mockRestore();
     }
   });
 

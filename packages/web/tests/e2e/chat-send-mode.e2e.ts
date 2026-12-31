@@ -125,6 +125,31 @@ for (const width of [390, 1440]) {
 }
 
 for (const width of [390, 1440]) {
+  test(`Goal can use the provider's own goal at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const panel = page.getByTestId("chat-panel").filter({ visible: true });
+    await panel.getByTestId("chat-input").fill("/goal");
+    await panel.getByTestId("chat-send-button").click();
+    await page.getByTestId("goal-condition").fill("Run the checkout tests.");
+    await expect(page.getByTestId("goal-driver-orc")).toBeChecked();
+    await expect(page.getByTestId("goal-options")).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`driver-orc-${width}.png`) });
+    await page.getByTestId("goal-driver-provider").check({ force: true });
+    await expect(page.getByTestId("goal-options")).toHaveCount(0);
+    await expect(page.getByTestId("goal-agent-model-button")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`driver-provider-${width}.png`) });
+    await page.getByTestId("goal-start").click();
+    await expect(panel.getByTestId("goal-decision")).toHaveCount(1);
+    await expect(panel.getByTestId("goal-decision")).toContainText("Goal complete");
+    await panel.getByTestId("goal-receipt").click();
+    await expect(page.getByTestId("goal-driver")).toContainText("goal");
+    await expect(page.getByTestId("goal-details")).toContainText("All requested checks passed.");
+    await expect(page.getByTestId("goal-budget")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`provider-complete-${width}.png`) });
+  });
+}
+
+for (const width of [390, 1440]) {
   test(`Goal control preserves the draft, customizes and pauses at ${width}px`, async ({
     page,
   }, testInfo) => {

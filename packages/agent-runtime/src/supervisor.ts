@@ -153,7 +153,7 @@ async function consult(
   if (!reply) return null;
   let data: unknown;
   try {
-    data = JSON.parse(reply);
+    data = JSON.parse(reply.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"));
   } catch {
     // Let review validation request a rewrite for malformed model output.
     data = null;

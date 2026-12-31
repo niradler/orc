@@ -897,7 +897,11 @@ export function ChatPanel({
   const [goalView, setGoalView] = useState<{ key: string; view: "edit" | "details" } | null>(null);
   const goal = thread?.supervision;
   const receiptId =
-    goal?.status === "accept" ? goal.history?.[goal.history.length - 1]?.messageId : undefined;
+    goal?.status !== "accept"
+      ? undefined
+      : goal.driver === "provider"
+        ? [...messages].reverse().find((message) => message.turn?.supervisor)?.id
+        : goal.history?.[goal.history.length - 1]?.messageId;
   const submit = () => {
     if (dictation.busy || scheduledIssue) return;
     if (agentInbox) {

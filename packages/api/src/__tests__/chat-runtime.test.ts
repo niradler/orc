@@ -1,5 +1,14 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import {
   appendFileSync,
   mkdirSync,
@@ -14,6 +23,7 @@ import { join } from "node:path";
 import {
   type AgentBackend,
   type AgentEvent,
+  type AgentGoalUpdate,
   type AgentSession,
   createBackend,
   registerBackend,
@@ -93,6 +103,8 @@ let closed = 0;
 let interrupted = 0;
 let interruptible = false;
 let interruptCapability = true;
+let nativeGoal: AgentGoalUpdate | undefined;
+const goalCalls: (string | null)[] = [];
 let decision: string | undefined;
 let decisionFeedback: string | undefined;
 let requestAllowSession: boolean | undefined;
@@ -285,6 +297,8 @@ function session(call: (typeof calls)[number]): AgentSession {
           },
         };
         await permission;
+        if (liveMode === "bypassPermissions")
+          yield { type: "request_resolved", data: { requestId: "permission-1" } };
       }
       if (waitQuestion) {
         yield {
@@ -314,6 +328,7 @@ function session(call: (typeof calls)[number]): AgentSession {
         data: { toolUseId: "tool-1", content: "Workspace context", isError: false },
       };
       yield { type: "text", data: `${nativeBreak}Hello from the native session` };
+      if (nativeGoal && goalCalls.at(-1)) yield { type: "goal", data: nativeGoal };
       if (failBeforeResult) {
         yield { type: "error", data: "Native turn failed" };
         return;
@@ -331,6 +346,7 @@ function session(call: (typeof calls)[number]): AgentSession {
       };
     },
   };
+  if (nativeGoal) s.setGoal = (objective) => void goalCalls.push(objective);
   if (interruptible)
     s.interrupt = async () => {
       interrupted++;
@@ -3332,6 +3348,257 @@ describe("native chat runtime", () => {
       }
     });
   }
+
+  for (const [name, answer, reviews] of [
+    ["answered", "Blue", 1],
+    ["dismissed", CHAT_QUESTION_DISMISS_ANSWER, 0],
+  ] as const) {
+    test(`goal review after a question is ${name}`, async () => {
+      const prepare = spyOn(supervisor, "prepareSupervision").mockResolvedValue(undefined);
+      const review = spyOn(supervisor, "reviewStop").mockResolvedValue({
+        record: { decision: "accept" },
+      });
+      waitQuestion = true;
+      try {
+        const response = await request("/chat/stream", {
+          messages: [{ role: "user", content: "/goal Paint checkout in the color I choose." }],
+        });
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("No stream");
+        let text = "";
+        const decoder = new TextDecoder();
+        while (!text.includes('"question_request"')) {
+          const part = await reader.read();
+          if (part.done) throw new Error("Expected a question");
+          text += decoder.decode(part.value);
+        }
+        const opened = text
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => JSON.parse(line.slice(5)))
+          .find((event) => event.type === "thread");
+        const reply = await request(`/chat/runs/${opened.runId}/answer`, {
+          requestId: "question-1",
+          answers: { choice: [answer] },
+        });
+        expect(reply.status).toBe(200);
+        while (!(await reader.read()).done) {}
+        reader.releaseLock();
+        expect(review).toHaveBeenCalledTimes(reviews);
+        const saved = (await (
+          await request(`/chat/threads/${opened.thread.id}`)
+        ).json()) as ChatThread;
+        expect(saved.supervision?.status).toBe(reviews ? "accept" : "paused");
+      } finally {
+        waitQuestion = false;
+        prepare.mockRestore();
+        review.mockRestore();
+      }
+    });
+  }
+
+  describe("a goal checked by the provider", () => {
+    const start = (content = "/goal Verify checkout.") =>
+      turn({
+        messages: [{ role: "user", content }],
+        supervisorOptions: { driver: "provider" },
+      });
+    const threadOf = (events: ChatEvent[]) => {
+      const event = events.find((event) => event.type === "thread");
+      if (event?.type !== "thread") throw new Error("No thread");
+      return event;
+    };
+    const load = async (id: string) =>
+      ChatThreadSchema.parse(await (await request(`/chat/threads/${id}`)).json());
+    let prepare: ReturnType<typeof spyOn>;
+    let review: ReturnType<typeof spyOn>;
+    beforeEach(() => {
+      goalCalls.length = 0;
+      nativeGoal = { status: "complete", reason: "Tests pass." };
+      prepare = spyOn(supervisor, "prepareSupervision").mockResolvedValue(undefined);
+      review = spyOn(supervisor, "reviewStop").mockResolvedValue({
+        record: { decision: "accept" },
+      });
+    });
+    afterEach(() => {
+      nativeGoal = undefined;
+      prepare.mockRestore();
+      review.mockRestore();
+    });
+
+    test.each([
+      [{ status: "complete", reason: "Tests pass." }, "accept", "accept"],
+      [{ status: "blocked", reason: "No access." }, "blocked", "blocked"],
+      [{ status: "limited" }, "limit", undefined],
+      [{ status: "paused" }, "paused", undefined],
+      [{ status: "unavailable" }, "unavailable", undefined],
+    ] as const)("saves a %j outcome without an ORC review", async (update, status, decision) => {
+      nativeGoal = update;
+      const { events } = await start();
+      const saved = await load(threadOf(events).thread.id);
+      expect(goalCalls).toEqual(["Verify checkout."]);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(review).not.toHaveBeenCalled();
+      expect(saved.supervision).toMatchObject({ driver: "provider", status });
+      expect(saved.messages.at(-1)?.turn?.supervisor?.decision).toBe(decision as never);
+      expect(saved.messages.filter((message) => message.role === "assistant")).toHaveLength(1);
+      if (update.status === "complete") expect(saved.supervision?.progress).toBe("Tests pass.");
+      if (update.status === "blocked") expect(saved.supervision?.remaining).toBe("No access.");
+    });
+
+    test("an ordinary message after an unfinished goal is paused clears it natively", async () => {
+      nativeGoal = { status: "paused" };
+      const { events } = await start();
+      const id = threadOf(events).thread.id;
+      const paused = await app.request(`/api/chat/threads/${id}/config`, {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ supervisor: false }),
+      });
+      expect(paused.status).toBe(200);
+      await turn({ threadId: id, messages: [{ role: "user", content: "Hello" }] });
+      expect(goalCalls.at(-1)).toBeNull();
+      expect((await load(id)).providerGoal).toBeUndefined();
+    });
+
+    test("switching to the ORC supervisor clears the native goal and reviews the reply", async () => {
+      nativeGoal = { status: "paused" };
+      const { events } = await start();
+      const id = threadOf(events).thread.id;
+      const switched = await app.request(`/api/chat/threads/${id}/config`, {
+        method: "PATCH",
+        headers: AUTH,
+        body: JSON.stringify({ supervisorOptions: { driver: "orc" } }),
+      });
+      expect(switched.status).toBe(200);
+      await turn({ threadId: id, messages: [{ role: "user", content: "/goal resume" }] });
+      expect(goalCalls.at(-1)).toBeNull();
+      expect(review).toHaveBeenCalledTimes(1);
+      const saved = await load(id);
+      expect(saved.supervision?.driver).toBe("orc");
+      expect(saved.providerGoal).toBeUndefined();
+    });
+
+    test("Pause stops the running reply", async () => {
+      waitPermission = true;
+      interruptible = true;
+      const before = interrupted;
+      try {
+        const response = await request("/chat/stream", {
+          messages: [{ role: "user", content: "/goal Verify checkout." }],
+          supervisorOptions: { driver: "provider" },
+        });
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("No stream");
+        const decoder = new TextDecoder();
+        let text = "";
+        while (!text.includes('"permission_request"')) {
+          const part = await reader.read();
+          if (part.done) throw new Error("Expected a permission request");
+          text += decoder.decode(part.value);
+        }
+        const { id } = threadOf(parseEvents(text.slice(0, text.lastIndexOf("\n\n")))).thread;
+        const paused = await app.request(`/api/chat/threads/${id}/config`, {
+          method: "PATCH",
+          headers: AUTH,
+          body: JSON.stringify({ supervisor: false }),
+        });
+        expect(paused.status).toBe(200);
+        while (!(await reader.read()).done) {}
+        expect(interrupted).toBe(before + 1);
+        expect((await load(id)).supervision?.status).toBe("paused");
+      } finally {
+        waitPermission = false;
+        interruptible = false;
+      }
+    });
+
+    test("turning goals off leaves an ordinary reply running after a finished goal", async () => {
+      const { events } = await start();
+      const id = threadOf(events).thread.id;
+      waitPermission = true;
+      interruptible = true;
+      const before = interrupted;
+      try {
+        const response = await request("/chat/stream", {
+          threadId: id,
+          messages: [{ role: "user", content: "Hello" }],
+        });
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("No stream");
+        const decoder = new TextDecoder();
+        let text = "";
+        while (!text.includes('"permission_request"')) {
+          const part = await reader.read();
+          if (part.done) throw new Error("Expected a permission request");
+          text += decoder.decode(part.value);
+        }
+        const { runId } = threadOf(parseEvents(text.slice(0, text.lastIndexOf("\n\n"))));
+        const off = await app.request(`/api/chat/threads/${id}/config`, {
+          method: "PATCH",
+          headers: AUTH,
+          body: JSON.stringify({ supervisor: false }),
+        });
+        expect(off.status).toBe(200);
+        expect(interrupted).toBe(before);
+        const reply = await request(`/chat/runs/${runId}/permission-mode`, {
+          mode: "bypassPermissions",
+        });
+        expect(reply.status).toBe(200);
+        while (!(await reader.read()).done) {}
+        expect(interrupted).toBe(before);
+      } finally {
+        waitPermission = false;
+        interruptible = false;
+        liveMode = undefined;
+      }
+    });
+
+    test("explains when the agent has no goal of its own", async () => {
+      nativeGoal = undefined;
+      const { events } = await start();
+      expect(JSON.stringify(events)).toContain("This agent has no goal of its own");
+    });
+  });
+
+  test("a goal is reviewed when a permission mode switch approves the pending request", async () => {
+    const prepare = spyOn(supervisor, "prepareSupervision").mockResolvedValue(undefined);
+    const review = spyOn(supervisor, "reviewStop").mockResolvedValue({
+      record: { decision: "accept" },
+    });
+    waitPermission = true;
+    try {
+      const response = await request("/chat/stream", {
+        messages: [{ role: "user", content: "/goal Read the context." }],
+      });
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("No stream");
+      let text = "";
+      const decoder = new TextDecoder();
+      while (!text.includes('"permission_request"')) {
+        const part = await reader.read();
+        if (part.done) throw new Error("Expected a permission request");
+        text += decoder.decode(part.value);
+      }
+      const opened = text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => JSON.parse(line.slice(5)))
+        .find((event) => event.type === "thread");
+      const reply = await request(`/chat/runs/${opened.runId}/permission-mode`, {
+        mode: "bypassPermissions",
+      });
+      expect(reply.status).toBe(200);
+      while (!(await reader.read()).done) {}
+      reader.releaseLock();
+      expect(review).toHaveBeenCalledTimes(1);
+    } finally {
+      waitPermission = false;
+      liveMode = undefined;
+      prepare.mockRestore();
+      review.mockRestore();
+    }
+  });
 
   test("permission replies unblock the correct run and concurrent sends are refused", async () => {
     waitPermission = true;
