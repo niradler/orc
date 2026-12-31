@@ -59,7 +59,9 @@ for await (const line of createInterface({input:process.stdin})) {
    emit({id:msg.id,error:{message:'Invalid request: unknown variant'}});
  else if (msg.method === 'thread/goal/clear') { goal = undefined; ok({}); }
  else if (msg.method === 'thread/goal/set') {
-   goal = msg.params.status; ok({}); notify('thread/goal/updated',{goal:{status:goal}});
+   goal = msg.params.status; ok({});
+   if (mode === 'fixed-mode' && goal === 'paused') notify('thread/goal/updated',{goal:{status:'active'}});
+   notify('thread/goal/updated',{goal:{status:goal}});
    if (goal !== 'active' || mode === 'hold' || mode === 'fixed-mode') continue;
    if (mode === 'late') { end('failed'); await Bun.sleep(30); start(); continue; }
    text(); end('completed');

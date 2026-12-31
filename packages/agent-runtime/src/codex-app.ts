@@ -129,6 +129,8 @@ export class CodexAppSession implements AgentSession {
   private nextGoal: string | null | undefined;
   private goal: AgentGoalUpdate["status"] | undefined;
   private goalArmed = false;
+  /** ORC paused this goal, so an "active" update still in transit is stale. */
+  private goalHeld = false;
   private goalGap: ReturnType<typeof setTimeout> | undefined;
   private compacting = false;
   private readonly streamedItems = new Map<string, string>();
@@ -646,7 +648,7 @@ export class CodexAppSession implements AgentSession {
 
   private updateGoal(status: AgentGoalUpdate["status"]): void {
     if (!this.goal || this.goal === status || (!this.goalArmed && status === "paused")) return;
-    if (this.interrupting && status === "active") return;
+    if ((this.interrupting || this.goalHeld) && status === "active") return;
     this.goal = status;
     this.push({ type: "goal", data: { status } });
     if (status !== "active" && this.goalGap) {
@@ -682,6 +684,7 @@ export class CodexAppSession implements AgentSession {
   private async pauseGoal(): Promise<void> {
     if (this.goal !== "active") return;
     this.goal = "paused";
+    this.goalHeld = true;
     this.push({ type: "goal", data: { status: "paused" } });
     if (!this.closed && !this.transportFailed)
       await this.call(
@@ -769,6 +772,7 @@ export class CodexAppSession implements AgentSession {
     this.nextGoal = undefined;
     this.goal = undefined;
     this.goalArmed = false;
+    this.goalHeld = false;
     this.endGoalGap();
     if (
       images?.some((image) => !/^image\/(png|jpeg|webp|gif)$/.test(image.mimeType)) ||
