@@ -956,7 +956,7 @@ export class CodexAppSession implements AgentSession {
       ],
     });
     this.adoptStartedTurn(started);
-    if (goal) {
+    if (goal && this.goal === "active") {
       await this.goalCall("thread/goal/set", {
         origin: "user",
         objective: goal,
@@ -1089,6 +1089,27 @@ export class CodexAppSession implements AgentSession {
     for (const [requestId, request] of this.pending)
       if (request.kind === "permission" && request.tool && permissionModeAllows(mode, request.tool))
         this.respondPermission(requestId, "approved");
+    if (this.goal === "active" && mode !== this.threadMode) void this.applyGoalMode();
+  }
+
+  // Codex starts a goal's turns itself, so no later `turn/start` would carry the new policy.
+  private async applyGoalMode(): Promise<void> {
+    const { nativeMode } = this;
+    try {
+      await this.call("thread/settings/update", {
+        threadId: this.runtimeId,
+        ...this.collaborationMode(),
+      });
+    } catch {
+      this.threadMode = undefined;
+      this.nativeMode = nativeMode;
+      if (this.goal !== "active") return;
+      this.push({
+        type: "system_status",
+        data: "Goal paused: Codex could not apply the new permission mode.",
+      });
+      await this.pauseGoal();
+    }
   }
 
   respondPermission(requestId: string, result: PermissionResult, feedback?: string): void {

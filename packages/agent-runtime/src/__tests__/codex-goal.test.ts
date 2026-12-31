@@ -11,7 +11,7 @@ afterAll(() => {
     rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
-type Mode = "complete" | "blocked" | "hold" | "missing" | "unsupported";
+type Mode = "complete" | "blocked" | "hold" | "missing" | "unsupported" | "fixed-mode";
 
 function fixture(mode: Mode, opts: Partial<SessionOpts> = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "orc-codex-goal-"));
@@ -34,7 +34,7 @@ const end = status => notify('turn/completed',{turn:{id:'turn-'+turn,status}});
 for await (const line of createInterface({input:process.stdin})) {
  const msg = JSON.parse(line);
  if (!msg.method) continue;
- appendFileSync(${JSON.stringify(log)}, msg.method + (msg.params?.status ? ':' + msg.params.status : '') + '\\n');
+ appendFileSync(${JSON.stringify(log)}, msg.method + (msg.params?.status ? ':' + msg.params.status : '') + (msg.params?.sandboxPolicy ? ':' + msg.params.sandboxPolicy.type : '') + '\\n');
  const ok = result => emit({id:msg.id,result});
  if (msg.method === 'initialize') ok({});
  else if (msg.method === 'config/read') ok({config:{}});
@@ -45,10 +45,12 @@ for await (const line of createInterface({input:process.stdin})) {
    ok({thread:{id:'native-fixture'},model:'m'});
  else if (mode === 'unsupported' && msg.method.startsWith('thread/goal/'))
    emit({id:msg.id,error:{message:'Invalid request: unknown variant \`'+msg.method+'\`, expected one of'}});
+ else if (mode === 'fixed-mode' && msg.method === 'thread/settings/update')
+   emit({id:msg.id,error:{message:'Invalid request: unknown variant'}});
  else if (msg.method === 'thread/goal/clear') { goal = undefined; ok({}); }
  else if (msg.method === 'thread/goal/set') {
    goal = msg.params.status; ok({}); notify('thread/goal/updated',{goal:{status:goal}});
-   if (goal !== 'active' || mode === 'hold') continue;
+   if (goal !== 'active' || mode === 'hold' || mode === 'fixed-mode') continue;
    text(); end('completed');
    await Bun.sleep(30);
    start(); text();
@@ -128,6 +130,50 @@ test("pauses the native goal before interrupting and ignores a late active updat
     await session.close();
   }
 });
+
+test("a permission change reaches the turns Codex starts for a goal", async () => {
+  const { session, calls } = fixture("hold", { permissionMode: "acceptEdits" });
+  try {
+    session.setGoal("GOAL");
+    await session.send("GOAL");
+    const reading = drain(session);
+    session.setPermissionMode("default");
+    await Bun.sleep(100);
+    expect(calls()).toContain("thread/settings/update:readOnly");
+    expect(calls()).not.toContain("thread/goal/set:paused");
+    await session.interrupt();
+    await reading;
+  } finally {
+    await session.close();
+  }
+});
+
+test.each(["during setup", "while working"])(
+  "pauses the goal when Codex refuses a permission change %s",
+  async (moment) => {
+    const { session, calls } = fixture("fixed-mode", { permissionMode: "acceptEdits" });
+    try {
+      session.setGoal("GOAL");
+      const sending = session.send("GOAL");
+      if (moment === "during setup")
+        while (!calls().some((call) => call.startsWith("turn/start"))) await Bun.sleep(1);
+      else await sending;
+      session.setPermissionMode("default");
+      await sending;
+      const reading = drain(session);
+      await Bun.sleep(100);
+      expect(
+        calls()
+          .filter((call) => call.startsWith("thread/goal/set"))
+          .at(-1),
+      ).toBe("thread/goal/set:paused");
+      await session.interrupt();
+      expect(goals(await reading)).toEqual(["paused"]);
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 test("clears a saved goal before resuming its thread", async () => {
   const { session, calls } = fixture("complete", { runtimeSessionId: "native-fixture" });
