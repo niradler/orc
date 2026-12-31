@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { isAbsolute, join, posix, sep } from "node:path";
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  type AgentGoalUpdate,
   type AgentSession,
   type AgentUnexpectedExit,
   agentEventSize,
@@ -14,8 +15,10 @@ import {
   discoverAgentCommands,
   discoverAgentModels,
   discoverOpenCodeEffortChoices,
+  type LivePermissionMode,
   NativeSessionUnavailableError,
   type PromptCacheObservation,
+  permissionModeAllows,
   type RuleGap,
   type SessionOpts,
   SteerNotConsumedError,
@@ -34,6 +37,7 @@ import {
   appendChatActivity,
   CHAT_HISTORY_PAGE_SIZE,
   CHAT_PROVIDER_REFS_MAX,
+  CHAT_QUESTION_DISMISS_ANSWER,
   CHAT_SESSION_BUSY_CODE,
   CHAT_SUBAGENT_DONE,
   CHAT_TURN_HARD_LIMIT_MS,
@@ -242,6 +246,7 @@ import { nativeLaunchFamily, resolveSessionRef, sessionPermission } from "../ses
 import {
   assignment,
   cancelWatch,
+  goalDriver,
   prepareSupervision,
   reviewStop,
   type Supervision,
@@ -334,7 +339,7 @@ interface ChatRun {
   lateMessages: string[];
   /** Request ids the agent or a successful respond already resolved. */
   resolved: Set<string>;
-  approvedPermissions: Set<string>;
+  settledRequests: Set<string>;
   /** Freeze the prose streamed so far as its own assistant message, before `beforeId`. */
   sealAssistant?: (beforeId?: string) => ChatMessage | undefined;
   /** Undo a seal whose human message was refused, when no later interjection owns it. */
@@ -503,6 +508,14 @@ function handleIdleResidentExit(threadId: string, info: AgentUnexpectedExit): vo
     };
     thread.messages.push(note);
     if (thread.turn) thread.turn = { ...thread.turn, status: "interrupted", lastHeartbeatAt: now };
+    if (
+      info.lostBackgroundWork.length &&
+      thread.supervision?.status === "waiting" &&
+      !thread.supervision.watch
+    ) {
+      thread.supervision.status = "paused";
+      thread.supervision.endedAt = now;
+    }
     thread.updatedAt = now;
     try {
       store().save(thread);
@@ -546,7 +559,11 @@ function parkResidentSession(
       }
       const thread = store().get(threadId);
       if (!thread || thread.runtimeId !== session.getRuntimeSessionId?.()) return;
-      await beginTurn(thread, "", { background: entry, origin: "system" });
+      await beginTurn(thread, "", {
+        background: entry,
+        origin: "system",
+        ...waitingGoal(thread),
+      });
       return;
     }
   };
@@ -615,6 +632,27 @@ function idleCompactionBlocked(thread: ChatThread): boolean {
   )
     return true;
   return hasPendingWork(thread);
+}
+
+const PROVIDER_GOAL_STATUS = {
+  active: "paused",
+  paused: "paused",
+  complete: "accept",
+  blocked: "blocked",
+  limited: "limit",
+  unavailable: "unavailable",
+} as const satisfies Record<AgentGoalUpdate["status"], Supervision["status"]>;
+
+function waitingGoal(thread: ChatThread): Pick<TurnSetup, "supervision"> {
+  if (!thread.config.supervisor || thread.supervision?.status !== "waiting") return {};
+  return {
+    supervision: {
+      ...thread.supervision,
+      watch: undefined,
+      endedAt: undefined,
+      status: "monitoring",
+    },
+  };
 }
 
 function hasPendingWork(thread: ChatThread): boolean {
@@ -1794,6 +1832,14 @@ app.openapi(
     });
   },
 );
+
+function switchPermissionMode(run: ChatRun, mode: LivePermissionMode): void {
+  if (!run.session?.setPermissionMode) return;
+  run.session.setPermissionMode(mode);
+  for (const [id, event] of run.pending)
+    if (event.type === "permission_request" && permissionModeAllows(mode, event.data.tool))
+      run.settledRequests.add(id);
+}
 
 function permissionModeSupported(
   backend: string,
@@ -3118,6 +3164,7 @@ app.openapi(
       cancelWatch(thread);
       delete thread.supervision;
       thread.config.supervisor = false;
+      if (thread.providerGoal) residentSessions.get(thread.id)?.session.setGoal?.(null);
     }
     if (body.supervisor !== undefined || body.supervisorOptions) {
       if (!supportsSessionGoal(thread.config.agent, thread))
@@ -3170,8 +3217,13 @@ app.openapi(
     if (run && body.supervisorOptions) run.thread.config.supervisorOptions = body.supervisorOptions;
     if (run && body.supervisor !== undefined) {
       run.thread.config.supervisor = body.supervisor;
-      if (!body.supervisor && run.thread.supervision) run.thread.supervision.status = "paused";
+      if (!body.supervisor && run.thread.supervision) {
+        run.thread.supervision.status = "paused";
+        if (run.supervisorController && run.thread.supervision.driver === "provider") run.stop();
+      }
     }
+    if (!run && body.supervisor === false && thread.providerGoal)
+      residentSessions.get(thread.id)?.session.setGoal?.(null);
     if (run && body.model !== undefined) run.thread.config.model = body.model;
     if (run && body.sendWhileRunning !== undefined)
       run.thread.config.sendWhileRunning = body.sendWhileRunning;
@@ -3647,7 +3699,7 @@ app.openapi(
     if (feedback !== undefined && decision !== "denied")
       throw new ValidationError("A reason can only be sent with a denial.");
     run.session.respondPermission(requestId, decision, feedback);
-    if (decision !== "denied") run.approvedPermissions.add(requestId);
+    if (decision !== "denied") run.settledRequests.add(requestId);
     if (decision === "session")
       sessionGrants.set(run.threadId, (sessionGrants.get(run.threadId) ?? new Set()).add(grant));
     run.permissions.delete(requestId);
@@ -3702,7 +3754,7 @@ app.openapi(
     getSqlite()
       .transaction(() => {
         store().save(updated);
-        run.session?.setPermissionMode?.(mode);
+        switchPermissionMode(run, mode);
       })
       .immediate();
     thread.config = updated.config;
@@ -3765,6 +3817,8 @@ app.openapi(
       throw error;
     }
     run.resolved.add(requestId);
+    if (!Object.values(answers).flat().includes(CHAT_QUESTION_DISMISS_ANSWER))
+      run.settledRequests.add(requestId);
     // The answer belongs to the conversation, not just the vanished form. Recording
     // means accepted for delivery: inbox-backed questions resolve on the inbox write,
     // and a later native delivery failure surfaces in the inbox, not here.
@@ -4306,6 +4360,7 @@ async function openChat(
             (resumeGoal || !replaceGoal) && thread.supervision
               ? {
                   ...thread.supervision,
+                  driver: goalDriver(thread),
                   watch: undefined,
                   endedAt: undefined,
                   status: "monitoring" as const,
@@ -4513,7 +4568,13 @@ async function beginTurn(
   active.add(key);
   let nativeKey: string | undefined;
   const runId = crypto.randomUUID();
-  const followUp = setup.origin === "system" && !!setup.supervision;
+  const followUp =
+    setup.origin === "system" &&
+    !!setup.supervision &&
+    !setup.background &&
+    !setup.deliveries?.length;
+  const providerGoal = setup.supervision?.driver === "provider";
+  let goalUpdate: AgentGoalUpdate | undefined;
   const ordinaryPrompt = !!setup.supervision && !setup.replaceGoal && !followUp;
   let stopped = false;
   let halt = () => {};
@@ -4555,7 +4616,7 @@ async function beginTurn(
     ended: false,
     lateMessages: [],
     resolved: new Set(),
-    approvedPermissions: new Set(),
+    settledRequests: new Set(),
     idleCompactionPending: Boolean(setup.idleCompaction),
     stop: () => {
       stopped = true;
@@ -4597,6 +4658,7 @@ async function beginTurn(
     if (!setup.supervision) thread.supervision.status = "paused";
   }
   if (setup.supervision) thread.supervision = setup.supervision;
+  if (providerGoal) thread.providerGoal = true;
   if (!setup.background)
     thread.messages.push({
       id: setup.messageId ?? crypto.randomUUID(),
@@ -4755,6 +4817,7 @@ async function beginTurn(
       const state = setup.supervision;
       if (
         !state ||
+        providerGoal ||
         setup.resumeGoal ||
         !setup.replaceGoal ||
         !thread.config.supervisor ||
@@ -4968,6 +5031,10 @@ async function beginTurn(
         thread.runtimeId ??= `mock-${thread.id}`;
         compacted = input.trim() === "/compact";
         completed = !stopped;
+        if (providerGoal && !stopped)
+          goalUpdate = /^Blocked/.test(setup.supervision?.request ?? "")
+            ? { status: "blocked", reason: "The goal needs a user decision." }
+            : { status: "complete", reason: "All requested checks passed." };
       } else {
         const projectWorkspace =
           thread.projectId && !thread.assistant
@@ -5208,6 +5275,7 @@ async function beginTurn(
             : null,
           thread.config.supervisor &&
           setup.supervision &&
+          !providerGoal &&
           setup.replaceGoal &&
           !routed &&
           !input.trimStart().startsWith("/")
@@ -5246,8 +5314,17 @@ async function beginTurn(
             run.idleCompactionPending = false;
           }
           if (!setup.background) {
+            const clearsGoal = !providerGoal && thread.providerGoal;
+            if (providerGoal && setup.supervision) {
+              if (!run.session?.setGoal)
+                throw new ValidationError(
+                  "This agent has no goal of its own. Choose ORC supervisor in the goal settings.",
+                );
+              run.session.setGoal(setup.supervision.request);
+            } else if (clearsGoal) run.session?.setGoal?.(null);
             try {
               await run.session?.send(promptToSend);
+              if (clearsGoal) delete thread.providerGoal;
             } catch (error) {
               if (
                 !canHandOff() ||
@@ -5393,6 +5470,10 @@ async function beginTurn(
               await emit({ type: "background_task", data: event.data });
               continue;
             }
+            if (event.type === "goal") {
+              goalUpdate = event.data;
+              continue;
+            }
             if (event.type === "capabilities") {
               thread.capabilities = event.data;
               await emit({ type: "capabilities", capabilities: event.data });
@@ -5413,7 +5494,7 @@ async function beginTurn(
               const grant = `${event.data.tool}\0${event.data.grant ?? event.data.command}`;
               if (event.data.allowSession !== false && sessionGrants.get(thread.id)?.has(grant)) {
                 run.session?.respondPermission(event.data.requestId, "session");
-                run.approvedPermissions.add(event.data.requestId);
+                run.settledRequests.add(event.data.requestId);
                 continue;
               }
               recordChatNotification(thread, `${runId}:${event.data.requestId}`, "approval");
@@ -5600,7 +5681,8 @@ async function beginTurn(
         Bun.sleep(5000).then(() => undefined),
       ]);
       let review: Awaited<ReturnType<typeof reviewStop>> | undefined;
-      const eligible = () =>
+      let providerDecision: NonNullable<ChatTurn["supervisor"]>["decision"] | undefined;
+      const settled = () =>
         thread.config.supervisor &&
         !stopped &&
         !isDraining() &&
@@ -5614,12 +5696,11 @@ async function beginTurn(
             ),
         ) &&
         !run.pending.size &&
-        // Reviewing the outcome of an approved tool grants no further permission.
-        // A denial, question or withdrawn request still yields the turn.
-        [...run.resolved].every((id) => run.approvedPermissions.has(id)) &&
-        !thread.hidden &&
-        !hasPendingWork(thread);
-      if (
+        // A denial, dismissed question or withdrawn request yields the turn to the user.
+        [...run.resolved].every((id) => run.settledRequests.has(id)) &&
+        !thread.hidden;
+      const eligible = () => settled() && !hasPendingWork(thread);
+      const goalTurnCompleted =
         setup.supervision &&
         !noResumableSession &&
         completed &&
@@ -5630,10 +5711,15 @@ async function beginTurn(
         (!agentOutcome || agentOutcome === "completed") &&
         supportsSessionGoal(thread.config.agent, thread) &&
         thread.runtimeId &&
+        !input.startsWith("/");
+      const backgroundWork = !!run.session?.runningBackgroundTasks?.().length;
+      if (
+        setup.supervision &&
+        !providerGoal &&
+        goalTurnCompleted &&
         assistant.content.trim() &&
-        !input.startsWith("/") &&
         eligible() &&
-        !run.session?.runningBackgroundTasks?.().length
+        !backgroundWork
       ) {
         publish(run, { type: "system_status", text: "Reviewing the goal…" });
         try {
@@ -5652,8 +5738,24 @@ async function beginTurn(
             ? "monitoring"
             : (review?.record.decision ?? "paused");
         // A queued user turn takes priority. Review the saved goal once the queue drains.
-        if (!review && !stopped && thread.config.supervisor && run.userMessageQueued)
+        if (goalUpdate && !stopped && thread.config.supervisor) {
+          state.status = PROVIDER_GOAL_STATUS[goalUpdate.status];
+          state.progress = undefined;
+          state.remaining = undefined;
+          if (state.status === "accept" || state.status === "blocked")
+            providerDecision = state.status;
+          const reason = goalUpdate.reason?.slice(0, 600);
+          if (goalUpdate.status === "complete") {
+            state.progress = reason;
+            delete thread.providerGoal;
+          } else state.remaining = reason;
+        }
+        const unfinished = !goalUpdate || ["active", "paused"].includes(goalUpdate.status);
+        if (!review && unfinished && !stopped && thread.config.supervisor && run.userMessageQueued)
           state.status = "waiting";
+        if (!review && unfinished && goalTurnCompleted && settled()) {
+          if (backgroundWork || hasPendingWork(thread)) state.status = "waiting";
+        }
         if (state.status !== "monitoring" && state.status !== "waiting") state.endedAt = Date.now();
         thread.supervision = state;
       }
@@ -5675,7 +5777,11 @@ async function beginTurn(
         finishedAt,
         durationMs: agentDurationMs ?? Math.max(0, finishedAt - startedAt),
         outcome: turnOutcome,
-        ...(review ? { supervisor: review.record } : {}),
+        ...(review
+          ? { supervisor: review.record }
+          : providerDecision
+            ? { supervisor: { decision: providerDecision } }
+            : {}),
         ...(turnError ? { error: turnError } : {}),
         ...(frozenUsage ? { usage: frozenUsage } : {}),
         ...(setup.idleCompaction ? { idleCompaction: compactionContext ?? {} } : {}),
@@ -6887,6 +6993,7 @@ registerChatControl({
     return beginTurn(thread, prompt, {
       reserved: true,
       deliveries: options?.deliveries,
+      ...(options?.deliveries?.length ? waitingGoal(thread) : {}),
       origin: options?.origin,
       originSessionId: options?.originSessionId,
       originRequestIds: options?.originRequestIds,
@@ -6989,7 +7096,7 @@ registerChatControl({
       .transaction(() => {
         store().save(updated);
         if (patch.permission_mode !== undefined) {
-          run?.session?.setPermissionMode?.(patch.permission_mode);
+          if (run) switchPermissionMode(run, patch.permission_mode);
         }
       })
       .immediate();

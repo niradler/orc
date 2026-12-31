@@ -137,6 +137,10 @@ export function redactProviderEvent(
           : {}),
       },
     };
+  if (event.type === "goal")
+    return event.data.reason
+      ? { ...event, data: { ...event.data, reason: redact(event.data.reason) } }
+      : event;
   if (event.type === "background_task")
     return { ...event, data: redactBackgroundTask(event.data, redact) };
   if (event.type === "question_request")
@@ -183,6 +187,7 @@ export function withProviderRedaction(session: AgentSession, opts: SessionOpts):
     close: protect(session.close),
     ...(session.interrupt ? { interrupt: session.interrupt.bind(session) } : {}),
     ...(session.steer ? { steer: session.steer.bind(session) } : {}),
+    ...(session.setGoal ? { setGoal: session.setGoal.bind(session) } : {}),
     ...(session.setPermissionMode
       ? { setPermissionMode: session.setPermissionMode.bind(session) }
       : {}),

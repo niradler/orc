@@ -148,6 +148,7 @@ export async function openAgentSession(
       },
       ...(session.interrupt ? { interrupt: session.interrupt.bind(session) } : {}),
       ...(session.steer ? { steer: session.steer.bind(session) } : {}),
+      ...(session.setGoal ? { setGoal: session.setGoal.bind(session) } : {}),
       ...(session.setPermissionMode
         ? { setPermissionMode: session.setPermissionMode.bind(session) }
         : {}),

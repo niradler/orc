@@ -48,6 +48,7 @@ import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { CLAUDE_CAPABILITIES, claudeToolInventory } from "./capabilities.js";
 import { resolveClaudeSdkLaunch } from "./claude-executable.js";
+import { readClaudeGoal } from "./claude-goal.js";
 import { observeClaudePromptCache } from "./claude-prompt-cache.js";
 import { elicitationForm } from "./elicitation.js";
 import { sessionExecHost } from "./execution-host.js";
@@ -64,10 +65,12 @@ import { suggestSessionTitle } from "./session-title.js";
 import {
   type AgentBackend,
   type AgentEvent,
+  type AgentGoalUpdate,
   type AgentSession,
   type AgentUnexpectedExit,
   type BackendDescription,
   type LivePermissionMode,
+  NativeSessionUnavailableError,
   type PermissionResult,
   permissionModeAllows,
   type SessionOpts,
@@ -247,7 +250,12 @@ export function claudeContextWindow(modelUsage: unknown, model: string | undefin
     : undefined;
 }
 
-function userMessage(content: string, uuid: NonNullable<SDKUserMessage["uuid"]>): SDKUserMessage {
+function userMessage(
+  prompt: string | string[],
+  uuid: NonNullable<SDKUserMessage["uuid"]>,
+): SDKUserMessage {
+  const content =
+    typeof prompt === "string" ? prompt : prompt.map((text) => ({ type: "text" as const, text }));
   return { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null };
 }
 
@@ -477,10 +485,56 @@ class ClaudeSDKSession implements AgentSession {
     }
   }
 
+  /** Applied by the next `send`; `null` clears whatever goal the native session holds. */
+  private nextGoal: string | null | undefined;
+  private goal: string | undefined;
+
+  setGoal(objective: string | null): void {
+    this.nextGoal = objective;
+    // An idle resident would otherwise resume the goal when its background work finishes.
+    if (objective === null && this.goal && this.reusable && this.done && this.alive())
+      this.sendChain = this.sendChain.then(() => this.clearGoal()).catch(() => {});
+  }
+
+  private async clearGoal(): Promise<void> {
+    this.goal = undefined;
+    await this.startTurn("/goal clear");
+    for await (const event of this.events()) {
+      if (event.type === "error") {
+        if (event.nativeSessionUnavailable) throw new NativeSessionUnavailableError(event.data);
+        throw new Error(`Claude could not clear its goal: ${event.data}`);
+      }
+      if (event.type === "result" && event.data.outcome === "stopped")
+        throw new Error("The turn was stopped.");
+    }
+  }
+
+  private async startGoalTurn(prompt: string): Promise<void> {
+    const goal = this.nextGoal;
+    this.nextGoal = undefined;
+    if (goal === null && (this.runtimeSessionId || this.opts.forkSourceRuntimeId))
+      await this.clearGoal();
+    this.goal = goal ?? undefined;
+    await this.startTurn(goal ? [prompt, `/goal ${goal}`] : prompt);
+  }
+
+  private async goalUpdate(objective: string, stopped: boolean): Promise<AgentEvent> {
+    const update: AgentGoalUpdate =
+      stopped || !this.runtimeSessionId
+        ? { status: "paused" }
+        : await readClaudeGoal(
+            this.opts.env?.CLAUDE_CONFIG_DIR ?? claudeConfigDirectory(),
+            this.runtimeSessionId,
+            objective,
+          );
+    if (update.status !== "active") this.goal = undefined;
+    return { type: "goal", data: update };
+  }
+
   send(prompt: string): Promise<void> {
     // Serialize sends: two concurrent sends used to orphan the first new
     // driveStream, whose unwind then ended the second turn's events (R-15).
-    const started = this.sendChain.then(() => this.startTurn(prompt));
+    const started = this.sendChain.then(() => this.startGoalTurn(prompt));
     this.sendChain = started.catch(() => {});
     return started;
   }
@@ -516,7 +570,7 @@ class ClaudeSDKSession implements AgentSession {
       this.push({ type: "background_task", data: task });
   }
 
-  private async startTurn(prompt: string): Promise<void> {
+  private async startTurn(prompt: string | string[]): Promise<void> {
     if (
       this.reusable &&
       this.stream &&
@@ -528,7 +582,7 @@ class ClaudeSDKSession implements AgentSession {
         // Keep the buffered output, but only the human result can finish it.
         this.backgroundPending = 0;
         this.eventQueue = this.eventQueue.filter((event) => event.type !== "result");
-        if (this.turn) return this.steer(prompt);
+        if (this.turn) return this.deliverSteer(prompt);
       } else this.eventQueue.length = 0;
       const uuid = messageUuid();
       this.activateTurn(this.stream, uuid);
@@ -579,12 +633,16 @@ class ClaudeSDKSession implements AgentSession {
   }
 
   async steer(prompt: string): Promise<void> {
+    if (!prompt.trim() || prompt.length > 100000)
+      throw new Error("Enter a steering message up to 100000 characters.");
+    return this.deliverSteer(prompt);
+  }
+
+  private async deliverSteer(prompt: string | string[]): Promise<void> {
     const stream = this.stream;
     const turn = this.turn;
     if (!stream || !turn || this.done || turn.stopping || turn.closing)
       throw new Error("No active Claude turn to steer.");
-    if (!prompt.trim() || prompt.length > 100000)
-      throw new Error("Enter a steering message up to 100000 characters.");
     const uuid = messageUuid();
     turn.pendingSteers.add(uuid);
     try {
@@ -621,7 +679,7 @@ class ClaudeSDKSession implements AgentSession {
       const interrupt = stream.query.interrupt as (options?: {
         cancelQueued?: boolean;
       }) => Promise<SDKControlInterruptResponse | undefined>;
-      const receipt = await interrupt({ cancelQueued: true });
+      const receipt = await interrupt.call(stream.query, { cancelQueued: true });
       if (receipt && receipt.still_queued.length > 0) {
         logger.debug("Claude interrupt left queued commands", {
           count: receipt.still_queued.length,
@@ -1812,6 +1870,8 @@ class ClaudeSDKSession implements AgentSession {
     while (true) {
       const event = this.eventQueue.shift();
       if (event) {
+        if (event.type === "result" && this.goal)
+          yield await this.goalUpdate(this.goal, event.data.outcome === "stopped");
         yield event;
         // A notification may have started the next turn before this reader
         // drained its result. Leave those frames for the next consumer.

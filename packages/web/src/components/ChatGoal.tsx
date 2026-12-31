@@ -126,6 +126,8 @@ function GoalEditor({ close }: { close: () => void }) {
     JSON.stringify(SupervisorOptionsSchema.parse(config.supervisorOptions ?? {}));
   const budget = goalBudget(draft);
   const agent = draft.agent ?? config.agent;
+  const provider = config.agent === "claude" ? "Claude" : "Codex";
+  const native = draft.driver === "provider";
   const agents = [...new Set([agent, ...useEnabledAgents()])].filter(
     (a) => a === "claude" || a === "codex",
   );
@@ -137,7 +139,7 @@ function GoalEditor({ close }: { close: () => void }) {
       <DialogDescription className={streaming ? "" : "sr-only"}>
         {streaming
           ? "The current reply continues. A new goal waits in the queue."
-          : "Describe the outcome and select a supervisor."}
+          : "Describe the outcome and choose who checks it."}
       </DialogDescription>
       <div className="min-h-0 overflow-y-auto space-y-3 px-1">
         <label className="block">
@@ -151,140 +153,170 @@ function GoalEditor({ close }: { close: () => void }) {
             onChange={(e) => setCondition(e.target.value)}
           />
         </label>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center">
-            Supervisor
-            <HelpPopover label="About the supervisor" testId="goal-help">
-              When chat is idle, the supervisor checks your goal and can send follow-ups. It
-              receives chat excerpts and evidence. Both models can incur costs.
-            </HelpPopover>
-          </div>
-          <AgentModelPicker
-            composer
-            showAgent
-            testIdPrefix="goal"
-            agent={agent}
-            agents={agents}
-            choices={new Map(models.map((m) => [m, m[0]?.toUpperCase() + m.slice(1)]))}
-            selectedModel={draft.model === "auto" ? "" : draft.model}
-            defaultModelLabel="Auto"
-            allowCustomModel={false}
-            onAgent={(next) => {
-              if (next === "claude" || next === "codex")
-                setDraft({ ...draft, agent: next, model: "auto" });
-              return false;
-            }}
-            onModel={(model) =>
-              setDraft({
-                ...draft,
-                model: SupervisorOptionsSchema.shape.model.parse(model || "auto"),
-              })
-            }
-          />
-        </div>
-        {agent !== config.agent && (
-          <p className="text-xs text-warning">
-            Goal reviews share chat excerpts and evidence with{" "}
-            {agent === "claude" ? "Claude" : "Codex"}.
-          </p>
-        )}
-        <button
-          type="button"
-          aria-expanded={optionsOpen}
-          data-testid="goal-options"
-          onClick={() => setOptionsOpen(!optionsOpen)}
-          className="flex min-h-11 w-full items-center gap-2 text-sm hover:text-foreground"
-        >
-          <SlidersHorizontal size={15} /> Advanced
-          <span className="ml-auto" />
-          <ChevronDown size={15} className={optionsOpen ? "rotate-180" : ""} />
-        </button>
-        {optionsOpen && (
-          <div className="space-y-2 text-sm">
-            <div className="flex items-center gap-1 border-t border-border pt-1 font-medium">
-              Limits and review rules
-              <HelpPopover label="Goal limits" testId="goal-limits-help">
-                Each automatic prompt counts as one message. A new stop counts when the prior gap is
-                resolved and another needs work. Goal stops early for completion, a blocker or
-                stalled progress. Only the worker can run commands.
-              </HelpPopover>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block col-span-2">
-                Review profile
-                <select
-                  className={field}
-                  data-testid="goal-profile"
-                  value={draft.profile}
-                  onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
-                >
-                  <option value={SUPERVISOR_PROFILE}>Supervisor</option>
-                  {profiles.data?.agents
-                    .filter((item) => item.source === "user")
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                </select>
+        <fieldset>
+          <legend>Checked by</legend>
+          <div className="mt-1 grid grid-cols-2 gap-1 rounded-md border border-control-border p-1">
+            {(["orc", "provider"] as const).map((driver) => (
+              <label
+                key={driver}
+                className="flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded px-2 text-sm text-muted-foreground has-checked:bg-surface-highest has-checked:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring"
+              >
+                <input
+                  type="radio"
+                  name="goal-driver"
+                  data-testid={`goal-driver-${driver}`}
+                  className="sr-only"
+                  checked={(draft.driver ?? "orc") === driver}
+                  onChange={() => setDraft({ ...draft, driver })}
+                />
+                {driver === "orc" ? "ORC supervisor" : `${provider} goal`}
               </label>
-              {(["messagesPerStop", "maxStops"] as const).map((key) => (
-                <label key={key}>
-                  {key === "messagesPerStop" ? "Messages per stop" : "Stops per goal"}
-                  <select
-                    className={field}
-                    data-testid={key === "messagesPerStop" ? "goal-limit" : "goal-stops"}
-                    value={budget[key]}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        limit: undefined,
-                        messagesPerStop: budget.messagesPerStop || goalBudget().messagesPerStop,
-                        maxStops: budget.maxStops,
-                        [key]: Number(e.target.value),
-                      })
-                    }
-                  >
-                    {!budget[key] && <option value={0}>Until done</option>}
-                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-              ))}
+            ))}
+          </div>
+        </fieldset>
+        {native ? (
+          <p data-testid="goal-driver-note" className="text-xs text-muted-foreground">
+            {provider} keeps working and decides when the goal is met. ORC limits and review rules
+            do not apply. Pause stops the current reply.
+          </p>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center">
+                Supervisor
+                <HelpPopover label="About the supervisor" testId="goal-help">
+                  When chat is idle, the supervisor checks your goal and can send follow-ups. It
+                  receives chat excerpts and evidence. Both models can incur costs.
+                </HelpPopover>
+              </div>
+              <AgentModelPicker
+                composer
+                showAgent
+                testIdPrefix="goal"
+                agent={agent}
+                agents={agents}
+                choices={new Map(models.map((m) => [m, m[0]?.toUpperCase() + m.slice(1)]))}
+                selectedModel={draft.model === "auto" ? "" : draft.model}
+                defaultModelLabel="Auto"
+                allowCustomModel={false}
+                onAgent={(next) => {
+                  if (next === "claude" || next === "codex")
+                    setDraft({ ...draft, agent: next, model: "auto" });
+                  return false;
+                }}
+                onModel={(model) =>
+                  setDraft({
+                    ...draft,
+                    model: SupervisorOptionsSchema.shape.model.parse(model || "auto"),
+                  })
+                }
+              />
             </div>
-            {budget.legacy && (
-              <p className="text-xs text-muted-foreground">
-                Saved total limit · {budget.messagesPerStop || "Until done"}. Changing either limit
-                switches to per-stop limits.
+            {agent !== config.agent && (
+              <p className="text-xs text-warning">
+                Goal reviews share chat excerpts and evidence with{" "}
+                {agent === "claude" ? "Claude" : "Codex"}.
               </p>
             )}
-            <label className="block">
-              Custom review prompt
-              <textarea
-                data-testid="goal-instructions"
-                className={`${field} py-2`}
-                rows={3}
-                maxLength={2000}
-                placeholder="Require evidence for each failing test."
-                value={draft.instructions}
-                onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
-              />
-            </label>
-            <label className="flex min-h-11 items-center gap-2">
-              <input
-                type="checkbox"
-                data-testid="goal-watch"
-                checked={!!draft.watchChecks}
-                onChange={(event) => setDraft({ ...draft, watchChecks: event.target.checked })}
-              />
-              Resume after linked PR checks
-            </label>
-          </div>
+            <button
+              type="button"
+              aria-expanded={optionsOpen}
+              data-testid="goal-options"
+              onClick={() => setOptionsOpen(!optionsOpen)}
+              className="flex min-h-11 w-full items-center gap-2 text-sm hover:text-foreground"
+            >
+              <SlidersHorizontal size={15} /> Advanced
+              <span className="ml-auto" />
+              <ChevronDown size={15} className={optionsOpen ? "rotate-180" : ""} />
+            </button>
+            {optionsOpen && (
+              <div className="space-y-2 text-sm">
+                <div className="flex items-center gap-1 border-t border-border pt-1 font-medium">
+                  Limits and review rules
+                  <HelpPopover label="Goal limits" testId="goal-limits-help">
+                    Each automatic prompt counts as one message. A new stop counts when the prior
+                    gap is resolved and another needs work. Goal stops early for completion, a
+                    blocker or stalled progress. Only the worker can run commands.
+                  </HelpPopover>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block col-span-2">
+                    Review profile
+                    <select
+                      className={field}
+                      data-testid="goal-profile"
+                      value={draft.profile}
+                      onChange={(e) => setDraft({ ...draft, profile: e.target.value })}
+                    >
+                      <option value={SUPERVISOR_PROFILE}>Supervisor</option>
+                      {profiles.data?.agents
+                        .filter((item) => item.source === "user")
+                        .map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  {(["messagesPerStop", "maxStops"] as const).map((key) => (
+                    <label key={key}>
+                      {key === "messagesPerStop" ? "Messages per stop" : "Stops per goal"}
+                      <select
+                        className={field}
+                        data-testid={key === "messagesPerStop" ? "goal-limit" : "goal-stops"}
+                        value={budget[key]}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            limit: undefined,
+                            messagesPerStop: budget.messagesPerStop || goalBudget().messagesPerStop,
+                            maxStops: budget.maxStops,
+                            [key]: Number(e.target.value),
+                          })
+                        }
+                      >
+                        {!budget[key] && <option value={0}>Until done</option>}
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                          <option key={n}>{n}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+                {budget.legacy && (
+                  <p className="text-xs text-muted-foreground">
+                    Saved total limit · {budget.messagesPerStop || "Until done"}. Changing either
+                    limit switches to per-stop limits.
+                  </p>
+                )}
+                <label className="block">
+                  Custom review prompt
+                  <textarea
+                    data-testid="goal-instructions"
+                    className={`${field} py-2`}
+                    rows={3}
+                    maxLength={2000}
+                    placeholder="Require evidence for each failing test."
+                    value={draft.instructions}
+                    onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+                  />
+                </label>
+                <label className="flex min-h-11 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="goal-watch"
+                    checked={!!draft.watchChecks}
+                    onChange={(event) => setDraft({ ...draft, watchChecks: event.target.checked })}
+                  />
+                  Resume after linked PR checks
+                </label>
+              </div>
+            )}
+          </>
         )}
         {error && (
           <p role="alert" className="text-error">
-            Could not save the supervisor settings. Try again.
+            Could not save the goal settings. Try again.
           </p>
         )}
         {goal.startsWith("/") && (
@@ -430,6 +462,8 @@ function GoalStatus({ state, view, onView }: GoalProps & { state: SupervisorStat
   const last = activity[activity.length - 1];
   const phase = last?.type === "status" ? last.text : "";
   const done = state.status === "accept";
+  const native = state.driver === "provider";
+  const provider = config.agent === "claude" ? "Claude" : "Codex";
   const paused = !config.supervisor || state.status === "paused";
   const active = state.status === "monitoring" && !paused;
   const status = paused
@@ -452,7 +486,7 @@ function GoalStatus({ state, view, onView }: GoalProps & { state: SupervisorStat
           limit: "Limit reached",
           stalled: "No progress",
           paused: "Paused",
-          unavailable: "Review unavailable",
+          unavailable: native ? "Goal unavailable" : "Review unavailable",
         }[state.status];
   const attention =
     !paused && ["blocked", "stalled", "limit", "unavailable"].includes(state.status);
@@ -480,9 +514,13 @@ function GoalStatus({ state, view, onView }: GoalProps & { state: SupervisorStat
     state.remaining ||
     checklist.find((item) => item.status === "blocked")?.evidence ||
     (state.status === "unavailable"
-      ? "Check the supervisor model, provider and project configuration."
+      ? native
+        ? `${provider} could not run its goal. Check that it is up to date, or choose ORC supervisor.`
+        : "Check the supervisor model, provider and project configuration."
       : state.status === "limit"
-        ? "The automatic follow-up limit was reached."
+        ? native
+          ? `${provider} reached its usage limit.`
+          : "The automatic follow-up limit was reached."
         : state.status === "stalled"
           ? "The worker stopped making progress."
           : undefined);
@@ -615,41 +653,49 @@ function GoalStatus({ state, view, onView }: GoalProps & { state: SupervisorStat
               {state.links?.map((link) => (
                 <p key={link}>{link}</p>
               ))}
-              <details className="border-t border-border" data-testid="goal-history">
-                <summary className="text-foreground">
-                  Review history ({state.history?.length ?? 0})
-                </summary>
-                <p className="capitalize">
-                  {config.supervisorOptions?.agent ?? config.agent} ·{" "}
-                  {config.supervisorOptions?.model ?? "Auto"}
+              {native ? (
+                <p data-testid="goal-driver" className="border-t border-border pt-2 text-xs">
+                  Checked by {provider} goal
                 </p>
-                {state.guidance && <p>Guidance · {state.guidance}</p>}
-                {state.history
-                  ?.slice()
-                  .reverse()
-                  .map((entry) => (
-                    <div
-                      key={entry.messageId ?? entry.answer}
-                      className="my-2 border-l border-border pl-2"
-                    >
-                      {entry.question && (
-                        <p className="text-foreground">Goal review · {entry.question}</p>
-                      )}
-                      <p>{entry.answer}</p>
-                      <p className="text-xs capitalize">
-                        {entry.decision}
-                        {entry.remaining && ` · ${entry.remaining}`}
-                      </p>
-                    </div>
-                  ))}
-                <p className="text-xs">
-                  {state.calls} model calls ·{" "}
-                  {state.unpriced ? "Cost unavailable" : `~$${state.costUsd.toFixed(4)}`}
-                </p>
-              </details>
-              <p data-testid="goal-budget" className="text-xs tabular-nums">
-                {budgetText}
-              </p>
+              ) : (
+                <>
+                  <details className="border-t border-border" data-testid="goal-history">
+                    <summary className="text-foreground">
+                      Review history ({state.history?.length ?? 0})
+                    </summary>
+                    <p className="capitalize">
+                      {config.supervisorOptions?.agent ?? config.agent} ·{" "}
+                      {config.supervisorOptions?.model ?? "Auto"}
+                    </p>
+                    {state.guidance && <p>Guidance · {state.guidance}</p>}
+                    {state.history
+                      ?.slice()
+                      .reverse()
+                      .map((entry) => (
+                        <div
+                          key={entry.messageId ?? entry.answer}
+                          className="my-2 border-l border-border pl-2"
+                        >
+                          {entry.question && (
+                            <p className="text-foreground">Goal review · {entry.question}</p>
+                          )}
+                          <p>{entry.answer}</p>
+                          <p className="text-xs capitalize">
+                            {entry.decision}
+                            {entry.remaining && ` · ${entry.remaining}`}
+                          </p>
+                        </div>
+                      ))}
+                    <p className="text-xs">
+                      {state.calls} model calls ·{" "}
+                      {state.unpriced ? "Cost unavailable" : `~$${state.costUsd.toFixed(4)}`}
+                    </p>
+                  </details>
+                  <p data-testid="goal-budget" className="text-xs tabular-nums">
+                    {budgetText}
+                  </p>
+                </>
+              )}
             </div>
             <div className="border-t border-border pt-2">
               {confirming && (

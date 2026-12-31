@@ -4,6 +4,7 @@ import {
   type ChatMessage,
   type ChatThread,
   type ChatTurn,
+  type GoalDriver,
   goalBudget,
   SUPERVISOR_PROFILE,
   SupervisorOptionsSchema,
@@ -27,9 +28,13 @@ type Review = {
   next?: Supervision;
 };
 
+export const goalDriver = (thread: ChatThread): GoalDriver =>
+  thread.config.supervisorOptions?.driver ?? "orc";
+
 export function assignment(thread: ChatThread, request: string): Supervision {
   const previous = thread.supervision;
   return {
+    driver: goalDriver(thread),
     request: request.slice(0, 3000),
     startedAt: Date.now(),
     questions: [],

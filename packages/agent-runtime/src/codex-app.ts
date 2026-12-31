@@ -27,6 +27,7 @@ import { planEvent } from "./plan.js";
 import { codexLimitEvent } from "./provider-limits.js";
 import {
   type AgentEvent,
+  type AgentGoalUpdate,
   type AgentSession,
   type ImageAttachment,
   type LivePermissionMode,
@@ -52,6 +53,22 @@ function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+const GOAL_TURN_GAP_MS = 10_000;
+const GOAL_STATUS: Record<string, AgentGoalUpdate["status"]> = {
+  active: "active",
+  complete: "complete",
+  blocked: "blocked",
+  usageLimited: "limited",
+  budgetLimited: "limited",
+};
+
+function missingThread(error: unknown): NativeSessionUnavailableError | undefined {
+  return error instanceof Error &&
+    /^(?:no rollout found for thread id\b|thread (?:[^ ]+ )?not found\b)/i.test(error.message)
+    ? new NativeSessionUnavailableError("Codex could not find the saved thread.", { cause: error })
+    : undefined;
 }
 
 function codexErrorText(message: unknown): string {
@@ -108,6 +125,13 @@ export class CodexAppSession implements AgentSession {
   private forkSourceRuntimeId: string | undefined;
   private sequence = 0;
   private completedTurn = false;
+  /** Applied by the next `send`; `null` clears whatever goal the native thread holds. */
+  private nextGoal: string | null | undefined;
+  private goal: AgentGoalUpdate["status"] | undefined;
+  private goalArmed = false;
+  /** ORC paused this goal, so an "active" update still in transit is stale. */
+  private goalHeld = false;
+  private goalGap: ReturnType<typeof setTimeout> | undefined;
   private compacting = false;
   private readonly streamedItems = new Map<string, string>();
   /** The message whose text was streamed last; a new message starts a new paragraph. */
@@ -424,11 +448,27 @@ export class CodexAppSession implements AgentSession {
       return;
     }
     if (params.threadId && params.threadId !== this.runtimeId) return;
+    if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
+      this.updateGoal(GOAL_STATUS[String(object(params.goal).status)] ?? "paused");
+      return;
+    }
     const nativeTurnId = typeof params.turnId === "string" ? params.turnId : object(params.turn).id;
+    if (
+      method === "turn/started" &&
+      this.done &&
+      this.goal &&
+      (this.interrupting || this.goal === "paused")
+    ) {
+      void this.call("turn/interrupt", { threadId: this.runtimeId, turnId: nativeTurnId }).catch(
+        () => {},
+      );
+      return;
+    }
     if (this.activeTurnId && nativeTurnId && nativeTurnId !== this.activeTurnId) return;
     if (method === "turn/started" && typeof nativeTurnId === "string") {
       this.startedTurns.add(nativeTurnId);
       this.setNativeTurn(nativeTurnId, false);
+      if (this.goalGap) this.continueGoal(nativeTurnId);
       for (const ready of this.readyWaiters) ready();
     }
     if (method === "model/rerouted") {
@@ -562,34 +602,119 @@ export class CodexAppSession implements AgentSession {
         if (subagent.status === "running") this.pushSubagent({ ...subagent, status: "stopped" });
       this.completedTurn = true;
       for (const ready of this.readyWaiters) ready();
-      if (!this.pending.size) {
-        this.push({
-          type: "result",
-          data: {
-            runtimeSessionId: this.runtimeId,
-            ...(this.nativeModel ? { model: this.nativeModel } : {}),
-            usage: this.usage,
-            outcome:
-              turn.status === "interrupted"
-                ? "stopped"
-                : turn.status === "failed"
-                  ? "failed"
-                  : "completed",
-          },
-        });
-        this.done = true;
+      if (this.goal === "active" && turn.status === "completed" && !this.interrupting) {
+        this.awaitGoalTurn();
+        return;
       }
+      void this.pauseGoal();
+      if (!this.pending.size)
+        this.finishTurn(
+          turn.status === "interrupted"
+            ? "stopped"
+            : turn.status === "failed"
+              ? "failed"
+              : "completed",
+        );
     } else if (method === "error" && params.willRetry !== true) {
       this.push({
         type: "error",
         data: codexErrorText(object(params.error).message),
       });
       this.completedTurn = true;
+      void this.pauseGoal();
       for (const id of this.pending.keys()) this.resolved(id);
       this.done = true;
       for (const ready of this.readyWaiters) ready();
       this.wake?.();
     }
+  }
+
+  setGoal(objective: string | null): void {
+    this.nextGoal = objective;
+  }
+
+  private finishTurn(outcome: "completed" | "stopped" | "failed"): void {
+    this.push({
+      type: "result",
+      data: {
+        runtimeSessionId: this.runtimeId,
+        ...(this.nativeModel ? { model: this.nativeModel } : {}),
+        usage: this.usage,
+        outcome,
+      },
+    });
+    this.done = true;
+  }
+
+  private updateGoal(status: AgentGoalUpdate["status"]): void {
+    if (!this.goal || this.goal === status || (!this.goalArmed && status === "paused")) return;
+    if ((this.interrupting || this.goalHeld) && status === "active") return;
+    this.goal = status;
+    this.push({ type: "goal", data: { status } });
+    if (status !== "active" && this.goalGap) {
+      this.endGoalGap();
+      if (!this.pending.size) this.finishTurn("completed");
+    }
+  }
+
+  /** Codex starts the next turn of an active goal itself, so the reply stays open until it does. */
+  private awaitGoalTurn(): void {
+    this.activeTurnId = undefined;
+    this.startedTurns.clear();
+    this.turnQueued = false;
+    this.goalGap = setTimeout(() => {
+      this.endGoalGap();
+      void this.pauseGoal();
+      if (!this.pending.size) this.finishTurn("completed");
+    }, GOAL_TURN_GAP_MS);
+  }
+
+  private continueGoal(turnId: string): void {
+    this.endGoalGap();
+    this.completedTurn = false;
+    for (const request of this.pending.values())
+      if (request.asyncTurnId) request.asyncTurnId = turnId;
+  }
+
+  private endGoalGap(): void {
+    clearTimeout(this.goalGap);
+    this.goalGap = undefined;
+  }
+
+  private async pauseGoal(): Promise<void> {
+    if (this.goal !== "active") return;
+    this.goal = "paused";
+    this.goalHeld = true;
+    this.push({ type: "goal", data: { status: "paused" } });
+    if (!this.closed && !this.transportFailed)
+      await this.call(
+        "thread/goal/set",
+        { threadId: this.runtimeId, status: "paused" },
+        1000,
+      ).catch(() => {});
+  }
+
+  // A Codex without goals has none to clear, and failing here would block every later message.
+  private async clearGoal(): Promise<void> {
+    await this.call("thread/goal/clear", { threadId: this.runtimeId }).catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        /unknown variant `thread\/goal\/clear`|unknown method|method not found|goals feature is disabled/i.test(
+          error.message,
+        )
+      )
+        return;
+      throw missingThread(error) ?? error;
+    });
+  }
+
+  private async goalCall(method: string, params: Record<string, unknown>): Promise<void> {
+    await this.call(method, { threadId: this.runtimeId, ...params }).catch((error: unknown) => {
+      throw new Error(
+        `Codex could not update its goal: ${error instanceof Error ? error.message : "unknown error"}. Update Codex or use an ORC goal.`,
+        { cause: error },
+      );
+    });
   }
 
   private pushSubagent(subagent: ChatSubagentPayload): void {
@@ -643,6 +768,12 @@ export class CodexAppSession implements AgentSession {
     this.queue.length = 0;
     this.bufferedBytes = 0;
     this.usage = undefined;
+    const goal = this.nextGoal;
+    this.nextGoal = undefined;
+    this.goal = undefined;
+    this.goalArmed = false;
+    this.goalHeld = false;
+    this.endGoalGap();
     if (
       images?.some((image) => !/^image\/(png|jpeg|webp|gif)$/.test(image.mimeType)) ||
       (images ?? []).reduce((sum, image) => sum + image.data.byteLength, 0) > 20_000_000
@@ -756,6 +887,7 @@ export class CodexAppSession implements AgentSession {
           call.reject(new Error("Codex connection ended before responding."));
         if (!this.done && !this.closed)
           this.push({ type: "error", data: "Codex connection ended before completing the turn." });
+        this.endGoalGap();
         this.done = true;
         this.wake?.();
       });
@@ -765,6 +897,8 @@ export class CodexAppSession implements AgentSession {
       });
       this.write({ method: "initialized" });
       const forkFrom = this.forkSourceRuntimeId;
+      // Resuming a thread with an active goal starts a turn at once, so clear it first.
+      if (goal !== undefined && this.runtimeId) await this.clearGoal();
       const result = await this.call(
         this.runtimeId ? "thread/resume" : forkFrom ? "thread/fork" : "thread/start",
         {
@@ -782,16 +916,7 @@ export class CodexAppSession implements AgentSession {
             : {}),
         },
       ).catch((error: unknown) => {
-        if (
-          this.runtimeId &&
-          error instanceof Error &&
-          /^(?:no rollout found for thread id\b|thread [^ ]+ not found\b)/i.test(error.message)
-        ) {
-          throw new NativeSessionUnavailableError("Codex could not find the saved thread.", {
-            cause: error,
-          });
-        }
-        throw error;
+        throw (this.runtimeId && missingThread(error)) || error;
       });
       const id = object(result.thread).id;
       if (
@@ -802,6 +927,7 @@ export class CodexAppSession implements AgentSession {
         throw new Error("Codex did not return the requested conversation identity.");
       this.runtimeId = id;
       this.forkSourceRuntimeId = undefined;
+      if (goal !== undefined && forkFrom) await this.clearGoal();
       this.threadMode = mode;
       const nativeMode = object(result.collaborationMode).mode;
       this.nativeMode = typeof nativeMode === "string" ? nativeMode : undefined;
@@ -815,7 +941,7 @@ export class CodexAppSession implements AgentSession {
         this.nativeModel = this.recoveredModel;
       }
       if (this.nativeModel) this.push({ type: "model", data: this.nativeModel });
-    }
+    } else if (goal !== undefined) await this.clearGoal();
     this.activeTurnId = undefined;
     this.startedTurns.clear();
     this.turnQueued = false;
@@ -829,6 +955,7 @@ export class CodexAppSession implements AgentSession {
       this.nativeModel = model;
       this.push({ type: "model", data: model });
     }
+    if (goal) this.goal = "active";
     const started = await this.call("turn/start", {
       threadId: this.runtimeId,
       ...(model ? { model } : {}),
@@ -842,6 +969,14 @@ export class CodexAppSession implements AgentSession {
       ],
     });
     this.adoptStartedTurn(started);
+    if (goal && this.goal === "active") {
+      await this.goalCall("thread/goal/set", {
+        origin: "user",
+        objective: goal,
+        status: "active",
+      });
+      this.goalArmed = true;
+    }
   }
 
   private async configuredDefaultModel(): Promise<string> {
@@ -948,6 +1083,11 @@ export class CodexAppSession implements AgentSession {
         });
       this.resolved(id);
     }
+    await this.pauseGoal();
+    if (this.goalGap) {
+      this.endGoalGap();
+      this.finishTurn("stopped");
+    }
     await this.waitForNativeStart();
     if (this.done || this.completedTurn || !this.activeTurnId || this.closed) return;
     await this.call(
@@ -962,6 +1102,27 @@ export class CodexAppSession implements AgentSession {
     for (const [requestId, request] of this.pending)
       if (request.kind === "permission" && request.tool && permissionModeAllows(mode, request.tool))
         this.respondPermission(requestId, "approved");
+    if (this.goal === "active" && mode !== this.threadMode) void this.applyGoalMode();
+  }
+
+  // Codex starts a goal's turns itself, so no later `turn/start` would carry the new policy.
+  private async applyGoalMode(): Promise<void> {
+    const { nativeMode } = this;
+    try {
+      await this.call("thread/settings/update", {
+        threadId: this.runtimeId,
+        ...this.collaborationMode(),
+      });
+    } catch {
+      this.threadMode = undefined;
+      this.nativeMode = nativeMode;
+      if (this.goal !== "active") return;
+      this.push({
+        type: "system_status",
+        data: "Goal paused: Codex could not apply the new permission mode.",
+      });
+      await this.pauseGoal();
+    }
   }
 
   respondPermission(requestId: string, result: PermissionResult, feedback?: string): void {

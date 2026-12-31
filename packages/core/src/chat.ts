@@ -140,8 +140,11 @@ export function isSessionGoalCommand(input: string) {
 
 // Keep the profile ID and saved settings stable for existing conversations.
 export const SUPERVISOR_PROFILE = "orc-assistant/supervisor";
+export const GoalDriverSchema = z.enum(["orc", "provider"]);
+export type GoalDriver = z.infer<typeof GoalDriverSchema>;
 export const SupervisorOptionsSchema = z
   .strictObject({
+    driver: GoalDriverSchema.optional(),
     agent: z.enum(["codex", "claude"]).optional(),
     profile: z.string().trim().min(1).max(200).default(SUPERVISOR_PROFILE),
     watchChecks: z.boolean().default(false),
@@ -181,6 +184,7 @@ export const SupervisorAssessmentSchema = z.object({
 });
 export const SupervisorCriteriaSchema = z.array(z.string().trim().min(1).max(180)).max(5);
 export const SupervisorStateSchema = z.object({
+  driver: GoalDriverSchema.optional(),
   goalMessageId: z.string().optional(),
   startedAt: z.number().int().nonnegative().optional(),
   endedAt: z.number().int().nonnegative().optional(),
@@ -1203,6 +1207,8 @@ export const ChatThreadSchema = z.object({
   // The last recovery applied to this thread (resume, discovery, transcript handoff).
   recovery: ChatRecoverySchema.optional(),
   lostBackgroundWork: ChatLostBackgroundWorkSchema.optional(),
+  // The native session may still hold a goal, so the next ORC-driven prompt clears it first.
+  providerGoal: z.boolean().optional(),
   spawnedBy: ChatSpawnSchema.optional(),
   issueOrigin: z.string().optional(),
   issueStart: z

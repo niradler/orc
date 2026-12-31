@@ -7,6 +7,64 @@ import * as models from "../models";
 import { suggestSessionTitle } from "../session-title";
 import { supervise } from "../supervisor";
 
+test("goal reviews survive fenced replies, one failed call and unrelated project settings", async () => {
+  const root = mkdtempSync(join(userHome(), "orc-goal-review-"));
+  const cwd = join(root, "app");
+  const orcHome = process.env.ORC_HOME;
+  const command = spyOn(models, "agentCommand").mockResolvedValue(["fixture"]);
+  const catalog = spyOn(models, "discoverAgentModels").mockResolvedValue([
+    { id: "haiku", label: "Haiku" },
+  ]);
+  const accepted = '{"decision":"accept"}';
+  const replies: { text: string; code?: number }[] = [];
+  const spawn = spyOn(Bun, "spawn").mockImplementation((() => {
+    const { text, code = 0 } = replies.shift() ?? { text: "", code: 1 };
+    const output = JSON.stringify({ result: text, is_error: code !== 0, total_cost_usd: 0.001 });
+    return { stdout: new Response(output).body, exited: Promise.resolve(code) };
+  }) as unknown as typeof Bun.spawn);
+  try {
+    process.env.ORC_HOME = join(root, "home");
+    resetConfig();
+    mkdirSync(join(cwd, ".claude"), { recursive: true });
+    const review = () => {
+      spawn.mockClear();
+      return supervise("claude", "{}", "claude", cwd, new AbortController().signal);
+    };
+
+    replies.push({ text: `\`\`\`json\n${accepted}\n\`\`\`` });
+    expect(await review()).toMatchObject({ decision: "accept" });
+    expect(spawn).toHaveBeenCalledTimes(1);
+
+    replies.push({ text: "Overloaded", code: 1 }, { text: accepted });
+    expect(await review()).toMatchObject({ decision: "accept" });
+    expect(spawn).toHaveBeenCalledTimes(2);
+
+    expect(await review()).toBeNull();
+    expect(spawn).toHaveBeenCalledTimes(2);
+
+    const settings = join(cwd, ".claude", "settings.json");
+    writeFileSync(
+      settings,
+      '{"enabledMcpjsonServers":["orc"],"enabledPlugins":{},"statusLine":{"type":"command","command":"x"}}',
+    );
+    replies.push({ text: accepted });
+    expect(await review()).toMatchObject({ decision: "accept" });
+    for (const key of ["env", "apiKeyHelper", "model", "futureRouting"]) {
+      writeFileSync(settings, JSON.stringify({ enabledPlugins: {}, [key]: "x" }));
+      expect(await review()).toBeNull();
+      expect(spawn).not.toHaveBeenCalled();
+    }
+  } finally {
+    spawn.mockRestore();
+    catalog.mockRestore();
+    command.mockRestore();
+    if (orcHome === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = orcHome;
+    resetConfig();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test("detached requests preserve account routing and rewrite invalid supervisor messages", async () => {
   const root = mkdtempSync(join(userHome(), "orc-title-routing-"));
   const cwd = join(root, "app");

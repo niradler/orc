@@ -1102,6 +1102,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -1192,6 +1194,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -1619,6 +1623,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -1977,6 +1982,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -2067,6 +2074,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -2494,6 +2503,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -2619,6 +2629,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -2709,6 +2721,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -3136,6 +3150,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -3195,6 +3210,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -3285,6 +3302,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -3712,6 +3731,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -3823,6 +3843,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -3913,6 +3935,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -4340,6 +4364,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -4458,6 +4483,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -4548,6 +4575,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -4975,6 +5004,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -5040,6 +5070,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -5130,6 +5162,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -5557,6 +5591,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -5937,6 +5972,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -6027,6 +6064,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -6454,6 +6493,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -6578,6 +6618,8 @@ export interface paths {
                         supervisor?: boolean;
                         supervisorOptions?: {
                             /** @enum {string} */
+                            driver?: "orc" | "provider";
+                            /** @enum {string} */
                             agent?: "codex" | "claude";
                             /** @default orc-assistant/supervisor */
                             profile?: string;
@@ -6606,6 +6648,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -6696,6 +6740,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -7123,6 +7169,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -7398,6 +7445,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -7488,6 +7537,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -7915,6 +7966,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -8029,6 +8081,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -8119,6 +8173,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -8546,6 +8602,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -8841,6 +8898,8 @@ export interface paths {
                         sendWhileRunning?: "steer" | "queue";
                         supervisor?: boolean;
                         supervisorOptions?: {
+                            /** @enum {string} */
+                            driver?: "orc" | "provider";
                             /** @enum {string} */
                             agent?: "codex" | "claude";
                             /** @default orc-assistant/supervisor */
@@ -15297,6 +15356,8 @@ export interface paths {
                                 supervisor?: boolean;
                                 supervisorOptions?: {
                                     /** @enum {string} */
+                                    driver?: "orc" | "provider";
+                                    /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
                                     profile: string;
@@ -15485,6 +15546,8 @@ export interface paths {
                             supervisor?: boolean;
                             supervisorOptions?: {
                                 /** @enum {string} */
+                                driver?: "orc" | "provider";
+                                /** @enum {string} */
                                 agent?: "codex" | "claude";
                                 /** @default orc-assistant/supervisor */
                                 profile?: string;
@@ -15662,6 +15725,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -23800,6 +23865,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -23890,6 +23957,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -24317,6 +24386,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;
@@ -24413,6 +24483,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             supervision?: {
+                                /** @enum {string} */
+                                driver?: "orc" | "provider";
                                 goalMessageId?: string;
                                 startedAt?: number;
                                 endedAt?: number;
@@ -24503,6 +24575,8 @@ export interface paths {
                                 permissionMode?: "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions";
                                 supervisor?: boolean;
                                 supervisorOptions?: {
+                                    /** @enum {string} */
+                                    driver?: "orc" | "provider";
                                     /** @enum {string} */
                                     agent?: "codex" | "claude";
                                     /** @default orc-assistant/supervisor */
@@ -24930,6 +25004,7 @@ export interface paths {
                                     label: string;
                                 }[];
                             };
+                            providerGoal?: boolean;
                             spawnedBy?: {
                                 sessionId: string;
                                 requestId?: string;

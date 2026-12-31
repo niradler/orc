@@ -122,6 +122,11 @@ export type PromptCacheObservation = {
   expiresNoEarlierThan?: number;
 };
 
+export type AgentGoalUpdate = {
+  status: "active" | "complete" | "blocked" | "limited" | "paused" | "unavailable";
+  reason?: string;
+};
+
 export type AgentEvent =
   | { type: "capabilities"; data: AgentCapabilities }
   | { type: "question_request"; data: ChatQuestion }
@@ -131,6 +136,7 @@ export type AgentEvent =
   | { type: "plan"; data: { id: string; title?: string; entries: AgentPlanEntry[] } }
   | { type: "subagent"; data: ChatSubagentPayload }
   | { type: "background_task"; data: ChatBackgroundTask }
+  | { type: "goal"; data: AgentGoalUpdate }
   | { type: "model"; data: string }
   | { type: "tool_use"; data: { id: string; name: string; input: string } }
   | {
@@ -217,6 +223,8 @@ export interface AgentSession {
   readonly systemPromptSlot?: boolean | undefined;
   interrupt?(): Promise<void>;
   steer?(prompt: string): Promise<void>;
+  /** Applies the provider's own goal from the next `send`; `null` clears it. */
+  setGoal?(objective: string | null): void;
   /** Native identity may be known before a turn completes, including on cancellation. */
   getRuntimeSessionId?(): string | undefined;
   send(prompt: string, images?: ImageAttachment[]): Promise<void>;
