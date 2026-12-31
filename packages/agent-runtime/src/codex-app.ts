@@ -451,15 +451,22 @@ export class CodexAppSession implements AgentSession {
       return;
     }
     const nativeTurnId = typeof params.turnId === "string" ? params.turnId : object(params.turn).id;
+    if (
+      method === "turn/started" &&
+      this.done &&
+      this.goal &&
+      (this.interrupting || this.goal === "paused")
+    ) {
+      void this.call("turn/interrupt", { threadId: this.runtimeId, turnId: nativeTurnId }).catch(
+        () => {},
+      );
+      return;
+    }
     if (this.activeTurnId && nativeTurnId && nativeTurnId !== this.activeTurnId) return;
     if (method === "turn/started" && typeof nativeTurnId === "string") {
       this.startedTurns.add(nativeTurnId);
       this.setNativeTurn(nativeTurnId, false);
       if (this.goalGap) this.continueGoal(nativeTurnId);
-      else if (this.done && this.interrupting && this.goal)
-        void this.call("turn/interrupt", { threadId: this.runtimeId, turnId: nativeTurnId }).catch(
-          () => {},
-        );
       for (const ready of this.readyWaiters) ready();
     }
     if (method === "model/rerouted") {
@@ -689,7 +696,9 @@ export class CodexAppSession implements AgentSession {
     await this.call("thread/goal/clear", { threadId: this.runtimeId }).catch((error: unknown) => {
       if (
         error instanceof Error &&
-        /unknown variant `thread\/goal\/clear`|unknown method|method not found/i.test(error.message)
+        /unknown variant `thread\/goal\/clear`|unknown method|method not found|goals feature is disabled/i.test(
+          error.message,
+        )
       )
         return;
       throw missingThread(error) ?? error;

@@ -11,7 +11,15 @@ afterAll(() => {
     rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
-type Mode = "complete" | "blocked" | "hold" | "missing" | "unsupported" | "fixed-mode";
+type Mode =
+  | "complete"
+  | "blocked"
+  | "hold"
+  | "missing"
+  | "unsupported"
+  | "disabled"
+  | "fixed-mode"
+  | "late";
 
 function fixture(mode: Mode, opts: Partial<SessionOpts> = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "orc-codex-goal-"));
@@ -45,12 +53,15 @@ for await (const line of createInterface({input:process.stdin})) {
    ok({thread:{id:'native-fixture'},model:'m'});
  else if (mode === 'unsupported' && msg.method.startsWith('thread/goal/'))
    emit({id:msg.id,error:{message:'Invalid request: unknown variant \`'+msg.method+'\`, expected one of'}});
+ else if (mode === 'disabled' && msg.method.startsWith('thread/goal/'))
+   emit({id:msg.id,error:{message:'goals feature is disabled'}});
  else if (mode === 'fixed-mode' && msg.method === 'thread/settings/update')
    emit({id:msg.id,error:{message:'Invalid request: unknown variant'}});
  else if (msg.method === 'thread/goal/clear') { goal = undefined; ok({}); }
  else if (msg.method === 'thread/goal/set') {
    goal = msg.params.status; ok({}); notify('thread/goal/updated',{goal:{status:goal}});
    if (goal !== 'active' || mode === 'hold' || mode === 'fixed-mode') continue;
+   if (mode === 'late') { end('failed'); await Bun.sleep(30); start(); continue; }
    text(); end('completed');
    await Bun.sleep(30);
    start(); text();
@@ -216,13 +227,29 @@ test("explains when Codex cannot set a goal", async () => {
   }
 });
 
-test("a Codex without goals still takes messages after a goal is refused", async () => {
-  const { session, calls } = fixture("unsupported", { runtimeSessionId: "native-fixture" });
+test.each(["unsupported", "disabled"] as const)(
+  "a Codex with goals %s still takes messages after a goal is refused",
+  async (mode) => {
+    const { session, calls } = fixture(mode, { runtimeSessionId: "native-fixture" });
+    try {
+      session.setGoal(null);
+      await session.send("ordinary message");
+      expect((await drain(session)).map((event) => event.type)).not.toContain("error");
+      expect(calls()).toEqual(["thread/goal/clear", "thread/resume", "turn/start"]);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+test("stops a goal turn that starts after the reply has ended", async () => {
+  const { session, calls } = fixture("late");
   try {
-    session.setGoal(null);
-    await session.send("ordinary message");
-    expect((await drain(session)).map((event) => event.type)).not.toContain("error");
-    expect(calls()).toEqual(["thread/goal/clear", "thread/resume", "turn/start"]);
+    session.setGoal("GOAL");
+    await session.send("GOAL");
+    expect(goals(await drain(session))).toEqual(["paused"]);
+    for (let i = 0; i < 100 && !calls().includes("turn/interrupt"); i++) await Bun.sleep(20);
+    expect(calls()).toContain("turn/interrupt");
   } finally {
     await session.close();
   }
