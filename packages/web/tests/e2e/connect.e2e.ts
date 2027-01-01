@@ -36,7 +36,7 @@ test.beforeAll(async () => {
   mkdirSync(join(home, ".orc"));
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  other = spawn("bun", ["packages/api/src/index.ts"], {
+  other = spawn("bun", [join(repoRoot(), "packages/api/src/index.ts")], {
     cwd: repoRoot(),
     stdio: "ignore",
     windowsHide: true,
