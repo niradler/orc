@@ -24,6 +24,7 @@ import {
   folderLocation,
   folderProjectName,
   historyEntryState,
+  type SessionStarter,
   withDescendants,
 } from "@/lib/chat-history-list";
 import { resolveAgentId } from "@/lib/composer-chips";
@@ -710,6 +711,11 @@ export function useSessionHistory({
       setError("");
     }
   };
+  const openStarter = (starter: SessionStarter) => {
+    if (starter.entry) return selectEntry(starter.entry);
+    home?.go({ terminalId: null });
+    void select(() => api.chat.resume(starter.id.replace(/^native:/, "")), starter.projectId);
+  };
   const removeEntry = async (entry: ChatHistoryEntry) => {
     if (entry.kind !== "local") return;
     const tab = entry.tab;
@@ -878,6 +884,7 @@ export function useSessionHistory({
       setExpandedProjects((ids) => (ids.includes(id) ? ids : [...ids, id])),
     loading,
     selectEntry,
+    openStarter,
     removeEntry,
     select,
     newProjectSession,

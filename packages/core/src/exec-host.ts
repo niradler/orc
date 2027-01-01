@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
+import { localClaudeStarter, REMOTE_CLAUDE_STARTER, starterFromRemote } from "./claude-starter.js";
 import { CODING_AGENTS } from "./coding-agents.js";
 import { configuredApiSecret, loadConfig, localAgentBinary, type OrcConfig } from "./config.js";
 import { ConflictError, OrcError, ValidationError } from "./errors.js";
@@ -73,6 +74,7 @@ export interface HostRuntime {
   readFile(path: string, maxBytes: number): Promise<Uint8Array>;
   listFiles(path: string, maxFiles?: number): Promise<HostFileInfo[]>;
   processAlive(pid: number): Promise<boolean>;
+  claudeStarter(pid: number, startedAt: string): Promise<string | undefined>;
   sqliteQuery<T extends object>(path: string, sql: string): Promise<T[]>;
 }
 
@@ -1438,6 +1440,22 @@ export async function hostProcessAlive(host: ExecHost, pid: number): Promise<boo
   return (await hostExec(host, ["kill", "-0", String(pid)], { login: false })).code === 0;
 }
 
+export async function hostClaudeStarter(
+  host: ExecHost,
+  pid: number,
+  startedAt: string,
+): Promise<string | undefined> {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  if (host.kind === "local") return localClaudeStarter(pid, startedAt);
+  const result = await hostExec(
+    host,
+    ["sh", "-c", REMOTE_CLAUDE_STARTER, "orc", String(pid), startedAt],
+    { login: false, timeoutMs: 10_000 },
+  );
+  if (result.code !== 0) throw new Error("Cannot read the Claude starter on the remote host");
+  return starterFromRemote(result.stdout);
+}
+
 export async function hostSqliteQuery<T extends object>(
   host: ExecHost,
   path: string,
@@ -1501,6 +1519,7 @@ export function hostRuntime(host: ExecHost = resolveExecHost()): HostRuntime {
     readFile: (path, maxBytes) => readHostFile(host, path, maxBytes),
     listFiles: (path, maxFiles) => listHostFiles(host, path, maxFiles),
     processAlive: (pid) => hostProcessAlive(host, pid),
+    claudeStarter: (pid, startedAt) => hostClaudeStarter(host, pid, startedAt),
     sqliteQuery: <T extends object>(path: string, sql: string) =>
       hostSqliteQuery<T>(host, path, sql),
   };

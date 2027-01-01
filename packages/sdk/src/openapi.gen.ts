@@ -40257,6 +40257,15 @@ export interface components {
              * @default null
              */
             spawned_from_id: string | null;
+            /**
+             * @description Session whose shell started this run, which can be in another project. Display only.
+             * @default null
+             */
+            starter: {
+                id: string;
+                title: string | null;
+                project_id: string | null;
+            } | null;
             name: string | null;
             summary: string | null;
             tokens_used: number | null;
