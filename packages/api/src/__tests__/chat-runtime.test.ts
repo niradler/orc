@@ -50,7 +50,8 @@ import { RuleStore } from "@orcai/db/rules";
 import { bridge_chats, gateway_sessions } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { reconcileChatTurnLeases } from "../chat-recovery";
-import { drainChatTurns, setChatTurnLimits } from "../routes/chat";
+import { listTurnJournals, readTurnJournal, TurnJournal } from "../chat-turn-journal";
+import { drainChatTurns, recoverInterruptedOutput, setChatTurnLimits } from "../routes/chat";
 import type { createApp } from "../server";
 import { LIVE_CHAT_ID } from "../session-watcher";
 import * as supervisor from "../sessions/supervisor";
@@ -82,6 +83,7 @@ let steerAfterClose = false;
 let answerAfterClose = false;
 let closeGate: (() => void) | undefined;
 let completeHungTool = false;
+let agentPids: number[] = [];
 let parallelRequests = false;
 let slowClose = false;
 let questionAnswers: Record<string, string[]> | undefined;
@@ -170,6 +172,7 @@ function session(call: (typeof calls)[number]): AgentSession {
       resolveQuestion?.();
     },
     alive: () => true,
+    processIds: () => agentPids,
     close: async () => {
       closed++;
       // Hold the finalizer open so a steer can land in the turn-end window.
@@ -4445,6 +4448,197 @@ test("steering enters the active native session and persists the message without
     await reader.cancel();
     await Bun.sleep(10);
   }
+});
+
+test("the record of a live turn follows a refused and an accepted steer, and goes once saved", async () => {
+  hangTurn = "tool";
+  narrateBeforeTool = true;
+  agentPids = [4242];
+  const response = await request("/chat/stream", {
+    agent: "codex",
+    messages: [{ role: "user", content: "working" }],
+  });
+  if (!response.body) throw new Error("Missing response stream");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let streamed = "";
+  while (!streamed.includes("tool_use")) {
+    const part = await reader.read();
+    if (part.done) throw new Error("stream ended");
+    streamed += decoder.decode(part.value);
+  }
+  const started = parseEvents(streamed).find((event) => event.type === "thread");
+  if (started?.type !== "thread") throw new Error("Missing thread event");
+  const steer = (input: string) =>
+    request(`/chat/runs/${started.runId}/steer`, { input, requestId: crypto.randomUUID() });
+  const prose = "First I will inspect the workspace.";
+  try {
+    steerRefused = true;
+    await steer("refused");
+    steerRefused = false;
+    expect(readTurnJournal(started.runId)).toMatchObject({
+      agentPids: [4242],
+      live: { content: prose },
+      sealed: [],
+    });
+    expect((await steer("focus on tests")).status).toBe(200);
+    const recorded = readTurnJournal(started.runId);
+    const messages = new ChatStore(getSqlite()).get(started.thread.id)?.messages ?? [];
+    expect(recorded?.live.content).toBe("");
+    expect(recorded?.sealed).toMatchObject([
+      {
+        message: { content: prose },
+        beforeId: messages.find((message) => message.content === "focus on tests")?.id,
+      },
+    ]);
+  } finally {
+    hangTurn = undefined;
+    narrateBeforeTool = false;
+    steerRefused = false;
+    agentPids = [];
+    await request(`/chat/runs/${started.runId}/cancel`, {});
+    while (!(await reader.read()).done) {}
+  }
+  expect(listTurnJournals()).not.toContain(started.runId);
+});
+
+async function seedInterruptedChat(nativeId: string) {
+  const startedAt = Date.now() - 60_000;
+  const transcript = join(home, `${nativeId}.jsonl`);
+  const say = (role: "user" | "assistant", text: string) =>
+    appendFileSync(
+      transcript,
+      `${JSON.stringify({
+        type: "response_item",
+        timestamp: new Date().toISOString(),
+        payload: {
+          type: "message",
+          role,
+          content: [{ type: role === "user" ? "input_text" : "output_text", text }],
+        },
+      })}\n`,
+    );
+  say("user", "go");
+  say("assistant", "ALPHA");
+  say("assistant", "OMEGA");
+  getDb()
+    .insert(gateway_sessions)
+    .values({
+      id: `source-${nativeId}`,
+      backend: "codex",
+      mode: "direct",
+      status: "stopped",
+      chat_id: LIVE_CHAT_ID,
+      runtime_session_id: nativeId,
+      cwd: home,
+      transcript_path: transcript,
+    })
+    .run();
+  const { response, events } = await turn({
+    agent: "codex",
+    messages: [{ role: "user", content: "go" }],
+  });
+  expect(response.status).toBe(200);
+  const started = events.find((event) => event.type === "thread");
+  if (started?.type !== "thread") throw new Error("Missing thread event");
+  const store = new ChatStore(getSqlite());
+  const thread = store.get(started.thread.id);
+  if (!thread) throw new Error("Missing chat");
+  const runId = crypto.randomUUID();
+  thread.runtimeId = nativeId;
+  thread.sourceId = `source-${nativeId}`;
+  thread.messages = thread.messages.slice(0, 1);
+  thread.turn = {
+    runId,
+    startedAt,
+    status: "running",
+    pid: 2_147_483_647,
+    host: hostname(),
+    lastHeartbeatAt: startedAt,
+    epoch: (thread.turn?.epoch ?? 0) + 1,
+  };
+  store.save(thread);
+  const journal = new TurnJournal(runId, () => ({
+    threadId: thread.id,
+    provider: { agent: "codex", providerId: "codex" },
+    live: {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: "ALPHA",
+      timestamp: startedAt,
+      activity: [],
+    },
+    sealed: [],
+  }));
+  journal.close();
+  await reconcileChatTurnLeases({ db: getSqlite() });
+  const contents = () => store.get(thread.id)?.messages.map((message) => message.content);
+  expect(contents()).toEqual(["go", "ALPHA"]);
+  const send = async (content: string) => {
+    const body = { threadId: thread.id, agent: "codex", messages: [{ role: "user", content }] };
+    return (await request("/chat/stream", body)).text();
+  };
+  return { send, contents, say };
+}
+
+async function withPreflight(
+  preflight: AgentBackend["preflight"],
+  run: () => Promise<void>,
+): Promise<void> {
+  const stub = createBackend("codex-cli");
+  registerBackend("codex-cli", () => ({ ...stub, preflight }));
+  try {
+    await run();
+  } finally {
+    registerBackend("codex-cli", () => stub);
+  }
+}
+
+test("a refused send during the catch-up does not cost the recovered reply", async () => {
+  const chat = await seedInterruptedChat("refused-catch-up");
+  const recovery = recoverInterruptedOutput({ pollMs: 20, quietMs: 1_500 });
+  await withPreflight(
+    async () => ({ ok: false, error: "fixture preflight failure" }),
+    async () => {
+      expect(await chat.send("too early")).toContain("fixture preflight failure");
+    },
+  );
+  await recovery;
+  expect(chat.contents()).toEqual(["go", "ALPHA\n\nOMEGA"]);
+});
+
+test("a send keeps the reply recovered before it and while it was prepared", async () => {
+  const chat = await seedInterruptedChat("send-catch-up");
+  const recovery = recoverInterruptedOutput({ pollMs: 20, quietMs: 300 });
+  await withPreflight(
+    async () => {
+      chat.say("assistant", "LATE");
+      for (let i = 0; i < 200 && !chat.contents()?.join().includes("LATE"); i++)
+        await Bun.sleep(20);
+      return { ok: true };
+    },
+    async () => void (await chat.send("next")),
+  );
+  await recovery;
+  expect(chat.contents()).toEqual([
+    "go",
+    "ALPHA\n\nOMEGA\n\nLATE",
+    "next",
+    "Hello from the native session",
+  ]);
+});
+
+test("a send that arrives first imports the missed reply itself", async () => {
+  const chat = await seedInterruptedChat("first-catch-up");
+  const recovery = recoverInterruptedOutput({ pollMs: 20, quietMs: 5_000 });
+  await chat.send("next");
+  expect(chat.contents()).toEqual([
+    "go",
+    "ALPHA\n\nOMEGA",
+    "next",
+    "Hello from the native session",
+  ]);
+  await recovery;
 });
 
 for (const scenario of ["plain", "secret", "dismissed"] as const) {

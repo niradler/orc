@@ -63,6 +63,8 @@ You may rename or hide a session from its actions. Right-click the title or sele
 
 **Interrupted** means the turn ended unexpectedly. The last reply may be incomplete even if a command finished.
 
+If the ORC daemon stops in the middle of a turn, the chat keeps the text and tool steps received up to that moment. When ORC starts again, it also adds what Claude or Codex wrote to its own transcript after that point. This can take a few seconds, and the turn stays marked **Interrupted**. OpenCode and Pi keep only what ORC had received.
+
 1. Check **Inspector → Changes** for edits already on disk.
 2. Read the command output and check for jobs or tests still running.
 3. Verify external actions, such as a push, before repeating them.

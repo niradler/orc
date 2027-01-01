@@ -8,7 +8,6 @@ import {
 } from "@orcai/core/chat";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { execHostFor, hostRuntime } from "@orcai/core/exec-host";
-import { createLogger } from "@orcai/core/logger";
 import {
   childOutcomeSummary,
   DEFAULT_SESSION_NOTIFY,
@@ -39,7 +38,6 @@ import { nativeLaunchFamily, resolveSessionRef, runningNativeLaunches } from "./
 import { subagentToolCalls } from "./subagent-links.js";
 import { chatControl } from "./turns.js";
 
-const logger = createLogger("session-control");
 const LINEAGE_DEPTH = 8;
 
 export function spawnChain(threadId: string): string[] {

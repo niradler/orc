@@ -17,6 +17,7 @@ export {
 } from "./models.js";
 export { peerRpc, readPeerResponse } from "./peer-rpc.js";
 export { type BackendProbe, probeBackend, probeBackends } from "./probe.js";
+export { redactToolInput } from "./provider-session.js";
 export {
   backendSupportsIsolation,
   backendSupportsToolAllowlist,
