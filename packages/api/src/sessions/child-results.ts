@@ -1,0 +1,370 @@
+import type { Database } from "bun:sqlite";
+import { changes } from "@orcai/core/changes";
+import type { ChatThread } from "@orcai/core/chat";
+import { NotFoundError } from "@orcai/core/errors";
+import { createLogger } from "@orcai/core/logger";
+import {
+  childOutcomeBody,
+  childOutcomeSummary,
+  type SessionDelivery,
+  type SessionNoticeOutcome,
+  sessionMessageBackend,
+} from "@orcai/core/session-messages";
+import { ChatStore } from "@orcai/db/chat";
+import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
+import { childWorkCounts, lastReply } from "./control.js";
+import { observeNativeTurn } from "./native-turns.js";
+import { activeTurns, chatControl, turnKey } from "./turns.js";
+
+const logger = createLogger("api:child-results");
+
+type ChildSession = {
+  id: string;
+  nativeId: string | null;
+  backend: string;
+  title: string;
+  parentId: string;
+};
+
+type ChildEvent = {
+  id: string;
+  outcome: SessionNoticeOutcome;
+};
+
+/** Children whose finished result waits for their own children; reloaded from the chats at boot. */
+const heldChats = new Set<string>();
+const heldNative = new Map<string, () => void>();
+
+function openRequests(
+  db: Database,
+  child: ChildSession,
+  turnRequestIds: readonly string[] = [],
+): string[] {
+  const mails = new SessionMessageStore(db);
+  return mails.openRequestsFrom({
+    parentIds: [child.parentId, mails.sessionIdFor(child.parentId)],
+    childId: child.id,
+    childNativeId: child.nativeId,
+    turnRequestIds,
+  });
+}
+
+function hasUnfinishedChildren(db: Database, child: ChildSession): boolean {
+  const { working, waiting } = childWorkCounts(child.id);
+  if (working || waiting) return true;
+  const children = new ChatStore(db).children(
+    [child.id, child.nativeId].filter((id): id is string => !!id),
+  );
+  return (
+    children.some((grandchild) => !!grandchild.heldResult) ||
+    new SessionMessageStore(db).hasPendingFrom(
+      child.id,
+      children.map((grandchild) => grandchild.id),
+    )
+  );
+}
+
+function sendNotice(
+  db: Database,
+  child: ChildSession,
+  event: ChildEvent,
+  input: { requestIds: readonly string[]; reply: string; human: boolean },
+): void {
+  const { outcome } = event;
+  const waitingFor = outcome === "question" || outcome === "approval" ? outcome : undefined;
+  const reply = input.human || waitingFor ? "" : input.reply;
+  const { body, excerpt } = childOutcomeBody({
+    childId: child.id,
+    title: child.title,
+    outcome,
+    reply,
+    human: input.human,
+  });
+  const cardOutcome: SessionDelivery["outcome"] = waitingFor
+    ? "waiting"
+    : (outcome as SessionDelivery["outcome"]);
+  new SessionMessageStore(db).enqueue(
+    {
+      session_id: child.parentId,
+      body,
+      mode: "queue",
+      request_id: `child:${child.id}:${event.id}`.slice(0, 128),
+    },
+    {
+      kind: "system",
+      session_id: child.id,
+      native_id: child.nativeId,
+      backend: sessionMessageBackend(child.backend),
+      label: `child session ${child.title}`.slice(0, 200),
+    },
+    {
+      kind: "child_outcome",
+      session_id: child.id,
+      title: (child.title.trim() || child.id).slice(0, 200),
+      outcome: cardOutcome,
+      ...(waitingFor ? { waiting_for: waitingFor } : {}),
+      summary: childOutcomeSummary(cardOutcome ?? "finished", reply, waitingFor),
+      body: excerpt || body,
+    },
+    // Only a finished turn closes the request; after any other outcome a later result still counts.
+    outcome === "finished" ? input.requestIds : undefined,
+  );
+}
+
+function chatChild(thread: ChatThread, parentId: string): ChildSession {
+  return {
+    id: thread.id,
+    nativeId: thread.runtimeId ?? null,
+    backend: thread.backend,
+    title: thread.title,
+    parentId,
+  };
+}
+
+function warnUnsent(child: ChildSession, error: unknown): void {
+  logger.warn("Could not store the child result for its parent", {
+    child: child.id,
+    parent: child.parentId,
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+/**
+ * Tell the parent how a child's turn went, only while a request from that parent is unanswered.
+ * Changes `thread.heldResult`, so call it in the transaction that saves the thread.
+ */
+export function recordChildOutcome(
+  thread: ChatThread,
+  event: ChildEvent,
+  options: { db?: Database; continues?: boolean } = {},
+): void {
+  const spawn = thread.spawnedBy;
+  if (!spawn) return;
+  if (spawn.notify === false) {
+    delete thread.heldResult;
+    return;
+  }
+  const db = options.db ?? getSqlite();
+  const turnRequestIds = thread.turn?.originRequestIds ?? [];
+  const human = thread.turn?.origin === "human";
+  // A human-only turn says nothing about the parent's result that is already waiting.
+  if (thread.heldResult && human && !turnRequestIds.length) return;
+  const child = chatChild(thread, spawn.sessionId);
+  const requestIds = openRequests(db, child, turnRequestIds);
+  const waiting = event.outcome === "question" || event.outcome === "approval";
+  if (!waiting) delete thread.heldResult;
+  if (!requestIds.length) return;
+  const finished = event.outcome === "finished";
+  const answer = [...thread.messages].reverse().find((message) => message.role === "assistant");
+  const hold = (): void => {
+    thread.heldResult = {
+      eventId: event.id,
+      requestIds: requestIds.slice(-50),
+      ...(answer ? { messageId: answer.id } : {}),
+      human,
+    };
+    heldChats.add(thread.id);
+  };
+  if (
+    finished &&
+    (options.continues || thread.turn?.backgroundTasks?.length || hasUnfinishedChildren(db, child))
+  ) {
+    hold();
+    return;
+  }
+  try {
+    sendNotice(db, child, event, { requestIds, reply: lastReply(thread), human });
+  } catch (error) {
+    warnUnsent(child, error);
+    if (finished && !(error instanceof NotFoundError)) hold();
+  }
+}
+
+/** Tell the parent that its child needs a person. Never fails the child's turn. */
+export function reportWaitingChild(
+  thread: ChatThread,
+  eventId: string,
+  outcome: "question" | "approval",
+): void {
+  try {
+    recordChildOutcome(thread, { id: eventId, outcome });
+    changes.publish("session-messages");
+  } catch (error) {
+    logger.warn("Could not report a waiting child session", {
+      child: thread.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/** Save a child's thread and its parent's notice together, so a crash cannot keep only one. */
+export function saveChildOutcome(
+  thread: ChatThread,
+  event: ChildEvent,
+  save: () => void,
+  options: { continues?: boolean } = {},
+): void {
+  getSqlite()
+    .transaction(() => {
+      recordChildOutcome(thread, event, options);
+      save();
+    })
+    .immediate();
+  changes.publish("session-messages");
+}
+
+function releaseHeldChat(threadId: string): boolean {
+  const db = getSqlite();
+  const chats = new ChatStore(db);
+  const thread = chats.get(threadId);
+  const held = thread?.heldResult;
+  if (!thread || !held || !thread.spawnedBy) {
+    heldChats.delete(threadId);
+    return false;
+  }
+  const inBackground =
+    thread.turn?.status !== "interrupted" && !!thread.turn?.backgroundTasks?.length;
+  if (chatControl().running(threadId) || inBackground || thread.supervision?.status === "waiting")
+    return false;
+  const child = chatChild(thread, thread.spawnedBy.sessionId);
+  if (hasUnfinishedChildren(db, child)) return false;
+  const open = new Set(openRequests(db, child, held.requestIds));
+  const requestIds = held.requestIds.filter((id) => open.has(id));
+  const source = thread.messages.find((message) => message.id === held.messageId);
+  const reply = lastReply(source ? { ...thread, messages: [source] } : thread);
+  db.transaction(() => {
+    if (requestIds.length && thread.spawnedBy?.notify !== false) {
+      try {
+        sendNotice(
+          db,
+          child,
+          { id: held.eventId, outcome: "finished" },
+          { requestIds, reply, human: held.human },
+        );
+      } catch (error) {
+        if (!(error instanceof NotFoundError)) throw error;
+        warnUnsent(child, error);
+      }
+    }
+    chats.clearHeldResult(threadId, held.eventId);
+  }).immediate();
+  heldChats.delete(threadId);
+  return true;
+}
+
+/** Send finished results whose own children are done. Runs on the message delivery loop. */
+export function releaseHeldResults(): void {
+  let released = false;
+  for (const threadId of [...heldChats]) {
+    try {
+      released = releaseHeldChat(threadId) || released;
+    } catch (error) {
+      logger.warn("Could not release a held child result", {
+        child: threadId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  for (const release of [...heldNative.values()]) release();
+  if (released) changes.publish("session-messages");
+}
+
+export function loadHeldResults(): void {
+  const db = getSqlite();
+  const children = new SessionMessageStore(db).unansweredTargets();
+  for (const id of new ChatStore(db).heldResultIds(children)) heldChats.add(id);
+}
+
+type NativeChildRow = {
+  id: string;
+  backend: string;
+  runtime_session_id: string | null;
+  execution_host?: string | null;
+  title: string | null;
+  summary?: string | null;
+  spawned_from_session_id?: string | null;
+  notify?: string | null;
+};
+
+type NativeTransition = {
+  previous: string | null;
+  status: string;
+  waiting: boolean;
+  wasWaiting: boolean;
+  waitingReason?: "question" | "permission" | "dialog" | null;
+};
+
+function nativeOutcome(transition: NativeTransition): SessionNoticeOutcome | null {
+  if (transition.status === "stopped" && transition.previous !== "stopped") return "stopped";
+  if (transition.waiting && !transition.wasWaiting)
+    return transition.waitingReason === "permission" ? "approval" : "question";
+  if (transition.previous === "running" && transition.status !== "running" && !transition.waiting)
+    return "finished";
+  return null;
+}
+
+function runsAsChat(row: NativeChildRow): boolean {
+  const nativeId = row.runtime_session_id;
+  if (!nativeId) return false;
+  const host = row.execution_host ?? null;
+  const backends = ["codex", "codex-cli"].includes(row.backend)
+    ? ["codex", "codex-cli"]
+    : [row.backend];
+  const chats = new ChatStore(getSqlite());
+  return backends.some(
+    (backend) =>
+      activeTurns.has(turnKey(host, backend, nativeId)) ||
+      chats.byRuntime(backend, host, nativeId).some((thread) => activeTurns.has(thread.id)),
+  );
+}
+
+/** The same rule for a child that runs in a terminal, from the session watcher's status changes. */
+export function recordNativeOutcome(row: NativeChildRow, transition: NativeTransition): void {
+  const turnStart = observeNativeTurn(row.id, transition);
+  if (transition.status === "running") heldNative.delete(row.id);
+  const parentId = row.spawned_from_session_id;
+  if (!parentId || row.notify === "none") return;
+  const outcome = nativeOutcome(transition);
+  if (!outcome || runsAsChat(row)) return;
+  const db = getSqlite();
+  const mails = new SessionMessageStore(db);
+  const child: ChildSession = {
+    id: row.id,
+    nativeId: row.runtime_session_id,
+    backend: row.backend,
+    title: row.title ?? row.id,
+    parentId,
+  };
+  const requestIds = openRequests(db, child);
+  if (!requestIds.length) return;
+  const inputs =
+    turnStart === null
+      ? []
+      : mails.deliveredRequests({ sessionId: row.id, nativeId: child.nativeId, since: turnStart });
+  // Text typed in a terminal is not recorded, so share a reply only when ORC started the turn.
+  const human =
+    !inputs.length ||
+    inputs.some((input) => input.sender_kind === "human" || input.sender_kind === "channel");
+  const event: ChildEvent = {
+    id: `${outcome}:${turnStart ?? requestIds.at(-1)}`,
+    outcome,
+  };
+  const send = (): void => {
+    if (outcome === "finished" && hasUnfinishedChildren(db, child)) {
+      heldNative.set(child.id, send);
+      return;
+    }
+    heldNative.delete(child.id);
+    try {
+      const open = new Set(openRequests(db, child));
+      const stillOpen = requestIds.filter((id) => open.has(id));
+      if (!stillOpen.length) return;
+      sendNotice(db, child, event, { requestIds: stillOpen, reply: row.summary ?? "", human });
+      changes.publish("session-messages");
+    } catch (error) {
+      warnUnsent(child, error);
+    }
+  };
+  send();
+}

@@ -223,3 +223,39 @@ test("marks a message failed when the turn cannot be delivered", async () => {
     db.close();
   }
 });
+
+test("a child result that could not be delivered is tried again later", async () => {
+  const { db, store, deps, prompts } = fixture();
+  try {
+    store.enqueue(
+      { session_id: "session-a", body: "child finished", mode: "queue", request_id: "child:1" },
+      { kind: "system", session_id: "child-a", label: "child" },
+      {
+        kind: "child_outcome",
+        session_id: "child-a",
+        title: "child",
+        outcome: "finished",
+        summary: "done",
+        body: "done",
+      },
+    );
+    const id = db.query<{ id: string }, []>("SELECT id FROM session_messages").get()?.id ?? "";
+    const retries = new Map<string, { attempts: number; at: number }>();
+    const failing = { ...deps, chatTurn: () => Promise.reject(new Error("backend unavailable")) };
+    await deliverIdleSessionMessages(failing, new Map(), retries);
+    expect(store.get(id).state).toBe("queued");
+    const retry = retries.get("session-a");
+    expect(retry?.at).toBeGreaterThan(Date.now());
+
+    await deliverIdleSessionMessages(deps, new Map(), retries);
+    expect(prompts).toHaveLength(0);
+
+    retries.set("session-a", { attempts: 1, at: 0 });
+    await deliverIdleSessionMessages(deps, new Map(), retries);
+    expect(prompts).toHaveLength(1);
+    expect(store.get(id).state).toBe("delivered");
+    expect(retries.size).toBe(0);
+  } finally {
+    db.close();
+  }
+});

@@ -252,7 +252,7 @@ const sessionSpawnToolSchema = SessionSpawnSchema.omit({ project_id: true, notif
   project: projectParam,
   agent: harnessParam,
   notify: SessionNotifySchema.optional().describe(
-    'What to forward from the child into this session: "auto" (default) sends lifecycle cards always and replies only for turns you started; "all" forwards every lifecycle event plus replies; "final" sends one compact report at the child\'s terminal outcome; "none" sends nothing. Coordinator connections default to "none" and use session_wait/session_status instead.',
+    "Whether the child reports back. true (default): you get its answer, or one note if it ends, fails, stops or needs a human while your request is unanswered. false: nothing is sent; use session_wait or session_status. Coordinator connections default to false.",
   ),
 });
 const sessionListToolSchema = z
@@ -640,7 +640,7 @@ export const toolDefinitions = [
     name: "session_start",
     projectDefault: (input) => input.cwd === undefined,
     description:
-      'Pass inventory_agent for a temporary specialist from the Agents inventory. Use session_send with agent:<id> to reach a persistent agent. Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project\'s checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. With notify ("auto" by default; coordinators default to "none") ORC forwards the child\'s lifecycle events and, for turns you started, its reply for your next safe point without interrupting your turn; "all", "final" and "none" override that.',
+      "Pass inventory_agent for a temporary specialist from the Agents inventory. Use session_send with agent:<id> to reach a persistent agent. Start another agent session headlessly with a prompt and get its session_id at once. Runs with Settings defaults unless overridden with profile, agent, provider_id, model, effort, permission_mode, or send_while_running (call session_options to inspect available defaults, hosts, providers, profiles, and models). Pass project to run in that project's checkout (and its configured execution host when set), cwd to run in a specific folder (overrides project/parent folder and auto-detects project from folder), host to pick an execution host, and worktree to branch a new git worktree. The child answers your prompt with session_send. With notify on (the default; off for coordinators) ORC also tells you when it fails, stops or needs a person, or finishes without answering, without interrupting your turn.",
     inputSchema: sessionSpawnToolSchema,
   },
   {
@@ -2864,7 +2864,7 @@ async function runTool(
           await orcApi("POST", "/sessions/live/spawn", {
             body: {
               ...input,
-              ...(coordinator && input.notify === undefined ? { notify: "none" } : {}),
+              ...(coordinator && input.notify === undefined ? { notify: false } : {}),
               ...(targetProject ? { project_id: targetProject } : {}),
             },
             ...(headers ? { headers } : {}),

@@ -251,55 +251,36 @@ describe("session message helpers", () => {
 });
 
 describe("notify policy and directional contract (#767)", () => {
-  test("migrates legacy booleans and keeps enum values on spawn, update and stored threads", () => {
-    expect(SessionNotifySchema.parse(true)).toBe("all");
-    expect(SessionNotifySchema.parse(false)).toBe("none");
-    for (const value of ["auto", "all", "final", "none"] as const)
-      expect(SessionNotifySchema.parse(value)).toBe(value);
-
+  test("notify is on or off, and older stored modes still load", () => {
+    for (const value of [true, "auto", "all", "final"])
+      expect(SessionNotifySchema.parse(value)).toBe(true);
+    for (const value of [false, "none"]) expect(SessionNotifySchema.parse(value)).toBe(false);
+    expect(DEFAULT_SESSION_NOTIFY).toBe(true);
     expect(SessionSpawnSchema.parse({ prompt: "x" }).notify).toBeUndefined();
-    expect(SessionSpawnSchema.parse({ prompt: "x", notify: true }).notify).toBe("all");
-    expect(SessionSpawnSchema.parse({ prompt: "x", notify: false }).notify).toBe("none");
-    expect(SessionUpdateSchema.parse({ notify: false }).notify).toBe("none");
-    expect(DEFAULT_SESSION_NOTIFY).toBe("auto");
-
-    // Stored legacy threads parse through the same schema, so true/false never linger.
-    const stored = ChatSpawnSchema.parse({ sessionId: "parent-1", at: 1, notify: true });
-    expect(stored.notify).toBe("all");
+    expect(SessionUpdateSchema.parse({ notify: false }).notify).toBe(false);
+    const stored = ChatSpawnSchema.parse({ sessionId: "parent-1", at: 1, notify: "final" });
+    expect(stored.notify).toBe(true);
   });
 
-  test("spawn wrapper names the parent, the human chat, the envelope direction and the report line", () => {
+  test("the child is told who asked, to keep human chat private, and how to answer", () => {
     const preamble = spawnDirectionalPreamble({
       parentSessionId: "parent-1",
       parentTitle: "Architect",
-    });
-    expect(preamble).toContain("You were spawned by session `parent-1` (Architect)");
-    expect(preamble).toContain("Messages typed in this chat are from a human");
-    expect(preamble).toContain("Never send your answers to the human to the parent");
-    expect(preamble).toContain('session_send {"reply_to":"<message id>","prompt":"<answer>"}');
-    expect(preamble).toContain("ORC forwards this turn's final answer");
-    expect(preamble).toContain("Only if asked for a separate report");
-    for (const notify of ["none", "final"] as const) {
-      const manual = spawnDirectionalPreamble({ parentSessionId: "parent-1", notify });
-      expect(manual).toContain("ORC does not forward this turn's final answer");
-      expect(manual).not.toContain("automatically");
-    }
-
-    // A spawn request id lets the child correlate its report so the automatic forward is suppressed.
-    const correlated = spawnDirectionalPreamble({
-      parentSessionId: "parent-1",
       requestId: "spawn-7",
     });
-    expect(correlated).toContain(
-      'session_send {"session_id":"parent-1","reply_to":"spawn-7","prompt":"<summary>"}',
+    expect(preamble).toContain("Session `parent-1` (Architect) started you");
+    expect(preamble).toContain("Messages typed in this chat are from a human");
+    expect(preamble).toContain('session_send {"reply_to":"spawn-7","prompt":"<answer>"}');
+    expect(spawnDirectionalPreamble({ parentSessionId: "parent-1" })).toContain(
+      'session_send {"session_id":"parent-1","prompt":"<answer>"}',
     );
 
     const quiet = spawnDirectionalPreamble({
       parentSessionId: "parent-1",
       reportToParent: false,
     });
-    expect(quiet).not.toContain("separate report");
-    expect(quiet).toContain("Do not report back to the spawning session");
+    expect(quiet).not.toContain("session_send");
+    expect(quiet).toContain("Do not report back to the session that started you");
   });
 
   test("delivery context adds sender relationship, reply direction, wake and turn-start attribution", () => {

@@ -689,18 +689,18 @@ for (const width of [1440, 390]) {
   }) => {
     const auth = { Authorization: `Bearer ${API_SECRET}` };
     const initial = (await (await request.get("/api/settings", { headers: auth })).json()) as {
-      chat?: { spawnNotify?: string };
+      chat?: { spawnNotify?: boolean | string };
     };
     try {
       await page.setViewportSize({ width, height: 900 });
       await gotoView(page, "settings");
       await settingsSection(page, "agents", { agentsTab: "chat" });
-      await page.getByTestId("chat-spawn-notify").selectOption("final");
+      await page.getByTestId("chat-spawn-notify").uncheck();
       await page.getByTestId("chat-settings-save").click();
       await expect(page.getByTestId("chat-settings-feedback")).toContainText("Chat defaults saved");
       await page.reload();
       await settingsSection(page, "agents", { agentsTab: "chat" });
-      await expect(page.getByTestId("chat-spawn-notify")).toHaveValue("final");
+      await expect(page.getByTestId("chat-spawn-notify")).not.toBeChecked();
     } finally {
       await request.patch("/api/settings", {
         headers: auth,

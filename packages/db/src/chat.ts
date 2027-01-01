@@ -253,6 +253,23 @@ export class ChatStore {
       .all(...sessionIds)
       .flatMap((row) => this.get(row.id) ?? []);
   }
+  heldResultIds(sessionIds: readonly string[]): string[] {
+    return this.db
+      .query<{ id: string }, [string]>(
+        `SELECT id FROM chat_threads WHERE id IN (SELECT value FROM json_each(?))
+          AND json_valid(data) AND json_extract(data, '$.heldResult') IS NOT NULL`,
+      )
+      .all(JSON.stringify(sessionIds))
+      .map((row) => row.id);
+  }
+  clearHeldResult(threadId: string, eventId: string): void {
+    this.db
+      .query(
+        `UPDATE chat_threads SET data = json_remove(data, '$.heldResult')
+          WHERE id = ? AND json_extract(data, '$.heldResult.eventId') = ?`,
+      )
+      .run(threadId, eventId);
+  }
   pendingSpawns(): ChatThread[] {
     return this.db
       .query<{ id: string }, []>(

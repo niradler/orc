@@ -65,6 +65,10 @@ function normalizeHost(host: string | null | undefined): string {
 const NOTIFY =
   "CASE WHEN json_valid(delivery) THEN json_extract(delivery, '$.kind') END IS 'notify'";
 
+const LIVE_RESULT = `LEFT JOIN session_result_reservations r ON r.request_id = q.id
+           LEFT JOIN session_messages m ON m.id = r.message_id
+             AND m.state NOT IN ('failed','cancelled','interrupted')`;
+
 /** Marks a queued fallback cancelled because an explicit reply took its request. */
 const SUPERSEDED_ERROR = "superseded by an explicit reply";
 
@@ -468,7 +472,8 @@ export class SessionMessageStore {
     const count = this.db
       .query<{ count: number }, [string, string, number]>(
         `SELECT COUNT(*) AS count FROM session_messages
-         WHERE sender_key = ? AND target_session_id = ? AND created_at >= ?`,
+         WHERE sender_key = ? AND target_session_id = ? AND created_at >= ?
+           AND CASE WHEN json_valid(delivery) THEN json_extract(delivery, '$.kind') END IS NOT 'child_outcome'`,
       )
       .get(key, targetSessionId, this.now() - 60 * 60 * 1000);
     if ((count?.count ?? 0) >= SESSION_MESSAGE_HOURLY_LIMIT)
@@ -549,6 +554,8 @@ export class SessionMessageStore {
             "That session has no agent session id yet; retry after it registers",
           );
         if (
+          !input.reply_to &&
+          delivery?.kind !== "child_outcome" &&
           !target.chat &&
           target.status !== "stopped" &&
           !sessionMessageHookSupported(target.backend)
@@ -586,8 +593,8 @@ export class SessionMessageStore {
         const now = this.now();
         const parsedDelivery = delivery ? SessionDeliverySchema.parse(delivery) : null;
         // Notify is an FYI, never an answer. For a real answer, if the request
-        // already has a visible result (an explicit reply, or a fallback that
-        // left the queue) return that receipt instead of enqueueing a duplicate.
+        // already has an explicit reply, return that receipt instead of enqueueing
+        // a duplicate. An automatic fallback is not an answer, so a reply still goes.
         const held =
           input.reply_to && parsedDelivery?.kind !== "notify"
             ? this.resultHolder(input.reply_to)
@@ -596,7 +603,7 @@ export class SessionMessageStore {
           held &&
           held.state !== null &&
           !["failed", "cancelled", "interrupted"].includes(held.state) &&
-          !(held.kind === "fallback" && held.state === "queued")
+          held.kind !== "fallback"
         ) {
           const receipt = this.get(held.message_id);
           if (
@@ -607,7 +614,7 @@ export class SessionMessageStore {
           return { message: receipt, created: false };
         }
         this.prune();
-        this.checkRate(normalizedSender, target.id);
+        if (parsedDelivery?.kind !== "child_outcome") this.checkRate(normalizedSender, target.id);
         const hop =
           normalizedSender.kind === "system" && fallbackRequests?.length
             ? this.triggerHopForRequests(fallbackRequests)
@@ -818,36 +825,61 @@ export class SessionMessageStore {
     return true;
   }
 
-  /**
-   * Requests from this recipient with no live result reserved. A result held by a
-   * queued or delivered message answers the request; one that failed, was
-   * cancelled or was interrupted releases it for a later notification.
-   */
-  openRequestIds(input: {
-    senderSessionId: string;
-    targetSessionId: string;
-    requestIds: readonly string[];
+  /** The parent's requests this child was given and has not answered, oldest first. */
+  openRequestsFrom(input: {
+    parentIds: readonly string[];
+    childId: string;
+    childNativeId?: string | null;
+    /** Requests the current turn was started with, which may still be marked as delivering. */
+    turnRequestIds?: readonly string[];
   }): string[] {
-    const requestIds = [...new Set(input.requestIds)];
-    if (!requestIds.length) return [];
-    const placeholders = requestIds.map(() => "?").join(",");
-    // One turn can serve several requesters. Only the parent's own requests
-    // can be answered by an automatic report sent to that parent.
-    const open = new Set(
-      this.db
-        .query<{ request_id: string }, string[]>(
-          `SELECT q.id AS request_id FROM session_messages q
-           LEFT JOIN session_result_reservations r ON r.request_id = q.id
-           LEFT JOIN session_messages m ON m.id = r.message_id
-             AND m.state NOT IN ('failed','cancelled','interrupted')
-           WHERE q.id IN (${placeholders}) AND q.sender_session_id = ?
-             AND (q.target_session_id = ? OR q.target_native_id = ?)
-             AND m.id IS NULL`,
-        )
-        .all(...requestIds, input.targetSessionId, input.senderSessionId, input.senderSessionId)
-        .map((row) => row.request_id),
-    );
-    return requestIds.filter((id) => open.has(id));
+    const childIds = [input.childId, input.childNativeId].filter(Boolean);
+    return this.db
+      .query<{ id: string }, [string, string, string, string]>(
+        `SELECT q.id FROM session_messages q ${LIVE_RESULT}
+         WHERE q.sender_session_id IN (SELECT value FROM json_each(?))
+           AND (q.target_session_id IN (SELECT value FROM json_each(?))
+                OR q.target_native_id IN (SELECT value FROM json_each(?)))
+           AND q.sender_kind <> 'system'
+           AND (q.state = 'delivered' OR q.id IN (SELECT value FROM json_each(?)))
+           AND (CASE WHEN json_valid(q.delivery) THEN json_extract(q.delivery, '$.kind') END) IS NOT 'notify'
+           AND m.id IS NULL
+         ORDER BY q.created_at, q.id`,
+      )
+      .all(
+        JSON.stringify(input.parentIds),
+        JSON.stringify(childIds),
+        JSON.stringify(childIds),
+        JSON.stringify(input.turnRequestIds ?? []),
+      )
+      .map((row) => row.id);
+  }
+
+  /** Sessions that were given a request by another session and have not answered it. */
+  unansweredTargets(): string[] {
+    return this.db
+      .query<{ id: string }, []>(
+        `SELECT DISTINCT q.target_session_id AS id FROM session_messages q ${LIVE_RESULT}
+         WHERE q.sender_kind <> 'system' AND q.state = 'delivered' AND m.id IS NULL`,
+      )
+      .all()
+      .map((row) => row.id);
+  }
+
+  sessionIdFor(identifier: string): string {
+    return this.resolveSession(identifier)?.id ?? identifier;
+  }
+
+  /** Whether a message from one of these sessions is still on its way to the target. */
+  hasPendingFrom(targetId: string, senderIds: readonly string[]): boolean {
+    if (!senderIds.length) return false;
+    return !!this.db
+      .query<{ id: string }, [string, string]>(
+        `SELECT id FROM session_messages
+         WHERE target_session_id = ? AND state IN ('queued','delivering') AND NOT ${NOTIFY}
+           AND sender_session_id IN (SELECT value FROM json_each(?)) LIMIT 1`,
+      )
+      .get(targetId, JSON.stringify(senderIds));
   }
 
   /**
@@ -1155,27 +1187,58 @@ export class SessionMessageStore {
       .immediate();
   }
 
-  /** Mark rows abandoned by a previous ORC process; they are never retried. */
+  /**
+   * Put undelivered results back in the queue, and mark the ones the target chat already shows as
+   * delivered. Returns the messages that are not results, which the caller must settle itself.
+   */
+  requeueResults(ids: readonly string[]): string[] {
+    const now = this.now();
+    return this.db
+      .transaction(() =>
+        ids.filter((id) => {
+          const row = this.db
+            .query<{ target_session_id: string; result: number }, [string]>(
+              `SELECT target_session_id,
+                 (CASE WHEN json_valid(delivery) THEN json_extract(delivery, '$.kind') END IS 'child_outcome'
+                  OR EXISTS (SELECT 1 FROM session_result_reservations r WHERE r.message_id = session_messages.id))
+                 AS result
+               FROM session_messages WHERE id = ?`,
+            )
+            .get(id);
+          if (!row?.result) return true;
+          const shown = this.db
+            .query<{ id: string }, [string, string]>(
+              "SELECT id FROM chat_threads WHERE id = ? AND instr(data, ?) > 0",
+            )
+            .get(row.target_session_id, JSON.stringify(id));
+          this.db
+            .query(
+              shown
+                ? "UPDATE session_messages SET state = 'delivered', delivered_via = 'chat', delivered_at = $now, updated_at = $now WHERE id = $id AND state = 'delivering'"
+                : "UPDATE session_messages SET state = 'queued', updated_at = $now WHERE id = $id AND state = 'delivering'",
+            )
+            .run({ $now: now, $id: id });
+          return false;
+        }),
+      )
+      .immediate();
+  }
+
+  /** Settle rows abandoned by a previous ORC process: results go out again, the rest never do. */
   interruptInFlight(): number {
     const now = this.now();
-    this.db
-      .query(
-        `UPDATE session_messages SET state = 'queued', updated_at = ? WHERE state = 'delivering' AND ${NOTIFY}`,
-      )
-      .run(now);
     return this.db
       .transaction(() => {
+        this.db
+          .query(
+            `UPDATE session_messages SET state = 'queued', updated_at = ? WHERE state = 'delivering' AND ${NOTIFY}`,
+          )
+          .run(now);
         const ids = this.db
           .query<{ id: string }, []>("SELECT id FROM session_messages WHERE state = 'delivering'")
           .all()
           .map((row) => row.id);
-        if (!ids.length) return 0;
-        this.db
-          .query(
-            "UPDATE session_messages SET state = 'interrupted', delivery_error = 'ORC restarted while delivering this message', updated_at = ? WHERE state = 'delivering'",
-          )
-          .run(now);
-        this.releaseResults(ids);
+        this.interrupted(this.requeueResults(ids));
         return ids.length;
       })
       .immediate();
@@ -1199,32 +1262,6 @@ export class SessionMessageStore {
            AND delivered_at >= ?`,
       )
       .all(input.sessionId, input.nativeId ?? null, input.nativeId ?? null, input.since);
-  }
-
-  /**
-   * True when `senderSessionId` has a DELIVERED reply for every one of these
-   * requests. A merely queued, in-flight or failing reply is not an answer yet,
-   * and a notify-mode delivery is an FYI, never an answer.
-   */
-  hasReplyForRequest(input: {
-    senderSessionId: string;
-    targetSessionId: string;
-    requestIds: readonly string[];
-  }): boolean {
-    if (!input.requestIds.length) return false;
-    const requestIds = [...new Set(input.requestIds)];
-    const placeholders = requestIds.map(() => "?").join(",");
-    const row = this.db
-      .query<{ answered: number }, string[]>(
-        `SELECT COUNT(DISTINCT reply_to) AS answered FROM session_messages
-         WHERE sender_session_id = ?
-           AND (target_session_id = ? OR target_native_id = ?)
-           AND state = 'delivered'
-           AND NOT ${NOTIFY}
-           AND reply_to IN (${placeholders})`,
-      )
-      .get(input.senderSessionId, input.targetSessionId, input.targetSessionId, ...requestIds);
-    return (row?.answered ?? 0) >= requestIds.length;
   }
 
   /** Destinations with queued messages, for idle or exited session delivery. */

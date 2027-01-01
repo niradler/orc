@@ -1801,7 +1801,7 @@ app.openapi(liveUpdateRoute, async (c) => {
     if (nextTitle !== undefined) patch.display_title = nextTitle;
     if (body.hidden !== undefined)
       patch.hidden_at = body.hidden ? (row.hidden_at ?? new Date()) : null;
-    if (body.notify !== undefined) patch.notify = body.notify;
+    if (body.notify !== undefined) patch.notify = body.notify ? "all" : "none";
     if (Object.keys(patch).length > 0) {
       await db
         .update(gateway_sessions)
@@ -1816,7 +1816,7 @@ app.openapi(liveUpdateRoute, async (c) => {
           ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
           ...(nextTitle !== undefined ? { display_title: nextTitle } : {}),
           ...(body.hidden !== undefined ? { hidden_at: patch.hidden_at ?? null } : {}),
-          ...(body.notify !== undefined ? { notify: body.notify } : {}),
+          ...(body.notify !== undefined ? { notify: patch.notify ?? null } : {}),
         },
       ],
       access,

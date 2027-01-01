@@ -29,6 +29,12 @@ configured agent homes/watchers (`/api/sessions/live`, `/api/sessions/live/list`
 may need `sync: true`, and are paged. Verify agent, cwd and task link before
 resuming. Do not paste private native transcripts into shared memory/KBs.
 
+Each prompt sent to a child is a request. The child takes the turns it needs, then
+answers once with `session_send` and `reply_to`. If it finishes without answering,
+or fails, stops or needs a person, ORC sends the parent one note. Results wait
+for the parent to be free, so do not poll. Conversations a person has with the
+child are not forwarded. `notify: false` turns the notes off.
+
 ### Hand off a native Claude/Codex session
 
 This transfers a conversation into a **new** native session on the selected ORC

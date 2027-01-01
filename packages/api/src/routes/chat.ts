@@ -142,6 +142,7 @@ import {
   SESSION_SPAWN_HOURLY_LIMIT,
   type SessionDelivery,
   type SessionMessageSender,
+  type SessionNoticeOutcome,
   type SessionSpawn,
   type SessionStatus,
   type SessionTurnOrigin,
@@ -217,13 +218,13 @@ import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
 import { initialChatTitle } from "../sessions/chat-title.js";
 import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
+import { reportWaitingChild, saveChildOutcome } from "../sessions/child-results.js";
 import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
   childWorkCounts,
   childWorkCountsMany,
   lastReply,
-  notifySpawner,
   requireAncestor,
   sessionRelationship,
   spawnChain,
@@ -518,11 +519,14 @@ function handleIdleResidentExit(threadId: string, info: AgentUnexpectedExit): vo
     }
     thread.updatedAt = now;
     try {
-      store().save(thread);
+      if (thread.heldResult) store().save(thread);
+      else
+        saveChildOutcome(thread, { id: `exit-${now}`, outcome: "interrupted" }, () =>
+          store().save(thread),
+        );
     } catch (error) {
       logger.warn("Could not save unexpected resident exit state", { threadId, error });
     }
-    notifySpawner(thread, `exit-${now}`, "interrupted");
     changes.publish("sessions");
   }
 }
@@ -4321,7 +4325,6 @@ async function openChat(
           parentSessionId: spawnedBy.sessionId,
           parentTitle: store().get(spawnedBy.sessionId)?.title,
           reportToParent: spawnedBy.reportToParent,
-          notify: spawnedBy.notify,
           requestId: spawnRequestId,
         })}\n\n${input}`
       : input;
@@ -5498,7 +5501,7 @@ async function beginTurn(
                 continue;
               }
               recordChatNotification(thread, `${runId}:${event.data.requestId}`, "approval");
-              notifySpawner(thread, `${runId}:${event.data.requestId}`, "approval");
+              reportWaitingChild(thread, `${runId}:${event.data.requestId}`, "approval");
               run.permissions.set(
                 event.data.requestId,
                 event.data.allowSession === false ? "" : grant,
@@ -5513,7 +5516,7 @@ async function beginTurn(
               );
             } else if (event.type === "question_request") {
               recordChatNotification(thread, `${runId}:${event.data.requestId}`, "question");
-              notifySpawner(thread, `${runId}:${event.data.requestId}`, "question");
+              reportWaitingChild(thread, `${runId}:${event.data.requestId}`, "question");
               run.questions.set(event.data.requestId, event.data);
               changes.publish("human-requests");
               await emit(event);
@@ -5878,18 +5881,7 @@ async function beginTurn(
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
       if (notifyUser && !review?.next && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
-      if (!quietStops.delete(thread.id) && !setup.idleCompaction)
-        notifySpawner(
-          thread,
-          runId,
-          timedOut || failure
-            ? "failed"
-            : stopped
-              ? "stopped"
-              : turnOutcome === "interrupted"
-                ? "interrupted"
-                : "finished",
-        );
+      const quietStop = quietStops.delete(thread.id);
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
       if (timedOut && notifyUser) recordChatNotification(thread, runId, "failed");
@@ -5908,7 +5900,20 @@ async function beginTurn(
             logger.warn("Supervisor could not watch checks", { threadId: thread.id });
           }
         }
-        store().saveTurn(thread, leaseEpoch);
+        if (quietStop) delete thread.heldResult;
+        if (quietStop || setup.idleCompaction) store().saveTurn(thread, leaseEpoch);
+        else {
+          let outcome: SessionNoticeOutcome = "finished";
+          if (timedOut || failure) outcome = "failed";
+          else if (stopped) outcome = "stopped";
+          else if (turnOutcome === "interrupted") outcome = "interrupted";
+          saveChildOutcome(
+            thread,
+            { id: runId, outcome },
+            () => store().saveTurn(thread, leaseEpoch),
+            { continues: !!review?.next || thread.supervision?.status === "waiting" },
+          );
+        }
         saved = true;
         if (
           webContext &&
@@ -6484,7 +6489,6 @@ function startPendingChildren(): void {
       parentSessionId: spawn.sessionId,
       parentTitle: store().get(spawn.sessionId)?.title,
       reportToParent: spawn.reportToParent,
-      notify: spawn.notify,
       requestId: spawnRequestId,
     })}\n\n${prompt}`;
     beginTurn(thread, wrapped, {
@@ -6502,8 +6506,8 @@ function startPendingChildren(): void {
           0,
           2000,
         );
-      store().save(saved);
-      if (!saved.spawnedBy.cancelled) notifySpawner(saved, "start", "failed");
+      if (saved.spawnedBy.cancelled) store().save(saved);
+      else saveChildOutcome(saved, { id: "start", outcome: "failed" }, () => store().save(saved));
     });
   }
 }
@@ -6622,8 +6626,9 @@ export function stopChat(id: string, cascade: boolean, by: string | null): strin
     if (thread.spawnedBy && queued) {
       delete thread.spawnedBy.prompt;
       thread.spawnedBy.cancelled = true;
-      store().save(thread);
-      if (!quiet) notifySpawner(thread, "cancel", "stopped");
+      if (quiet) store().save(thread);
+      else
+        saveChildOutcome(thread, { id: "cancel", outcome: "stopped" }, () => store().save(thread));
     }
     for (const message of messages.queued(target)) messages.cancel(message.id);
     if (run) {

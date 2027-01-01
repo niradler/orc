@@ -1635,6 +1635,12 @@ export interface paths {
                                 cancelled?: boolean;
                                 startError?: string;
                             };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
+                            };
                             issueOrigin?: string;
                             issueStart?: {
                                 prompt: string;
@@ -2515,6 +2521,12 @@ export interface paths {
                                 cancelled?: boolean;
                                 startError?: string;
                             };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
+                            };
                             issueOrigin?: string;
                             issueStart?: {
                                 prompt: string;
@@ -3162,6 +3174,12 @@ export interface paths {
                                 cancelled?: boolean;
                                 startError?: string;
                             };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
+                            };
                             issueOrigin?: string;
                             issueStart?: {
                                 prompt: string;
@@ -3742,6 +3760,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -4375,6 +4399,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -5016,6 +5046,12 @@ export interface paths {
                                 cancelled?: boolean;
                                 startError?: string;
                             };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
+                            };
                             issueOrigin?: string;
                             issueStart?: {
                                 prompt: string;
@@ -5602,6 +5638,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -6505,6 +6547,12 @@ export interface paths {
                                 cancelled?: boolean;
                                 startError?: string;
                             };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
+                            };
                             issueOrigin?: string;
                             issueStart?: {
                                 prompt: string;
@@ -7180,6 +7228,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -7978,6 +8032,12 @@ export interface paths {
                                 cancelled?: boolean;
                                 startError?: string;
                             };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
+                            };
                             issueOrigin?: string;
                             issueStart?: {
                                 prompt: string;
@@ -8613,6 +8673,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -24398,6 +24464,12 @@ export interface paths {
                                 cancelled?: boolean;
                                 startError?: string;
                             };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
+                            };
                             issueOrigin?: string;
                             issueStart?: {
                                 prompt: string;
@@ -25015,6 +25087,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -34972,7 +35050,7 @@ export interface paths {
                         title?: string;
                         notify?: boolean | ("auto" | "all" | "final" | "none");
                         /**
-                         * @description Allow instructions for a separate requested summary. Set false for human-only replies. Automatic forwarding follows notify independently.
+                         * @description Tell the child to send its result back. Set false when only a human should read its replies. notify decides separately whether ORC reports how the child ended.
                          * @default true
                          */
                         report_to_parent?: boolean;

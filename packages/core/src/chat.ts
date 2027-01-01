@@ -304,8 +304,6 @@ export const ChatSettingsSchema = z
     sendWhileRunning: z.enum(["steer", "queue"]).default("steer"),
     agentOptions: ChatAgentOptionsMapSchema.default({}),
     mcp: z.enum(["orc", "native"]).default("orc"),
-    // Default forward policy for sessions this one spawns: auto forwards activity
-    // only for turns the parent started; all/final/none are explicit overrides.
     spawnNotify: SessionNotifySchema.optional(),
   })
   .strict();
@@ -1210,6 +1208,15 @@ export const ChatThreadSchema = z.object({
   // The native session may still hold a goal, so the next ORC-driven prompt clears it first.
   providerGoal: z.boolean().optional(),
   spawnedBy: ChatSpawnSchema.optional(),
+  // A finished result the parent has not been told yet, because this session's own children still work.
+  heldResult: z
+    .object({
+      eventId: z.string().min(1).max(200),
+      requestIds: z.array(z.string().min(1).max(200)).max(50),
+      messageId: z.string().optional(),
+      human: z.boolean(),
+    })
+    .optional(),
   issueOrigin: z.string().optional(),
   issueStart: z
     .object({

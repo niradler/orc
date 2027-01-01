@@ -10,6 +10,7 @@ import { chatTurnLeaseIsLive } from "@orcai/core/chat-lease";
 import { createLogger } from "@orcai/core/logger";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
+import { recordChildOutcome } from "./sessions/child-results.js";
 
 const logger = createLogger("api:chat-recovery");
 
@@ -153,6 +154,8 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
         },
       };
       thread.messages.push(note);
+      if (lease.automation !== "idle_compaction" && !(parked && thread.heldResult))
+        recordChildOutcome(thread, { id: runId, outcome: "interrupted" }, { db });
       // Fenced by the epoch read in this same transaction: a newer turn that
       // claimed the thread makes this a no-op, not an overwrite.
       store.saveTurn(thread, lease.epoch ?? 0);

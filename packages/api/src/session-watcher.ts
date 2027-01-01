@@ -18,6 +18,7 @@ import { watchRemotePaths } from "./realtime/host-watch.js";
 import { watchProcessExit } from "./realtime/process-watch.js";
 import { watchResourcePath } from "./realtime/sources.js";
 import { scheduleSessionIndexing } from "./sessions/archive-local.js";
+import { recordNativeOutcome } from "./sessions/child-results.js";
 import { claudeAdapter, claudeRegistryDir } from "./sessions/claude.js";
 import { codexAdapter } from "./sessions/codex.js";
 import {
@@ -28,7 +29,6 @@ import {
   projectIdFor,
   RECENT_WRITE_MS,
 } from "./sessions/common.js";
-import { notifyNativeParent } from "./sessions/control.js";
 import { cursorAdapter, cursorStateDbPath } from "./sessions/cursor.js";
 import { cursorAgentAdapter } from "./sessions/cursor-agent.js";
 import { geminiAdapter } from "./sessions/gemini.js";
@@ -314,7 +314,7 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
           sessionWaitingForHuman(r.backend, executionHost, r.externalId) ===
             (r.pendingHuman === true && r.status !== "stopped"),
       );
-    notifyNativeParent(
+    recordNativeOutcome(
       { ...existing, ...fields },
       {
         previous: existing.status,
@@ -364,7 +364,7 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
       },
       () => sessionWaitingForHuman(r.backend, executionHost, r.externalId) === true,
     );
-  notifyNativeParent(
+  recordNativeOutcome(
     {
       id,
       backend: r.backend,
@@ -564,7 +564,7 @@ async function syncAdapter(
       .where(unseenCondition);
     for (const row of stopping) written.delete(writtenPrefix + row.runtime_session_id);
     for (const row of stopping)
-      notifyNativeParent(row, {
+      recordNativeOutcome(row, {
         previous: row.status,
         status: "stopped",
         waiting: false,
@@ -811,7 +811,7 @@ export function startSessionWatcher(
           .set({ status: "stopped", updated_at: new Date() })
           .where(and(eq(gateway_sessions.id, row.id), eq(gateway_sessions.status, "running")));
         if (row.status === "running")
-          notifyNativeParent(row, {
+          recordNativeOutcome(row, {
             previous: row.status,
             status: "stopped",
             waiting: false,
