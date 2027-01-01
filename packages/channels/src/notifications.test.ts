@@ -456,7 +456,7 @@ test("should keep pending and successful deliveries across actual database close
 test("should forward only job events allowed by the common notify_on producer", async () => {
   const f = fixture();
   f.db.exec(
-    "CREATE TABLE jobs(id TEXT PRIMARY KEY,name TEXT,notify_on TEXT,project_id TEXT,working_dir TEXT); CREATE TABLE job_runs(id TEXT PRIMARY KEY,job_id TEXT,status TEXT,ended_at INTEGER,started_at INTEGER,exit_code INTEGER)",
+    "CREATE TABLE jobs(id TEXT PRIMARY KEY,name TEXT,notify_on TEXT,project_id TEXT,working_dir TEXT); CREATE TABLE job_runs(id TEXT PRIMARY KEY,job_id TEXT,status TEXT,ended_at INTEGER,started_at INTEGER,exit_code INTEGER,retry_num INTEGER NOT NULL DEFAULT 0,retry_of TEXT)",
   );
   for (const [index, policy, status] of [
     [1, "never", "failed"],
@@ -469,7 +469,7 @@ test("should forward only job events allowed by the common notify_on producer", 
       .query("INSERT INTO jobs VALUES(?,?,?,NULL,NULL)")
       .run(String(index), "PRIVATE job", policy);
     f.db
-      .query("INSERT INTO job_runs VALUES(?,?,?,NULL,NULL,NULL)")
+      .query("INSERT INTO job_runs(id,job_id,status) VALUES(?,?,?)")
       .run(String(index), String(index), status);
     publishJobNotification(f.db, String(index));
   }
