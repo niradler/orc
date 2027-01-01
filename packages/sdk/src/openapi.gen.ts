@@ -1590,6 +1590,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -2476,6 +2477,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3129,6 +3131,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3716,6 +3719,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -4355,6 +4359,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5001,6 +5006,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5594,6 +5600,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -6502,6 +6509,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -7184,6 +7192,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -7987,6 +7996,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -8629,6 +8639,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -24419,6 +24430,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -25043,6 +25055,7 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";

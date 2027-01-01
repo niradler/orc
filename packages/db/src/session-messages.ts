@@ -1259,7 +1259,7 @@ export class SessionMessageStore {
          WHERE (target_session_id = ? OR (? IS NOT NULL AND target_native_id = ?))
            AND state IN ('delivered','delivering')
            AND NOT ${NOTIFY}
-           AND delivered_at >= ?`,
+           AND COALESCE(delivered_at, updated_at) >= ?`,
       )
       .all(input.sessionId, input.nativeId ?? null, input.nativeId ?? null, input.since);
   }

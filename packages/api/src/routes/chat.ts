@@ -4775,7 +4775,9 @@ async function beginTurn(
         ...(setup.originRequestIds?.length
           ? { originRequestIds: setup.originRequestIds.slice(0, 20) }
           : {}),
-        ...(setup.origin === "system" && thread.spawnedBy && !parentMayRead(thread)
+        ...(thread.spawnedBy &&
+        (setup.origin === "system" || thread.turn?.backgroundTasks?.length) &&
+        !parentMayRead(thread)
           ? { continuesPrivate: true }
           : {}),
         ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),

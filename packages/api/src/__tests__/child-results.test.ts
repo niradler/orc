@@ -158,6 +158,20 @@ test("a mixed batch with an unrelated sender keeps its text private", () => {
   expect(notesFor(parent.id)[0]?.body).not.toContain("the answer");
 });
 
+test("a message an unrelated session slipped into the turn keeps its text private", () => {
+  const { parent, child } = seedFamily("claude", "codex");
+  const stranger = buildChat("claude");
+  new ChatStore(getSqlite()).save(stranger);
+  const mails = new SessionMessageStore(getSqlite());
+  const sent = mails.enqueue(
+    { session_id: child.id, body: "unrelated question", mode: "queue" },
+    { kind: "session", session_id: stranger.id, backend: "claude", label: "stranger" },
+  );
+  expect(mails.take(sent.message.id)).toBe(true);
+  finish(child);
+  expect(notesFor(parent.id)[0]?.body).not.toContain("the answer");
+});
+
 test("a failed save leaves no note behind", () => {
   const { parent, child } = seedFamily("claude", "codex");
   expect(() =>

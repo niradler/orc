@@ -148,9 +148,16 @@ export function parentMayRead(thread: ChatThread, db: Database = getSqlite()): b
   const turn = thread.turn;
   if (!turn?.origin || turn.origin === "human" || turn.continuesPrivate) return false;
   if (turn.origin === "session" && !isRelated(thread.id, turn.originSessionId)) return false;
-  return new SessionMessageStore(db)
-    .sendersOf(turn.originRequestIds ?? [])
-    .every((input) => isFamilyInput(thread.id, input));
+  const mails = new SessionMessageStore(db);
+  const inputs = [
+    ...mails.sendersOf(turn.originRequestIds ?? []),
+    ...mails.deliveredRequests({
+      sessionId: thread.id,
+      nativeId: thread.runtimeId,
+      since: turn.startedAt,
+    }),
+  ];
+  return inputs.every((input) => isFamilyInput(thread.id, input));
 }
 
 /**

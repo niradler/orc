@@ -510,7 +510,7 @@ Each prompt a parent sends to a child, including the one that starts it, is a sa
 | The child fails, stops, is interrupted or needs a person | One note with the reason. The request stays open. |
 | A person chats with the child and no request is open | Nothing |
 
-Results are saved before delivery, work between different agents and survive a daemon restart. The parent receives them when it is free. Text from a turn that a person or an unrelated session took part in is never copied to the parent.
+Results are saved before delivery, work between different agents and survive a daemon restart. The parent receives them when it is free. Text from a turn that a person or an unrelated session took part in is never copied to the parent. Answering a question that the child asked does not count as taking part: the child uses your answer to finish the result its parent asked for.
 
 In the `auto` and `bypassPermissions` modes a child is told to answer with `session_send`. In modes that ask before using tools, it is told to end with the result as its final reply, so the answer does not wait for your approval.
 
