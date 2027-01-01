@@ -1460,7 +1460,11 @@ export function ChatPanel({
                             tab.error),
                       )
                 }
-                className={cn(iconButton, "min-h-11 min-w-11 shrink-0")}
+                className={cn(
+                  iconButton,
+                  "min-h-11 min-w-11 shrink-0",
+                  parentSession && "max-[22.5rem]:hidden",
+                )}
                 onClick={() => {
                   if (assistantSessions) return assistantSessions.choose({ action: "new" });
                   leaveAssistant();

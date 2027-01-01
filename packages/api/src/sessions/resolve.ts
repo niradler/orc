@@ -6,6 +6,7 @@ import { getDb, getSqlite } from "@orcai/db/client";
 import { gateway_sessions } from "@orcai/db/schema";
 import { eq } from "drizzle-orm";
 import { LIVE_CHAT_ID } from "./common.js";
+import { isShellStartedSql, nativeStarterJoinSql } from "./native-starter.js";
 import type { TranscriptBlock, TranscriptPage, TranscriptTurn } from "./transcript.js";
 
 export type GatewaySessionRow = typeof gateway_sessions.$inferSelect;
@@ -33,23 +34,25 @@ function nativeLaunches(ids: string[], direction: "starters" | "children" | "wor
         host: string;
         parent_session_id: string;
         runtime_session_id: string | null;
+        shell: number;
       },
       [string, string]
     >(`
       SELECT child.id AS child, starter.id AS starter, child.backend,
         COALESCE(starter.display_title, starter.title) AS title, starter.project_id,
         child.project_id AS child_project_id,
-        IFNULL(child.execution_host,'') AS host, child.native_starter_id AS parent_session_id,
-        child.runtime_session_id
+        IFNULL(child.execution_host,'') AS host,
+        starter.runtime_session_id AS parent_session_id, child.runtime_session_id,
+        ${isShellStartedSql("child")} AS shell
       FROM gateway_sessions child JOIN gateway_sessions starter
         ON starter.chat_id='${LIVE_CHAT_ID}' AND starter.backend=child.backend
         AND IFNULL(starter.execution_host,'')=IFNULL(child.execution_host,'')
-        AND starter.runtime_session_id=child.native_starter_id
+        AND ${nativeStarterJoinSql("child", "starter")}
       WHERE child.chat_id=? AND child.id<>starter.id
         AND child.hidden_at IS NULL AND starter.hidden_at IS NULL
         AND child.spawned_from_session_id IS NULL AND child.parent_session_id IS NULL
         AND ${by} IN (SELECT value FROM json_each(?))
-        ${direction === "working" ? "AND child.status='running' AND child.project_id IS starter.project_id" : ""}`)
+        AND (child.project_id IS starter.project_id${direction === "working" ? ") AND child.status='running'" : ` OR ${isShellStartedSql("child")})`}`)
     .all(LIVE_CHAT_ID, JSON.stringify(ids));
 }
 
@@ -57,7 +60,7 @@ export function runningNativeLaunches(nativeIds: string[]) {
   return nativeLaunches(nativeIds, "working");
 }
 
-/** Starters in any project that `allows` accepts. */
+/** Only a run started from a shell can have its starter in another project. */
 export function nativeStarters(
   rows: Pick<GatewaySessionRow, "id" | "native_starter_id">[],
   allows: (projectId: string | null) => boolean,
@@ -66,7 +69,10 @@ export function nativeStarters(
   return new Map(
     nativeLaunches(ids, "starters")
       .filter((link) => allows(link.project_id))
-      .map(({ child, starter, title, project_id }) => [child, { id: starter, title, project_id }]),
+      .map(({ child, starter, title, project_id, shell }) => [
+        child,
+        { id: starter, title, project_id, shell: shell === 1 },
+      ]),
   );
 }
 

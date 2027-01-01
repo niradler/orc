@@ -128,7 +128,7 @@ const LiveSessionSchema = z
       .default(null)
       .openapi({
         description:
-          "Starter recorded by the coding agent, which can be in another project. Display only.",
+          "Session whose shell started this run, which can be in another project. Display only.",
       }),
     name: z.string().nullable(),
     summary: z.string().nullable(),
@@ -545,6 +545,15 @@ type GatewayRow = typeof gateway_sessions.$inferSelect;
 const nativeKey = (backend: string, host: string | null, runtimeId: string | null) =>
   JSON.stringify([backend, host, runtimeId]);
 
+function shellStarter(link?: {
+  id: string;
+  title: string | null;
+  project_id: string | null;
+  shell: boolean;
+}) {
+  return link?.shell ? { id: link.id, title: link.title, project_id: link.project_id } : null;
+}
+
 async function toLiveDtos(rows: GatewayRow[], access: AgentProjectAccess) {
   const starters = nativeStarters(rows, (id) => access.allows(id));
   const parentIds = [
@@ -698,7 +707,7 @@ async function toLiveDtos(rows: GatewayRow[], access: AgentProjectAccess) {
             nativeKey(r.backend, r.execution_host ?? null, r.spawned_from_session_id),
           ) ?? null)
         : (starters.get(r.id)?.id ?? null),
-      starter: starters.get(r.id) ?? null,
+      starter: shellStarter(starters.get(r.id)),
       name: thread?.title || r.display_title || r.title || null,
       summary: r.summary ?? null,
       tokens_used: r.tokens_used ?? null,
@@ -1169,7 +1178,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
     }
     if (item.source === "chat") {
       try {
-        const st = chatStatus(item.session_id);
+        const st = chatStatus(item.session_id, undefined, (id) => access.allows(id));
         item.status = st.status;
         item.waiting_for = st.waiting_for;
         item.working_children = st.working_children;

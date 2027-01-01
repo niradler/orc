@@ -40154,7 +40154,7 @@ export interface components {
              */
             spawned_from_id: string | null;
             /**
-             * @description Starter recorded by the coding agent, which can be in another project. Display only.
+             * @description Session whose shell started this run, which can be in another project. Display only.
              * @default null
              */
             starter: {

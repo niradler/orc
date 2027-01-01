@@ -659,7 +659,7 @@ export function claudeAdapter(
           known.get(id)?.session?.createdAt.getTime() ?? Number.POSITIVE_INFINITY,
         );
         // Resuming an older conversation does not make the resumer its starter.
-        if (createdAt >= launch.at - LAUNCH_TOLERANCE_MS) record.spawnedFromId = launch.starter;
+        if (createdAt >= launch.at - LAUNCH_TOLERANCE_MS) record.shellStarterId = launch.starter;
       }
       // A registry or desktop entry without a transcript has nothing left to index.
       // Settle it once so Coverage stops reporting it as pending; if a transcript

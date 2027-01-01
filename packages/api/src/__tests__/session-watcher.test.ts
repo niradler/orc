@@ -12,7 +12,7 @@ import { runSync, startSessionWatcher, tokensSettled } from "../session-watcher.
 import { claudeAdapter, registryRecord } from "../sessions/claude.js";
 import { codexAdapter } from "../sessions/codex.js";
 import { cursorAdapter, cursorStateDbPath, resolveSlugPath } from "../sessions/cursor.js";
-import type { SessionAdapter } from "../sessions/types.js";
+import type { SessionAdapter, SessionRecord } from "../sessions/types.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 type Row = {
@@ -234,7 +234,7 @@ describe("claude adapter: live registry", () => {
       fixture.save("starter-live");
       const adapter = fixture.createAdapter();
       await runSync([adapter], { force: true });
-      expect(storedStarter("starter-live")).toBe(STARTER);
+      expect(storedStarter("starter-live")).toBe(`shell:${STARTER}`);
       fixture.register("starter-live", { status: "idle", updatedAt: startedAt + 5_000 });
       await runSync([adapter], { force: true });
       expect(fixture.probes).toEqual([[process.pid, "42"]]);
@@ -242,7 +242,7 @@ describe("claude adapter: live registry", () => {
       await runSync([adapter], { force: true });
       await runSync([fixture.createAdapter()], { force: true });
       expect(storedStatus("starter-live")).toBe("stopped");
-      expect(storedStarter("starter-live")).toBe(STARTER);
+      expect(storedStarter("starter-live")).toBe(`shell:${STARTER}`);
     });
 
     test("should link a short run whose transcript appears after it exits", async () => {
@@ -254,7 +254,7 @@ describe("claude adapter: live registry", () => {
       unlinkSync(fixture.registryPath);
       fixture.save("starter-short");
       await runSync([adapter], { force: true });
-      expect(storedStarter("starter-short")).toBe(STARTER);
+      expect(storedStarter("starter-short")).toBe(`shell:${STARTER}`);
     });
 
     test("should leave a run from a plain terminal top-level", async () => {
@@ -304,8 +304,151 @@ describe("claude adapter: live registry", () => {
       expect(storedStarter("starter-retry")).toBeNull();
       await runSync([adapter], { force: true });
       await runSync([adapter], { force: true });
-      expect(storedStarter("starter-retry")).toBe(STARTER);
+      expect(storedStarter("starter-retry")).toBe(`shell:${STARTER}`);
       expect(attempts).toBe(2);
+    });
+
+    test("should keep each kind of link and cross projects only for shell runs", async () => {
+      const db = getSqlite();
+      const at = new Date("2026-09-01T10:00:00Z");
+      const sync = (records: (Partial<SessionRecord> & { externalId: string })[]) =>
+        runSync(
+          [
+            {
+              backend: "claude",
+              minIntervalMs: 0,
+              list: async () =>
+                records.map((record) => ({
+                  backend: "claude",
+                  title: record.externalId,
+                  transcriptPath: `/demo/${record.externalId}.jsonl`,
+                  status: "running" as const,
+                  createdAt: at,
+                  lastActivityAt: at,
+                  ...record,
+                })),
+            },
+          ],
+          { force: true },
+        );
+      const shell = { shellStarterId: "link-root" };
+      const desktop = { spawnedFromId: "link-root" };
+      await sync([
+        { externalId: "link-root" },
+        { externalId: "link-shell", ...shell },
+        { externalId: "link-shell-away", ...shell },
+        { externalId: "link-app", ...desktop },
+        { externalId: "link-app-away", ...desktop },
+      ]);
+      db.exec(
+        "INSERT INTO projects(id,name) VALUES ('link-home','Link home'),('link-away','Link away')",
+      );
+      db.exec(`UPDATE gateway_sessions SET project_id=CASE WHEN runtime_session_id LIKE '%-away'
+        THEN 'link-away' ELSE 'link-home' END WHERE runtime_session_id LIKE 'link-%'`);
+      const id = (runtimeId: string) =>
+        db
+          .query<{ id: string }, [string]>(
+            "SELECT id FROM gateway_sessions WHERE runtime_session_id=?",
+          )
+          .get(runtimeId)?.id as string;
+      const root = id("link-root");
+      const get = async (path: string, caller?: string) => {
+        const response = await req(
+          app,
+          "GET",
+          `/sessions/live${path}`,
+          undefined,
+          caller ? { "X-ORC-Session": caller } : undefined,
+        );
+        expect(response.status).toBe(200);
+        const body = await response.text();
+        expect(body).not.toContain("shell:");
+        return JSON.parse(body);
+      };
+      const linked = [id("link-shell"), id("link-shell-away"), id("link-app")];
+      const check = async () => {
+        const rows: { id: string; spawned_from_id: string | null; starter: unknown }[] = (
+          await get("?active=false")
+        ).sessions;
+        const starter = { id: root, title: "link-root", project_id: "link-home" };
+        for (const [name, from, by] of [
+          ["link-shell", root, starter],
+          ["link-shell-away", root, starter],
+          ["link-app", root, null],
+          ["link-app-away", null, null],
+        ] as const) {
+          expect(rows.find((row) => row.id === id(name))).toMatchObject({
+            spawned_from_id: from,
+            starter: by,
+          });
+          expect((await get(`/${id(name)}/status`)).parent_session_id).toBe(from);
+          expect((await get(`/${id(name)}/lineage`)).parent?.id ?? null).toBe(from);
+        }
+        expect((await get(`/${root}/status`)).children.sort()).toEqual([...linked].sort());
+        for (const [path, key, field] of [
+          ["children", "sessions", "session_id"],
+          ["lineage", "children", "id"],
+        ] as const)
+          expect(
+            (await get(`/${root}/${path}`))[key]
+              .map((row: Record<string, string>) => row[field])
+              .sort(),
+          ).toEqual([...linked].sort());
+        const listed: { session_id: string; parent_session_id: string | null }[] = (
+          await get("/list?scope=native&limit=100")
+        ).sessions;
+        for (const child of linked)
+          expect(listed.find((row) => row.session_id === child)?.parent_session_id).toBe(root);
+        expect(
+          listed.find((row) => row.session_id === id("link-app-away"))?.parent_session_id,
+        ).toBeNull();
+      };
+      await check();
+      expect((await get(`/${root}/status`)).working_children).toBe(2);
+
+      const stored = () =>
+        ["link-shell", "link-shell-away", "link-app", "link-app-away"].map(storedStarter);
+      const before = ["shell:link-root", "shell:link-root", "link-root", "link-root"];
+      expect(stored()).toEqual(before);
+      const names = ["link-shell", "link-shell-away", "link-app", "link-app-away"];
+      const rootRecord = { externalId: "link-root", status: "stopped" as const };
+      const later = (extra: (name: string) => Partial<SessionRecord>) =>
+        sync([
+          rootRecord,
+          ...names.map((externalId) => ({
+            externalId,
+            status: "stopped" as const,
+            ...extra(externalId),
+          })),
+        ]);
+      await later(() => ({ spawnedFromId: null }));
+      expect(stored()).toEqual(before);
+      await later((name) => (name.includes("shell") ? desktop : shell));
+      expect(stored()).toEqual(before);
+      await later(() => ({}));
+      expect(stored()).toEqual(before);
+      await check();
+
+      db.exec("INSERT INTO assistant_bindings(instance_id,project_id) VALUES('links','link-home')");
+      const away = id("link-shell-away");
+      for (const path of [
+        "?active=false",
+        "/list",
+        `/${away}`,
+        `/${away}/status`,
+        `/${away}/lineage`,
+      ]) {
+        const body = JSON.stringify(await get(path, id("link-app-away")));
+        if (!path.endsWith("/lineage")) expect(body).toContain(away);
+        expect(body.includes(root) || body.includes("link-root")).toBe(false);
+      }
+      db.exec("UPDATE assistant_bindings SET project_id='link-away' WHERE instance_id='links'");
+      for (const path of ["/status", "/lineage", "/children"]) {
+        const body = JSON.stringify(await get(`/${root}${path}`, id("link-app")));
+        expect(body).toContain(id("link-shell"));
+        expect(body).not.toContain(away);
+      }
+      db.exec("DELETE FROM assistant_bindings WHERE instance_id='links'");
     });
 
     test("should not probe a process without a registered start time", async () => {
@@ -539,7 +682,11 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
     expect((await live({ active: false })).find((s) => s.id === child)).toMatchObject({
       parent_id: null,
       spawned_from_id: starter,
+      starter: null,
     });
+    write("local_child", "spawn-child");
+    await runSync([adapter], { force: true });
+    expect((await get(child + "/status")).parent_session_id).toBe(starter);
     db.exec(
       "INSERT INTO projects(id,name) VALUES ('locked-demo','Desktop demo'); INSERT INTO assistant_bindings(instance_id,project_id) VALUES('fixture','locked-demo')",
     );
@@ -551,43 +698,15 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
       child,
     );
     expect((await get(starter + "/status")).working_children).toBe(0);
-    const across = (await live({ active: false })).find((s) => s.id === child);
-    expect(across).toMatchObject({ spawned_from_id: starter, starter: { title: "Renamed" } });
-    expect((await get(starter + "/children")).sessions).toContainEqual(
-      expect.objectContaining({ session_id: child }),
-    );
-    expect((await get(starter + "/lineage")).children).toContainEqual(
-      expect.objectContaining({ id: child }),
-    );
+    expect((await live({ active: false })).find((s) => s.id === child)).toMatchObject({
+      spawned_from_id: null,
+      starter: null,
+    });
+    expect((await get(child + "/lineage")).parent).toBeNull();
+    expect((await get(child + "/status")).parent_session_id).toBeNull();
+    expect((await get(starter + "/children")).sessions).toHaveLength(0);
+    db.query("UPDATE gateway_sessions SET project_id='locked-demo' WHERE id=?").run(starter);
     const blocked = { "X-ORC-Session": "other-spawn-root" };
-    for (const path of ["/status", "/lineage", "/children"]) {
-      const response = await req(
-        app,
-        "GET",
-        "/sessions/live/" + starter + path,
-        undefined,
-        blocked,
-      );
-      expect(response.status).toBe(200);
-      expect(await response.text()).not.toContain(child);
-    }
-    db.query(
-      "UPDATE gateway_sessions SET project_id=CASE id WHEN ? THEN 'locked-demo' END WHERE id IN (?,?)",
-    ).run(starter, starter, child);
-    for (const path of [
-      "?active=false",
-      "/list",
-      "/" + child,
-      "/" + child + "/status",
-      "/" + child + "/lineage",
-    ]) {
-      const response = await req(app, "GET", "/sessions/live" + path, undefined, blocked);
-      expect(response.status).toBe(200);
-      const body = await response.text();
-      if (!path.endsWith("/lineage")) expect(body).toContain(child);
-      expect(body.includes(starter) || body.includes("Renamed")).toBe(false);
-    }
-    db.query("UPDATE gateway_sessions SET project_id='locked-demo' WHERE id=?").run(child);
     for (const path of ["?active=false", "/list", "/search?q=Renamed"]) {
       const response = await req(app, "GET", "/sessions/live" + path, undefined, blocked);
       expect(response.status).toBe(200);

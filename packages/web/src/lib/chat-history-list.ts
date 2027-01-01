@@ -46,7 +46,7 @@ export type ChatHistoryEntry = HistorySource & {
   automatic?: boolean;
   spawned?: boolean;
   subagents?: number;
-  /** Starter in another project. */
+  /** Set for a run whose starting shell belonged to a session in another project. */
   startedBy?: SessionStarter;
 };
 export type SessionStarter = {
@@ -337,14 +337,24 @@ export function chatHistoryList(
     launches.set(child, previous === undefined || previous === parent ? parent : null);
   };
   for (const session of native) recordLaunch(liveEntries.get(session.id), session.spawned_from_id);
+  const orcStarted = new Set<ChatHistoryEntry>();
+  const recordSpawn = (id: string, from: string | null | undefined) => {
+    const child = chatEntries.get(id);
+    recordLaunch(child, from);
+    if (child && from?.trim()) orcStarted.add(child);
+  };
   for (const tab of tabs)
-    if (tab.thread) recordLaunch(chatEntries.get(tab.thread.id), tab.thread.spawnedBy?.sessionId);
-  for (const thread of saved) recordLaunch(chatEntries.get(thread.id), thread.spawnedFrom);
+    if (tab.thread) recordSpawn(tab.thread.id, tab.thread.spawnedBy?.sessionId);
+  for (const thread of saved) recordSpawn(thread.id, thread.spawnedFrom);
   for (const [child, parent] of launches)
     if (typeof parent === "string" || (parent && nest(child, parent))) child.spawned = true;
-  for (const { id, starter, project_id } of native) {
+  const shellRuns = new Set<ChatHistoryEntry>();
+  for (const { id, starter, spawned_from_id, project_id } of native) {
     const child = liveEntries.get(id);
-    if (child && starter && launches.get(child) === starter.id && starter.project_id !== project_id)
+    if (!child?.spawned || !starter || starter.id !== spawned_from_id || orcStarted.has(child))
+      continue;
+    shellRuns.add(child);
+    if (launches.get(child) === starter.id && starter.project_id !== project_id)
       child.startedBy = {
         id: `native:${starter.id}`,
         title: starter.title || "another session",
@@ -448,7 +458,7 @@ export function chatHistoryList(
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;
   }
   for (const [child, parent] of parentOf) {
-    if (!child.spawned || (child.projectId ?? null) === (parent.projectId ?? null)) continue;
+    if (!shellRuns.has(child) || (child.projectId ?? null) === (parent.projectId ?? null)) continue;
     child.startedBy = {
       id: parent.id,
       title: parent.title,

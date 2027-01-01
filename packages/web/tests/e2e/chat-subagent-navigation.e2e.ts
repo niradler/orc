@@ -143,7 +143,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-for (const width of [1440, 390]) {
+for (const width of [1440, 390, 320]) {
   test(`a started chat keeps its parent in reach when scrolled at ${width}px`, async ({ page }) => {
     const parentId = crypto.randomUUID();
     const childId = crypto.randomUUID();
@@ -189,6 +189,18 @@ for (const width of [1440, 390]) {
     const back = page.getByTestId("chat-parent-back");
     await expect(back).toBeInViewport();
     await expect(back).toHaveAccessibleName("Back to Plan checkout release");
+    const header = page.getByTestId("chat-panel").locator("header").first();
+    const boxes = await header
+      .locator("button:visible")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect()).sort((a, b) => a.left - b.left),
+      );
+    for (const [index, box] of boxes.entries()) {
+      const next = boxes[index + 1];
+      if (next) expect(box.right).toBeLessThanOrEqual(next.left + 0.5);
+      expect(box.right).toBeLessThanOrEqual(width);
+    }
+    await expect(page.getByTestId("chat-clear-button")).toBeVisible({ visible: width !== 320 });
     if (screenshots) await page.screenshot({ path: `${screenshots}/${width}-parent-link.png` });
     await back.click();
     await expect(page.locator('[data-testid="chat-panel"] header h2')).toContainText(
