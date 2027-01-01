@@ -16389,6 +16389,23 @@ export interface paths {
                             capabilities: {
                                 [key: string]: boolean;
                             };
+                            reading: {
+                                chat_label: string;
+                                chat_placeholder: string;
+                                chat_help: string;
+                                /** @description What agents can read when everything is allowed. */
+                                everything: string;
+                                read: {
+                                    available: boolean;
+                                    /** @description How to use it, or why this provider cannot do it. */
+                                    note: string;
+                                };
+                                search: {
+                                    available: boolean;
+                                    /** @description How to use it, or why this provider cannot do it. */
+                                    note: string;
+                                };
+                            };
                             setup: string[];
                         }[];
                     };
@@ -17109,7 +17126,7 @@ export interface paths {
                         chat_id?: string;
                         /** @description Thread to read inside chat_id. */
                         thread_id?: string;
-                        /** @description Search instead of reading. Slack modifiers such as from: and in: work. */
+                        /** @description Search instead of reading. channel_list shows each provider's search syntax. */
                         query?: string;
                         /** @default 30 */
                         limit?: number;
@@ -17128,6 +17145,10 @@ export interface paths {
                         "application/json": {
                             messages: {
                                 id: string;
+                                /** @description What the message is, such as issue or review. */
+                                kind?: string;
+                                title?: string;
+                                state?: string;
                                 chat_id: string;
                                 chat_name?: string;
                                 thread_id?: string;

@@ -301,7 +301,9 @@ export function createMcpServer({
           : {}),
       };
     } catch (err) {
-      logger.error(`Tool error: ${name}`, scripted ? undefined : err);
+      if (err instanceof OrcError && err.statusCode < 500)
+        logger.info(`Tool refused: ${name} (${err.code})`);
+      else logger.error(`Tool error: ${name}`, scripted ? undefined : err);
       const msg = err instanceof Error ? err.message : "Unknown error";
       return {
         content: [{ type: "text" as const, text: msg }],

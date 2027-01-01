@@ -72,7 +72,13 @@ test("a pasted reply link reads its whole thread as the connected user", async (
   });
   expect(requests[0]).toEqual({
     method: "conversations.replies",
-    query: { channel: "C0123456789", ts: "1732000000.000100", limit: "30" },
+    query: {
+      channel: "C0123456789",
+      ts: "1732000000.000100",
+      oldest: "1732000001.000100",
+      inclusive: "true",
+      limit: "30",
+    },
     headers: { Authorization: "Bearer xoxc-fixture", Cookie: "d=xoxd-fixture" },
   });
   expect(history.next_cursor).toBe("next");
@@ -95,36 +101,103 @@ test("reading is off by default and never calls Slack for a conversation outside
   expect(requests).toEqual([]);
 });
 
-test("search returns only readable conversations and keeps paging", async () => {
-  const match = (id: string, text: string) => ({
-    ts: "1732000000.000100",
-    user: "U2",
-    text,
-    channel: { id, name: id === "C0123456789" ? "ops" : "private" },
-    permalink: `https://acme.slack.com/archives/${id}/p1732000000000100?thread_ts=1731999999.000100`,
-  });
+const match = (id: string, text: string, user = "U2") => ({
+  ts: "1732000000.000100",
+  user,
+  text,
+  channel: { id, name: id === "C0123456789" ? "ops" : "private" },
+  permalink: `https://acme.slack.com/archives/${id}/p1732000000000100?thread_ts=1731999999.000100`,
+});
+
+test("search in chosen conversations asks Slack for those only and hides the rest", async () => {
+  replies["conversations.info"] = { ok: true, channel: { id: "C0123456789", name: "ops" } };
   replies["search.messages"] = {
     ok: true,
     messages: {
-      matches: [match("C0123456789", "visible"), match("D0123456789", "hidden")],
+      matches: [match("C0123456789", "visible"), match("D0123456789", "hidden", "U_HIDDEN")],
       paging: { page: 1, pages: 3 },
     },
   };
   await connect(["C0123456789"]);
-  const restricted = await service.read("team", { query: "deploy from:@dana", limit: 5 });
-  expect(requests[0]?.query).toMatchObject({ query: "deploy from:@dana", count: "5", page: "1" });
-  expect(restricted.messages).toEqual([
+  const found = await service.read("team", { query: "deploy from:@dana", limit: 5 });
+  expect(requests.find((r) => r.method === "search.messages")?.query).toMatchObject({
+    query: "in:ops deploy from:@dana",
+    count: "5",
+    page: "1",
+  });
+  expect(found.messages).toEqual([
     expect.objectContaining({
       text: "visible",
       chat_name: "ops",
       thread_id: "1731999999.000100",
     }),
   ]);
-  expect(restricted.next_cursor).toBe("2");
+  expect(found.next_cursor).toBeNull();
+  expect(JSON.stringify(requests)).not.toContain("U_HIDDEN");
+
+  requests.length = 0;
+  await expect(service.read("team", { query: "layoffs in:#ceo" })).rejects.toThrow("Leave out in:");
+  expect(requests).toEqual([]);
+});
+
+test("search in chosen conversations continues through each one", async () => {
+  replies["conversations.info"] = { ok: true, channel: { is_im: true, user: "U7" } };
+  replies["search.messages"] = {
+    ok: true,
+    messages: { matches: [match("D0123456789", "one")], paging: { pages: 1 } },
+  };
+  await connect(["D0123456789", "C0123456789"]);
+  const first = await service.read("team", { query: "deploy", limit: 1 });
+  expect(requests.find((r) => r.method === "search.messages")?.query.query).toBe("in:<@U7> deploy");
+  expect(first.messages.map((m) => m.text)).toEqual(["one"]);
+  replies["search.messages"] = { ok: true, messages: { matches: [] } };
+  const second = await service.read("team", {
+    query: "deploy",
+    limit: 1,
+    cursor: first.next_cursor ?? "",
+  });
+  expect(second).toEqual({ messages: [], next_cursor: null });
+  await connect(["C0123456789"]);
+  await expect(
+    service.read("team", { query: "deploy", cursor: first.next_cursor ?? "" }),
+  ).rejects.toThrow("has expired");
+});
+
+test("search over everything keeps Slack paging and survives a malformed permalink", async () => {
+  replies["search.messages"] = {
+    ok: true,
+    messages: {
+      matches: [
+        match("C0123456789", "visible"),
+        { ...match("D0123456789", "direct"), permalink: "not a link" },
+      ],
+      paging: { pages: 3 },
+    },
+  };
   await connect(["*"]);
-  const open = await service.read("team", { query: "deploy", cursor: "3" });
-  expect(open.messages.map((m) => m.text)).toEqual(["visible", "hidden"]);
-  expect(open.next_cursor).toBeNull();
+  const open = await service.read("team", { query: "deploy in:#ops", cursor: "2" });
+  expect(open.messages.map((m) => m.text)).toEqual(["visible", "direct"]);
+  expect(open.next_cursor).toBe("3");
+});
+
+test("rate limits and missing permissions say what to do", async () => {
+  await connect(["C0123456789"]);
+  const reply = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response("slow down", {
+      status: 429,
+      headers: { "Retry-After": "12" },
+    })) as unknown as typeof fetch;
+  await expect(service.read("team", { chat_id: "C0123456789" })).rejects.toThrow("in 12 seconds");
+  globalThis.fetch = reply;
+  replies["conversations.history"] = {
+    ok: false,
+    error: "missing_scope",
+    needed: "channels:history",
+  };
+  await expect(service.read("team", { chat_id: "C0123456789" })).rejects.toThrow(
+    "channels:history",
+  );
 });
 
 test("turning reading off during a request withholds the result", async () => {

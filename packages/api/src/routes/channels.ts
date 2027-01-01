@@ -5,6 +5,7 @@ import { localSlackSession } from "@orcai/channels/providers/slack-user";
 import { routeMessage } from "@orcai/channels/routing";
 import {
   ChannelHistorySchema,
+  ChannelReadingInfoSchema,
   ChannelReadSchema,
   ChannelReceiptSchema,
   ChannelRetryViewSchema,
@@ -150,6 +151,7 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
               ),
               documentation: z.string(),
               capabilities: z.record(z.string(), z.boolean()),
+              reading: ChannelReadingInfoSchema,
               setup: z.array(z.string()),
             }),
           ),

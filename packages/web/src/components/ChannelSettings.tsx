@@ -14,6 +14,7 @@ import {
   ChannelTargetSchema,
   type ChannelView,
   channelCommands,
+  channelReadChats,
   isChannelCatchAll,
   validChannelCondition,
 } from "@orcai/core/channels";
@@ -692,6 +693,7 @@ function ConnectionEditor({
     queryFn: () => api.channels.pairing(pair?.id ?? ""),
     enabled: !!pair,
   });
+  const agentReading = provider.reading;
   const github = draft.provider === "github";
   const signedWebhook = github && draft.config.transport === "webhook";
   const webhookUrl = `${window.location.origin}/webhooks/github-channels/${encodeURIComponent(draft.id)}`;
@@ -798,9 +800,19 @@ function ConnectionEditor({
             disabled={!!target || !!rule || !!shortcut || !!replyTarget || !!configError}
             onClick={() =>
               void run(async () => {
+                if (reading === "chosen" && !readChats.length)
+                  throw new Error(
+                    "Agent reading has no chosen conversations. Add at least one, or set it to Off.",
+                  );
                 const result = await api.channels.save(draft);
                 update(connectionDraft(result));
                 setConfigText(JSON.stringify(result.config, null, 2));
+                setChoosingReads(false);
+                setReadText(
+                  channelReadChats(result.config)
+                    .filter((chat) => chat !== CHANNEL_ANY)
+                    .join(", "),
+                );
                 await client.invalidateQueries({ queryKey: ["channels"] });
                 return result.error ? `Saved. ${result.error}` : "Connection saved.";
               })
@@ -1068,15 +1080,14 @@ function ConnectionEditor({
               Copy Slack app manifest
             </Button>
           )}
-          {provider.capabilities.read && (
+          {agentReading.read.available ? (
             <>
               <Field
                 label="Agent reading"
                 help={
                   <HelpPopover label="Agent reading" testId="channel-read-help">
-                    Lets agents in every project read and search messages through this connection.
-                    Chosen conversations keeps the rest private. A conversation ID is the part of a
-                    Slack link that starts with C, D or G.
+                    Lets agents in every project read messages through this connection. Chosen
+                    conversations keeps the rest private. {agentReading.chat_help}
                   </HelpPopover>
                 }
               >
@@ -1097,14 +1108,14 @@ function ConnectionEditor({
                 >
                   <option value="off">Off</option>
                   <option value="chosen">Chosen conversations</option>
-                  <option value="all">Everything this account can see</option>
+                  <option value="all">Everything this connection can see</option>
                 </select>
               </Field>
               {reading === "chosen" && (
-                <Field label="Conversation IDs (comma separated)">
+                <Field label={agentReading.chat_label}>
                   <Input
                     data-testid="channel-read-chats"
-                    placeholder="C0123456789, D0123456789"
+                    placeholder={agentReading.chat_placeholder}
                     value={readText}
                     onChange={(event) => {
                       setChoosingReads(true);
@@ -1115,11 +1126,28 @@ function ConnectionEditor({
                 </Field>
               )}
               {reading === "all" && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  Agents can read every private message and channel this account can see.
+                <p
+                  role="status"
+                  data-testid="channel-read-everything"
+                  className="text-sm text-muted-foreground"
+                >
+                  Agents in every project can read {agentReading.everything}.
+                </p>
+              )}
+              {!agentReading.search.available && (
+                <p
+                  data-testid="channel-search-unavailable"
+                  className="text-sm text-muted-foreground"
+                >
+                  {agentReading.search.note}
                 </p>
               )}
             </>
+          ) : (
+            <div data-testid="channel-read-unavailable" className="space-y-1 text-sm">
+              <p className="font-medium">Agent reading is not available</p>
+              <p className="text-muted-foreground">{agentReading.read.note}</p>
+            </div>
           )}
           <details>
             <summary className="min-h-11 cursor-pointer py-3 text-sm">

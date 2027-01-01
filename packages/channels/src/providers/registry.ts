@@ -1,5 +1,5 @@
 import type { ChannelProviderId } from "@orcai/core/channels";
-import type { ChannelProvider, TransportFactory } from "./base.js";
+import { type ChannelProvider, readingInfo, type TransportFactory } from "./base.js";
 import { github } from "./github.js";
 import { slack } from "./slack.js";
 import { slackUser } from "./slack-user.js";
@@ -12,7 +12,10 @@ const providers: Record<ChannelProviderId, ChannelProvider> = {
   "slack-user": slackUser,
 };
 
-export const channelProviderInfo = Object.values(providers).map((p) => p.info);
+export const channelProviderInfo = Object.values(providers).map((p) => ({
+  ...p.info,
+  reading: readingInfo(p.reading),
+}));
 
 export function channelProvider(id: ChannelProviderId): ChannelProvider {
   return providers[id];

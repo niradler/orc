@@ -412,6 +412,21 @@ html[data-chat-font="serif"] {
   }
 }
 
+@container chat-composer (width < 340px) {
+  .chat-composer-row:has(.chat-voice-button) {
+    flex-wrap: wrap;
+  }
+
+  .chat-composer-row:has(.chat-voice-button) .chat-composer-tools:not(.hidden) {
+    display: contents;
+  }
+
+  .chat-composer-row:has(.chat-voice-button) .chat-workspace-controls {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
 @media (max-width: 639px), (pointer: coarse) {
   .composer-chip {
     min-width: 44px;

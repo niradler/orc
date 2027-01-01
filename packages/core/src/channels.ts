@@ -76,14 +76,27 @@ export const ChannelCapabilities = [
   "threads",
   "files",
   "native_overrides",
-  "read",
 ] as const;
+const ChannelReadingSupportSchema = z.object({
+  available: z.boolean(),
+  note: z.string().describe("How to use it, or why this provider cannot do it."),
+});
+export const ChannelReadingInfoSchema = z.object({
+  chat_label: z.string(),
+  chat_placeholder: z.string(),
+  chat_help: z.string(),
+  everything: z.string().describe("What agents can read when everything is allowed."),
+  read: ChannelReadingSupportSchema,
+  search: ChannelReadingSupportSchema,
+});
+export type ChannelReadingInfo = z.infer<typeof ChannelReadingInfoSchema>;
 export type ChannelProviderInfo = {
   id: ChannelProviderId;
   name: string;
   credentials: { key: string; label: string; env: string; env_set?: boolean }[];
   documentation: string;
   capabilities: Record<(typeof ChannelCapabilities)[number], boolean>;
+  reading: ChannelReadingInfo;
   setup: string[];
 };
 export type ChannelPairingView = {
@@ -465,7 +478,7 @@ export const ChannelReadSchema = z
       .min(1)
       .max(500)
       .optional()
-      .describe("Search instead of reading. Slack modifiers such as from: and in: work."),
+      .describe("Search instead of reading. channel_list shows each provider's search syntax."),
     limit: z.number().int().min(1).max(100).default(30),
     cursor: z.string().min(1).max(500).optional().describe("next_cursor from the previous page."),
   })
@@ -480,6 +493,9 @@ export const ChannelHistorySchema = z.object({
   messages: z.array(
     z.object({
       id: z.string(),
+      kind: z.string().optional().describe("What the message is, such as issue or review."),
+      title: z.string().optional(),
+      state: z.string().optional(),
       chat_id: z.string(),
       chat_name: z.string().optional(),
       thread_id: z.string().optional(),

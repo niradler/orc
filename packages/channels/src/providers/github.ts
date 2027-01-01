@@ -2,17 +2,14 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { type ChannelInbound, GitHubChannelRepositorySchema } from "@orcai/core/channels";
 import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, ProviderFailure, type TransportFactory } from "./base.js";
+import { GITHUB_API, githubRequest, record, threadNumber } from "./github-api.js";
+import { githubReading } from "./github-read.js";
 
 const replyMarker = "<!-- orc-channel -->";
 const events = ["issue_comment", "pull_request_review_comment"];
 export const githubWebhookEvents = events;
 const numberId = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? String(value) : null;
-const threadNumber = /^[1-9][0-9]{0,15}$/;
-const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 
 function parseJson(text: string): unknown {
   try {
@@ -128,7 +125,7 @@ export function githubWebhookSignature(
 }
 
 export function githubTransport(
-  apiBase = "https://api.github.com",
+  apiBase = GITHUB_API,
   acceptsRelay = (url: URL) =>
     url.origin === "wss://webhook-forwarder.github.com" &&
     url.pathname === "/forward" &&
@@ -148,28 +145,9 @@ export function githubTransport(
     let retry: ReturnType<typeof setTimeout> | undefined;
     let opening: Promise<void> | undefined;
 
-    const request = async (method: string, path: string, body?: Record<string, unknown>) => {
-      let result: Response;
-      try {
-        result = await fetch(apiBase + path, {
-          method,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/vnd.github+json",
-            "Content-Type": "application/json",
-            "User-Agent": "orc",
-          },
-          body: body ? JSON.stringify(body) : undefined,
-          redirect: "error",
-          signal: AbortSignal.timeout(8000),
-        });
-      } catch {
-        throw new ProviderFailure("network_or_timeout", method === "POST");
-      }
-      if (!result.ok)
-        throw new ProviderFailure(`http_${result.status}_code_0`, result.status >= 500);
-      return result.status === 204 ? {} : record(await result.json().catch(() => null));
-    };
+    const call = githubRequest(token, apiBase);
+    const request = async (method: string, path: string, body?: Record<string, unknown>) =>
+      record(await call(method, path, body));
 
     const removeHook = async (path: string) => {
       try {
@@ -366,7 +344,6 @@ export const github: ChannelProvider = {
       threads: true,
       files: false,
       native_overrides: false,
-      read: false,
     },
     setup: [
       "Use a GitHub token with permission to comment on this repository.",
@@ -374,6 +351,7 @@ export const github: ChannelProvider = {
       "Add a routing rule, then comment with /orc on an issue or pull request.",
     ],
   },
+  reading: githubReading(),
   accountKey: "token",
   replyControls: false,
   transport: githubTransport(),

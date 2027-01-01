@@ -168,6 +168,27 @@ test("voice mode stays hidden when the server has no voice provider", async ({ p
 test.describe("phone composer", () => {
   test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
 
+  test("reaches every control without scrolling when voice mode is on", async ({ page }) => {
+    await openVoiceChat(page);
+    for (const id of [
+      "chat-attach-button",
+      "chat-dictation-button",
+      "chat-voice-button",
+      "chat-agent-model-button",
+      "chat-workspace-folder",
+      "chat-send-button",
+    ])
+      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
+    const hidden = await page
+      .getByTestId("chat-composer-box")
+      .evaluate((box) => box.scrollWidth - box.clientWidth);
+    expect(hidden).toBeLessThanOrEqual(1);
+    await page.getByTestId("chat-workspace-folder").click();
+    await expect(page.getByTestId("chat-workspace-folder-picker")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.screenshot({ path: test.info().outputPath("composer-voice-320.png") });
+  });
+
   test("keeps every control on one row while a reply runs", async ({ page }) => {
     await openVoiceChat(page);
     await page.route("**/api/chat/stream", () => {});

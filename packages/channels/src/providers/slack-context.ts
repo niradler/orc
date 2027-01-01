@@ -2,6 +2,7 @@ import type { ChannelInbound } from "@orcai/core/channels";
 import {
   type NativePayload,
   ProviderFailure,
+  retryAfterSeconds,
   type SlackContext,
   type SlackContextOptions,
   safeProviderCode,
@@ -26,17 +27,30 @@ export async function readSlackApi(
 ): Promise<NativePayload> {
   const url = new URL(`https://slack.com/api/${method}`);
   for (const [key, value] of Object.entries(payload)) url.searchParams.set(key, String(value));
-  const response = await fetch(url, {
-    method: "GET",
-    headers,
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: "error",
-  });
-  const body = (await response.json()) as NativePayload;
-  if (response.status === 429) throw new ProviderFailure("rate_limited");
-  if (!response.ok || !body.ok) {
-    const code = safeProviderCode(String(body.error ?? ""));
-    throw new ProviderFailure(code === "provider_failure" ? "slack_read_failed" : code);
+  const signal = AbortSignal.timeout(timeoutMs);
+  const response = await fetch(url, { method: "GET", headers, signal, redirect: "error" }).catch(
+    () => {
+      throw new ProviderFailure("network_or_timeout");
+    },
+  );
+  const limited = () =>
+    new ProviderFailure("rate_limited", false, undefined, {
+      retryAfter: retryAfterSeconds(response.headers),
+    });
+  if (response.status === 429) throw limited();
+  const body = (await response.json().catch(() => {
+    throw new ProviderFailure(signal.aborted ? "network_or_timeout" : "invalid_response");
+  })) as NativePayload;
+  if (body?.error === "ratelimited") throw limited();
+  if (!response.ok || !body?.ok) {
+    const code = safeProviderCode(String(body?.error ?? ""));
+    const needed = String(body?.needed ?? "");
+    throw new ProviderFailure(
+      code === "provider_failure" ? "read_failed" : code,
+      false,
+      undefined,
+      /^[a-z:._, -]{1,200}$/.test(needed) ? { scope: needed } : {},
+    );
   }
   return body;
 }

@@ -7,6 +7,7 @@ import {
   ChannelConnectionSchema,
   type ChannelHistory,
   type ChannelInbound,
+  type ChannelRead,
   ChannelReadSchema,
   type ChannelReceipt,
   type ChannelRetryView,
@@ -19,13 +20,7 @@ import {
   GitHubChannelRepositorySchema,
   targetAccepts,
 } from "@orcai/core/channels";
-import {
-  ConflictError,
-  ForbiddenError,
-  NotFoundError,
-  OrcError,
-  ValidationError,
-} from "@orcai/core/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { createLogger } from "@orcai/core/logger";
 import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orcai/core/secrets";
 import {
@@ -37,6 +32,7 @@ import { ChannelStore } from "@orcai/db/channels";
 import { getSqlite } from "@orcai/db/client";
 import { NotificationDeliveryStore } from "@orcai/db/notification-deliveries";
 import {
+  type ChannelPage,
   type ChannelTransport,
   ProviderFailure,
   type ProviderIdentity,
@@ -51,6 +47,7 @@ import {
   githubWebhookSignature,
 } from "./providers/github.js";
 import { channelProvider, createChannelTransport } from "./providers/registry.js";
+import { checkReadChats, searchChosen } from "./reading.js";
 import { routeMessage } from "./routing.js";
 
 const logger = createLogger("channels");
@@ -281,6 +278,12 @@ export class ChannelService {
     const previous = this.connections().find((c) => c.id === parsed.id);
     if (previous && previous.provider !== parsed.provider)
       throw new ValidationError("A connection's provider cannot change");
+    if (parsed.config.read_chats !== undefined)
+      parsed.config.read_chats = checkReadChats(
+        channelProvider(parsed.provider).reading,
+        parsed,
+        previous,
+      );
     const fields = channelProvider(parsed.provider).info.credentials;
     const keys = fields.map((c) => c.key);
     for (const k of Object.keys(parsed.credentials))
@@ -754,56 +757,98 @@ export class ChannelService {
       throw new ForbiddenError("Receipt belongs to another project");
     return receipt;
   }
-  private readableChats(id: string): (chat: string) => boolean {
+  private readingAccess(id: string) {
     const c = this.connection(id);
     if (!c.enabled) throw new ForbiddenError("This channel connection is disabled");
-    const chats = channelReadChats(c.config);
-    if (!chats.length)
+    const saved = channelReadChats(c.config);
+    if (!saved.length)
       throw new ForbiddenError(
         `Reading is off for ${c.name}. Turn on Agent reading in Settings > Channels.`,
       );
-    return (chat) => chats.includes(CHANNEL_ANY) || chats.includes(chat);
+    const { reading } = channelProvider(c.provider);
+    const normalize = (chat: string) => reading.normalizeChat(chat, c);
+    const everything = saved.includes(CHANNEL_ANY);
+    const chats = [...new Set(saved.flatMap((chat) => normalize(chat) ?? []))];
+    const allows = (chat: string) => everything || chats.includes(chat);
+    return { everything, chats, normalize, allows };
   }
   async read(id: string, raw: unknown): Promise<ChannelHistory> {
     if (this.stopped) throw new ConflictError("Channel runtime is stopping");
-    const { link, chat_id, thread_id, query, ...page } = ChannelReadSchema.parse(raw);
+    const input = ChannelReadSchema.parse(raw);
     const c = this.connection(id);
-    const provider = channelProvider(c.provider);
-    if (!provider.info.capabilities.read)
-      throw new ValidationError(`${provider.info.name} connections cannot read messages`);
-    const readable = this.readableChats(id);
-    const conversation = link
-      ? provider.conversationFromLink?.(link)
-      : chat_id
-        ? { chat_id, thread_id }
-        : undefined;
-    if (link && !conversation)
-      throw new ValidationError("Use a link to a message, thread or channel in this workspace");
-    if (conversation && !readable(conversation.chat_id))
-      throw new ForbiddenError(
-        `Agents may not read ${conversation.chat_id}. Add it to Agent reading in Settings > Channels.`,
-      );
-    const transport = this.live.get(id)?.transport ?? this.factory(c, this.credentials(c));
     try {
-      let history: ChannelHistory;
-      if (conversation && transport.readMessages)
-        history = await transport.readMessages({ ...conversation, ...page });
-      else if (query && transport.searchMessages)
-        history = await transport.searchMessages({ query, ...page });
-      else
-        throw new ValidationError(
-          "This connection cannot search. Read by link or chat_id, or connect a Slack user session.",
-        );
-      const stillReadable = this.readableChats(id);
-      return {
-        ...history,
-        messages: history.messages.filter((message) => stillReadable(message.chat_id)),
-      };
+      return await (input.query
+        ? this.searchMessages(c, input.query, input)
+        : this.readConversation(c, input));
     } catch (error) {
-      if (error instanceof OrcError && !(error instanceof ProviderFailure)) throw error;
-      const code = error instanceof ProviderFailure ? error.providerCode : "network_or_timeout";
-      throw new ProviderFailure(code, false, providerFailureMessage(c.provider, code));
+      if (!(error instanceof ProviderFailure)) throw error;
+      const { providerCode, detail } = error;
+      const message =
+        channelProvider(c.provider).reading.failureMessage?.(providerCode) ??
+        providerFailureMessage(c.provider, providerCode, detail);
+      throw new ProviderFailure(
+        providerCode,
+        false,
+        detail.chat ? `${message} Conversation: ${detail.chat}.` : message,
+        detail,
+      );
     }
+  }
+  private async searchMessages(c: ChannelConnection, query: string, page: ChannelPage) {
+    const { info, reading } = channelProvider(c.provider);
+    const { search } = reading;
+    if ("unavailable" in search)
+      throw new ValidationError(
+        `${info.name} connections cannot search messages. ${search.unavailable}`,
+      );
+    const { everything, chats } = this.readingAccess(c.id);
+    const source = { connection: c, credentials: this.credentials(c) };
+    const { limit, cursor } = page;
+    if (everything)
+      return this.onlyReadable(c.id, await search.run(source, { query, limit, cursor }));
+    return searchChosen(chats, page, async (chat, scoped) => {
+      const found = await search.run(source, { query, chat, ...scoped }).catch((error) => {
+        if (error instanceof ProviderFailure) error.detail.chat = chat;
+        throw error;
+      });
+      return this.onlyReadable(c.id, found, chat);
+    });
+  }
+  private async readConversation(c: ChannelConnection, input: ChannelRead) {
+    const { info, reading } = channelProvider(c.provider);
+    const { read } = reading;
+    if ("unavailable" in read)
+      throw new ValidationError(
+        `${info.name} connections cannot read messages. ${read.unavailable}`,
+      );
+    const access = this.readingAccess(c.id);
+    const { link, chat_id = "", thread_id, limit, cursor } = input;
+    const wanted = link ? reading.fromLink(link, c) : { chat_id, thread_id };
+    if (!wanted) throw new ValidationError(`That link does not work here. ${read.help}`);
+    const chat = access.normalize(wanted.chat_id);
+    if (!chat)
+      throw new ValidationError(
+        `This connection cannot read ${wanted.chat_id}. ${reading.chat.help}`,
+      );
+    if (!access.allows(chat))
+      throw new ForbiddenError(
+        `Agents may not read ${chat}. Add it to Agent reading in Settings > Channels.`,
+      );
+    const source = { connection: c, credentials: this.credentials(c) };
+    const history = await read.run(source, { ...wanted, chat_id: chat, limit, cursor });
+    return this.onlyReadable(c.id, history, chat);
+  }
+  /** Access is checked again here because settings may change while the provider answers. */
+  private onlyReadable(id: string, history: ChannelHistory, only?: string): ChannelHistory {
+    const { normalize, allows } = this.readingAccess(id);
+    const messages = history.messages.flatMap((message) => {
+      const chat = normalize(message.chat_id);
+      return chat && allows(chat) && (!only || chat === only)
+        ? [{ ...message, chat_id: chat }]
+        : [];
+    });
+    const complete = messages.length === history.messages.length;
+    return { messages, next_cursor: complete ? history.next_cursor : null };
   }
   async react(connection: string, chat: string, ts: string, name: string, on: boolean) {
     const c = this.connection(connection);
