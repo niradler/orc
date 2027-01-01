@@ -271,7 +271,7 @@ curl -s -H "Authorization: Bearer $SECRET" http://127.0.0.1:$PORT/health
 - [ ] `memory_read` - reads a memory by name
 - [ ] `memory_update` - updates memory fields with a reason
 - [ ] `memory_delete` - deletes a memory
-- [ ] `memory_history` / `memory_revert` - lists changes and restores an earlier state
+- [ ] `memory_read` history / `memory_update` revert - lists changes and restores an earlier state
 
 ### 8.3 Task Tools
 
@@ -279,11 +279,11 @@ curl -s -H "Authorization: Bearer $SECRET" http://127.0.0.1:$PORT/health
 - [x] `task_list` - lists tasks
 - [x] `task_get` - fetches task by ID(s)
 - [x] `task_update` - updates task with status + comment
-- [x] `task_batch_create` - creates tasks with dependencies
+- [x] `task_create` with `tasks` - creates tasks with dependencies
 
 ### 8.4 Job Tools
 
-- [x] `job_list` - lists jobs
+- [x] `job_status` without `run_id` - lists jobs
 - [x] `job_run` - triggers job by name
 - [x] `job_status` - returns run status/exit code
 

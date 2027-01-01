@@ -175,7 +175,7 @@ needed** and wait for it.
   unique to this ask. Reusing an origin with changed content is rejected.
 
 Poll `human_request_get` with `wait_seconds: 30` while pending or running, use the
-answer only in this workflow, then `human_request_acknowledge` with the version
+answer only in this workflow, then `human_request_update` (`acknowledge`) with the version
 from the last get, including after a denial. Denied, cancelled, expired or
 unavailable never authorizes a retry or a workaround, and a failed command is a
 result to report; report it. Creating a request runs nothing and grants no privileges.

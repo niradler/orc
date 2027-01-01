@@ -3,6 +3,14 @@ import { JobActionSchema, WebhookSubscriptionSchema } from "./job-actions.js";
 import { JobEnvironmentSchema, JobSettingsSchema } from "./job-settings.js";
 import { JobOverlapSchema, JobTriggerTypeSchema } from "./types.js";
 
+export const MAX_JOB_RETRIES = 10;
+
+const maxRetries = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_JOB_RETRIES, `max_retries can be at most ${MAX_JOB_RETRIES}`);
+
 const envVars = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string());
 const notifyOn = z.enum(["never", "failure", "always"]);
 
@@ -23,7 +31,7 @@ export const JobCreateFieldsSchema = z.object({
   enabled: z.boolean().default(false),
   watch_path: z.string().optional(),
   timeout_secs: z.number().int().positive().optional().default(300),
-  max_retries: z.number().int().min(0).optional().default(0),
+  max_retries: maxRetries.optional().default(0),
   overlap: JobOverlapSchema.optional().default("skip"),
   notify_on: notifyOn.optional().default("failure"),
   env_vars: envVars.optional(),
@@ -43,7 +51,7 @@ export const JobUpdateFieldsSchema = z.object({
   cron_expr: z.string().optional(),
   watch_path: z.string().optional(),
   timeout_secs: z.number().int().positive().optional(),
-  max_retries: z.number().int().min(0).optional(),
+  max_retries: maxRetries.optional(),
   overlap: JobOverlapSchema.optional(),
   notify_on: notifyOn.optional(),
   enabled: z.boolean().optional(),

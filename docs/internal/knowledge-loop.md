@@ -4,7 +4,7 @@ ORC records short project memories, keeps knowledge bases (KBs) current with dig
 
 ## During and after work
 
-A memory is a short project or explicitly shared global fact (ports, conventions, gotchas, decisions) identified by `(project, name)`, with a description saying when it matters, content up to `memory.max_content_chars` (default 800) and an optional priority 0-100. Agents check `memory_list` before `memory_create` and `memory_update` an existing memory instead of duplicating it; procedures and long guidance become skills. Every create, update, delete and revert is recorded in `memory_changes` (before/after snapshots, reason, author, native session id) and in the central audit log within one transaction. `memory_history` lists the changes and `memory_revert` restores an earlier state.
+A memory is a short project or explicitly shared global fact (ports, conventions, gotchas, decisions) identified by `(project, name)`, with a description saying when it matters, content up to `memory.max_content_chars` (default 800) and an optional priority 0-100. Agents check `memory_list` before `memory_create` and `memory_update` an existing memory instead of duplicating it; procedures and long guidance become skills. Every create, update, delete and revert is recorded in `memory_changes` (before/after snapshots, reason, author, native session id) and in the central audit log within one transaction. `memory_read` with `history` lists the changes and `memory_update` with `revert` restores an earlier state.
 
 At work-unit completion, `orc-sdlc` directs the agent to the delivery section of `references/review-and-delivery.md`. It reviews actual memory changes, corrects contradictions within scope, and records verified reusable lessons in the relevant KB or maintained documentation. No durable learning means no new write. `orc-platform` supplies memory operations in `references/memory.md` and knowledge, embedding and document operations in `references/knowledge.md`. This is agent workflow guidance, not guaranteed review of every session from an external client.
 
@@ -17,7 +17,7 @@ The native verifier accepts bounded typed facts. A job can update its own record
 ## Ordinary retrieval
 
 - `search` searches KB documents first, then memories and tasks. A KB failure is reported without discarding memory and task results.
-- `kb_search`, `kb_evidence` and `kb_read` search and read KBs with `kb:<doc>@<rev>#<n>` citations. `kb_read` also returns one heading's section or a numbered line range.
+- `kb_search` (with `token_budget` for an evidence pack) and `kb_read` search and read KBs with `kb:<doc>@<rev>#<n>` citations. `kb_read` also returns one heading's section or a numbered line range.
 - `skill_read` and the API/SDK's ordinary skill reads return effective edited instructions for the selected scope. The runner's existing skill injection uses those same effective reads.
 
 MCP uses readable `project` names, defaulting to configured activeProject. `scope: "global"` explicitly selects shared instructions. REST uses `project_id`; absent scope is global. A project skill instruction edit overrides a global edit. Unknown projects fail closed.
@@ -68,7 +68,7 @@ A scheduled run is skipped when the digest has completed before and nothing new 
 
 A run first waits for a free `agent_loop.max_workers` slot (queued for up to 15 minutes, separate from the run timeout; a scheduled run re-checks for new input after the wait). It then claims the KB (one run at a time), opens the backend with an explicit tool allowlist (KB reads and writes, comments, read-only memory, audit and task history, `WebFetch`), and sends the digest's instructions plus up to 100 open comments and the 30 most recent session summaries since the last completed run. Open comments come first. The agent cannot run shell commands, change KB settings or start other digests.
 
-Only `digest_complete` with the run's token marks the run completed and moves the "since" point; a timeout, agent error or missing confirmation fails the run, and the next run repeats the work. Each run is recorded as a worker session with its trace, and completion or failure is audited. Job failures use the scheduler's normal circuit breaker.
+Only `kb_digest` `complete` with the run's token marks the run completed and moves the "since" point; a timeout, agent error or missing confirmation fails the run, and the next run repeats the work. Each run is recorded as a worker session with its trace, and completion or failure is audited. Job failures use the scheduler's normal circuit breaker.
 
 What the digest changes is the agent's responsibility; deterministic storage and successful execution do not establish semantic quality or improved performance.
 

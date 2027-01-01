@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./meta-tools": "./src/meta-tools.ts",
+    "./retired-tools": "./src/retired-tools.ts",
     "./server": "./src/server.ts",
     "./tools": "./src/tools.ts"
   },

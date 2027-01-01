@@ -156,7 +156,9 @@ const JobRunSchema = z
     ended_at: z.string().datetime().nullable(),
     exit_code: z.number().nullable(),
     error_msg: z.string().nullable(),
-    retry_num: z.number(),
+    retry_num: z.number().describe("0 for the first attempt, then 1 for the first retry."),
+    retry_of: z.string().nullable().describe("The first attempt's run id when this is a retry."),
+    retry_at: z.string().datetime().nullable().describe("When a pending retry is due to start."),
     created_at: z.string().datetime(),
   })
   .openapi("JobRun");
@@ -514,6 +516,7 @@ async function runToDto(r: typeof job_runs.$inferSelect) {
     native_session_id: session?.runtime_session_id ?? null,
     started_at: r.started_at?.toISOString() ?? null,
     ended_at: r.ended_at?.toISOString() ?? null,
+    retry_at: r.retry_at?.toISOString() ?? null,
     created_at: r.created_at.toISOString(),
   };
 }
@@ -828,7 +831,7 @@ app.openapi(runsRoute, async (c) => {
   const rows = await db.query.job_runs.findMany({
     where: eq(job_runs.job_id, id),
     limit,
-    orderBy: [desc(job_runs.created_at)],
+    orderBy: [desc(job_runs.created_at), desc(job_runs.retry_num)],
   });
   return c.json({ runs: await Promise.all(rows.map(runToDto)) });
 });

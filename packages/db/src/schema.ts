@@ -258,9 +258,11 @@ export const job_runs = sqliteTable(
     stderr: text("stderr"),
     error_msg: text("error_msg"),
     retry_num: integer("retry_num").default(0).notNull(),
+    retry_of: text("retry_of"),
+    retry_at: integer("retry_at", { mode: "timestamp" }),
     created_at: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   },
-  (t) => [index("job_runs_job_id_idx").on(t.job_id)],
+  (t) => [index("job_runs_job_id_idx").on(t.job_id), index("job_runs_retry_of_idx").on(t.retry_of)],
 );
 
 export const job_run_logs = sqliteTable(

@@ -18,6 +18,7 @@ import {
 import { withTx } from "@orcai/db/tx";
 import { executeJob } from "@orcai/runner/executor";
 import { dispatchFlowTarget } from "@orcai/runner/factory-jobs";
+import { settleWebhookDeliveries } from "@orcai/runner/webhook-deliveries";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
@@ -381,6 +382,17 @@ export function createWebhooksRouter() {
   return app;
 }
 
+function subscriptionAccepts(
+  subscription: { events: string[]; actions: string[] },
+  event: string,
+  action: string | null,
+): boolean {
+  return (
+    (!subscription.events.length || subscription.events.includes(event)) &&
+    (!subscription.actions.length || (action !== null && subscription.actions.includes(action)))
+  );
+}
+
 export function createWebhookPublicRouter(channelService = getChannelService) {
   const app = createRouter();
   app.use("/webhooks/*", bodyLimit({ maxSize: MAX_BYTES }));
@@ -511,10 +523,25 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
       ({ job, subscription }) =>
         !job.command.startsWith("__internal:") &&
         !job.command.startsWith("__orc_") &&
-        (!subscription.events.length || subscription.events.includes(event)) &&
-        (!subscription.actions.length ||
-          (action !== null && subscription.actions.includes(action))),
+        subscriptionAccepts(subscription, event, action),
     );
+    const retryRefusal = (jobId: string): string | null => {
+      const current = getDb()
+        .select({ events: webhook_subscriptions.events, actions: webhook_subscriptions.actions })
+        .from(webhook_subscriptions)
+        .innerJoin(webhooks, eq(webhooks.id, webhook_subscriptions.webhook_id))
+        .where(
+          and(
+            eq(webhook_subscriptions.webhook_id, hook.id),
+            eq(webhook_subscriptions.job_id, jobId),
+            eq(webhooks.enabled, true),
+          ),
+        )
+        .get();
+      return current && subscriptionAccepts(current, event, action)
+        ? null
+        : "the webhook no longer starts this job";
+    };
     const accepted = targets.length > 0;
     if (
       targets.some(({ job }) => job.action?.type === "flow") &&
@@ -588,6 +615,7 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
             jobId: target.job.id,
             runId: target.runId,
             triggerBy: `webhook:${hook.id}`,
+            retryRefusal: () => retryRefusal(target.job.id),
             input: {
               stdin: text,
               env: {
@@ -602,30 +630,7 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
           }),
         ),
       )
-        .then(async (results) => {
-          const runs = getSqlite()
-            .query<{ status: string; error_msg: string | null }, [string]>(
-              "SELECT r.status,r.error_msg FROM job_runs r JOIN webhook_delivery_runs d ON d.job_run_id=r.id WHERE d.delivery_id=?",
-            )
-            .all(delivery.id);
-          const failed =
-            results.some((result) => result.status === "rejected") ||
-            runs.some((run) => run.status !== "success");
-          await getDb()
-            .update(webhook_deliveries)
-            .set({
-              status: failed ? "failed" : "success",
-              error: failed
-                ? runs
-                    .map((run) => run.error_msg)
-                    .filter(Boolean)
-                    .join("; ")
-                    .slice(0, 2000) || "One or more jobs failed"
-                : null,
-              updated_at: new Date(),
-            })
-            .where(eq(webhook_deliveries.id, delivery.id));
-        })
+        .then(settleWebhookDeliveries)
         .catch((error) =>
           logger.error("Could not finish webhook delivery", {
             error: String(error),

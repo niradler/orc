@@ -5,9 +5,10 @@ import { resetConfig } from "@orcai/core/config";
 import { closeDb, createTestDb } from "@orcai/db/client";
 import { parseMcpMode, searchTools } from "../meta-tools.js";
 import { previewToolDefinitions } from "../preview-tools.js";
+import { retiredTools } from "../retired-tools.js";
 import { createMcpServer } from "../server.js";
 import { specToolDefinitions } from "../spec-tools.js";
-import { toolDefinitions } from "../tools.js";
+import { desktopToolDefinitions, toolDefinitions } from "../tools.js";
 
 const originalActiveProject = process.env.ORC_ACTIVE_PROJECT;
 
@@ -232,5 +233,66 @@ describe("parseMcpMode", () => {
     expect(parseMcpMode("meta")).toBe("meta");
     expect(() => parseMcpMode("code")).toThrow("Valid modes: full, meta");
     expect(() => parseMcpMode("bogus")).toThrow("Valid modes: full, meta");
+  });
+});
+
+describe("tool catalog", () => {
+  const discovery = new Set(["tool_search", "tool_describe", "tool_invoke", "tool_execute"]);
+  const catalog: string[] = desktopToolDefinitions
+    .map((tool) => tool.name)
+    .filter((name) => !discovery.has(name) && !name.startsWith("spec_"));
+
+  test("should stay at or below 90 tools", () => {
+    expect(new Set(catalog).size).toBe(catalog.length);
+    expect(catalog.length).toBeLessThanOrEqual(90);
+  });
+
+  test("should map every retired name to a served tool", () => {
+    expect(Object.keys(retiredTools)).toHaveLength(41);
+    for (const [name, { replacement }] of Object.entries(retiredTools)) {
+      expect(catalog).not.toContain(name);
+      expect(catalog).toContain(replacement);
+    }
+  });
+
+  test("should name the replacement at every entry point without running anything", async () => {
+    const full = await connect("full");
+    const meta = await connect("meta");
+    for (const [name, { replacement, usage }] of Object.entries(retiredTools)) {
+      const message = `${name} was replaced by ${replacement}. Nothing ran. Call ${replacement} with ${usage}.`;
+      const results = await Promise.all([
+        full.callTool({ name, arguments: {} }),
+        meta.callTool({ name: "tool_invoke", arguments: { name, arguments: {} } }),
+        meta.callTool({ name: "tool_describe", arguments: { name } }),
+      ]);
+      for (const result of results) {
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain(message);
+      }
+    }
+    const names = Object.keys(retiredTools);
+    for (let at = 0; at < names.length; at += 10) {
+      const script = await meta.callTool({
+        name: "tool_execute",
+        arguments: {
+          code: `const out = [];
+            for (const name of ${JSON.stringify(names.slice(at, at + 10))}) {
+              const called = await tools.call(name, {});
+              const described = await tools.describe(name).then(() => "", (e) => String(e.message ?? e));
+              out.push([name, called.ok, called.ok ? "" : called.error.message, described]);
+            }
+            return out;`,
+        },
+      });
+      const rows = (script.structuredContent as { result: [string, boolean, string, string][] })
+        .result;
+      expect(rows).toHaveLength(names.slice(at, at + 10).length);
+      for (const [name, ok, called, described] of rows) {
+        const message = `${name} was replaced by ${retiredTools[name]?.replacement}.`;
+        expect(ok).toBe(false);
+        expect(called).toContain(message);
+        expect(described).toContain(message);
+      }
+    }
   });
 });
