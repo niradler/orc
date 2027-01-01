@@ -161,6 +161,7 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
     refreshSessions,
     filter,
     stateOf,
+    countedStateOf,
     isSelected,
     shown,
     visibleGroups,
@@ -210,7 +211,7 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
         if (!("starter" in item)) return renderRow(item);
         const { starter, rows: started } = item;
         const filtering = !!search.trim() || !!history.agentFilter;
-        const state = rollupState(started.map(stateOf));
+        const state = rollupState(started.map(countedStateOf));
         return (
           <SubagentList
             key={`${starter.id}:${filtering}`}
@@ -275,7 +276,7 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
                       title={cwd ?? undefined}
                       icon={<Icon size={14} className="shrink-0" aria-hidden />}
                       rows={rows}
-                      stateOf={stateOf}
+                      countedStateOf={countedStateOf}
                       expanded={expanded}
                       onToggle={() => toggleProject(key)}
                       onNew={project ? () => newProjectSession(project) : undefined}
@@ -651,7 +652,7 @@ function ProjectGroup({
   name,
   icon,
   rows,
-  stateOf,
+  countedStateOf,
   expanded,
   onToggle,
   onNew,
@@ -663,7 +664,7 @@ function ProjectGroup({
   name: string;
   icon: ReactNode;
   rows: ChatHistoryEntry[];
-  stateOf: SessionHistory["stateOf"];
+  countedStateOf: SessionHistory["countedStateOf"];
   expanded: boolean;
   onToggle: () => void;
   onNew?: () => void;
@@ -672,7 +673,7 @@ function ProjectGroup({
   testId: string;
   children: ReactNode;
 }) {
-  const counts = filterCounts(rows.map(stateOf));
+  const counts = filterCounts(rows.map(countedStateOf));
   return (
     <div className="group" data-testid={testId}>
       <div className="flex min-w-0 items-center gap-1">

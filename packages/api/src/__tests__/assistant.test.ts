@@ -619,7 +619,8 @@ test("new conversations isolate replies, resume the chain head and reject other 
   const history = await req(app, "GET", path);
   const ids = (await history.json<{ id: string }[]>()).map((row) => row.id);
   expect(ids).toContain(previous.id);
-  expect(ids).toContain(next.id);
+  // An unused conversation has nothing to list yet.
+  expect(ids).not.toContain(next.id);
   expect(ids).not.toContain(previous.assistant?.previous);
   const stale = await req(app, "POST", "/chat/stream", {
     threadId: previous.id,

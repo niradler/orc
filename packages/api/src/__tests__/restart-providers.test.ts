@@ -293,6 +293,12 @@ test("a killed daemon loses no output from Claude, Codex, OpenCode or Pi", async
     ]);
     expect(reply(agent)?.turn?.outcome).toBe("interrupted");
   }
+  const { threads } = (await (await fetch(`${base}/chat/threads`, { headers })).json()) as {
+    threads: { running: boolean; outcome?: string }[];
+  };
+  expect(threads.map(({ running, outcome }) => ({ running, outcome }))).toEqual(
+    AGENTS.map(() => ({ running: false, outcome: "interrupted" })),
+  );
   expect(reply("claude")?.content).toBe("ALPHA\n\nOMEGA");
   expect(toolSteps("claude")).toEqual([["toolu_1", "slept"]]);
   expect(reply("codex")?.content).toBe("ALPHA\n\nOMEGA");

@@ -512,3 +512,32 @@ test("Assistant lookups filter indexed owners before reading conversation bodies
     db.close();
   }
 });
+
+test("unfinished outcomes list only failed and interrupted chats, through their index", () => {
+  const db = new Database(":memory:");
+  try {
+    installChat(db);
+    const insert = db.query("INSERT INTO chat_threads VALUES (?, 'Chat', 1, ?)");
+    for (const status of ["failed", "interrupted", "stopped", "completed"])
+      insert.run(status, JSON.stringify({ turn: { status } }));
+    insert.run("legacy", "{}");
+    insert.run("broken", "{");
+    const queries = spyOn(db, "query");
+    expect(new ChatStore(db).unfinishedOutcomes()).toEqual(
+      new Map([
+        ["failed", "failed"],
+        ["interrupted", "interrupted"],
+      ]),
+    );
+    const sql = queries.mock.calls.map(([query]) => query).at(-1) ?? "";
+    queries.mockRestore();
+    const plan = db.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql}`).all();
+    expect(plan.some((row) => row.detail.includes("chat_threads_outcome_idx"))).toBe(true);
+    db.query("UPDATE chat_threads SET data = ? WHERE id = 'failed'").run(
+      JSON.stringify({ turn: { status: "completed" } }),
+    );
+    expect([...new ChatStore(db).unfinishedOutcomes().keys()]).toEqual(["interrupted"]);
+  } finally {
+    db.close();
+  }
+});

@@ -1,5 +1,6 @@
 import { ChatSettingsSchema } from "@orcai/core/chat";
 import { expect, type Locator, test } from "@playwright/test";
+import { openChatHistory } from "./_chat-ui";
 import { API_SECRET } from "./_helpers";
 
 const headers = { Authorization: `Bearer ${API_SECRET}` };
@@ -45,13 +46,23 @@ for (const status of [0, 503]) {
       await page.clock.fastForward(1_000);
       await expect.poll(() => lookups).toBe(1);
       await page.clock.fastForward((status ? 60_000 : 15_000) - 1_000);
-      await expect(panel.getByTestId("chat-error")).toContainText("back in the queue");
+      if (!status) {
+        await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending · Not sent");
+        await page.clock.fastForward(1_000);
+        await expect(panel.getByTestId("chat-reconnecting")).toBeVisible();
+        await page.clock.fastForward(15_000);
+        await expect(panel.getByTestId("chat-pending-count")).toHaveText(
+          "1 pending · Not sent · Paused",
+        );
+        await expect(panel.getByTestId("chat-error")).toHaveCount(0);
+      } else await expect(panel.getByTestId("chat-error")).toContainText("back in the queue");
+      const settled = lookups;
       await expect(panel).toHaveAttribute("data-streaming", "false");
       await expect(panel.getByTestId("chat-reconnecting")).toHaveCount(0);
       await expect(panel.getByTestId("chat-queued-message")).toHaveCount(1);
       await expect(panel.getByTestId("chat-message-content")).toHaveCount(0);
       await page.clock.fastForward(60_000);
-      expect(lookups).toBe(1);
+      expect(lookups).toBe(settled);
     } finally {
       release();
     }
@@ -87,11 +98,9 @@ test("should recover the original first send when a queued retry finds its messa
     await expect.poll(() => lookups).toBeGreaterThanOrEqual(index + 1);
   }
   await page.clock.fastForward(8_000);
-  await expect(panel.getByTestId("chat-error")).toContainText("back in the queue");
+  await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending · Not sent");
   hidden = false;
-  if ((await panel.getByTestId("chat-message-queue").getAttribute("open")) === null)
-    await panel.getByTestId("chat-queue-toggle").click();
-  await panel.getByTestId("chat-queued-force").click();
+  await page.clock.fastForward(1_000);
   await expect.poll(() => retryStatus).toBe(409);
   await page.clock.fastForward(1_000);
   await expect(page).toHaveURL(/chatThread=/);
@@ -103,36 +112,73 @@ test("should recover the original first send when a queued retry finds its messa
   expect(sends).toBe(2);
 });
 
-test("a send that never reaches the server returns to the queue instead of vanishing", async ({
+test("a send that never reaches the server waits as Not sent and goes out once it is back", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/chat?project=all&sessionList=show");
+  await openChatHistory(page, "recents");
   const panel = page.getByTestId("chat-panel");
   await send(panel, "Reply with exactly: FIRST.");
   await expect(page).toHaveURL(/chatThread=/);
   await expect(panel).toHaveAttribute("data-streaming", "false");
   await expect(panel.getByTestId("chat-message-content").last()).toContainText("FIRST");
 
-  let dropped = 0;
-  await page.route("**/api/chat/stream", async (route) => {
-    if (dropped++ === 0) return route.abort("internetdisconnected");
-    return route.fallback();
+  let down = true;
+  let sends = 0;
+  await page.route(/\/api\/(chat|health)\b/, async (route) => {
+    if (route.request().url().endsWith("/chat/stream")) sends++;
+    return down ? route.abort("internetdisconnected") : route.fallback();
   });
   await send(panel, "Reply with exactly: RECOVERED.");
 
-  await expect(panel.getByTestId("chat-error")).toContainText("didn't reach the agent");
+  await expect(panel.getByTestId("chat-reconnecting")).toContainText("not sent yet");
+  const row = page.locator('[data-history-id][data-active="true"]');
+  await expect(row).toHaveAttribute("data-state", "not-sent");
+  await expect(panel.getByTestId("chat-activity-status")).toHaveCount(0);
+  await expect(panel.getByTestId("chat-error")).toHaveCount(0);
+  down = false;
   const pending = panel.getByTestId("chat-queued-message");
-  await expect(pending).toHaveCount(1);
-  if ((await panel.getByTestId("chat-message-queue").getAttribute("open")) === null)
-    await panel.getByTestId("chat-queue-toggle").click();
-  await expect(pending.getByTestId("chat-queued-content")).toContainText("RECOVERED");
-  await expect(panel.getByTestId("chat-message-content")).not.toContainText(["RECOVERED"]);
-
-  await pending.getByTestId("chat-queued-force").click();
+  await expect(panel.getByTestId("chat-message-content")).toHaveCount(4, { timeout: 30_000 });
   await expect(pending).toHaveCount(0);
   await expect(panel).toHaveAttribute("data-streaming", "false");
   await expect(panel.getByTestId("chat-error")).toHaveCount(0);
   await expect(panel.getByTestId("chat-message-content").last()).toContainText("RECOVERED");
-  expect(dropped).toBe(2);
+  expect(sends).toBe(2);
+  await expect(row).not.toHaveAttribute("data-state", "not-sent");
+});
+
+test("a resend the server already answered counts as delivered", async ({ page }) => {
+  const panel = page.getByTestId("chat-panel");
+  await send(panel, "Reply with exactly: FIRST.");
+  await expect(page).toHaveURL(/chatThread=/);
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+
+  let sends = 0;
+  let repeat: unknown;
+  await page.route("**/api/chat/stream", async (route) => {
+    sends++;
+    if (sends === 1) return route.abort("internetdisconnected");
+    // The first copy reaches the server only now, ahead of the resend.
+    await route.fetch();
+    let response = await route.fetch();
+    await expect
+      .poll(async () => {
+        repeat = await response.json().catch(() => null);
+        if ((repeat as { code?: string } | null)?.code !== "CHAT_MESSAGE_EXISTS")
+          response = await route.fetch();
+        return repeat;
+      })
+      .toMatchObject({ code: "CHAT_MESSAGE_EXISTS" });
+    return route.fulfill({ response });
+  });
+  await send(panel, "Reply with exactly: DELIVERED.");
+  await expect(panel.getByTestId("chat-message-content")).toHaveCount(4, { timeout: 30_000 });
+  await expect(panel.getByTestId("chat-message-content").last()).toContainText("DELIVERED");
+  await expect(panel).toHaveAttribute("data-streaming", "false");
+  await expect(panel.getByTestId("chat-queued-message")).toHaveCount(0);
+  await expect(panel.getByTestId("chat-error")).toHaveCount(0);
+  expect(sends).toBe(2);
 });
 
 test("a first send that never reaches the server returns to the queue after a bounded lookup", async ({
@@ -161,11 +207,15 @@ test("a first send that never reaches the server returns to the queue after a bo
   await expect.poll(() => lookups).toBeGreaterThanOrEqual(3);
   await page.clock.fastForward(8_000);
 
-  await expect(panel.getByTestId("chat-error")).toContainText("back in the queue");
-  await expect(panel.getByTestId("chat-error")).not.toContainText("Refresh");
+  // The server answers, so the message goes out once more before the queue pauses.
+  await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending · Not sent");
+  await page.clock.fastForward(1_000);
+  await expect(panel.getByTestId("chat-reconnecting")).toBeVisible();
+  await page.clock.fastForward(15_000);
+  await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending · Not sent · Paused");
+  await expect(panel.getByTestId("chat-error")).toHaveCount(0);
   await expect(panel.getByTestId("chat-reconnecting")).toHaveCount(0);
   await expect(panel).toHaveAttribute("data-streaming", "false");
-  await expect(panel.getByTestId("chat-pending-count")).toContainText("Paused");
   const pending = panel.getByTestId("chat-queued-message");
   await expect(pending).toHaveCount(1);
   if ((await panel.getByTestId("chat-message-queue").getAttribute("open")) === null)

@@ -28,10 +28,19 @@ export type PendingQueue = {
   queued: QueuedMessage[];
   queuedFiles: Record<string, File[]>;
   sendingQueued?: QueuedMessage | undefined;
+  /** The queued message whose connection dropped before the server took it. */
+  unsentId?: string | undefined;
   queueRevision?: string | undefined;
   queueWrite?: Promise<boolean | "memory">;
   queueWarning?: string | undefined;
 };
+
+export function hasUnsentMessage(
+  tab: Pick<PendingQueue, "queued" | "sendingQueued" | "unsentId"> & { reconnecting: boolean },
+): boolean {
+  if (tab.reconnecting && tab.sendingQueued) return true;
+  return !!tab.unsentId && tab.queued.some((entry) => entry.id === tab.unsentId);
+}
 
 let database: Promise<IDBDatabase | null> | undefined;
 
