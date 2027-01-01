@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { changes, type ResourceChange } from "@orcai/core/changes";
 import { LOCAL_HOST } from "@orcai/core/exec-host";
 import { getSqlite } from "@orcai/db/client";
+import { REMOTE_WATCH } from "../realtime/host-watch.js";
 import { watchProcessExit } from "../realtime/process-watch.js";
 import {
   observeCheckout,
@@ -16,8 +17,12 @@ import {
 import { startSessionWatcher, syncNow } from "../session-watcher.js";
 import { removeTempTree, setupTestApp, teardownTestApp } from "./helpers.js";
 
-async function waitForChange(count: () => number, previous: number): Promise<void> {
-  const deadline = Date.now() + 3000;
+async function waitForChange(
+  count: () => number,
+  previous: number,
+  timeoutMs = 3000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   while (count() <= previous && Date.now() < deadline) await Bun.sleep(20);
   expect(count()).toBeGreaterThan(previous);
 }
@@ -172,6 +177,8 @@ test("should scan OpenCode sessions again after a write to their database, not a
   setup.run("PRAGMA journal_mode = WAL");
   setup.run(`CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT,
     time_created INTEGER, time_updated INTEGER, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER)`);
+  const insert = "INSERT INTO session VALUES (?, NULL, '/work', 'Session', 1, 2, 0, 0, 0)";
+  setup.run(insert, ["ses_old"]);
   // Copied while open: an OpenCode that did not exit cleanly leaves its -wal and -shm files.
   for (const suffix of ["", "-wal", "-shm"]) copyFileSync(live + suffix, path + suffix);
   setup.close();
@@ -180,19 +187,21 @@ test("should scan OpenCode sessions again after a write to their database, not a
     if (name === "opencode.db-shm") reads++;
   });
   const stop = startSessionWatcher({ registryDir: null, liveRegistryDir: null });
+  let writer: Database | undefined;
+  const found = (id: string) => () =>
+    getSqlite().query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = ?").all(id).length;
   try {
-    await Bun.sleep(3000);
+    await waitForChange(found("ses_old"), 0, 10_000);
+    await Bun.sleep(2000);
     const settled = reads;
+    expect(settled).toBeGreaterThan(0);
     await Bun.sleep(3000);
     expect(reads).toBe(settled);
-    const writer = new Database(path);
-    writer.run("INSERT INTO session VALUES ('ses_new', NULL, '/work', 'New', 1, 2, 0, 0, 0)");
-    const found = () =>
-      getSqlite().query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'ses_new'").all()
-        .length;
-    await waitForChange(found, 0);
-    writer.close();
+    writer = new Database(path);
+    writer.run(insert, ["ses_new"]);
+    await waitForChange(found("ses_new"), 0, 10_000);
   } finally {
+    writer?.close();
     stop();
     watcher.close();
     for (const [key, value] of original) {
@@ -202,7 +211,51 @@ test("should scan OpenCode sessions again after a write to their database, not a
     teardownTestApp();
     await removeTempTree(root);
   }
-}, 20_000);
+}, 30_000);
+
+test.skipIf(process.platform !== "linux")(
+  "should report a write to a database on an SSH host, not a read of it",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "orc-remote-watch-"));
+    const path = join(root, "sessions.db");
+    const setup = new Database(path);
+    setup.run("PRAGMA journal_mode = WAL");
+    setup.run("CREATE TABLE session (id TEXT)");
+    setup.close();
+    const watcher = Bun.spawn(
+      ["python3", "-u", "-c", REMOTE_WATCH, JSON.stringify([path, `${path}-wal`])],
+      { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+    );
+    let output = "";
+    const reading = (async () => {
+      const decoder = new TextDecoder();
+      for await (const chunk of watcher.stdout) output += decoder.decode(chunk);
+    })();
+    const changed = () => output.split("change").length - 1;
+    const query = (mode: string, sql: string) =>
+      Bun.$`python3 -c ${`import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], uri=True, isolation_level=None)
+db.execute(sys.argv[2]).fetchall()
+db.close()`} ${`file:${path}?mode=${mode}`} ${sql}`.quiet();
+    try {
+      await waitForChange(() => output.length, 0, 10_000);
+      await query("ro", "SELECT * FROM session");
+      await Bun.sleep(500);
+      const settled = changed();
+      await query("ro", "SELECT * FROM session");
+      await Bun.sleep(500);
+      expect(changed()).toBe(settled);
+      await query("rw", "INSERT INTO session VALUES ('new')");
+      await waitForChange(changed, settled, 10_000);
+    } finally {
+      watcher.stdin.end();
+      await watcher.exited;
+      await reading;
+      await removeTempTree(root);
+    }
+  },
+  30_000,
+);
 
 test("should name only the session whose transcript changed when its metadata does not change", async () => {
   setupTestApp();

@@ -11,7 +11,16 @@ afterEach(teardownTestApp);
 
 function seed() {
   const now = new Date();
-  for (const id of ["by-source", "by-runtime", "other-host", "parent", "plain"])
+  for (const id of [
+    "by-source",
+    "by-runtime",
+    "other-host",
+    "parent",
+    "crowded",
+    "tied",
+    "42",
+    "plain",
+  ])
     getDb()
       .insert(gateway_sessions)
       .values({
@@ -56,23 +65,52 @@ function seed() {
       spawnedBy: { sessionId: "parent-native", prompt: "Queued" },
     });
     chat("finished-child", 7, { spawnedBy: { sessionId: "parent" } });
+    chat("tied-a", 8, { sourceId: "tied" });
+    chat("tied-b", 8, { sourceId: "tied", runtimeId: "tied-native" });
+    // More equally recent children than the lookup returns: the first ones written are kept.
+    for (let index = 0; index < 201; index++)
+      chat(`crowd-${String(index).padStart(3, "0")}`, 0, {
+        spawnedBy: {
+          sessionId: "crowded",
+          ...(index === 200 ? { prompt: "Queued" } : {}),
+        },
+      });
   })();
 }
 
-/** Transcript bodies may be read only through an index that already selected the chat. */
+/** Statements that walk every chat and read the `data` column from the table itself. */
 function bodyScans(statements: string[]) {
+  const db = getSqlite();
+  const root = db
+    .query<{ rootpage: number }, []>(
+      "SELECT rootpage FROM sqlite_master WHERE name = 'chat_threads'",
+    )
+    .get()?.rootpage;
+  const dataColumn = db
+    .query<{ cid: number }, []>(
+      "SELECT cid FROM pragma_table_info('chat_threads') WHERE name = 'data'",
+    )
+    .get()?.cid;
   return statements
     .filter((sql) => sql.includes("FROM chat_threads"))
-    .flatMap((sql) =>
-      getSqlite()
+    .filter((sql) =>
+      db
         .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql}`)
         .all()
-        .map((row) => row.detail)
-        .filter(
-          (detail) =>
-            detail.startsWith("SCAN chat_threads") && !detail.includes("chat_threads_summary_idx"),
-        ),
-    );
+        .some((row) => row.detail.startsWith("SCAN chat_threads")),
+    )
+    .filter((sql) => {
+      const steps = db
+        .query<{ opcode: string; p1: number; p2: number }, []>(`EXPLAIN ${sql}`)
+        .all();
+      const table = steps.filter((step) => step.opcode === "OpenRead" && step.p2 === root);
+      return steps.some(
+        (step) =>
+          step.opcode === "Column" &&
+          step.p2 === dataColumn &&
+          table.some((cursor) => cursor.p1 === step.p1),
+      );
+    });
 }
 
 for (const analyzed of [false, true])
@@ -104,8 +142,12 @@ for (const analyzed of [false, true])
     expect(row("other-host")).toEqual(["other-host session", false, 0]);
     expect(row("plain")).toEqual(["plain session", false, 0]);
     expect(row("parent")).toEqual(["parent session", false, 2]);
+    expect(row("tied")).toEqual(["tied-b chat", false, 0]);
+    expect(row("crowded")).toEqual(["crowded session", false, 0]);
+    expect(row("42")).toEqual(["42 session", false, 0]);
     expect(found.hits.map((hit) => hit.row.id)).toEqual(["by-source"]);
 
     expect(statements.filter((sql) => sql.includes("FROM chat_threads")).length).toBeGreaterThan(2);
     expect(bodyScans(statements)).toEqual([]);
+    expect(bodyScans(["SELECT id FROM chat_threads WHERE data LIKE 'x%'"])).toHaveLength(1);
   });

@@ -259,7 +259,7 @@ export class ChatStore {
       .query<{ id: string }, string[]>(
         `SELECT id FROM chat_threads INDEXED BY chat_threads_summary_idx
           WHERE ${chatSummary.spawnedFrom} IN (SELECT value FROM json_each(?))
-          ORDER BY updated_at DESC LIMIT 200`,
+          ORDER BY updated_at DESC, rowid ASC LIMIT 200`,
       )
       .all(JSON.stringify(sessionIds))
       .flatMap((row) => this.get(row.id) ?? []);
@@ -270,7 +270,7 @@ export class ChatStore {
         `SELECT id, ${chatSummary.spawnedFrom} AS spawnedFrom, ${chatSummary.queued} AS queued
           FROM chat_threads INDEXED BY chat_threads_summary_idx
           WHERE ${chatSummary.spawnedFrom} IN (SELECT value FROM json_each(?))
-          ORDER BY updated_at DESC LIMIT 200`,
+          ORDER BY updated_at DESC, rowid ASC LIMIT 200`,
       )
       .all(JSON.stringify(sessionIds));
   }
@@ -288,7 +288,7 @@ export class ChatStore {
             UNION ALL
             SELECT id FROM chat_threads INDEXED BY chat_threads_runtime_idx
               WHERE json_valid(data) AND json_extract(data, '$.runtimeId') IN (SELECT value FROM json_each(?2)))
-          ORDER BY updated_at DESC`,
+          ORDER BY updated_at DESC, rowid DESC`,
       )
       .all(JSON.stringify(sessionIds), JSON.stringify(runtimeIds));
   }

@@ -281,6 +281,8 @@ try {
       stdout: "inherit",
       stderr: "inherit",
       stdin: "ignore",
+      // The API stops itself when this channel closes, so a killed run leaves no server behind.
+      ipc: () => {},
       windowsHide: process.platform === "win32",
     });
   }
