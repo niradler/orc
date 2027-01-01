@@ -174,35 +174,44 @@ function withLegacy(input: Input, use: RetiredUse): Input | undefined {
   return use.when(input) ? { ...input, ...use.legacy?.(input) } : undefined;
 }
 
-function mapArguments(input: Input, change: (args: Input) => Input | undefined): Input | undefined {
-  const meta = record(input._meta);
-  const wrapped = record(meta?.tool_params);
-  if (!wrapped) return change(input);
-  const params = change(wrapped);
-  return params && { ...input, ...change(input), _meta: { ...meta, tool_params: params } };
-}
-
 interface ToolEvent {
   tool?: string | undefined;
   input?: Input | undefined;
+  backend?: string | undefined;
+  phase?: string | undefined;
+}
+
+function mapArguments(
+  event: ToolEvent,
+  change: (args: Input) => Input | undefined,
+): Input | undefined {
+  const input = event.input ?? {};
+  const meta = record(input._meta);
+  const wrapped = record(meta?.tool_params);
+  const top = change(input);
+  if (!wrapped) return top;
+  const params = change(wrapped);
+  // Only Codex approvals carry the real arguments in _meta; elsewhere the caller controls it.
+  const codex = event.backend === "codex" && event.phase === "runtime:permission_request";
+  if (!params && (codex || !top)) return;
+  return { ...input, ...top, _meta: { ...meta, tool_params: params ?? wrapped } };
 }
 
 function retiredEvents<T extends ToolEvent>(event: T): { use: RetiredUse; event: T }[] {
   const tool = event.tool && splitTool(event.tool, targets);
   if (!tool) return [];
   const [prefix, name] = tool;
-  const input = event.input ?? {};
   return retiredToolUses.flatMap((use) => {
     if (name === "tool_invoke") {
-      const changed = mapArguments(input, (args) => {
-        if (args.name !== use.now || present(args.connection)) return;
+      const changed = mapArguments(event, (args) => {
+        if (args.name !== use.now || args.connection) return;
         const inner = withLegacy(record(args.arguments) ?? {}, use);
         return inner && { ...args, name: use.old, arguments: inner };
       });
       return changed ? [{ use, event: { ...event, input: changed } }] : [];
     }
     if (name === "tool_execute") {
-      const changed = mapArguments(input, ({ code, ...args }) =>
+      const changed = mapArguments(event, ({ code, ...args }) =>
         typeof code === "string" &&
         new RegExp(`\\b${use.now}\\b`).test(code) &&
         (!use.word || new RegExp(`\\b${use.word}\\b`).test(code))
@@ -212,7 +221,7 @@ function retiredEvents<T extends ToolEvent>(event: T): { use: RetiredUse; event:
       return changed ? [{ use, event: { ...event, input: changed } }] : [];
     }
     if (use.now !== name) return [];
-    const changed = mapArguments(input, (args) => withLegacy(args, use));
+    const changed = mapArguments(event, (args) => withLegacy(args, use));
     return changed ? [{ use, event: { ...event, tool: prefix + use.old, input: changed } }] : [];
   });
 }

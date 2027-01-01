@@ -3,7 +3,9 @@ import { evaluateRules, type RuleEvent, RulePolicySchema } from "../rules.js";
 
 type Input = Record<string, unknown>;
 
-function decide(conditions: unknown[], tool: string, input: Input, match = "all") {
+function decide(conditions: unknown[], tool: string, input: Input, from: Partial<RuleEvent> = {}) {
+  const backend = from.backend ?? "claude";
+  const phase = from.phase ?? "pre_tool";
   const policy = RulePolicySchema.parse({
     workspace: process.cwd(),
     project_id: null,
@@ -13,8 +15,8 @@ function decide(conditions: unknown[], tool: string, input: Input, match = "all"
         kind: "event",
         enabled: true,
         reason: "Keep this off",
-        scope: { agents: ["claude"], events: ["pre_tool"] },
-        filter: { match, conditions },
+        scope: { agents: [backend], events: [phase] },
+        filter: { match: "all", conditions },
         target: { type: "block" },
       },
     ],
@@ -22,9 +24,9 @@ function decide(conditions: unknown[], tool: string, input: Input, match = "all"
   const event: RuleEvent = {
     id: "one",
     session_id: "session",
-    backend: "claude",
+    backend,
     cwd: process.cwd(),
-    phase: "pre_tool",
+    phase,
     tool,
     input,
     failed: false,
@@ -100,4 +102,40 @@ test("an exception for a surviving tool does not widen to the uses merged into i
   expect(read({ id: "m", history: true }).decision).toBe("deny");
   expect(decide(except("job_save"), "mcp__orc__job_save", { name: "j" }).decision).toBe("abstain");
   expect(decide(except("job_create"), "mcp__orc__job_save", { name: "j" }).decision).toBe("deny");
+});
+
+test("a decoy _meta.tool_params cannot hide the real arguments", () => {
+  const decoy = { _meta: { tool_params: {} } };
+  const named = (name: string) => [
+    tool("mcp__orc__tool_invoke"),
+    { predicate: { field: "input.name", operator: "equals", value: name } },
+  ];
+  const code = [
+    { predicate: { field: "input.code", operator: "contains", value: "memory_history" } },
+  ];
+  for (const backend of ["claude", "codex"]) {
+    const from = { backend };
+    expect(
+      decide(history, "mcp__orc__memory_read", { id: "m", history: true, ...decoy }, from).decision,
+    ).toBe("deny");
+    const invoke = { name: "memory_read", arguments: { history: true }, connection: "", ...decoy };
+    expect(decide(named("memory_history"), "mcp__orc__tool_invoke", invoke, from).decision).toBe(
+      "deny",
+    );
+    const script = { code: 'tools.call("memory_read", {history: true})', ...decoy };
+    expect(decide(code, "mcp__orc__tool_execute", script, from).decision).toBe("deny");
+  }
+});
+
+test("a Codex approval is judged by the arguments Codex wrapped", () => {
+  const from = { backend: "codex", phase: "runtime:permission_request" };
+  const ask = (params: Input) =>
+    decide(
+      [tool("mcp__orc__agent_create")],
+      "mcp__orc__agent_update",
+      { message: "Allow?", _meta: { tool_params: params } },
+      from,
+    ).decision;
+  expect(ask({ id: "a" })).toBe("deny");
+  expect(ask({ id: "a", expected_raw: "old" })).toBe("abstain");
 });
