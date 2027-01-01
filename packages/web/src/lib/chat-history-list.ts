@@ -4,12 +4,14 @@ import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "@/api/client";
 import type { ChatTab } from "@/hooks/useChat";
 import { type AgentState, liveSessionState, moreUrgent, rollupState } from "./agent-state";
+import { hasUnsentMessage } from "./chat-queue";
 import { modelDisplayName, PERMISSION_LABELS } from "./composer-chips";
 import { lastSeen, type SeenRecord, unseenState } from "./session-seen";
 import { liveSubagentTree, subagentState } from "./subagent-links";
 
 type SavedChat = Pick<ChatThread, "id" | "title" | "updatedAt"> & {
   running: boolean;
+  outcome?: "failed" | "interrupted";
   assistantId?: string | null;
   workingChildren?: number;
   waitingChildren?: number;
@@ -94,6 +96,24 @@ export function nestedLabel(children: readonly ChatHistoryEntry[]): string {
 
 function observe(entry: ChatHistoryEntry, state: AgentState) {
   entry.observedState = entry.observedState ? moreUrgent(entry.observedState, state) : state;
+}
+
+function savedState(thread: SavedChat): AgentState {
+  if (thread.running) return "working";
+  return thread.outcome ? "failed" : "idle";
+}
+
+/** A discovered process with no title and no transcript has nothing to open yet. */
+function emptySession(session: LiveSession, terminals: readonly Terminal[]): boolean {
+  return (
+    !!session.transcript_pending &&
+    (!session.name?.trim() || session.name === "New session") &&
+    session.status !== "running" &&
+    !session.waiting_for_human &&
+    !terminals.some(
+      (terminal) => terminal.status === "running" && terminal.live_session_id === session.id,
+    )
+  );
 }
 
 function timestamp(value: number | string | null | undefined): number {
@@ -210,7 +230,10 @@ export function chatHistoryList(
         : null;
     const tab = chatEntries.get(thread.id);
     if (tab) {
-      if (thread.running) observe(tab, "working");
+      const streaming = tab.kind === "local" && tab.tab.streaming;
+      // A newer local message means the saved outcome belongs to an earlier turn.
+      const settled = !streaming && timestamp(thread.updatedAt) >= tab.updatedAt;
+      if (thread.running || settled) observe(tab, savedState(thread));
       if (thread.title) tab.title = thread.title;
       keywords.set(tab.id, `${keywords.get(tab.id) ?? ""} ${thread.title}`);
       continue;
@@ -220,7 +243,8 @@ export function chatHistoryList(
       (key ? identities.get(key) : undefined);
     if (existing) {
       chatEntries.set(thread.id, existing);
-      if (thread.running) observe(existing, "working");
+      if (thread.running || timestamp(thread.updatedAt) >= existing.updatedAt)
+        observe(existing, savedState(thread));
       existing.updatedAt = Math.max(existing.updatedAt, timestamp(thread.updatedAt));
       keywords.set(
         existing.id,
@@ -237,7 +261,7 @@ export function chatHistoryList(
       seenKeys: [`chat:${thread.id}`],
       title: thread.title,
       updatedAt: timestamp(thread.updatedAt),
-      observedState: thread.running ? "working" : "idle",
+      observedState: savedState(thread),
       projectId: thread.projectId,
     };
     entries.push(entry);
@@ -256,6 +280,7 @@ export function chatHistoryList(
       ? nativeKey(session.agent, session.session_id, session.host)
       : null;
     const existing = sources.get(session.id) || (key ? identities.get(key) : undefined);
+    if (!existing && emptySession(session, terminals)) continue;
     const entry = existing ?? nativeHistoryEntry(session);
     if (existing) {
       existing.seenKeys.push(`native:${session.id}`);
@@ -275,7 +300,11 @@ export function chatHistoryList(
     if (hit.snippets?.length) entry.snippets = hit.snippets;
     if (hit.matched?.length) entry.matched = hit.matched;
     if (hit.matched?.length) contentMatches.add(entry.id);
-    observe(entry, liveSessionState(session));
+    const state = liveSessionState(session);
+    // A turn running in the agent's own CLI replaces the saved chat's last outcome.
+    if (entry.kind === "saved" && entry.observedState === "failed" && state === "working")
+      entry.observedState = state;
+    else observe(entry, state);
     keywords.set(
       entry.id,
       `${keywords.get(entry.id) ?? entry.title} ${session.name ?? ""} ${session.agent} ${session.cwd ?? ""}`,
@@ -505,13 +534,15 @@ export function historyEntryState(
   const own: AgentState = tab
     ? tab.permissions.length || tab.questions.length || waitingChildren > 0
       ? "needs-you"
-      : tab.error
-        ? "failed"
-        : tab.streaming || workingChildren > 0
-          ? "working"
-          : tab.attention
-            ? "done"
-            : "idle"
+      : hasUnsentMessage(tab)
+        ? "not-sent"
+        : tab.error
+          ? "failed"
+          : tab.streaming || workingChildren > 0
+            ? "working"
+            : tab.attention
+              ? "done"
+              : "idle"
     : entry.kind === "saved"
       ? waitingChildren > 0
         ? "needs-you"

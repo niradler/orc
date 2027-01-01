@@ -49,7 +49,13 @@ import {
   withInterjection,
 } from "@/lib/chat-interjection";
 import { groupChatMessages } from "@/lib/chat-message-groups";
-import { type PendingQueue, queueScope, readQueue, saveQueue } from "@/lib/chat-queue";
+import {
+  hasUnsentMessage,
+  type PendingQueue,
+  queueScope,
+  readQueue,
+  saveQueue,
+} from "@/lib/chat-queue";
 import { permissionModes } from "@/lib/composer-chips";
 import { desktopBridge, desktopClientId } from "@/lib/desktop-bridge";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
@@ -90,6 +96,15 @@ function wakeOnConnectivity(wake: () => void): () => void {
     window.removeEventListener("online", wake);
     document.removeEventListener("visibilitychange", visible);
   };
+}
+
+async function serverAnswers(signal: AbortSignal): Promise<boolean> {
+  try {
+    await api.health.check(AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+    return true;
+  } catch (cause) {
+    return cause instanceof ApiError;
+  }
 }
 
 // Clipboard pastes create fresh File objects, often all named image.png.
@@ -222,6 +237,11 @@ function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
     respondingAgent: config.agent,
     attention: false,
   };
+}
+function lostSendError(tab: ChatTab): string {
+  const queued = "It's back in the queue; send it again when ready.";
+  if (!tab.error) return `Your message didn't reach the agent. ${queued}`;
+  return tab.thread ? tab.error : `${tab.error} ${queued}`;
 }
 // Saved conversations reopen from history. Only keep closed tabs with local work.
 function releasable(tab: ChatTab): boolean {
@@ -1505,13 +1525,22 @@ function useChatStore(desktopViewport: boolean) {
       const signal = controller.signal;
       const owns = () => queueHolds.current.get(key) === controller;
       void (async () => {
+        let failures = 0;
         try {
           while (!signal.aborted && owns()) {
-            await waitToReconnect(1000, signal, wakeOnConnectivity);
+            await waitToReconnect(
+              failures ? reconnectDelay(failures) : 1000,
+              signal,
+              wakeOnConnectivity,
+            );
             if (signal.aborted || !owns()) return;
             const tab = find(key);
             if (!tab?.queueHeld || tab.queued.length === 0) return;
             if (tab.queuePaused || tab.streaming || tab.refreshing) continue;
+            if (tab.unsentId && !(await serverAnswers(signal))) {
+              failures++;
+              continue;
+            }
             const threadId = tab.thread?.id;
             if (threadId) {
               try {
@@ -1553,6 +1582,7 @@ function useChatStore(desktopViewport: boolean) {
       const { config, thread } = current;
       const pendingFiles = current.queuedFiles[userMessage.id] ?? [];
       let accepted = false;
+      let disconnected = false;
       update(key, (tab) => ({
         sendingQueued: userMessage,
         queued: tab.queued.filter((entry) => entry.id !== userMessage.id),
@@ -1568,79 +1598,84 @@ function useChatStore(desktopViewport: boolean) {
         respondingAgent: config.agent,
         turn: undefined,
       }));
+      const post = async (signal: AbortSignal): Promise<Response> => {
+        if ((await find(key)?.queueWrite) === false || scope !== queueScope())
+          throw new ApiError("Queue ownership changed. Reload before sending.", 409, null);
+        let workspace = current.workspace;
+        if (!thread && !workspace) {
+          const ssh = await api.ssh.get();
+          const last = current.projectId ? undefined : folderHistory(ssh.host).last;
+          workspace = { host: ssh.host, ...(last ? { cwd: last } : {}), worktree: false };
+        }
+        if (!thread && workspace?.cwd) rememberFolder(workspace.host ?? null, workspace.cwd);
+        const modes = permissionModes(
+          thread?.capabilities ??
+            (
+              await queryClient.fetchQuery({
+                queryKey: ["agent-capabilities", config.agent, thread?.id],
+                queryFn: () => api.chat.capabilities(config.agent, thread?.id),
+                staleTime: 30000,
+              })
+            ).capabilities,
+        );
+        const payload = {
+          ...(!thread && current.projectId ? { projectId: current.projectId } : {}),
+          messages: [{ role: "user", content: userMessage.content }],
+          clientMessageId: userMessage.id,
+          agent: config.agent,
+          providerId: config.providerId,
+          model: config.model,
+          agentOptions: config.agentOptions,
+          // An open conversation keeps its stored choice; only a new one adopts
+          // the composer value.
+          ...(thread
+            ? {}
+            : {
+                sendWhileRunning: config.sendWhileRunning,
+                ...(supportsSessionGoal(config.agent, undefined, workspace)
+                  ? { supervisor: config.supervisor, supervisorOptions: config.supervisorOptions }
+                  : {}),
+              }),
+          ...(config.permissionMode && modes.length
+            ? {
+                permissionMode: modes.includes(config.permissionMode)
+                  ? config.permissionMode
+                  : "default",
+              }
+            : {}),
+          ...(thread ? { threadId: thread.id } : { workspace }),
+          context: { source: "webchat", route: currentRoute() },
+        };
+        const files = current.queuedFiles[userMessage.id] ?? [];
+        let form: FormData | undefined;
+        if (files.length) {
+          form = new FormData();
+          form.set("payload", JSON.stringify(payload));
+          for (const file of files) form.append("files", file, file.name);
+        }
+        return fetch(`${getApiUrl()}/chat/${form ? "uploads" : "stream"}`, {
+          method: "POST",
+          headers: {
+            "X-Orc-Source": "ui",
+            ...(desktopBridge()?.preview ? { "X-Orc-Desktop-Client": desktopClientId() } : {}),
+            ...activeApiHeaders(),
+            ...(!form ? { "Content-Type": "application/json" } : {}),
+          },
+          credentials: "include",
+          body: form ?? JSON.stringify(payload),
+          signal,
+        });
+      };
       const followed = await follow(
         key,
-        async (signal) => {
-          if ((await find(key)?.queueWrite) === false || scope !== queueScope())
-            throw new ApiError("Queue ownership changed. Reload before sending.", 409, null);
-          let workspace = current.workspace;
-          if (!thread && !workspace) {
-            const ssh = await api.ssh.get();
-            const last = current.projectId ? undefined : folderHistory(ssh.host).last;
-            workspace = { host: ssh.host, ...(last ? { cwd: last } : {}), worktree: false };
-          }
-          if (!thread && workspace?.cwd) rememberFolder(workspace.host ?? null, workspace.cwd);
-          const modes = permissionModes(
-            thread?.capabilities ??
-              (
-                await queryClient.fetchQuery({
-                  queryKey: ["agent-capabilities", config.agent, thread?.id],
-                  queryFn: () => api.chat.capabilities(config.agent, thread?.id),
-                  staleTime: 30000,
-                })
-              ).capabilities,
-          );
-          const payload = {
-            ...(!thread && current.projectId ? { projectId: current.projectId } : {}),
-            messages: [{ role: "user", content: userMessage.content }],
-            clientMessageId: userMessage.id,
-            agent: config.agent,
-            providerId: config.providerId,
-            model: config.model,
-            agentOptions: config.agentOptions,
-            // An open conversation keeps its stored choice; only a new one adopts
-            // the composer value.
-            ...(thread
-              ? {}
-              : {
-                  sendWhileRunning: config.sendWhileRunning,
-                  ...(supportsSessionGoal(config.agent, undefined, workspace)
-                    ? { supervisor: config.supervisor, supervisorOptions: config.supervisorOptions }
-                    : {}),
-                }),
-            ...(config.permissionMode && modes.length
-              ? {
-                  permissionMode: modes.includes(config.permissionMode)
-                    ? config.permissionMode
-                    : "default",
-                }
-              : {}),
-            ...(thread ? { threadId: thread.id } : { workspace }),
-            context: { source: "webchat", route: currentRoute() },
-          };
-          const files = current.queuedFiles[userMessage.id] ?? [];
-          let form: FormData | undefined;
-          if (files.length) {
-            form = new FormData();
-            form.set("payload", JSON.stringify(payload));
-            for (const file of files) form.append("files", file, file.name);
-          }
-          return fetch(`${getApiUrl()}/chat/${form ? "uploads" : "stream"}`, {
-            method: "POST",
-            headers: {
-              "X-Orc-Source": "ui",
-              ...(desktopBridge()?.preview ? { "X-Orc-Desktop-Client": desktopClientId() } : {}),
-              ...activeApiHeaders(),
-              ...(!form ? { "Content-Type": "application/json" } : {}),
-            },
-            credentials: "include",
-            body: form ?? JSON.stringify(payload),
-            signal,
-          });
-        },
+        (signal) =>
+          post(signal).catch((cause) => {
+            disconnected = !(cause instanceof ApiError);
+            throw cause;
+          }),
         () => {
           accepted = true;
-          update(key, () => ({ sendingQueued: undefined }));
+          update(key, () => ({ sendingQueued: undefined, unsentId: undefined }));
         },
         thread ? undefined : { messageId: userMessage.id },
       );
@@ -1674,26 +1709,27 @@ function useChatStore(desktopViewport: boolean) {
             : !!after.error
           : !!after.error);
       if (lost) {
+        // The server drops a repeat of a message it already stored, so one resend is safe.
+        const resend = disconnected && after.unsentId !== userMessage.id;
         update(key, (tab) => ({
           sendingQueued: undefined,
           messages: tab.messages.filter((entry) => entry.id !== userMessage.id),
           queued: tab.queued.some((entry) => entry.id === userMessage.id)
             ? tab.queued
             : [userMessage, ...tab.queued],
-          queuePaused: true,
+          queuePaused: tab.queuePaused || !resend,
+          queueHeld: resend,
+          unsentId: disconnected ? userMessage.id : undefined,
           // A new chat keeps the server's rejection reason but never points at
           // Refresh, which is a no-op without a thread.
-          error: after.thread
-            ? (tab.error ??
-              "Your message didn't reach the agent. It's back in the queue; send it again when ready.")
-            : tab.error
-              ? `${tab.error} It's back in the queue; send it again when ready.`
-              : "Your message didn't reach the agent. It's back in the queue; send it again when ready.",
+          error: disconnected ? null : lostSendError(tab),
         }));
+        if (resend) releaseQueue(key);
         return;
       }
       update(key, (tab) => ({
         sendingQueued: undefined,
+        unsentId: undefined,
         queuedFiles: Object.fromEntries(
           Object.entries(tab.queuedFiles).filter(([id]) => id !== userMessage.id),
         ),
@@ -1869,6 +1905,7 @@ function useChatStore(desktopViewport: boolean) {
         queued: [entry, ...tab.queued.filter((item) => item.id !== id)],
         queuePaused: false,
         queueHeld: false,
+        unsentId: undefined,
         error: null,
       }));
       if (!tab.streaming || (await find(key)?.queueWrite) === false) return;
@@ -2556,6 +2593,7 @@ function useChatSurfaceController(
     setDraft,
     queued: tab.queued,
     queuePaused: tab.queuePaused,
+    unsent: hasUnsentMessage(tab),
     queueWarning: tab.queueWarning,
     queueSaving: tab.queueSaving,
     editingQueuedId: tab.editingQueuedId,

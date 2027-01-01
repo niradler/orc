@@ -781,3 +781,69 @@ test("a nested root wins without capturing sibling prefixes or explicit assignme
   expect(session("/code/apple")).toBe("root");
   expect(session("/code/app/src", "other")).toBe("other");
 });
+
+type Tab = Parameters<typeof chatHistoryList>[0][number];
+const openTab = (fields: Partial<Tab>): Tab =>
+  ({
+    key: "tab",
+    thread: { id: saved.id, title: saved.title, updatedAt: saved.updatedAt },
+    config: { agent: "codex" },
+    messages: [],
+    activity: [],
+    draft: "",
+    files: [],
+    queued: [],
+    permissions: [],
+    questions: [],
+    ...fields,
+  }) as unknown as Tab;
+const seenNothing = { since: 0, seen: {} };
+
+test("a chat that failed or was cut off stays Failed until its next turn", () => {
+  const state = (thread: object, native: LiveSession[] = [], tabs: Tab[] = []) => {
+    const [entry] = chatHistoryList(tabs, [{ ...saved, ...thread }], native, []);
+    return entry && historyEntryState(entry, seenNothing);
+  };
+  for (const outcome of ["failed", "interrupted"] as const) {
+    expect(state({ outcome })).toBe("failed");
+    expect(state({ outcome }, [live])).toBe("failed");
+    expect(state({ outcome }, [{ ...live, status: "running" }])).toBe("working");
+    expect(state({ outcome }, [], [openTab({})])).toBe("failed");
+  }
+  expect(state({ outcome: "failed" }, [], [openTab({ streaming: true })])).toBe("working");
+  const newer = { id: "m", role: "user" as const, content: "Again", timestamp: 2 };
+  expect(state({ outcome: "failed" }, [], [openTab({ messages: [newer] })])).not.toBe("failed");
+  expect(state({ running: true }, [], [openTab({})])).toBe("working");
+});
+
+test("an empty discovered session has no row until it has content", () => {
+  const pending = { ...live, name: "New session", transcript_pending: true };
+  const rows = (session: LiveSession, terminals: Terminal[] = []) =>
+    chatHistoryList([], [], [session], [], "", "all", terminals).length;
+  expect(rows(pending)).toBe(0);
+  expect(rows({ ...pending, name: null })).toBe(0);
+  expect(rows({ ...pending, name: "Fix the login page" })).toBe(1);
+  expect(rows({ ...pending, transcript_pending: false })).toBe(1);
+  expect(rows({ ...pending, status: "running" })).toBe(1);
+  expect(rows({ ...pending, waiting_for_human: true })).toBe(1);
+});
+
+test("a native session called New session never renames its chat", () => {
+  const native = { ...live, name: "New session", transcript_pending: true };
+  for (const tabs of [[], [openTab({})]])
+    expect(chatHistoryList(tabs, [saved], [native], []).map((entry) => entry.title)).toEqual([
+      saved.title,
+    ]);
+});
+
+test("a message the server never took shows Not sent, not Working or Failed", () => {
+  const message = { id: "m", role: "user" as const, content: "Hi", timestamp: 2 };
+  const state = (fields: Partial<Tab>) => {
+    const [entry] = chatHistoryList([openTab(fields)], [], [], []);
+    return entry && historyEntryState(entry, seenNothing);
+  };
+  expect(state({ streaming: true, reconnecting: true, sendingQueued: message })).toBe("not-sent");
+  expect(state({ queued: [message], unsentId: "m" })).toBe("not-sent");
+  expect(state({ streaming: true, reconnecting: true })).toBe("working");
+  expect(state({ streaming: true, sendingQueued: message, unsentId: "m" })).toBe("working");
+});

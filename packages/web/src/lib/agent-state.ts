@@ -5,6 +5,7 @@ import {
   CircleDashed,
   CircleHelp,
   CircleX,
+  CloudOff,
   LoaderCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -12,6 +13,7 @@ import type { LiveSession } from "@/api/client";
 
 export const AGENT_STATE_ORDER = [
   "needs-you",
+  "not-sent",
   "failed",
   "done",
   "working",
@@ -31,7 +33,18 @@ export const AGENT_STATES: Record<
     Icon: CircleAlert,
     tone: "text-warning",
   },
-  failed: { label: "Failed", help: "Stopped with an error", Icon: CircleX, tone: "text-error" },
+  "not-sent": {
+    label: "Not sent",
+    help: "Your message has not reached the agent yet",
+    Icon: CloudOff,
+    tone: "text-warning",
+  },
+  failed: {
+    label: "Failed",
+    help: "Stopped with an error or cut off by a restart",
+    Icon: CircleX,
+    tone: "text-error",
+  },
   done: {
     label: "Done",
     help: "Finished a turn you have not seen yet",

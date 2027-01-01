@@ -2579,6 +2579,10 @@ app.openapi(
                   title: z.string(),
                   updatedAt: z.number(),
                   running: z.boolean(),
+                  outcome: z
+                    .enum(["failed", "interrupted"])
+                    .optional()
+                    .openapi({ description: "How the last turn ended, when it did not finish" }),
                   assistantId: z.string().optional(),
                   workingChildren: z.number().int(),
                   waitingChildren: z.number().int(),
@@ -2602,6 +2606,7 @@ app.openapi(
     const { include_hidden } = c.req.valid("query");
     const threads = store().list();
     const hiddenIds = store().hiddenIds();
+    const outcomes = store().unfinishedOutcomes();
     const sourceIds = [
       ...new Set(threads.flatMap((thread) => (thread.sourceId ? [thread.sourceId] : []))),
     ];
@@ -2649,11 +2654,14 @@ app.openapi(
     return c.json({
       threads: visible.map(({ resumed, backend, assistantId, ...thread }) => {
         const count = counts.get(thread.id);
+        const running = !!threadRun(thread.id);
+        const outcome = running ? undefined : outcomes.get(thread.id);
         return {
           ...thread,
+          ...(outcome ? { outcome } : {}),
           ...(assistantId ? { assistantId } : {}),
           title: sourceTitle({ ...thread, resumed }) || thread.title,
-          running: !!threadRun(thread.id),
+          running,
           workingChildren: count?.working ?? 0,
           waitingChildren: count?.waiting ?? 0,
         };

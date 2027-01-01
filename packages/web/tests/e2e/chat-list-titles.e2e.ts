@@ -84,3 +84,30 @@ test("searching models with one named default leaves only the match", async ({ p
   await expect(rows).toHaveCount(1);
   await expect(rows).toHaveAttribute("data-testid", "chat-model-option-haiku");
 });
+
+test("a chat that failed stays Failed after a reload and keeps its title", async ({ page }) => {
+  await signIn(page);
+  const marker = tid("failed");
+  const id = await startChat(page, `Reply with exactly: ${marker}`);
+  await page.route(/\/api\/chat\/threads(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body: { threads: { id: string }[] } = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        threads: body.threads.map((thread) =>
+          thread.id === id ? { ...thread, outcome: "failed" } : thread,
+        ),
+      },
+    });
+  });
+  await page.goto("/chat?project=all&sessionList=show");
+  await openChatHistory(page, "recents");
+  const row = page.locator("[data-history-id]").filter({ hasText: marker });
+  await expect(row).toHaveAttribute("data-state", "failed");
+  await page.reload();
+  await openChatHistory(page, "recents");
+  await expect(row).toHaveAttribute("data-state", "failed");
+  await expect(row).toHaveCount(1);
+});

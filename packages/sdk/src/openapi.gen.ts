@@ -2582,6 +2582,11 @@ export interface paths {
                                 title: string;
                                 updatedAt: number;
                                 running: boolean;
+                                /**
+                                 * @description How the last turn ended, when it did not finish
+                                 * @enum {string}
+                                 */
+                                outcome?: "failed" | "interrupted";
                                 assistantId?: string;
                                 workingChildren: number;
                                 waitingChildren: number;

@@ -358,6 +358,7 @@ export function ChatPanel({
     setDraft,
     queued,
     queuePaused,
+    unsent,
     queueWarning,
     queueSaving,
     editingQueuedId,
@@ -1485,7 +1486,9 @@ export function ChatPanel({
                 data-testid="chat-reconnecting"
                 className="px-4 py-1 text-xs text-muted-foreground"
               >
-                Connection interrupted. Reconnecting…
+                {unsent
+                  ? "Your message is not sent yet. Reconnecting…"
+                  : "Connection interrupted. Reconnecting…"}
               </p>
             )}
             <div className={cn("relative flex min-h-0 flex-col", !hero && "flex-1")}>
@@ -1845,10 +1848,10 @@ export function ChatPanel({
                 </div>
               )}
             </div>
-            {(streaming || background.length > 0) && (
+            {((streaming && !unsent) || background.length > 0) && (
               <ChatWorkStatus
                 agent={streamingAgent}
-                streaming={streaming}
+                streaming={streaming && !unsent}
                 startedAt={turn?.startedAt}
                 activity={activity}
                 items={background}
@@ -2010,6 +2013,7 @@ export function ChatPanel({
                   ) : (
                     <span role="status" data-testid="chat-pending-count">
                       {queued.length + answers.length + queuedSessionMessages.length} pending
+                      {unsent ? " · Not sent" : ""}
                       {queuePaused ? " · Paused" : ""}
                     </span>
                   )}
