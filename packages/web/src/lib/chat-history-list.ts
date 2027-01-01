@@ -31,6 +31,8 @@ type HistorySource =
   | { kind: "native"; session: LiveSession }
   | { kind: "archive"; session: ArchiveSession }
   | { kind: "terminal"; terminal: Terminal };
+/** A failure the row reports, with the keys that mark it seen. */
+type SessionFailure = { at: number; seenKeys: string[] };
 export type ChatHistoryEntry = HistorySource & {
   id: string;
   title: string;
@@ -45,6 +47,9 @@ export type ChatHistoryEntry = HistorySource & {
   searchHit?: boolean;
   children?: ChatHistoryEntry[];
   durableActivityAt?: number;
+  failure?: SessionFailure;
+  /** Failures of started sessions and subagents that this session has not moved past. */
+  childFailures?: SessionFailure[];
   automatic?: boolean;
   spawned?: boolean;
   subagents?: number;
@@ -165,6 +170,9 @@ export function nativeHistoryEntry(session: LiveSession): ChatHistoryEntry {
   };
 }
 
+// An agent can still write to its session file just after ORC saves the failed turn.
+const OWN_TURN_TAIL_MS = 5_000;
+
 /** A conversation's date, not its selected/open state, determines its position. */
 export function chatHistoryList(
   tabs: readonly ChatTab[],
@@ -186,6 +194,12 @@ export function chatHistoryList(
   const contentMatches = new Set<string>();
   const liveEntries = new Map<string, ChatHistoryEntry>();
   const chatEntries = new Map<string, ChatHistoryEntry>();
+  const savedFailures = new Map<ChatHistoryEntry, number>();
+  const observeSaved = (entry: ChatHistoryEntry, thread: SavedChat) => {
+    const state = savedState(thread);
+    if (state === "failed") savedFailures.set(entry, timestamp(thread.updatedAt));
+    else observe(entry, state);
+  };
   const savedById = new Map(saved.map((thread) => [thread.id, thread]));
   for (const tab of tabs) {
     if (
@@ -260,7 +274,7 @@ export function chatHistoryList(
       const streaming = tab.kind === "local" && tab.tab.streaming;
       // A newer local message means the saved outcome belongs to an earlier turn.
       const settled = !streaming && timestamp(thread.updatedAt) >= tab.updatedAt;
-      if (thread.running || settled) observe(tab, savedState(thread));
+      if (thread.running || settled) observeSaved(tab, thread);
       if (thread.title) tab.title = thread.title;
       keywords.set(tab.id, `${keywords.get(tab.id) ?? ""} ${thread.title}`);
       continue;
@@ -271,7 +285,7 @@ export function chatHistoryList(
     if (existing) {
       chatEntries.set(thread.id, existing);
       if (thread.running || timestamp(thread.updatedAt) >= existing.updatedAt)
-        observe(existing, savedState(thread));
+        observeSaved(existing, thread);
       existing.updatedAt = Math.max(existing.updatedAt, timestamp(thread.updatedAt));
       keywords.set(
         existing.id,
@@ -288,9 +302,9 @@ export function chatHistoryList(
       seenKeys: [`chat:${thread.id}`],
       title: thread.title,
       updatedAt: timestamp(thread.updatedAt),
-      observedState: savedState(thread),
       projectId: thread.projectId,
     };
+    observeSaved(entry, thread);
     entries.push(entry);
     chatEntries.set(thread.id, entry);
     keywords.set(entry.id, `${thread.title} ${thread.agent ?? ""}`);
@@ -328,10 +342,14 @@ export function chatHistoryList(
     if (hit.matched?.length) entry.matched = hit.matched;
     if (hit.matched?.length) contentMatches.add(entry.id);
     const state = liveSessionState(session);
-    // A turn running in the agent's own CLI replaces the saved chat's last outcome.
-    if (entry.kind === "saved" && entry.observedState === "failed" && state === "working")
-      entry.observedState = state;
-    else observe(entry, state);
+    // Work in the agent's own CLI replaces the saved chat's last outcome.
+    const failedAt = savedFailures.get(entry);
+    if (
+      failedAt !== undefined &&
+      (state === "working" || timestamp(session.last_activity_at) > failedAt + OWN_TURN_TAIL_MS)
+    )
+      savedFailures.delete(entry);
+    observe(entry, state);
     keywords.set(
       entry.id,
       `${keywords.get(entry.id) ?? entry.title} ${session.name ?? ""} ${session.agent} ${session.cwd ?? ""}`,
@@ -395,15 +413,23 @@ export function chatHistoryList(
       entry.kind === "native" && entry.session.transcript_pending
         ? (entry.durableActivityAt ?? 0)
         : entry.updatedAt;
+    const ownActivityAt = entry.updatedAt;
+    const savedFailureAt = savedFailures.get(entry);
+    if (savedFailureAt !== undefined) observe(entry, "failed");
+    if (savedFailureAt !== undefined || entry.observedState === "failed")
+      entry.failure = { at: savedFailureAt ?? ownActivityAt, seenKeys: [...entry.seenKeys] };
     if (!entry.children) return;
     for (const child of entry.children) rollup(child);
     entry.children.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
     const busy = rollupState(
       entry.children.map((child) =>
-        child.observedState === "failed" ? "needs-you" : child.observedState,
+        child.observedState === "failed" ? null : child.observedState,
       ),
     );
     if (busy) observe(entry, busy);
+    entry.childFailures = entry.children
+      .flatMap((child) => [child.failure ?? [], child.childFailures ?? []].flat())
+      .filter((failure) => failure.at >= ownActivityAt);
     entry.updatedAt = Math.max(entry.updatedAt, ...entry.children.map((child) => child.updatedAt));
     entry.durableActivityAt = Math.max(
       entry.durableActivityAt,
@@ -613,13 +639,34 @@ export function historyEntryState(
         : entry.kind === "terminal"
           ? "unknown"
           : "ended";
-  const state = entry.observedState ? moreUrgent(own, entry.observedState) : own;
+  let state = entry.observedState ? moreUrgent(own, entry.observedState) : own;
+  if (entry.childFailures?.some((failure) => isUnseen(failure, seen)))
+    state = moreUrgent(state, "needs-you");
   if (selected || entry.kind === "terminal" || entry.id.startsWith("draft:")) return state;
   return unseenState(
     state,
     entry.durableActivityAt ?? entry.updatedAt,
     lastSeen(seen, entry.seenKeys),
   );
+}
+
+const isUnseen = (failure: SessionFailure, seen: SeenRecord): boolean =>
+  failure.at > lastSeen(seen, failure.seenKeys);
+
+/** The state used by filters, counts and group order: a failure the user has seen no longer counts. */
+export function countedState(
+  entry: ChatHistoryEntry,
+  state: AgentState,
+  seen: SeenRecord,
+  selected = false,
+): AgentState {
+  if (state !== "failed") return state;
+  const unseen =
+    (entry.kind === "local" && !!entry.tab.error && entry.tab.attention) ||
+    [entry.failure ?? [], entry.childFailures ?? []]
+      .flat()
+      .some((failure) => isUnseen(failure, seen));
+  return unseen && !selected ? state : "idle";
 }
 
 export function entryCwd(entry: ChatHistoryEntry): string | null {

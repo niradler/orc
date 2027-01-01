@@ -1038,9 +1038,9 @@ function useChatStore(desktopViewport: boolean) {
           } catch (cause) {
             if (!current() || stream.controller.signal.aborted) return true;
             const threadId = find(key)?.thread?.id;
+            const existingMessage =
+              cause instanceof ApiError && cause.code === "CHAT_MESSAGE_EXISTS";
             if (!threadId) {
-              const existingMessage =
-                cause instanceof ApiError && cause.code === "CHAT_MESSAGE_EXISTS";
               if (!recover || (cause instanceof ApiError && cause.status < 500 && !existingMessage))
                 throw cause;
               const slowFailure =
@@ -1091,7 +1091,8 @@ function useChatStore(desktopViewport: boolean) {
                 });
               continue;
             }
-            if (cause instanceof ApiError && cause.status < 500) throw cause;
+            if (existingMessage) onOpen?.();
+            else if (cause instanceof ApiError && cause.status < 500) throw cause;
             retried = true;
             failures++;
             update(key, () => ({ reconnecting: true }));

@@ -19,6 +19,7 @@ import { type AgentState, moreUrgent } from "@/lib/agent-state";
 import {
   type ChatHistoryEntry,
   chatHistoryList,
+  countedState,
   entryAgent,
   folderLabels,
   folderLocation,
@@ -453,10 +454,19 @@ export function useSessionHistory({
       return [entry.id, hasPendingRequest(entry) ? moreUrgent(base, "needs-you") : base] as const;
     }),
   );
+  const countedStates = new Map(
+    scopedEntries
+      .flatMap(withDescendants)
+      .map((entry) => [
+        entry.id,
+        countedState(entry, states.get(entry.id) ?? "idle", seen, isSelected(entry)),
+      ]),
+  );
+  const countedStateOf = (entry: ChatHistoryEntry): AgentState =>
+    countedStates.get(entry.id) ?? "idle";
   const query = section === "projects" ? search.trim().toLowerCase() : "";
   const matchesStatus = (entry: ChatHistoryEntry) =>
-    matchesFilter(states.get(entry.id) ?? "idle", filter) ||
-    withDescendants(entry).some(isSelected);
+    matchesFilter(countedStateOf(entry), filter) || withDescendants(entry).some(isSelected);
   // Group name hits must contribute to status totals before applying the chosen filter.
   const listed = query ? orderedEntries : orderedEntries.filter(matchesStatus);
   const byId = new Map(
@@ -560,7 +570,7 @@ export function useSessionHistory({
       group.rows = group.rows.filter((row) => {
         if (!nameHit && !agentFilter && !withDescendants(row).some((item) => item.searchHit))
           return false;
-        const state = states.get(row.id) ?? "idle";
+        const state = countedStateOf(row);
         matchingStates.push(state);
         return matchesFilter(state, filter);
       });
@@ -570,7 +580,7 @@ export function useSessionHistory({
       continue;
     }
     for (const row of group.rows) {
-      const state = states.get(row.id) ?? "idle";
+      const state = countedStateOf(row);
       const selected = withDescendants(row).some(isSelected);
       if (selected) {
         activeGroup = group.key;
@@ -862,10 +872,11 @@ export function useSessionHistory({
     refreshSessions,
     filter,
     setFilter,
-    counts: filterCounts(query ? matchingStates : scopedEntries.map(stateOf)),
+    counts: filterCounts(query ? matchingStates : scopedEntries.map(countedStateOf)),
     entries,
     states,
     stateOf,
+    countedStateOf,
     isSelected,
     stable: {
       ...stable,

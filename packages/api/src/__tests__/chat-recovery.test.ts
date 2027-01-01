@@ -53,15 +53,19 @@ const deadLease: ChatTurnLease = {
 };
 
 test.each([
-  ["user turn", deadLease, undefined],
-  ["idle compaction", { ...deadLease, automation: "idle_compaction" }, {}],
-] as const)("an abandoned %s becomes interrupted exactly once", async (_, lease, compaction) => {
+  ["user turn", deadLease, undefined, "interrupted"],
+  ["idle compaction", { ...deadLease, automation: "idle_compaction" }, {}, "stopped"],
+] as const)("an abandoned %s is recorded exactly once", async (_, lease, compaction, status) => {
   const { db, id } = seed(lease);
   const first = await reconcileChatTurnLeases({ db, now: 5_000 });
   expect(first).toMatchObject({ scanned: 1, interrupted: 1, live: 0 });
 
   const thread = new ChatStore(db).get(id);
-  expect(thread?.turn?.status).toBe("interrupted");
+  expect(thread?.turn?.status).toBe(status);
+  expect(thread?.updatedAt).toBe(status === "interrupted" ? 5_000 : 1);
+  expect(new ChatStore(db).unfinishedOutcomes().get(id)).toBe(
+    status === "interrupted" ? "interrupted" : undefined,
+  );
   expect(thread?.runtimeId).toBe("ses_native");
   const note = thread?.messages.at(-1);
   expect(note?.turn?.outcome).toBe("interrupted");
@@ -128,6 +132,8 @@ test("restart reports lost work after a completed reply once and leaves settled 
       const thread = new ChatStore(db).get(id);
       expect(thread?.lostBackgroundWork?.items ?? []).toEqual(backgroundTasks);
       expect(thread?.messages).toHaveLength(count);
+      expect(thread?.turn?.status).toBe("completed");
+      expect(new ChatStore(db).unfinishedOutcomes().size).toBe(0);
       expect((await reconcileChatTurnLeases({ db, now: 6000 })).interrupted).toBe(0);
     } finally {
       db.close();

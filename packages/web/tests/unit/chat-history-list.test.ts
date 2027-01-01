@@ -3,6 +3,7 @@ import type { ArchiveSession } from "@orcai/core/session-archive";
 import type { LiveSession, Terminal } from "../../src/api/client";
 import {
   chatHistoryList,
+  countedState,
   folderLabels,
   folderLocation,
   folderProjectName,
@@ -14,6 +15,8 @@ import {
   sessionModelName,
   withDescendants,
 } from "../../src/lib/chat-history-list";
+import { filterCounts } from "../../src/lib/session-filter";
+import type { SeenRecord } from "../../src/lib/session-seen";
 
 const saved = {
   id: "90000000-0000-4000-8000-000000000001",
@@ -380,7 +383,9 @@ test("a failed grandchild subagent marks the top session Needs you", () => {
   };
   const entries = chatHistoryList([], [], [grandchild, child, parent], [], "", "all");
   expect(entries.map((entry) => entry.id)).toEqual(["native:parent"]);
-  expect(entries[0]?.observedState).toBe("needs-you");
+  const state = (entry: (typeof entries)[number] | undefined) =>
+    entry && historyEntryState(entry, { since: 0, seen: {} }, false);
+  expect(state(entries[0])).toBe("needs-you");
   const healthy = chatHistoryList(
     [],
     [],
@@ -912,7 +917,12 @@ const seenNothing = { since: 0, seen: {} };
 
 test("a chat that failed or was cut off stays Failed until its next turn", () => {
   const state = (thread: object, native: LiveSession[] = [], tabs: Tab[] = []) => {
-    const [entry] = chatHistoryList(tabs, [{ ...saved, ...thread }], native, []);
+    const [entry] = chatHistoryList(
+      tabs,
+      [{ ...saved, updatedAt: Date.parse("2026-10-30T00:00:00Z"), ...thread }],
+      native,
+      [],
+    );
     return entry && historyEntryState(entry, seenNothing);
   };
   for (const outcome of ["failed", "interrupted"] as const) {
@@ -922,9 +932,84 @@ test("a chat that failed or was cut off stays Failed until its next turn", () =>
     expect(state({ outcome }, [], [openTab({})])).toBe("failed");
   }
   expect(state({ outcome: "failed" }, [], [openTab({ streaming: true })])).toBe("working");
-  const newer = { id: "m", role: "user" as const, content: "Again", timestamp: 2 };
+  const newer = { id: "m", role: "user" as const, content: "Again", timestamp: Date.now() };
   expect(state({ outcome: "failed" }, [], [openTab({ messages: [newer] })])).not.toBe("failed");
   expect(state({ running: true }, [], [openTab({})])).toBe("working");
+});
+
+const at = (minute: number) => Date.parse("2026-10-30T00:00:00Z") + minute * 60_000;
+const counted = (entry: ReturnType<typeof chatHistoryList>[number], seen: SeenRecord) =>
+  countedState(entry, historyEntryState(entry, seen), seen);
+
+test("work finished in the agent's own CLI replaces an older failure, in a saved row and an open tab", () => {
+  const thread = { ...saved, updatedAt: at(0), outcome: "failed" as const };
+  const session = (status: LiveSession["status"], time: number): LiveSession => ({
+    ...live,
+    status,
+    last_activity_at: new Date(time).toISOString(),
+  });
+  for (const tabs of [[], [openTab({})]]) {
+    const state = (native: LiveSession) => {
+      const [entry] = chatHistoryList(tabs, [thread], [native], []);
+      return entry && historyEntryState(entry, { since: at(60), seen: {} });
+    };
+    expect(state(session("running", at(5)))).toBe("working");
+    expect(state(session("idle", at(5)))).toBe("idle");
+    expect(state(session("stopped", at(5)))).toBe("idle");
+    expect(state(session("idle", at(-5)))).toBe("failed");
+    // The failed turn's own last write can land just after the save.
+    expect(state(session("idle", at(0) + 1_000))).toBe("failed");
+  }
+});
+
+test("a child's failure stops marking its parent once the parent carried on or the failure was seen", () => {
+  const parent = { ...saved, id: "parent", runtimeId: "p", sourceId: "p", updatedAt: at(0) };
+  const child = {
+    ...saved,
+    id: "child",
+    runtimeId: "c",
+    sourceId: "c",
+    spawnedFrom: "parent",
+    updatedAt: at(1),
+    outcome: "failed" as const,
+  };
+  const state = (parentAt: number, seen: SeenRecord = { since: 0, seen: {} }) => {
+    const [entry] = chatHistoryList([], [{ ...parent, updatedAt: parentAt }, child], [], []);
+    return entry && historyEntryState(entry, seen);
+  };
+  expect(state(at(0))).toBe("needs-you");
+  expect(state(at(2))).toBe("done");
+  expect(state(at(2), { since: at(3), seen: {} })).toBe("idle");
+  expect(state(at(0), { since: 0, seen: { "chat:child": at(2) } })).not.toBe("needs-you");
+  expect(state(at(0), { since: at(2), seen: {} })).toBe("idle");
+});
+
+test("a failure counts as Needs you until it is opened, and keeps its Failed icon", () => {
+  const [entry] = chatHistoryList(
+    [],
+    [{ ...saved, updatedAt: at(0), outcome: "interrupted" as const }],
+    [],
+    [],
+  );
+  if (!entry) throw new Error("Missing row");
+  const needsYou = (seen: SeenRecord) => {
+    expect(historyEntryState(entry, seen)).toBe("failed");
+    return filterCounts([counted(entry, seen)])["needs-you"];
+  };
+  expect(needsYou({ since: at(-1), seen: {} })).toBe(1);
+  expect(needsYou({ since: at(-1), seen: { [entry.id]: at(1) } })).toBe(0);
+  expect(needsYou({ since: at(1), seen: {} })).toBe(0);
+  const seen = { since: at(-1), seen: {} };
+  expect(countedState(entry, historyEntryState(entry, seen, true), seen, true)).toBe("idle");
+});
+
+test("an error in an open chat counts until its tab is viewed", () => {
+  const needsYou = (attention: boolean) => {
+    const [entry] = chatHistoryList([openTab({ error: "Boom", attention })], [], [], []);
+    return entry && filterCounts([counted(entry, seenNothing)])["needs-you"];
+  };
+  expect(needsYou(true)).toBe(1);
+  expect(needsYou(false)).toBe(0);
 });
 
 test("an empty discovered session has no row until it has content", () => {
@@ -966,6 +1051,7 @@ test("a failed shell run from another project marks its starter only where it is
     ...saved,
     title: "Run",
     runtimeId: run.session_id ?? "",
+    updatedAt: Date.parse("2026-10-30T00:01:00Z"),
     outcome: "failed" as const,
   };
   const root = nativeRun("starter", "shop");

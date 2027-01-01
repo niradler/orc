@@ -4550,7 +4550,7 @@ async function beginTurn(
       );
   }
   if (setup.messageId && thread.messages.some((message) => message.id === setup.messageId))
-    throw new ConflictError("This message was already sent.");
+    throw new ConflictError("This message was already sent.", "CHAT_MESSAGE_EXISTS");
   if (
     JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length >
     MAX_CHAT_HISTORY_CHARS
@@ -4802,7 +4802,9 @@ async function beginTurn(
   // compare-and-set against exactly this value, so a competing request that
   // lands first wins and this one starts no turn. A lease still recorded as
   // `running` here is a leftover the busy check found no live owner for.
-  const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
+  const inheritedTasks = new Set(
+    (thread.turn?.backgroundTasks ?? thread.lostBackgroundWork?.items)?.map((item) => item.id),
+  );
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
   const notifyUser =
