@@ -5,6 +5,7 @@ import { API_SECRET } from "./_helpers";
 
 type SessionState = {
   changed: boolean;
+  recoveredMark?: string;
   running: boolean;
   queued: { id: string; title: string }[];
   live: {
@@ -96,6 +97,9 @@ async function openPushedChat(
   await waitHistoryClosed(page);
   return {
     rebuilt: () => rebuilt,
+    updateThread: (update: (current: ChatThread) => ChatThread) => {
+      thread = update(thread);
+    },
     async pushSessions() {
       await expect.poll(() => streams.length).toBeGreaterThan(0);
       const route = streams.pop() as Route;
@@ -185,9 +189,11 @@ for (const width of [1440, 390]) {
       (thread) => reply(`Agent step ${++turn}`)(thread),
       width,
     );
+    const placeholder =
+      width === 390 ? "Ask anything" : "Ask anything. / for commands, @ for files";
     const input = page.getByTestId("chat-input");
     const send = page.getByTestId("chat-send-button");
-    await expect(input).toHaveAttribute("placeholder", "Ask anything. / for commands, @ for files");
+    await expect(input).toHaveAttribute("placeholder", placeholder);
     await expect(page.getByTestId("chat-agent-running")).toHaveText(
       "Running in another agent · messages queue",
     );
@@ -246,7 +252,7 @@ for (const width of [1440, 390]) {
     state.live = { id: "live-1", agent: "claude", status: "idle" };
     await chat.pushSessions();
     await expect(page.getByTestId("chat-agent-running")).toHaveCount(0);
-    await expect(input).toHaveAttribute("placeholder", "Ask anything. / for commands, @ for files");
+    await expect(input).toHaveAttribute("placeholder", placeholder);
     await expect(send).toHaveAccessibleName("Send message");
   });
 }
@@ -326,4 +332,23 @@ test("an agent without a delivery hook blocks sending while it runs", async ({ p
   await chat.pushSessions();
   await expect(send).toBeEnabled();
   await expect(input).toHaveValue("Can I interrupt?");
+});
+
+test("an open chat shows output recovered after ORC restarts", async ({ page }) => {
+  const state: SessionState = { changed: false, running: false, queued: [], live: null };
+  const chat = await openPushedChat(page, "claude", state, (thread) => thread);
+  await expect(page.getByText("Check positions")).toBeVisible();
+  await expect(page.getByText("Recovered answer")).toHaveCount(0);
+  chat.updateThread((thread) => ({
+    ...thread,
+    transcriptMark: "recovered-1",
+    messages: [
+      ...thread.messages,
+      { id: "m2", role: "assistant", content: "Recovered answer", timestamp: Date.now() },
+    ],
+  }));
+  state.recoveredMark = "recovered-1";
+  await chat.pushSessions();
+  await expect(page.getByTestId("chat-messages").getByText("Recovered answer")).toBeVisible();
+  expect(chat.rebuilt()).toBe(0);
 });

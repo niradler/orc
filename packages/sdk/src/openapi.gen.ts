@@ -1590,6 +1590,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -1634,6 +1636,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -2470,6 +2478,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -2514,6 +2524,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -3117,6 +3133,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3161,6 +3179,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -3698,6 +3722,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3742,6 +3768,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -4331,6 +4363,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -4375,6 +4409,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -4971,6 +5011,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5015,6 +5057,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -5558,6 +5606,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5602,6 +5652,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -5650,6 +5706,7 @@ export interface paths {
                         "application/json": {
                             title: string;
                             changed: boolean;
+                            recoveredMark?: string;
                             running: boolean;
                             /** Format: uuid */
                             idleCompactionRunId?: string;
@@ -6460,6 +6517,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -6504,6 +6563,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -7136,6 +7201,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -7180,6 +7247,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -7933,6 +8006,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -7977,6 +8052,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -8569,6 +8650,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -8613,6 +8696,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -16389,6 +16478,23 @@ export interface paths {
                             capabilities: {
                                 [key: string]: boolean;
                             };
+                            reading: {
+                                chat_label: string;
+                                chat_placeholder: string;
+                                chat_help: string;
+                                /** @description What agents can read when everything is allowed. */
+                                everything: string;
+                                read: {
+                                    available: boolean;
+                                    /** @description How to use it, or why this provider cannot do it. */
+                                    note: string;
+                                };
+                                search: {
+                                    available: boolean;
+                                    /** @description How to use it, or why this provider cannot do it. */
+                                    note: string;
+                                };
+                            };
                             setup: string[];
                         }[];
                     };
@@ -17072,6 +17178,83 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channels/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read or search messages in the conversations this connection lets agents read */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri
+                         * @description Provider message, thread or channel link.
+                         */
+                        link?: string;
+                        /** @description Conversation to read. */
+                        chat_id?: string;
+                        /** @description Thread to read inside chat_id. */
+                        thread_id?: string;
+                        /** @description Search instead of reading. channel_list shows each provider's search syntax. */
+                        query?: string;
+                        /** @default 30 */
+                        limit?: number;
+                        /** @description next_cursor from the previous page. */
+                        cursor?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Channel result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            messages: {
+                                id: string;
+                                /** @description What the message is, such as issue or review. */
+                                kind?: string;
+                                title?: string;
+                                state?: string;
+                                chat_id: string;
+                                chat_name?: string;
+                                thread_id?: string;
+                                sender: string;
+                                sender_name?: string;
+                                time: string;
+                                text: string;
+                                files?: string[];
+                                reply_count?: number;
+                                link?: string;
+                            }[];
+                            next_cursor: string | null;
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -25009,6 +25192,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -25053,6 +25238,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -25627,6 +25818,8 @@ export interface paths {
                                 origin?: "human" | "session" | "spawn" | "system";
                                 originSessionId?: string;
                                 originRequestIds?: string[];
+                                continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -25671,6 +25864,12 @@ export interface paths {
                                 prompt?: string;
                                 cancelled?: boolean;
                                 startError?: string;
+                            };
+                            heldResult?: {
+                                eventId: string;
+                                requestIds: string[];
+                                messageId?: string;
+                                human: boolean;
                             };
                             issueOrigin?: string;
                             issueStart?: {
@@ -35628,7 +35827,7 @@ export interface paths {
                         title?: string;
                         notify?: boolean | ("auto" | "all" | "final" | "none");
                         /**
-                         * @description Allow instructions for a separate requested summary. Set false for human-only replies. Automatic forwarding follows notify independently.
+                         * @description Tell the child to send its result back. Set false when only a human should read its replies. notify decides separately whether ORC reports how the child ended.
                          * @default true
                          */
                         report_to_parent?: boolean;

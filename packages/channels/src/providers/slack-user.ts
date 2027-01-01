@@ -5,6 +5,7 @@ import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
 import { ORC_PREFIX, slack, slackSection } from "./slack.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
+import { slackReading } from "./slack-read.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
 const USER_SUBTYPES = new Set(["file_share", "thread_broadcast", "reply_broadcast", "me_message"]);
@@ -108,6 +109,14 @@ export function slackUserInbound(
   };
 }
 
+function slackSession(credentials: Record<string, string>): { token: string; cookie: string } {
+  const token = credentials.token?.trim();
+  const cookie = credentials.cookie?.trim().replace(/^d=/, "");
+  if (!token) throw new ValidationError("Missing Slack user token (xoxc)");
+  if (!cookie) throw new ValidationError("Missing Slack session cookie (d)");
+  return { token, cookie };
+}
+
 export const slackUser: ChannelProvider = {
   info: {
     id: "slack-user",
@@ -134,6 +143,13 @@ export const slackUser: ChannelProvider = {
       "Pair from your own Slack DM, add a route, then type a trigger keyword (default @orc) in any thread.",
     ],
   },
+  reading: slackReading(
+    "every channel, group and direct message your Slack user can open",
+    (credentials) => {
+      const { token, cookie } = slackSession(credentials);
+      return { Authorization: `Bearer ${token}`, Cookie: `d=${cookie}` };
+    },
+  ),
   accountKey: "token",
   replyControls: false,
   render: (message) => slack.render(message),
@@ -154,10 +170,7 @@ export const slackUser: ChannelProvider = {
   },
   pairing: (identity, token) => slack.pairing(identity, token),
   transport(connection, credentials) {
-    const token = credentials.token?.trim();
-    const cookie = credentials.cookie?.trim().replace(/^d=/, "");
-    if (!token) throw new ValidationError("Missing Slack user token (xoxc)");
-    if (!cookie) throw new ValidationError("Missing Slack session cookie (d)");
+    const { token, cookie } = slackSession(credentials);
     const configured = connection.config.transport ?? "auto";
     if (typeof configured !== "string" || !TRANSPORTS.includes(configured))
       throw new ValidationError("config.transport must be auto, rtm or gateway");

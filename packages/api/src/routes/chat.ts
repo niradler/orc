@@ -70,7 +70,6 @@ import {
   isSessionGoalCommand,
   nativeChatAgent,
   nativeChatResumeUnavailableReason,
-  ownsChatActivity,
   supportsSessionGoal,
 } from "@orcai/core/chat";
 import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
@@ -142,6 +141,7 @@ import {
   SESSION_SPAWN_HOURLY_LIMIT,
   type SessionDelivery,
   type SessionMessageSender,
+  type SessionNoticeOutcome,
   type SessionSpawn,
   type SessionStatus,
   type SessionTurnOrigin,
@@ -166,6 +166,16 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { heartbeatJob, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import {
+  adoptRecoveredReply,
+  type CatchUpOptions,
+  catchUpInterruptedTurns,
+  catchUpThread,
+  isCatchingUp,
+  type NativeTranscriptReader,
+  recoveredMark,
+} from "../chat-restart-output.js";
+import { applySegmentEvent, type SealedSegment, TurnJournal } from "../chat-turn-journal.js";
 import { searchCheckoutFiles } from "../git/files.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
@@ -217,13 +227,17 @@ import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
 import { initialChatTitle } from "../sessions/chat-title.js";
 import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
+import {
+  continuesPrivateWork,
+  reportWaitingChild,
+  saveChildOutcome,
+} from "../sessions/child-results.js";
 import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
   childWorkCounts,
   childWorkCountsMany,
   lastReply,
-  notifySpawner,
   requireAncestor,
   sessionRelationship,
   spawnChain,
@@ -343,7 +357,6 @@ interface ChatRun {
   /** Freeze the prose streamed so far as its own assistant message, before `beforeId`. */
   sealAssistant?: (beforeId?: string) => ChatMessage | undefined;
   /** Undo a seal whose human message was refused, when no later interjection owns it. */
-  checkpoint?: () => void;
   unsealAssistant?: (sealed: ChatMessage, beforeId: string) => void;
   settleHeld?: () => Promise<void>;
 }
@@ -518,11 +531,14 @@ function handleIdleResidentExit(threadId: string, info: AgentUnexpectedExit): vo
     }
     thread.updatedAt = now;
     try {
-      store().save(thread);
+      if (thread.heldResult) store().save(thread);
+      else
+        saveChildOutcome(thread, { id: `exit-${now}`, outcome: "interrupted" }, () =>
+          store().save(thread),
+        );
     } catch (error) {
       logger.warn("Could not save unexpected resident exit state", { threadId, error });
     }
-    notifySpawner(thread, `exit-${now}`, "interrupted");
     changes.publish("sessions");
   }
 }
@@ -2298,24 +2314,42 @@ async function captureTurnUsage(
   }
 }
 
-async function importTranscript(thread: ChatThread, source: NativeSource): Promise<boolean> {
+async function readTranscriptTurns(
+  thread: ChatThread,
+  source: NativeSource,
+  options?: { fullText?: boolean },
+) {
+  const path = source.transcript_path;
   const runtime = hostRuntime(execHostFor(thread.host));
-  if (!source.transcript_path || !(await runtime.isFile(source.transcript_path))) return false;
-  const mark = await transcriptMark(thread, source);
+  if (!path || !(await runtime.isFile(path))) return null;
   const externalId = source.runtime_session_id ?? null;
-  const bytes = await loadTranscriptBytes(
-    runtime,
-    source.backend,
-    source.transcript_path,
-    externalId,
+  const bytes = await loadTranscriptBytes(runtime, source.backend, path, externalId);
+  const cacheKey = transcriptCacheKey(thread.host ?? "local", source.backend, path, externalId);
+  return parseTranscriptBytes(bytes, source.backend, cacheKey, options);
+}
+
+const nativeTranscript: NativeTranscriptReader = {
+  readMark: (thread) => transcriptMark(thread),
+  readTurns: async (thread) => {
+    const source = await nativeSource(thread);
+    return source ? readTranscriptTurns(thread, source, { fullText: true }) : null;
+  },
+};
+
+/** Imports what agents wrote after the previous daemon died mid-turn. */
+export function recoverInterruptedOutput(options?: CatchUpOptions): Promise<void> {
+  return catchUpInterruptedTurns(
+    store(),
+    nativeTranscript,
+    () => changes.publish("session-activity"),
+    options,
   );
-  const cacheKey = transcriptCacheKey(
-    thread.host ?? "local",
-    source.backend,
-    source.transcript_path,
-    externalId,
-  );
-  const turns = await parseTranscriptBytes(bytes, source.backend, cacheKey);
+}
+
+async function importTranscript(thread: ChatThread, source: NativeSource): Promise<boolean> {
+  const mark = await transcriptMark(thread, source);
+  const turns = await readTranscriptTurns(thread, source);
+  if (!turns) return false;
   const recent = turns.slice(-CHAT_HISTORY_PAGE_SIZE);
   const observedFromTranscript = [...recent]
     .reverse()
@@ -2923,6 +2957,7 @@ app.openapi(
             schema: z.object({
               title: z.string(),
               changed: z.boolean(),
+              recoveredMark: z.string().optional(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
               backgroundRunId: z.uuid().optional(),
@@ -2960,7 +2995,7 @@ app.openapi(
     const thread = requireThread(c.req.valid("param").id);
     const running = !!threadRun(thread.id);
     let changed = false;
-    if (!running && thread.runtimeId) {
+    if (!running && thread.runtimeId && !isCatchingUp(thread.id)) {
       const mark = await transcriptMark(thread);
       const latest = requireThread(thread.id);
       if (mark && !latest.transcriptMark && !threadRun(thread.id)) {
@@ -2985,10 +3020,12 @@ app.openapi(
         : source && !running
           ? await settleStaleRun(source)
           : source?.status;
+    const recovered = recoveredMark(thread);
     const childWork = childWorkCounts(thread.id);
     return c.json({
       title: thread.title,
       changed,
+      ...(recovered ? { recoveredMark: recovered } : {}),
       running,
       ...(thread.turn?.automation === "idle_compaction"
         ? { idleCompactionRunId: thread.turn.runId }
@@ -4321,8 +4358,8 @@ async function openChat(
           parentSessionId: spawnedBy.sessionId,
           parentTitle: store().get(spawnedBy.sessionId)?.title,
           reportToParent: spawnedBy.reportToParent,
-          notify: spawnedBy.notify,
           requestId: spawnRequestId,
+          permissionMode: thread.config.permissionMode,
         })}\n\n${input}`
       : input;
   if (replaceGoal) thread.config.supervisor = true;
@@ -4547,6 +4584,8 @@ async function beginTurn(
     )
       throw new ConflictError("Idle compaction is no longer eligible.");
   }
+  if (isCatchingUp(thread.id)) await catchUpThread(thread.id, store(), nativeTranscript);
+  adoptRecoveredReply(thread, store());
   const key = thread.runtimeId ? turnKey(thread.host, thread.backend, thread.runtimeId) : thread.id;
   if (!setup.reserved) {
     // A confirmed push was settled before this thread was loaded; anything still
@@ -4653,6 +4692,8 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
+  // The background catch-up can have saved more of the reply while this turn was prepared.
+  adoptRecoveredReply(thread, store());
   if (thread.supervision?.watch && !setup.idleCompaction) {
     cancelWatch(thread);
     if (!setup.supervision) thread.supervision.status = "paused";
@@ -4710,7 +4751,8 @@ async function beginTurn(
   // A human interjection splits the turn: the prose so far becomes its own
   // message before the human's, and later events stream into a fresh segment.
   // Only the final segment carries the turn's outcome and timing.
-  const sealedSegments: ChatMessage[] = [];
+  const sealedSegments: SealedSegment[] = [];
+  let journal: TurnJournal | undefined;
   run.sealAssistant = (beforeId) => {
     if (!assistant.content && !assistant.activity?.length) return undefined;
     const sealed: ChatMessage = { ...assistant, timestamp: Date.now() };
@@ -4718,8 +4760,9 @@ async function beginTurn(
     const index = beforeId ? thread.messages.findIndex((entry) => entry.id === beforeId) : -1;
     if (index >= 0) thread.messages.splice(index, 0, sealed);
     else thread.messages.push(sealed);
-    sealedSegments.push(sealed);
+    sealedSegments.push({ message: sealed, beforeId });
     assistant = newSegment();
+    journal?.recordSnapshot();
     return sealed;
   };
   run.unsealAssistant = (sealed, beforeId) => {
@@ -4733,11 +4776,11 @@ async function beginTurn(
     )
       return;
     thread.messages.splice(at, 1);
-    const sealedAt = sealedSegments.indexOf(sealed);
+    const sealedAt = sealedSegments.findIndex((segment) => segment.message === sealed);
     if (sealedAt >= 0) sealedSegments.splice(sealedAt, 1);
     assistant.content = sealed.content + (assistant.content ? `\n\n${assistant.content}` : "");
     assistant.activity = [...(sealed.activity ?? []), ...(assistant.activity ?? [])].slice(-200);
-    run.checkpoint?.();
+    journal?.recordSnapshot();
   };
   // The lease claims the turn durably before any provider work starts: a crash
   // from here on is reconciled to `interrupted` at the next boot, never lost.
@@ -4770,6 +4813,9 @@ async function beginTurn(
         ...(setup.originSessionId ? { originSessionId: setup.originSessionId } : {}),
         ...(setup.originRequestIds?.length
           ? { originRequestIds: setup.originRequestIds.slice(0, 20) }
+          : {}),
+        ...(thread.spawnedBy && continuesPrivateWork(thread, setup.origin)
+          ? { continuesPrivate: true }
           : {}),
         ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
         pid: process.pid,
@@ -4893,20 +4939,13 @@ async function beginTurn(
     // Tracks whether a tool call interrupted the prose, so the next text starts a
     // new paragraph instead of running into the previous remark.
     let proseInterrupted = false;
-    let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
-    let checkpointId: string | undefined;
-    const checkpoint = () => {
-      clearTimeout(checkpointTimer);
-      checkpointTimer = undefined;
-      if (!assistant.content) return;
-      try {
-        checkpointId = assistant.id;
-        store().checkpointReply(thread.id, runId, leaseEpoch, assistant);
-      } catch (error) {
-        logger.warn("Could not checkpoint the live reply", { threadId: thread.id, error });
-      }
-    };
-    run.checkpoint = checkpoint;
+    const provider = { agent: thread.config.agent, providerId: thread.config.providerId };
+    journal = new TurnJournal(runId, () => ({
+      threadId: thread.id,
+      provider,
+      live: assistant,
+      sealed: sealedSegments,
+    }));
     const emit = async (event: ChatEvent) => {
       if (
         event.type !== "thread" &&
@@ -4926,35 +4965,21 @@ async function beginTurn(
             ? `\n\n${event.text}`
             : event.text;
         proseInterrupted = false;
-        assistant.content += text;
-        if (checkpointId !== assistant.id) checkpoint();
-        else checkpointTimer ??= setTimeout(checkpoint, 3000);
         // The break travels with the text event so the live stream and the stored
         // message stay identical.
         event = { ...event, text };
       }
-      if (event.type === "tool_use") {
-        if (checkpointTimer) checkpoint();
-        proseInterrupted = true;
-      }
+      if (event.type === "tool_use") proseInterrupted = true;
       if (event.type === "error") failure ??= event.message;
-      // Stateful updates belong to the segment that owns the entry: a seal must not
-      // orphan a running tool call, plan or subagent in the prose above the interjection.
-      if (!ownsChatActivity(assistant.activity, event)) {
-        const owner = [...sealedSegments]
-          .reverse()
-          .find((segment) => ownsChatActivity(segment.activity, event));
-        if (owner) {
-          owner.activity = appendChatActivity(owner.activity ?? [], event);
-          publish(run, event);
-          return;
-        }
-      }
-      assistant.activity = appendChatActivity(
-        assistant.activity ?? [],
+      const at = Date.now();
+      applySegmentEvent(
+        assistant,
+        sealedSegments.map((segment) => segment.message),
         event,
-        assistant.content.length,
+        at,
       );
+      journal?.recordEvent(event, at);
+      journal?.recordAgentPids(run.session?.processIds?.() ?? []);
       publish(run, event);
     };
     const recordObservedModel = async (observed: string | undefined) => {
@@ -4964,9 +4989,10 @@ async function beginTurn(
       observedTurnModel = model;
       thread.runtimeModel = model;
       assistant.model = model;
-      for (const seg of sealedSegments) {
-        if (!seg.model || seg.model === turnModel) seg.model = model;
+      for (const { message } of sealedSegments) {
+        if (!message.model || message.model === turnModel) message.model = model;
       }
+      journal?.recordSnapshot();
       if (changed) {
         if (thread.sourceId) {
           getDb()
@@ -5455,6 +5481,7 @@ async function beginTurn(
             }
             if (event.type === "background_task") {
               run.backgroundTasks.set(event.data.id, event.data);
+              if (thread.turn?.runId === runId) thread.turn.ranBackgroundTasks = true;
               if (thread.turn?.runId === runId && thread.turn.status === "running") {
                 const bgItems = activeBackgroundItems(run.backgroundTasks.values());
                 thread.turn.backgroundTasks = bgItems.length ? bgItems : undefined;
@@ -5498,7 +5525,7 @@ async function beginTurn(
                 continue;
               }
               recordChatNotification(thread, `${runId}:${event.data.requestId}`, "approval");
-              notifySpawner(thread, `${runId}:${event.data.requestId}`, "approval");
+              reportWaitingChild(thread, `${runId}:${event.data.requestId}`, "approval");
               run.permissions.set(
                 event.data.requestId,
                 event.data.allowSession === false ? "" : grant,
@@ -5513,7 +5540,7 @@ async function beginTurn(
               );
             } else if (event.type === "question_request") {
               recordChatNotification(thread, `${runId}:${event.data.requestId}`, "question");
-              notifySpawner(thread, `${runId}:${event.data.requestId}`, "question");
+              reportWaitingChild(thread, `${runId}:${event.data.requestId}`, "question");
               run.questions.set(event.data.requestId, event.data);
               changes.publish("human-requests");
               await emit(event);
@@ -5650,11 +5677,9 @@ async function beginTurn(
       run.ended = true;
       delete run.sealAssistant;
       delete run.unsealAssistant;
-      delete run.checkpoint;
       delete run.settleHeld;
       clearTimeout(timer);
       clearTimeout(stopFallback);
-      if (checkpointTimer) checkpoint();
       if (timedOut) {
         // The stop path is otherwise silent; without this the chat shows a
         // stopped turn with no explanation of why the agent went quiet. The
@@ -5878,18 +5903,7 @@ async function beginTurn(
         resolveChatNotification(thread.id, `${runId}:${requestId}`);
       if (notifyUser && !review?.next && !stopped && (completed || failure))
         recordChatNotification(thread, runId, failure ? "failed" : "finished");
-      if (!quietStops.delete(thread.id) && !setup.idleCompaction)
-        notifySpawner(
-          thread,
-          runId,
-          timedOut || failure
-            ? "failed"
-            : stopped
-              ? "stopped"
-              : turnOutcome === "interrupted"
-                ? "interrupted"
-                : "finished",
-        );
+      const quietStop = quietStops.delete(thread.id);
       // A watchdog stop is not a user stop: report it so an away user learns
       // the turn died instead of finding a silently frozen conversation.
       if (timedOut && notifyUser) recordChatNotification(thread, runId, "failed");
@@ -5900,6 +5914,7 @@ async function beginTurn(
         if (canParkResident && run.session?.runningBackgroundTasks && thread.turn) {
           const items = activeBackgroundItems(run.session.runningBackgroundTasks());
           thread.turn.backgroundTasks = items.length ? items : undefined;
+          if (items.length) thread.turn.ranBackgroundTasks = true;
         } else if (thread.turn) delete thread.turn.backgroundTasks;
         if (review?.pending && eligible()) {
           try {
@@ -5908,8 +5923,22 @@ async function beginTurn(
             logger.warn("Supervisor could not watch checks", { threadId: thread.id });
           }
         }
-        store().saveTurn(thread, leaseEpoch);
+        if (quietStop) delete thread.heldResult;
+        if (quietStop || setup.idleCompaction) store().saveTurn(thread, leaseEpoch);
+        else {
+          let outcome: SessionNoticeOutcome = "finished";
+          if (timedOut || failure) outcome = "failed";
+          else if (stopped) outcome = "stopped";
+          else if (turnOutcome === "interrupted") outcome = "interrupted";
+          saveChildOutcome(
+            thread,
+            { id: runId, outcome },
+            () => store().saveTurn(thread, leaseEpoch),
+            { continues: !!review?.next || thread.supervision?.status === "waiting" },
+          );
+        }
         saved = true;
+        journal?.discard();
         if (
           webContext &&
           thread.runtimeId &&
@@ -5973,6 +6002,7 @@ async function beginTurn(
               "This response could not be saved. The conversation up to its last saved turn is intact; send again to continue.",
           });
       } finally {
+        journal?.close();
         active.delete(key);
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);
@@ -6484,8 +6514,8 @@ function startPendingChildren(): void {
       parentSessionId: spawn.sessionId,
       parentTitle: store().get(spawn.sessionId)?.title,
       reportToParent: spawn.reportToParent,
-      notify: spawn.notify,
       requestId: spawnRequestId,
+      permissionMode: thread.config.permissionMode,
     })}\n\n${prompt}`;
     beginTurn(thread, wrapped, {
       title: prompt,
@@ -6502,8 +6532,8 @@ function startPendingChildren(): void {
           0,
           2000,
         );
-      store().save(saved);
-      if (!saved.spawnedBy.cancelled) notifySpawner(saved, "start", "failed");
+      if (saved.spawnedBy.cancelled) store().save(saved);
+      else saveChildOutcome(saved, { id: "start", outcome: "failed" }, () => store().save(saved));
     });
   }
 }
@@ -6622,8 +6652,9 @@ export function stopChat(id: string, cascade: boolean, by: string | null): strin
     if (thread.spawnedBy && queued) {
       delete thread.spawnedBy.prompt;
       thread.spawnedBy.cancelled = true;
-      store().save(thread);
-      if (!quiet) notifySpawner(thread, "cancel", "stopped");
+      if (quiet) store().save(thread);
+      else
+        saveChildOutcome(thread, { id: "cancel", outcome: "stopped" }, () => store().save(thread));
     }
     for (const message of messages.queued(target)) messages.cancel(message.id);
     if (run) {

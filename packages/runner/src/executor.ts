@@ -40,6 +40,7 @@ export type RunOptions = {
   flowWorkspace?: { cwd: string; host: string | null };
   signal?: AbortSignal;
   validateJob?: (job: Job) => void;
+  defaultCwd?: string | undefined;
   runId?: string;
   triggerBy?: string;
   envOverrides?: Record<string, string> | undefined;
@@ -108,6 +109,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
             input: opts.input,
             envOverrides: opts.envOverrides,
             retryRefusal: opts.retryRefusal,
+            defaultCwd: opts.defaultCwd,
           });
       })
       .immediate();
@@ -287,6 +289,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         makeRedactor(),
         markStarted,
         signal,
+        opts.defaultCwd,
       );
       signal?.throwIfAborted();
       const summary = plan.finish?.(runId, agentOutput);
@@ -385,7 +388,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
       group = windowsJobGroup();
       const local = Bun.spawn({
         cmd: argv,
-        cwd: opts.execution?.cwd ?? commandDirectory ?? process.cwd(),
+        cwd: opts.execution?.cwd ?? commandDirectory ?? opts.defaultCwd ?? process.cwd(),
         env: env as Record<string, string>,
         stdout: "pipe",
         stderr: "pipe",

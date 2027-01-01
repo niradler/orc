@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { ChatPermissionSelect } from "@/components/ChatPermissionSelect";
 import { ChatSendModeSelect } from "@/components/ChatSendModeSelect";
-import { ChatSpawnNotifySelect } from "@/components/ChatSpawnNotifySelect";
+import { ChatSpawnNotifyToggle } from "@/components/ChatSpawnNotifyToggle";
 import { HelpPopover } from "@/components/HelpPopover";
 import { IdleCompactionSettings } from "@/components/IdleCompactionSettings";
 import { Button } from "@/components/ui/button";
@@ -143,7 +143,7 @@ export function ChatSettingsForm({ onManageProviders }: { onManageProviders: () 
           </div>
           <ChatPermissionSelect config={config} onChange={setConfig} disabled={pending} />
           <ChatSendModeSelect config={config} onChange={setConfig} disabled={pending} />
-          <ChatSpawnNotifySelect config={config} onChange={setConfig} disabled={pending} />
+          <ChatSpawnNotifyToggle config={config} onChange={setConfig} disabled={pending} />
           <div className="flex items-center gap-1">
             <label className="flex min-h-11 items-center gap-2 text-sm">
               <input

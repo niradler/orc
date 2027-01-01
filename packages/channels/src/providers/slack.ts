@@ -11,6 +11,7 @@ import {
 } from "./base.js";
 import { type MarkdownMarks, renderText } from "./markdown.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
+import { slackReading } from "./slack-read.js";
 
 const marks: MarkdownMarks = {
   strong: (t) => `*${t}*`,
@@ -227,6 +228,11 @@ export const slack: ChannelProvider = {
       "Verify the workspace, pair yourself from the app's Messages tab, then add channels or * for any DM.",
     ],
   },
+  reading: slackReading(
+    "every conversation the ORC app is in",
+    ({ bot_token }) => ({ Authorization: `Bearer ${bot_token}` }),
+    "Slack does not let an app search messages. Read by link or conversation ID, or connect a Slack user session.",
+  ),
   accountKey: "bot_token",
   replyControls: false,
   manifest: slackManifest,

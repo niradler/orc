@@ -10,6 +10,7 @@ import { ChatStore } from "@orcai/db/chat";
 import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
+import { runAsCaller } from "../caller.js";
 import { createMcpServer } from "../server.js";
 import { executeTool } from "../tools.js";
 
@@ -282,6 +283,42 @@ describe("MCP kb management, edits, comments and digests", () => {
     expect(list).toContain('on "Releases"');
   });
 
+  test("a digest completed through the bridge is recorded under the calling app", async () => {
+    const sqlite = getSqlite();
+    (await getKnowledgeService()).jobHooks = { sync: () => {}, run: async () => "run" };
+    const id = idOf(
+      await executeTool("kb_manage", { action: "create", name: "Caller digest", global: true }),
+    );
+    await executeTool("kb_digest", {
+      action: "set",
+      kb_id: id,
+      backend: "claude",
+      schedule: { type: "manual" },
+    });
+    const token = crypto.randomUUID();
+    sqlite
+      .query("UPDATE kb_digests SET token=?, claimed_at=?, expires_at=? WHERE kb_id=?")
+      .run(token, Date.now(), Date.now() + 60_000, id);
+    await runAsCaller(
+      {
+        env: { ORC_AGENT: "codex", CLAUDE_MODEL: "app-model" },
+        activeProject: undefined,
+        pid: 1,
+        cwd: root,
+      },
+      () =>
+        executeTool("kb_digest", {
+          action: "complete",
+          token,
+          outcome: "no_change",
+          note: "Nothing new",
+        }),
+    );
+    expect(
+      sqlite.query("SELECT actor FROM audit_log WHERE action='kb.digest.completed'").all(),
+    ).toEqual([{ actor: "codex/app-model" }]);
+  });
+
   test("kb_digest in the daemon uses the service; from stdio it asks the API", async () => {
     expect(await executeTool("kb_digest", { action: "template" })).toContain("open comment");
     expect(await executeTool("kb_digest", { action: "get", kb_id: kb })).toContain("No digest");
@@ -309,24 +346,22 @@ describe("MCP kb management, edits, comments and digests", () => {
     // A stdio MCP process has no job hooks: scheduling and runs go to the daemon's API.
     svc.jobHooks = null;
     const seen: { call: string; source: string | null; session: string | null }[] = [];
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request) {
-        const url = new URL(request.url);
-        seen.push({
-          call: `${request.method} ${url.pathname}${url.search}`,
-          source: request.headers.get("x-orc-source"),
-          session: request.headers.get("x-orc-session-id"),
-        });
-        if (url.pathname.endsWith("/digest/run"))
-          return Response.json({ run_id: "run-api" }, { status: 202 });
-        if (request.method === "DELETE")
-          return Response.json({ error: "Set confirm", code: "VALIDATION_ERROR" }, { status: 400 });
-        return Response.json(svc.getDigest(kb));
-      },
-    });
-    process.env.ORC_API_BASE = `http://127.0.0.1:${server.port}`;
+    // A real request here makes Bun's Windows test runner miss timers in later tests.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      seen.push({
+        call: `${request.method} ${url.pathname}${url.search}`,
+        source: request.headers.get("x-orc-source"),
+        session: request.headers.get("x-orc-session-id"),
+      });
+      if (url.pathname.endsWith("/digest/run"))
+        return Response.json({ run_id: "run-api" }, { status: 202 });
+      if (request.method === "DELETE")
+        return Response.json({ error: "Set confirm", code: "VALIDATION_ERROR" }, { status: 400 });
+      return Response.json(svc.getDigest(kb));
+    }) as typeof fetch;
     try {
       expect(await executeTool("kb_digest", { action: "run", kb_id: kb })).toContain("run-api");
       expect(
@@ -336,7 +371,7 @@ describe("MCP kb management, edits, comments and digests", () => {
         executeTool("kb_digest", { action: "delete", kb_id: kb, confirm: "Les sons" }),
       ).rejects.toThrow("Set confirm");
     } finally {
-      server.stop(true);
+      globalThis.fetch = realFetch;
     }
     expect(seen.map((s) => s.call)).toEqual([
       `POST /api/kb/bases/${kb}/digest/run`,

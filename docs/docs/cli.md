@@ -45,7 +45,7 @@ Commands that take a project (`task`, `job`, `mem`, `kb`) default to the active 
 | `orc daemon uninstall` | Remove the auto-start registration |
 | `orc logs` | Read recent daemon and worker logs (`-n/--lines`, `-l/--level`, `--ns`, `-q/--query`, `--source orc\|daemon\|all`, `--local`) |
 | `orc api` | Start the API server only |
-| `orc mcp [--mode meta\|full]` | Start the MCP server on stdio. See [MCP](./mcp.md) |
+| `orc mcp [--mode meta\|full] [--include <tools>] [--exclude <tools>]` | Start the MCP server on stdio. See [MCP](./mcp.md) |
 | `orc home` | Show `ORC_HOME` files (including `logs/orc.log` and `daemon.log`), daemon state and API config |
 | `orc status` | API health and counts |
 | `orc doctor` | Check which agent backends are usable on this machine |

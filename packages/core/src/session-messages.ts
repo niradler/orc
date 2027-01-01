@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ChatPermissionModeSchema } from "./chat-options.js";
+import { type ChatPermissionMode, ChatPermissionModeSchema } from "./chat-options.js";
 import { GithubIssueUrlSchema, GithubPullUrlSchema } from "./github-sync.js";
 export const InventoryProfileSchema = z
   .string()
@@ -26,15 +26,12 @@ export const SessionMessageDeliverySchema = z.enum(["hook", "chat", "resume", "s
 export const SessionMessageModeSchema = z.enum(["queue", "steer", "interrupt", "notify"]);
 export type SessionMessageMode = z.infer<typeof SessionMessageModeSchema>;
 
-/** How a spawn forwards child activity to its parent. Booleans are the legacy on/off form. */
+/** Whether a parent hears how its child's work ended. Saved modes of older versions read as on/off. */
 export const SessionNotifySchema = z
   .union([z.boolean(), z.enum(["auto", "all", "final", "none"])])
-  .transform((value): "auto" | "all" | "final" | "none" =>
-    typeof value === "boolean" ? (value ? "all" : "none") : value,
-  );
+  .transform((value): boolean => (typeof value === "boolean" ? value : value !== "none"));
 export type SessionNotify = z.infer<typeof SessionNotifySchema>;
-/** `auto` forwards child activity only for turns the parent started. */
-export const DEFAULT_SESSION_NOTIFY: SessionNotify = "auto";
+export const DEFAULT_SESSION_NOTIFY: SessionNotify = true;
 
 /** Why a turn started, recorded at turn start and used to decide whether to notify a parent. */
 export const SessionTurnOriginSchema = z.enum(["human", "session", "spawn", "system"]);
@@ -206,6 +203,11 @@ export function sessionMessageReceipt(
       status: "steered",
       note: "Delivered into the running turn. Do not poll; completion wakes you.",
     };
+  if (delivery === "unsupported" && state === "queued")
+    return {
+      status: "queued",
+      note: "Saved. This session gets it when it ends, because its agent cannot take messages while running. Do not send it again.",
+    };
   if (delivery === "unsupported")
     return {
       status: "unsupported",
@@ -246,30 +248,34 @@ export function spawnDirectionalPreamble(input: {
   parentSessionId: string;
   parentTitle?: string | undefined;
   reportToParent?: boolean | undefined;
-  notify?: SessionNotify | undefined;
   requestId?: string | undefined;
+  permissionMode?: ChatPermissionMode | undefined;
 }): string {
-  const parent = input.parentSessionId;
   const title = input.parentTitle?.trim();
-  const report = JSON.stringify({
-    session_id: parent,
-    reply_to: input.requestId,
-    prompt: "<summary>",
+  const from = `Session \`${input.parentSessionId}\`${title ? ` (titled ${JSON.stringify(title)})` : ""} started you with the task below.`;
+  const human =
+    "Messages typed in this chat are from a human: answer them here, and never send that conversation to another session.";
+  if (input.reportToParent === false)
+    return [from, human, "Do not report back to the session that started you."].join("\n");
+  const answer = JSON.stringify({
+    ...(input.requestId ? { reply_to: input.requestId } : { session_id: input.parentSessionId }),
+    prompt: "<answer>",
   });
-  const automatic = input.notify !== "none" && input.notify !== "final";
-  const reporting =
-    input.reportToParent === false
-      ? "Do not report back to the spawning session; answer the human only."
-      : input.notify === "final"
-        ? `When the assigned task is complete, send one shareable result via session_send ${report}. Do not report greetings, intermediate turns or private chat text.`
-        : `Only if asked for a separate report, send just the requested, shareable summary via session_send ${report}. Never include private chat text.`;
+  const later =
+    "Later messages from other sessions arrive in an ORC envelope with their own id: answer each one the same way, with its id as reply_to. Status notes need no answer.";
+  // Calling session_send would stop the child until a human approves it.
+  const asksFirst = input.permissionMode !== "bypassPermissions" && input.permissionMode !== "auto";
+  if (asksFirst)
+    return [
+      from,
+      human,
+      "When the task is done, end your turn with the result as your final reply: ORC passes it on, so do not send it with a tool. Status notes from other sessions need no answer.",
+    ].join("\n");
   return [
-    `You were spawned by session \`${parent}\`${title ? ` (${title})` : ""}. Messages typed in this chat are from a human — answer them here, in this chat. Never send your answers to the human to the parent or any other session.`,
-    'Messages in an ORC envelope identify their sender. Answer a session request with session_send {"reply_to":"<message id>","prompt":"<answer>"}. Status cards need no reply.',
-    automatic
-      ? "ORC forwards this turn's final answer to the parent automatically. Give the result here once."
-      : "ORC does not forward this turn's final answer to the parent.",
-    reporting,
+    from,
+    human,
+    `When the task is done, send the result once with session_send ${answer}. You may take several turns first.`,
+    later,
   ].join("\n");
 }
 
@@ -334,7 +340,9 @@ export function sessionMessageContext(
         ...(links.length ? ["Links:", ...links] : []),
         ...(message.sender_kind === "session" && message.sender_session_id
           ? [
-              `To answer, use session_send ${JSON.stringify({ reply_to: message.id, prompt: "<answer>" })}.`,
+              message.reply_to
+                ? `This answers your message. Continue here in your own chat; do not message the sender just to acknowledge it. To ask for more work, use session_send ${JSON.stringify({ reply_to: message.id, prompt: "<request>" })}.`
+                : `To answer, use session_send ${JSON.stringify({ reply_to: message.id, prompt: "<answer>" })}.`,
             ]
           : []),
       ].join("\n"),
@@ -405,6 +413,48 @@ export function parseChildNotice(body: string): ParsedChildNotice | null {
     ...(title ? { title } : {}),
     reply,
   };
+}
+
+export type SessionNoticeOutcome =
+  | "finished"
+  | "failed"
+  | "stopped"
+  | "interrupted"
+  | "question"
+  | "approval";
+
+function noticeOutcomeText(outcome: SessionNoticeOutcome): string {
+  if (outcome === "question" || outcome === "approval")
+    return `is waiting for a human ${outcome}; you cannot answer it, a human must`;
+  if (outcome === "interrupted") return "was interrupted";
+  return outcome;
+}
+
+/** The note a parent gets when its child ended a turn without answering. Read by `parseChildNotice`. */
+export function childOutcomeBody(input: {
+  childId: string;
+  title: string;
+  outcome: SessionNoticeOutcome;
+  reply: string;
+  human: boolean;
+}): { body: string; excerpt: string } {
+  const { childId, outcome, reply } = input;
+  const notes = [
+    outcome === "finished" &&
+      "It did not answer your request itself, so check that this is what you asked for.",
+    input.human &&
+      "A human or an unrelated session may have taken part in this turn, so its text is not included.",
+  ].filter(Boolean);
+  const head = [
+    `[orc child-session id=${childId} outcome=${outcome}]`,
+    `Child session "${input.title}" ${noticeOutcomeText(outcome)}.`,
+    ...notes,
+  ].join("\n");
+  const tail = `Read more with session_status {"session_id":"${childId}"}.`;
+  const room = SESSION_MESSAGE_MAX_BODY - head.length - tail.length - 40;
+  const excerpt = reply.length > room ? `${reply.slice(0, room)}\n[truncated]` : reply;
+  const body = [head, excerpt ? `Last reply:\n${excerpt}` : "", tail].filter(Boolean).join("\n\n");
+  return { body, excerpt };
 }
 
 export function childOutcomeSummary(
@@ -615,7 +665,7 @@ export const SessionSpawnSchema = z
       .boolean()
       .default(true)
       .describe(
-        "Allow instructions for a separate requested summary. Set false for human-only replies. Automatic forwarding follows notify independently.",
+        "Tell the child to send its result back. Set false when only a human should read its replies. notify decides separately whether ORC reports how the child ended.",
       ),
     request_id: z.string().trim().min(1).max(128).optional(),
   })
@@ -775,7 +825,7 @@ export const SessionUpdateSchema = z
       .optional(),
     permission_mode: ChatPermissionModeSchema.optional(),
     send_while_running: z.enum(["steer", "queue"]).optional(),
-    /** Change how this session forwards activity to its parent; effective next turn end. */
+    /** Whether ORC tells the parent how this session's work ended; effective next turn end. */
     notify: SessionNotifySchema.optional(),
   })
   .strict();

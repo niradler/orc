@@ -9,6 +9,7 @@ import {
   IdleCompactionPolicySchema,
 } from "./chat.js";
 import { AGENT_ID_PATTERN, ProviderPathsSchema } from "./coding-agents.js";
+import { dialableHost } from "./dialable-host.js";
 import { orcHome, userHome } from "./home.js";
 import { McpSettingsSchema } from "./mcp-settings.js";
 import { monitorPreferenceFields } from "./monitors.js";
@@ -84,6 +85,8 @@ export const TtsConfigSchema = z.object({
     })
     .default({}),
 });
+
+export { dialableHost };
 
 const defaultDbPath = () => join(orcHome(), "orc.db");
 
@@ -586,17 +589,6 @@ function fromEnv(): Record<string, unknown> {
 export function configuredApiSecret(secret: string | undefined | null): string | undefined {
   const value = typeof secret === "string" ? secret.trim() : "";
   return value || undefined;
-}
-
-/**
- * Host a client on this machine dials for a configured API bind address: a
- * wildcard bind is reached on loopback, and an IPv6 literal keeps the URL
- * brackets that `host:port` needs. "localhost" is dialled as written because
- * Bun may bind it to ::1 only.
- */
-export function dialableHost(host: string): string {
-  const target = ["0.0.0.0", "::", "[::]", ""].includes(host) ? "127.0.0.1" : host;
-  return target.includes(":") && !target.startsWith("[") ? `[${target}]` : target;
 }
 
 /**

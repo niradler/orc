@@ -86,6 +86,14 @@ function redactBackgroundTask(
   };
 }
 
+export function redactToolInput(input: string, redact: (text: string) => string): string {
+  try {
+    return JSON.stringify(redactTree(JSON.parse(input), redact));
+  } catch {
+    return redact(input);
+  }
+}
+
 export function redactProviderEvent(
   event: AgentEvent,
   redact: (text: string) => string,
@@ -119,13 +127,8 @@ export function redactProviderEvent(
         ...(event.data.usage !== undefined ? { usage: redactTree(event.data.usage, redact) } : {}),
       },
     };
-  if (event.type === "tool_use") {
-    let input = redact(event.data.input);
-    try {
-      input = JSON.stringify(redactTree(JSON.parse(event.data.input), redact));
-    } catch {}
-    return { ...event, data: { ...event.data, input } };
-  }
+  if (event.type === "tool_use")
+    return { ...event, data: { ...event.data, input: redactToolInput(event.data.input, redact) } };
   if (event.type === "permission_request")
     return {
       ...event,

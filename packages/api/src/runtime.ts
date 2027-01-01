@@ -28,13 +28,23 @@ import {
   registerShutdownHandler,
   runShutdownHooks,
 } from "./lifecycle.js";
+import {
+  handleMcpBridgeUpgrade,
+  type McpBridgeSocketData,
+  mcpBridgeWebsocket,
+} from "./mcp-bridge.js";
 import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
 import { provisionAgents } from "./routes/agent-instances.js";
-import { currentAssistant, drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
+import {
+  currentAssistant,
+  drainChatTurns,
+  rearmAssistantHandoff,
+  recoverInterruptedOutput,
+} from "./routes/chat.js";
 import { createApp } from "./server.js";
 import { startSessionMessageDelivery } from "./session-message-delivery.js";
 import { reconcileSessionProjects, startSessionWatcher } from "./session-watcher.js";
@@ -104,13 +114,15 @@ try {
   logger.warn("Assistant handoff timer was not re-armed", error);
 }
 
-type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData;
+type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData | McpBridgeSocketData;
 const socketHandler = (ws: ServerWebSocket<SocketData>) =>
   ("kind" in ws.data
     ? proxyWebsocket
-    : "threadId" in ws.data
-      ? voiceWebsocket
-      : terminalWebsocket) as WebSocketHandler<SocketData>;
+    : "bridge" in ws.data
+      ? mcpBridgeWebsocket
+      : "threadId" in ws.data
+        ? voiceWebsocket
+        : terminalWebsocket) as WebSocketHandler<SocketData>;
 
 const server = Bun.serve<SocketData>({
   port: config.api.port,
@@ -119,6 +131,8 @@ const server = Bun.serve<SocketData>({
     if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const proxy = await handleProxyUpgrade(req, srv as Server<ProxySocketData>);
       if (proxy !== null) return proxy;
+      const bridge = handleMcpBridgeUpgrade(req, srv as Server<McpBridgeSocketData>);
+      if (bridge !== null) return bridge;
       const terminal = handleTerminalUpgrade(req, srv as Server<TerminalSocketData>);
       if (terminal !== null) return terminal;
       const voice = handleVoiceUpgrade(req, srv as Server<VoiceSocketData>);
@@ -163,17 +177,21 @@ if (agentPathReady) {
   initializeAgentPreferences();
 }
 
+// Held child results must be loaded before the watcher reports any change.
+const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopSessionWatcher = startSessionWatcher();
 const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
 proxyMaintenance.unref();
 void reconcileSessionProjects().catch((error) =>
   logger.error("Initial session project mapping failed", error),
 );
+void recoverInterruptedOutput().catch((error) =>
+  logger.error("Importing output of interrupted chat turns failed", error),
+);
 const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
 const stopMonitorScheduler = await startMonitorScheduler();
-const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
 
 const stopNotificationMaintenance = startNotificationMaintenance();
