@@ -5,7 +5,7 @@ import { closeChatHistory, openChatHistory, searchSessions, showSessionSection }
 import { openFinalFormStep } from "./_form-ui";
 import { API_SECRET, repoRoot } from "./_helpers";
 
-import { liveRows, mockDemo } from "./_session-demo";
+import { liveRows, mockDemo, SEEN_KEY } from "./_session-demo";
 
 const screen = (name: string) => join(repoRoot(), "docs", "public", "screens", name);
 
@@ -655,6 +655,11 @@ for (const width of [1440, 390])
       })),
     ).flat();
     await stubSessionRoutes(page, sessions, projects);
+    // A failure from before the first visit counts as seen, so this client visited earlier.
+    await page.addInitScript(
+      ([key, since]) => localStorage.setItem(key, JSON.stringify({ since, seen: {} })),
+      [SEEN_KEY, now - 4 * 60_000] as const,
+    );
     await page.goto("/chat?sessionList=show&project=all");
     await showSessionSection(page, "projects");
     const list = page.getByTestId("session-project-list");
