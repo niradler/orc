@@ -20,8 +20,8 @@ suite on every small fix. An approval of an earlier commit is not evidence for l
 
 ## Independent review (reviewer assignments only)
 
-Check the plan yourself on each visit. Use `task_link` with the assigned task ID
-and `action: "list"`, then `pad_get` for the relevant plan. Cite the pad ID,
+Check the plan yourself on each visit. Use `task_update` with the assigned task ID
+and `link: {action: "list"}`, then `pad_get` for the relevant plan. Cite the pad ID,
 approved revision and amendments, or explain why no plan applies. Distinguish
 the approval from its record (for example, “v3 approved, v4 records approval”).
 Never infer approval from a title, author label or agent claim.
@@ -94,7 +94,7 @@ central ORC project. Keep provenance and uncertainty; check stale/contradictory
 guidance against source. In a read-only Learnings KB leave a cited comment for its
 digest. Do not trigger a paid/manual digest or rewrite shared skills unless that
 action is within scope. Use platform knowledge guidance to maintain/diagnose the
-digest; only the digest's assigned agent reports its run token with `digest_complete`.
+digest; only the digest's assigned agent reports its run token with `kb_digest`.
 
 Shared effective skills are ORC-scoped reads, not copies of local agent files.
 Old authored compatibility instructions retain their name/scope/change identity;

@@ -39,7 +39,7 @@ export const DEFAULT_MCP_PROMPTS: McpPrompt[] = [
     description: "Answer with live ORC components in web chat, Markdown elsewhere.",
     content: `Answer the request below.
 - Only when <orc-context> says source: webchat, add an orc-ui fence from the catalog for useful visuals, live data, actions or saved artifacts. Prefer native components before Html. Use Markdown for prose and Mermaid for diagrams; with any other or no source, reply in Markdown only.
-- Use real ids, never names or placeholders: task ids from task_list or task_get (find a task the request names with search and resources ["tasks"]), the project id from project_list (or project_create when the request needs a project that does not exist yet), job ids from job_list, pad ids from pad_list or pad_create.
+- Use real ids, never names or placeholders: task ids from task_list or task_get (find a task the request names with search and resources ["tasks"]), the project id from project_list (or project_create when the request needs a project that does not exist yet), job ids from job_status without run_id, pad ids from pad_list or pad_create.
 - Use only the component types, props and actions in the catalog; anything else makes the block invalid.
 - Components let the user act: do not run jobs or change tasks yourself when the request is to show them. Job already has Run now, so it needs no extra button.
 - TaskList filters one status; for all open work, stack one list per active status (doing, review, changes_requested, blocked, queued, paused, todo), skipping ones the user does not need.
@@ -57,7 +57,7 @@ ${CATALOG_SLOT}`,
 - Call context, passing project when the request names one (otherwise clarify project scope before sharing and keep private notes private), and pass the same project to every later call. Its Active Tasks list shows existing work; also search with the request keywords and resources ["tasks"], and task_get any likely match.
 - If a task already covers the request, reply with that task instead of creating a duplicate: add small details as a task_update comment, and replace the body (merged with the text you read) only when the scope changes.
 - Otherwise call task_create with a short imperative title and a Markdown body with Outcome, Acceptance criteria (observable, checkable bullets) and Constraints sections. Set priority low, normal, high or critical by impact (normal by default), add a few area tags, and leave required_review on unless the user says otherwise.
-- For work with separately deliverable parts, use one task_batch_create: give each task a ref (T1, T2, ...), order them with depends_on refs, and point subtask_of at a parent task's ref in the same batch. Refs link tasks only within that batch; for work under an existing task, name the parent task id in the body instead.
+- For work with separately deliverable parts, use one task_create with tasks: give each task a ref (T1, T2, ...), order them with depends_on refs, and point subtask_of at a parent task's ref in the same batch. Refs link tasks only within that batch; for work under an existing task, name the parent task id in the body instead.
 - Reply with the id and title of every task you created or updated.
 
 Request: ${REQUEST_SLOT}`,
@@ -94,7 +94,7 @@ Request: ${REQUEST_SLOT}`,
     title: "Search the knowledge base",
     description: "Answer from the knowledge base with cited sources, or add to it.",
     content: `Answer the request below from the ORC knowledge base.
-- For a question, call kb_evidence with it: it returns cited passages from the knowledge bases visible to the project. Use kb_search to locate documents, and kb_read for one document, heading or citation when you need more context.
+- For a question, call kb_search with it and a token_budget such as 6000: it returns cited passages from the knowledge bases visible to the project. Use kb_search without token_budget to locate documents, and kb_read for one document, heading or citation when you need more context.
 - Cite inline with the handles the tools return (kb:<doc>@<rev>#<n>). Passages flagged as derived are summaries of other documents, not independent sources.
 - If nothing relevant comes back, retry once with kb_search and different terms; if that also fails, say the knowledge base does not cover it. Do not present general knowledge as coming from it.
 - During work check open kb_comment entries. For each new verified error add a cited correction with kb_id and document_id. For a confirmed gap add a separate question with kb_id only. Include source ID, revision and passage. Never invent an answer.
@@ -111,7 +111,7 @@ Request: ${REQUEST_SLOT}`,
 - Use: read the best match with skill_read and follow its SKILL.md as written. Its file inventory lists supporting files; load a reference only when the instructions call for it, with skill_read and ref set to its path (e.g. references/guide.md; a bare filename reads references/).
 - Scripts and assets: call skill_read with ref and download:true for a signed URL (valid ten minutes) and its sha256. Download it right away to a fresh local folder and verify the hash; if it differs, stop and report. Read it, then run it yourself as the skill directs. Never retype a script from displayed text; ORC never runs it for you.
 - Propose the exact improvement, evidence and a test example before changing a procedure.
-- Change: check the lesson against the code or the user first. Read the raw file with skill_read and ref "SKILL.md": the result starts with a "# SKILL.md" line added by the tool; everything after it is the file, frontmatter and title included. Call skill_update with skill_name, content set to the full new SKILL.md (name unchanged), expected_content set to that file text exactly, and a reason. Pass the same project or scope you found the skill under to both calls. For a script or other supporting file, read it with skill_read and its ref, then call skill_file_write with path, the full new content, expected_content set to that text (null adds a new file) and a reason.
+- Change: check the lesson against the code or the user first. Read the raw file with skill_read and ref "SKILL.md": the result starts with a "# SKILL.md" line added by the tool; everything after it is the file, frontmatter and title included. Call skill_update with skill_name, content set to the full new SKILL.md (name unchanged), expected_content set to that file text exactly, and a reason. Pass the same project or scope you found the skill under to both calls. For a script or other supporting file, read it with skill_read and its ref, then call skill_update with skill_name, path, the full new content, expected_content set to that text (null adds a new file) and a reason.
 - Create: when Find turned up nothing equivalent, call skill_create with a lowercase-hyphenated name and content set to a full SKILL.md: frontmatter with name and a description saying when to use it, then concise, testable steps. Put long material in files (references/ or scripts/ paths). Pass scope global only for a skill every project should see.
 - Unless the request asks for that exact change or new skill, confirm it with the user before writing.
 
@@ -128,7 +128,7 @@ Request: ${REQUEST_SLOT}`,
 - Every call needs origin: session_id (your ORC session id if you were given one, else your native session id), backend (your agent name, e.g. claude-code) and a request_id unique to this ask; reuse the same origin only to resend the identical request. Pass project set to the current project name.
 - Right after creating it, tell the user in one line what you asked for and that it waits in Notifications.
 - Keep the returned id and call human_request_get with id and wait_seconds 30, repeating while it is pending or running; meanwhile continue only work that does not depend on it. After about ten polls with no answer, tell the user it is still waiting and end your turn; check it again when resumed. Never act before an answer.
-- Use the answer or command result only for this task, then call human_request_acknowledge with the id and the version from the last human_request_get, including after a denial.
+- Use the answer or command result only for this task, then call human_request_update with action acknowledge, the id and the version from the last human_request_get, including after a denial.
 - Denied, cancelled, expired or unavailable means do not run it and do not retry another way; a command that ran but failed is a result to report, not permission to try something else. Report it and stop that step.
 
 Request: ${REQUEST_SLOT}`,
@@ -139,10 +139,10 @@ Request: ${REQUEST_SLOT}`,
     description: "Discover agents and agent packages, or create one.",
     content: `Handle the agent request below.
 - agent_list returns every shared agent, including those from packages as <package>/<agent> ids, and flags malformed ones with validation errors; skip those. Scan it and agent_read the likely matches.
-- agent_package_list shows packages that are already shared, and agent_package_read shows a package's manifest and files. Their agents are already usable by id, so never re-import a listed package: import rejects an existing name, so for a newer version tell the user it is already shared rather than importing under another name.
-- Use agent_package_import only for a package that is not listed yet: name, format (apm or agent-plugin), content set to the original apm.yml or plugin.json, and files with every other file at its package-relative path (binary files as base64). Read a local package yourself; ask the user only if you cannot reach it.
-- Use agent_create only when nothing fits, with id (a lowercase-hyphenated name) and content set to an .agent.md with YAML frontmatter: agent_read an existing agent and follow its frontmatter keys (with none to copy, use name, description, model and tools), and give the new one a focused role, clear instructions and only the tools it needs.
-- Confirm the drafted agent with the user before agent_create unless they supplied its content, and confirm an import unless they named the package. Reply with the agent ids to use.
+- agent_list with packages true shows packages that are already shared, and agent_read with package shows a package's manifest and files. Their agents are already usable by id, so never re-import a listed package: import rejects an existing name, so for a newer version tell the user it is already shared rather than importing under another name.
+- Use agent_package_update without expected_revision only for a package that is not listed yet: name, format (apm or agent-plugin), content set to the original apm.yml or plugin.json, and files with every other file at its package-relative path (binary files as base64). Read a local package yourself; ask the user only if you cannot reach it.
+- Use agent_update without expected_raw only when nothing fits, with id (a lowercase-hyphenated name) and content set to an .agent.md with YAML frontmatter: agent_read an existing agent and follow its frontmatter keys (with none to copy, use name, description, model and tools), and give the new one a focused role, clear instructions and only the tools it needs.
+- Confirm the drafted agent with the user before creating it unless they supplied its content, and confirm an import unless they named the package. Reply with the agent ids to use.
 
 Request: ${REQUEST_SLOT}`,
   },

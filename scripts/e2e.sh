@@ -356,8 +356,8 @@ MCP_SKILL_LIST=$(curl -s -X POST -H "$AUTH_HEADER" -H "Content-Type: application
 assert_contains "MCP skill_list tool" '"result"' "$MCP_SKILL_LIST"
 
 MCP_JOB_LIST=$(curl -s -X POST -H "$AUTH_HEADER" -H "Content-Type: application/json" \
-  -d '{"name":"job_list","args":{}}' "$API/mcp/tool")
-assert_contains "MCP job_list tool" "e2e-job" "$MCP_JOB_LIST"
+  -d '{"name":"job_status","args":{}}' "$API/mcp/tool")
+assert_contains "MCP job_status tool" "e2e-job" "$MCP_JOB_LIST"
 
 # ── 13. Tags ────────────────────────────────────────────────────────────────
 section "13. Tags"

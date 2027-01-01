@@ -1,7 +1,7 @@
 import { shortId } from "@orcai/core/ids";
 import { JobActionSchema } from "@orcai/core/job-actions";
 import { createOrcClient } from "@orcai/sdk/client";
-import type { Job } from "@orcai/sdk/types";
+import type { Job, JobRun } from "@orcai/sdk/types";
 import { Command } from "commander";
 import { commandError, isJson, jsonOut } from "../output.js";
 import { resolveProject } from "./project.js";
@@ -77,7 +77,7 @@ export function jobCommand() {
     .option("--cron <expr>", "Cron expression (e.g. '0 22 * * *' or '*/30 * * * * *' every 30s)")
     .option("--watch <path>", "Watch path for file changes")
     .option("--timeout <secs>", "Timeout in seconds", "300")
-    .option("--retries <n>", "Max retries", "0")
+    .option("--retries <n>", "Extra attempts after a failed run, up to 10", "0")
     .option("--notify <when>", "Notify on: never/failure/always", "failure")
     .option("-d, --description <text>", "Description")
     .option("-p, --project <name>", "Project name")
@@ -210,7 +210,7 @@ export function jobCommand() {
     .option("--trigger <type>", "Trigger type")
     .option("--cron <expr>", "Cron expression")
     .option("--timeout <secs>", "Timeout in seconds")
-    .option("--retries <n>", "Max retries")
+    .option("--retries <n>", "Extra attempts after a failed run, up to 10")
     .option("--notify <when>", "Notify on: never/failure/always")
     .option("--enabled", "Enable the job")
     .option("--disabled", "Disable the job")
@@ -261,7 +261,7 @@ export function jobCommand() {
             ? `${Math.round((new Date(r.ended_at).getTime() - new Date(r.started_at).getTime()) / 1000)}s`
             : "-";
         console.log(
-          `${icon} ${r.status.padEnd(10)} ${r.created_at.slice(0, 19)}  ${dur}  [${shortId(r.id)}]`,
+          `${icon} ${r.status.padEnd(10)} ${r.created_at.slice(0, 19)}  ${dur}  [${shortId(r.id)}]${describeAttempt(r)}`,
         );
 
         if (opts.logs) {
@@ -288,6 +288,14 @@ export function jobCommand() {
     });
 
   return cmd;
+}
+
+function describeAttempt(run: JobRun): string {
+  if (!run.retry_num) return "";
+  const attempt = `  attempt ${run.retry_num + 1}`;
+  return run.status === "pending" && run.retry_at
+    ? `${attempt}, starts about ${new Date(run.retry_at).toLocaleTimeString()}`
+    : attempt;
 }
 
 function runIcon(status: string): string {

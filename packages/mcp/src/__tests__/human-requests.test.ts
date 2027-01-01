@@ -95,7 +95,11 @@ test("should continue explicit MCP requests with project and origin binding and 
   expect(JSON.parse(await waiting).response).toEqual({ kind: "question", answer: "Blue" });
   expect(
     JSON.parse(
-      await executeTool("human_request_acknowledge", { id: request.id, version: 2 }, options),
+      await executeTool(
+        "human_request_update",
+        { action: "acknowledge", id: request.id, version: 2 },
+        options,
+      ),
     ).status,
   ).toBe("delivered");
   await expect(
@@ -148,8 +152,8 @@ test("should deliver command results only to the requesting MCP workflow", async
   expect(
     JSON.parse(
       await executeTool(
-        "human_request_acknowledge",
-        { id: request.id, version: delivered.version },
+        "human_request_update",
+        { action: "acknowledge", id: request.id, version: delivered.version },
         options,
       ),
     ).status,
@@ -210,8 +214,8 @@ test("should snooze and unsnooze pending human requests via MCP with session and
   );
   const snoozed = JSON.parse(
     await executeTool(
-      "human_request_snooze",
-      { id: request.id, version: request.version, after_seconds: 3600 },
+      "human_request_update",
+      { action: "snooze", id: request.id, version: request.version, after_seconds: 3600 },
       options,
     ),
   );
@@ -219,15 +223,15 @@ test("should snooze and unsnooze pending human requests via MCP with session and
   expect(snoozed.snooze_until).toBeGreaterThan(Date.now());
   await expect(
     executeTool(
-      "human_request_snooze",
-      { id: request.id, version: request.version, after_seconds: 600 },
+      "human_request_update",
+      { action: "snooze", id: request.id, version: request.version, after_seconds: 600 },
       { agentSessionId: "wrong-session" },
     ),
   ).rejects.toThrow("another agent");
   const woken = JSON.parse(
     await executeTool(
-      "human_request_unsnooze",
-      { id: request.id, version: snoozed.version },
+      "human_request_update",
+      { action: "unsnooze", id: request.id, version: snoozed.version },
       options,
     ),
   );

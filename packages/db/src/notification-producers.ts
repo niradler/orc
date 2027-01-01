@@ -41,7 +41,31 @@ export function publishNotification(
   });
 }
 
+/** A run and its retries notify once: for the last attempt that really ran. */
+function attemptToReport(db: Database, runId: string): string | undefined {
+  const attempt = db
+    .query<
+      { id: string; status: string; retry_num: number; retry_of: string | null; retried: number },
+      [string]
+    >(
+      `SELECT r.id,r.status,r.retry_num,r.retry_of,
+       EXISTS(SELECT 1 FROM job_runs later WHERE later.retry_of=coalesce(r.retry_of,r.id)
+         AND later.retry_num>r.retry_num) AS retried
+       FROM job_runs r WHERE r.id=?`,
+    )
+    .get(runId);
+  if (!attempt || attempt.retried) return undefined;
+  if (!attempt.retry_of || !["cancelled", "skipped"].includes(attempt.status)) return attempt.id;
+  return db
+    .query<{ id: string }, [string, string, number]>(
+      "SELECT id FROM job_runs WHERE (id=? OR retry_of=?) AND retry_num=?",
+    )
+    .get(attempt.retry_of, attempt.retry_of, attempt.retry_num - 1)?.id;
+}
+
 export function publishJobNotification(db: Database, runId: string): void {
+  const reportedRunId = attemptToReport(db, runId);
+  if (!reportedRunId) return;
   const run = db
     .query<
       {
@@ -52,14 +76,15 @@ export function publishJobNotification(db: Database, runId: string): void {
         ended_at: number | null;
         started_at: number | null;
         exit_code: number | null;
+        retry_num: number;
         notify_on: string;
         project_id: string | null;
         working_dir: string | null;
       },
       [string]
-    >(`SELECT r.id,r.job_id,r.status,r.ended_at,r.started_at,r.exit_code,j.name,j.notify_on,j.project_id,j.working_dir
+    >(`SELECT r.id,r.job_id,r.status,r.ended_at,r.started_at,r.exit_code,r.retry_num,j.name,j.notify_on,j.project_id,j.working_dir
     FROM job_runs r JOIN jobs j ON j.id=r.job_id WHERE r.id=?`)
-    .get(runId);
+    .get(reportedRunId);
   if (!run || !["success", "failed", "timeout"].includes(run.status) || run.notify_on === "never")
     return;
   const success = run.status === "success";
@@ -83,6 +108,7 @@ function jobRunDetail(run: {
   started_at: number | null;
   ended_at: number | null;
   exit_code: number | null;
+  retry_num: number;
 }): string {
   const elapsed =
     run.started_at === null || run.ended_at === null
@@ -91,7 +117,8 @@ function jobRunDetail(run: {
   const timing =
     elapsed === null ? "" : run.status === "success" ? `in ${elapsed}s` : `after ${elapsed}s`;
   const exit = run.exit_code === null ? "" : `exit ${run.exit_code}`;
-  const detail = [timing, exit].filter(Boolean).join(", ");
+  const attempt = run.retry_num ? `attempt ${run.retry_num + 1}` : "";
+  const detail = [timing, exit, attempt].filter(Boolean).join(", ");
   if (run.status === "success") return detail ? `Finished ${detail}.` : "Finished.";
   const verb = run.status === "timeout" ? "Timed out" : "Failed";
   return detail ? `${verb} ${detail}. Open the run for logs.` : `${verb}. Open the run for logs.`;

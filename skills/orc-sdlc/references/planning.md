@@ -75,8 +75,8 @@ only when a consequential choice is unresolved. A focused prototype can settle a
 empirical fork; several competing implementations are not mandatory. Keep sketches
 in the existing plan/handoff; do not add empty production scaffolding by default.
 When a plan needs human review, reuse one Markdown scratchpad per plan. Check
-existing task attachments first. Use `task_link` with `action: "add"` and
-`target: {kind: "pad", id}` for each covered task in the same project. Keep
+existing task attachments first. Use `task_update` with
+`link: {action: "add", target: {kind: "pad", id}}` for each covered task in the same project. Keep
 unrelated requests separate even when they arrive in one conversation. Share
 the pad link. A small fix can keep its checks in the task.
 

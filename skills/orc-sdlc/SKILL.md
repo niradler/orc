@@ -59,7 +59,7 @@ Drafting never authorizes posting.
 
 For a plan needing human review, follow [Planning](references/planning.md) and
 share one scratchpad across the tasks it covers. On each task visit, list its
-attachments with `task_link` (action `list`) and read its plan with `pad_get`.
+attachments with `task_update({id, link:{action:"list"}})` and read its plan with `pad_get`.
 Use only plans linked or explicitly assigned to this task. If the approved
 text is missing, report the gap. Never substitute another task's plan, even
 for the same file. An attachment alone grants no approval or authority.
@@ -128,7 +128,7 @@ lessons before decisions; record meaningful task/session evidence during work;
 reconcile short durable facts and verified KB lessons at review/delivery. Reuse
 what the previous agent recorded, not only your native chat history. For memory,
 Learnings KB/digest operation and cross-agent scope use the relevant platform
-reference. A normal worker does not call `digest_complete` or schedule another agent
+reference. A normal worker does not complete a `kb_digest` or schedule another agent
 as a side effect of learning; that completion token belongs to an assigned digest run.
 
 For managed nodes the graph owns task status. Report exactly one declared outcome

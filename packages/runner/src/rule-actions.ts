@@ -59,7 +59,7 @@ export async function drainRuleActions(): Promise<void> {
         const count =
           db
             .query<{ count: number }, []>(
-              "SELECT count(*) AS count FROM job_runs WHERE status IN ('pending','running')",
+              "SELECT count(*) AS count FROM job_runs WHERE status='running' OR (status='pending' AND retry_at IS NULL)",
             )
             .get()?.count ?? 0;
         if (count >= loadConfig().runner.max_concurrent_jobs) return null;

@@ -36,7 +36,7 @@ describe("shared agent and package contracts", () => {
   test("should import through MCP and read package resources and profiles through HTTP", async () => {
     const manifest = `name: ${name}\nversion: '1.0.0'\nx-custom: kept\n`;
     const imported = JSON.parse(
-      await executeTool("agent_package_import", {
+      await executeTool("agent_package_update", {
         name,
         content: manifest,
         files: [

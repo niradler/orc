@@ -58,8 +58,11 @@ describe("MCP kb tools", () => {
     expect(out).toMatch(new RegExp(`kb:${docId}@1#\\d+`));
   });
 
-  test("kb_evidence packs cited passages", async () => {
-    const out = await executeTool("kb_evidence", { query: "how to rollback the signing key" });
+  test("kb_search with a token budget packs cited passages", async () => {
+    const out = await executeTool("kb_search", {
+      token_budget: 2000,
+      query: "how to rollback the signing key",
+    });
     expect(out).toContain(`[kb:${docId}@1#`);
     expect(out).toContain("Restore the previous key");
   });
@@ -81,7 +84,7 @@ describe("MCP kb tools", () => {
   });
 
   test("kb_write creates and replaces documents only where editable_by allows mcp", async () => {
-    const docs = await executeTool("kb_documents", { kb_id: kbId });
+    const docs = await executeTool("kb_list", { kb_id: kbId });
     expect(docs).toContain(docId);
     const out = await executeTool("kb_write", {
       kb_id: kbId,
@@ -112,7 +115,9 @@ describe("MCP kb tools", () => {
       executeTool("kb_write", { kb_id: kbId, title: "T", content: "c", note: "n" }),
     ).rejects.toThrow(/cannot be edited from mcp/);
     svc.updateDocument(human, docId, { expected_revision: 1, content: "# Rotating\n\nNew steps." });
-    expect(await executeTool("kb_maintenance", { kb_id: kbId })).toContain("Stale");
+    expect(await executeTool("kb_manage", { action: "maintenance", kb_id: kbId })).toContain(
+      "Stale",
+    );
   });
 
   test("tool errors surface instead of crashing", async () => {
@@ -120,7 +125,7 @@ describe("MCP kb tools", () => {
     expect(await executeTool("kb_read", { citation: "nope" })).toContain("Citation must look like");
   });
 
-  test("kb_add_url stores a cited source; refetch detects changes and failures comment", async () => {
+  test("kb_write url stores a cited source; refetch detects changes and failures comment", async () => {
     const svc = await getKnowledgeService();
     const kb = svc.createKb(human, { name: "Web sources", project_id: null });
     let page =
@@ -136,7 +141,7 @@ describe("MCP kb tools", () => {
     });
     try {
       const url = `http://127.0.0.1:${fixture.port}/post.html`;
-      const out = await executeTool("kb_add_url", { kb_id: kb.id, url });
+      const out = await executeTool("kb_write", { kb_id: kb.id, url });
       expect(out).toContain("Stored");
       expect(out).toContain(url);
       const doc = svc.listDocuments(kb.id).documents.find((d) => d.source_url === url);
@@ -152,7 +157,7 @@ describe("MCP kb tools", () => {
       ).toContain("revision 2");
 
       await expect(
-        executeTool("kb_add_url", { kb_id: kb.id, url: `http://127.0.0.1:${fixture.port}/gone` }),
+        executeTool("kb_write", { kb_id: kb.id, url: `http://127.0.0.1:${fixture.port}/gone` }),
       ).rejects.toThrow(/HTTP 404/);
       expect(svc.listComments(kb.id).some((c) => c.body.includes("/gone"))).toBe(true);
       const authored = svc.createDocument(human, kb.id, {
