@@ -251,6 +251,24 @@ test("one task carries no folder or settings of this machine", async () => {
   const parcel = await taskParcel();
   expect(parcel.project.name).toBe("Shop");
   expect(JSON.stringify(parcel)).not.toMatch(/secret|private plan/);
+
+  const repoSentAs = async (repo: string) => {
+    getSqlite().run("DELETE FROM orc_moves");
+    getSqlite().run("UPDATE tasks SET git_repo=? WHERE id='t-shop'", [repo]);
+    return (await taskParcel()).tasks[0].git_repo;
+  };
+  for (const local of [
+    "C:/secret/repo",
+    "C:\\secret\\repo",
+    "/home/secret/repo",
+    "~/secret",
+    "../secret",
+    "\\\\host\\secret",
+    "file:///C:/secret/repo",
+  ])
+    expect(await repoSentAs(local)).toBeNull();
+  for (const remote of ["https://example.com/a/b.git", "git@example.com:a/b.git", "a/b"])
+    expect(await repoSentAs(remote)).toBe(remote);
 });
 
 test("a document shows its description and file before it is accepted", async () => {

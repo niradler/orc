@@ -319,6 +319,8 @@ const privateError = () => new ValidationError("Your private assistant's project
 const findRule = (ref: Ref) =>
   new RuleStore(getSqlite()).active().find((revision) => revision.workspace === ref.scope);
 
+const REMOTE_REPO = /^(?:(?:https?|ssh|git):\/\/|[\w.-]+@[\w.-]+:|[\w-][\w.-]*\/[\w.-]+$)/i;
+
 /** One task names its project, but not the folders and settings of this machine. */
 function keepPlacePrivate(bundle: ProjectBundle): void {
   if (bundle.project)
@@ -335,7 +337,10 @@ function keepPlacePrivate(bundle: ProjectBundle): void {
         upload_directory: null,
       },
     };
-  for (const task of bundle.tasks) task.git_worktree = null;
+  for (const task of bundle.tasks) {
+    task.git_worktree = null;
+    if (!REMOTE_REPO.test(task.git_repo ?? "")) task.git_repo = null;
+  }
 }
 
 /** The item as it is right now. The same content always gives the same text. */
