@@ -2,8 +2,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
 import { resetConfig } from "@orcai/core/config";
 import { getSqlite } from "@orcai/db/client";
-import { actAsPeer, refusePassOn } from "../peers/access.js";
+import { z } from "zod";
+import { TokenSigner } from "../lib/signed-token.js";
+import { actAsPeer, endWithPeer, refusePassOn } from "../peers/access.js";
 import { acceptWayBack } from "../peers/links.js";
+import { portProxy } from "../port-proxy/manager.js";
+import { mintSessionSync } from "../sessions/sync-grants.js";
 import { outgoing } from "../team/access.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -148,4 +152,23 @@ test("a way back is believed only from a port that proves itself, and the impost
   } finally {
     spy.stop(true);
   }
+});
+
+test("everything cannot mint a link that would outlast the connection", () => {
+  const claims = new TokenSigner(z.object({ expires: z.number() }), 500);
+  for (const mint of [
+    () => claims.sign({ expires: 1 }),
+    () => mintSessionSync("http://localhost"),
+    () => portProxy.grant("x", { key: "x", expiresAt: 1 }),
+  ])
+    expect(() => actAsPeer<unknown>(other, mint)).toThrow("outlast its connection");
+});
+
+test("a stream that opens while access is being taken away ends at once", async () => {
+  await connect({ access: "everything" });
+  const endless = () => new Response(new ReadableStream({ pull: () => new Promise(() => {}) }));
+  const before = endWithPeer(other, endless()).text();
+  await req(app, "PATCH", `/peers/${other}`, { access: "off" });
+  await expect(before).rejects.toThrow();
+  await expect(endWithPeer(other, endless()).text()).rejects.toThrow();
 });

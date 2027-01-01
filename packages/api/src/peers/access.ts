@@ -275,8 +275,13 @@ export function refusePassOn() {
     throw new ForbiddenError("A connected ORC cannot reach further ORCs through this one.");
 }
 
+/** A ticket or link works without the connection, so a disconnect could not end it. */
+export function refuseLasting() {
+  if (acting.getStore())
+    throw new ForbiddenError("A connected ORC cannot get links that outlast its connection.");
+}
+
 const OWNER_ONLY = /^\/api\/(peers|remote-hosts|auth|settings\/team|settings\/security)(\/|$)/;
-// Live sockets outlive a request, so a disconnect could not end them.
 const SOCKET_TICKET = /^\/api\/(terminals|chat\/threads)\/.+\/ticket$/;
 
 const streams = new Map<string, Set<() => void>>();
@@ -293,6 +298,10 @@ export function endWithPeer(id: string, response: Response): Response {
   const stop = new AbortController();
   const end = () => stop.abort();
   open.add(end);
+  // Access may have been taken away while the handler was still running.
+  const current = read("peer", id);
+  if (!current?.credential || PeerSchema.parse(JSON.parse(current.data)).access !== "everything")
+    end();
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   void response.body
     .pipeTo(writable, { signal: stop.signal })
@@ -301,7 +310,7 @@ export function endWithPeer(id: string, response: Response): Response {
   return new Response(readable, response);
 }
 
-/** Everything: the whole API, except who has access and which ORCs this one reaches. */
+/** Everything is full control of this ORC, like signing in: the whole API, except who has access and which ORCs this one reaches. */
 export function peerMayUseApi(header: string, method: string, path: string): Peer | null {
   if (!header.startsWith(`Bearer ${PREFIX}`)) return null;
   const peer = authenticatePeer(header);
