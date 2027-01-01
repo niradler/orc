@@ -518,20 +518,24 @@ export function skillCommand() {
     .description("Show or replace installation-wide skill discovery visibility")
     .option("--hidden-skills <names...>", "Replace hidden skills")
     .option("--hidden-builtins <names...>", "Replace hidden built-in skills")
-    .action(async (opts: { hiddenSkills?: string[]; hiddenBuiltins?: string[] }) => {
-      const client = createOrcClient({ source: "cli" });
-      const result =
-        opts.hiddenSkills || opts.hiddenBuiltins
-          ? await client.skills.setVisibility({
-              ...(opts.hiddenSkills ? { hidden_skills: opts.hiddenSkills } : {}),
-              ...(opts.hiddenBuiltins ? { hidden_builtins: opts.hiddenBuiltins } : {}),
-            })
-          : await client.skills.visibility();
-      if (result.error || !result.data) throw new Error(JSON.stringify(result.error));
-      if (isJson()) return jsonOut(result.data);
-      console.log(`hidden skills:   ${result.data.hidden_skills.join(", ") || "none"}`);
-      console.log(`hidden builtins: ${result.data.hidden_builtins.join(", ") || "none"}`);
-    });
+    .option("--turn-on <names...>", "Allow skills that arrived switched off from another ORC")
+    .action(
+      async (opts: { hiddenSkills?: string[]; hiddenBuiltins?: string[]; turnOn?: string[] }) => {
+        const client = createOrcClient({ source: "cli" });
+        const result =
+          opts.hiddenSkills || opts.hiddenBuiltins || opts.turnOn
+            ? await client.skills.setVisibility({
+                ...(opts.hiddenSkills ? { hidden_skills: opts.hiddenSkills } : {}),
+                ...(opts.hiddenBuiltins ? { hidden_builtins: opts.hiddenBuiltins } : {}),
+                ...(opts.turnOn ? { turn_on: opts.turnOn } : {}),
+              })
+            : await client.skills.visibility();
+        if (result.error || !result.data) throw new Error(JSON.stringify(result.error));
+        if (isJson()) return jsonOut(result.data);
+        console.log(`hidden skills:   ${result.data.hidden_skills.join(", ") || "none"}`);
+        console.log(`hidden builtins: ${result.data.hidden_builtins.join(", ") || "none"}`);
+      },
+    );
 
   cmd
     .command("delete <name>")

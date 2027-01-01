@@ -263,7 +263,7 @@ export class SkillHistory {
     const { frontmatter } = parseFrontmatter(change.raw);
     return {
       ...skill,
-      discovery_hidden: skillVisibility().hidden_skills.includes(skill.name),
+      discovery_hidden: skill.off === true || skillVisibility().hidden_skills.includes(skill.name),
       description: frontmatter.description,
       mutation: {
         id: change.id,

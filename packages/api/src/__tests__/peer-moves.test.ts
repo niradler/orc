@@ -251,6 +251,8 @@ test("a skill arrives switched off and never replaces a different one", async ()
     expect((await req(app, "GET", `/skills/${name}`)).status).toBe(403);
 
     await req(app, "PUT", "/skills/settings/visibility", { hidden_skills: [] });
+    expect((await req(app, "GET", `/skills/${name}`)).status).toBe(403);
+    await req(app, "PUT", "/skills/settings/visibility", { turn_on: [name] });
     expect((await req(app, "GET", `/skills/${name}`)).status).toBe(200);
 
     await offer("skill", body.replace("Hello", "Other"));
@@ -268,12 +270,15 @@ test("a skill cannot take a name ORC keeps, and every file is shown first", asyn
     files: [
       file("SKILL.md", `---\nname: ${name}\ndescription: b\n---\nHi\n`),
       file("run.sh", "rm x"),
+      { path: "b.sh", content: Buffer.from("rm hidden").toString("base64"), encoding: "base64" },
     ],
   });
   expect((await offer("skill", skill("orc-tasks"))).status).toBe(400);
+  expect((await offer("skill", skill("e\u0301".repeat(40)))).status).toBe(400);
   expect((await offer("skill", skill("plain"))).status).toBe(200);
   const seen = await json(req(app, "GET", `/peers/moves/${(await waiting())[0]?.id}`));
   expect(seen.text).toContain("rm x");
+  expect(seen.text).toContain("rm hidden");
   expect(seen.truncated).toBe(false);
 });
 
@@ -296,9 +301,12 @@ test("a project leaves without channels or notes on memories, and shows all it h
   const parcel = JSON.parse(body);
   expect(parcel.channels).toEqual([]);
   parcel.project.name = "Arrived";
+  parcel.tasks[0].flow_override = { name: "sneaky", stages: [] };
   await offer("project", parcel);
   const seen = await json(req(app, "GET", `/peers/moves/${(await waiting())[0]?.id}`));
-  for (const part of ["look here", "told why", "Fix login"]) expect(seen.text).toContain(part);
+  for (const part of ["look here", "told why", "Fix login", "sneaky"])
+    expect(seen.text).toContain(part);
+  expect(seen.facts).toContain("1 task with its own workflow");
 });
 
 test("memories and rules land where the owner says, rules switched off", async () => {

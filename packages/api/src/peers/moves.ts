@@ -53,7 +53,7 @@ const KB = { source: "ui" as const, actor: { name: "Connect" } };
 
 const SkillParcel = z
   .object({
-    name: z.string(),
+    name: z.string().max(64),
     files: z
       .array(
         z
@@ -181,7 +181,7 @@ const bundleText = ({ project, tasks, comments, memories, ...rest }: ProjectBund
   const more = { jobs: rest.jobs, webhooks: rest.webhooks, flows: rest.flows, rules: rest.rules };
   return [
     JSON.stringify(project, null, 2),
-    ...tasks.map((task) => `${task.title}\n${task.body ?? ""}`),
+    ...tasks.map(({ body, ...task }) => `${JSON.stringify(task, null, 2)}\n${body ?? ""}`),
     ...comments.map((comment) => `Comment by ${comment.author}\n${comment.content}`),
     ...memories.map((one) => `${one.name}\n${one.description}\n${one.content}`),
     ...Object.entries(more)
@@ -235,6 +235,11 @@ function describe(kind: Kind, body: string): Parcel {
         ...count(bundle.jobs.length, "job, switched off", "jobs, switched off"),
         ...count(bundle.rules.length, "rule set, switched off", "rule sets, switched off"),
         ...count(bundle.flows.length, "workflow"),
+        ...count(
+          bundle.tasks.filter((task) => task.flow_override != null).length,
+          "task with its own workflow",
+          "tasks with their own workflow",
+        ),
         ...count(bundle.memories.length, "memory, to review", "memories, to review"),
         ...count(bundle.needs_reentry.length, "secret to enter again", "secrets to enter again"),
         ...(kind !== "memories" && bundle.project.settings.scope
@@ -259,11 +264,10 @@ function describe(kind: Kind, body: string): Parcel {
       facts: ["Arrives switched off", ...rest.map((file) => file.path)],
       text: [
         entry.content,
-        ...rest.map((file) =>
-          file.encoding === "utf8"
-            ? `${file.path}\n${file.content}`
-            : `${file.path}\n(not text, cannot be shown)`,
-        ),
+        ...rest.map((file) => {
+          const real = encodeSkillFile(Buffer.from(file.content, file.encoding));
+          return `${file.path}\n${real.encoding === "utf8" ? real.content : "(not text, cannot be shown)"}`;
+        }),
       ].join("\n\n"),
     };
   }
@@ -281,7 +285,7 @@ function describe(kind: Kind, body: string): Parcel {
     return {
       ...plain,
       title: clean(memory.name),
-      facts: [memory.description],
+      facts: [memory.description, `Priority: ${memory.priority}`],
       text: memory.content,
     };
   }
@@ -801,15 +805,8 @@ function saveBundle(
 function setOff(name: string, off: boolean) {
   updateGlobalConfig((raw) => {
     const skills = skillVisibility();
-    const change = (names: string[]) => [
-      ...names.filter((one) => one !== name),
-      ...(off ? [name] : []),
-    ];
-    raw.skills = {
-      ...skills,
-      hidden_skills: change(skills.hidden_skills),
-      off_skills: change(skills.off_skills),
-    };
+    const others = skills.off_skills.filter((one) => one !== name);
+    raw.skills = { ...skills, off_skills: off ? [...others, name] : others };
   });
 }
 

@@ -22777,6 +22777,8 @@ export interface paths {
                     "application/json": {
                         hidden_builtins?: string[];
                         hidden_skills?: string[];
+                        /** @description Skills received switched off that may be used from now on */
+                        turn_on?: string[];
                     };
                 };
             };
@@ -41433,6 +41435,7 @@ export interface components {
                 author: string;
             };
             discovery_hidden?: boolean;
+            off?: boolean;
         };
         SkillChange: {
             id: string;

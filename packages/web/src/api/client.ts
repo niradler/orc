@@ -156,6 +156,7 @@ import type {
   SkillSyncResult,
   SkillUpdate,
   SkillVisibility,
+  SkillVisibilityUpdate,
   SystemAbout,
 } from "@orcai/sdk/types";
 
@@ -1904,7 +1905,7 @@ export const api = {
 
   skills: {
     visibility: () => req<SkillVisibility>("GET", "/skills/settings/visibility"),
-    setVisibility: (policy: Partial<SkillVisibility>) =>
+    setVisibility: (policy: SkillVisibilityUpdate) =>
       req<SkillVisibility>("PUT", "/skills/settings/visibility", policy),
     updateInstructions: (name: string, input: Omit<SkillUpdate, "skill_name">) =>
       req<SkillFull>("PUT", `/skills/${encodeURIComponent(name)}/instructions`, input),
