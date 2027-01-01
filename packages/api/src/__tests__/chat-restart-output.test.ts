@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { hostname } from "node:os";
 import { type ChatMessage, parseChatThread } from "@orcai/core/chat";
+import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
 import { ChatStore, installChat } from "@orcai/db/chat";
 import { reconcileChatTurnLeases } from "../chat-recovery.js";
 import {
@@ -17,11 +18,11 @@ const STARTED_AT = Date.parse("2027-01-01T10:00:00Z");
 const FAST = { pollMs: 1, quietMs: 3, missingTranscriptMs: 20, limitMs: 2_000 };
 
 const text = (value: string): TranscriptBlock => ({ type: "text", text: value });
-const tool = (id: string, result?: string): TranscriptBlock => ({
+const tool = (id: string, result?: string, input = "{}"): TranscriptBlock => ({
   type: "tool_use",
   id,
   name: "Read",
-  input: "{}",
+  input,
   ...(result === undefined ? {} : { result }),
 });
 
@@ -132,6 +133,53 @@ test("text cut in the middle of a word is completed, not repeated", async () => 
     FAST,
   );
   expect(last(store, id)?.content).toBe("Intro.\n\nALPHA then OMEGA");
+});
+
+test("provider secrets in the agent's own transcript stay out of the chat", async () => {
+  const secret = "fixture-provider-secret";
+  const settings = readProviderSettings();
+  saveProviderSettings({
+    ...settings,
+    providers: [
+      ...settings.providers.filter((profile) => profile.id !== "claude"),
+      {
+        id: "claude",
+        name: "Claude",
+        agent: "claude",
+        enabled: true,
+        executable: "",
+        model: "",
+        environment: [{ name: "FIXTURE_TOKEN", value: secret, secret: true }],
+      },
+    ],
+  });
+  try {
+    const { store, id } = await crash("Token is [REDACTED].");
+    await catchUpInterruptedTurns(
+      store,
+      reader([
+        turn("assistant", [text(`Token is ${secret}.`)]),
+        turn("assistant", [
+          tool("read-1", `env: ${secret}`, JSON.stringify({ token: secret })),
+          tool("read-2"),
+        ]),
+        turn("tool", [{ type: "tool_result", forId: "read-2", text: secret }]),
+        turn("assistant", [text(`Long ${secret.slice(0, 12)}\n… [99 more characters]`)]),
+      ]),
+      () => {},
+      FAST,
+    );
+    const saved = JSON.stringify(store.get(id));
+    expect(saved).not.toContain(secret.slice(0, 12));
+    expect(last(store, id)?.content).toStartWith("Token is [REDACTED].\n\n");
+    expect(steps(last(store, id))).toEqual([
+      ["read-1", "env: [REDACTED]"],
+      ["read-2", "[REDACTED]"],
+      "status",
+    ]);
+  } finally {
+    saveProviderSettings({ ...settings, revision: readProviderSettings().revision });
+  }
 });
 
 test("a Codex step recorded under another id is not shown twice", async () => {

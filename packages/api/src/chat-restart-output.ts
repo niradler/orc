@@ -1,3 +1,4 @@
+import { redactToolInput } from "@orcai/agent-runtime";
 import {
   appendChatActivity,
   type ChatMessage,
@@ -6,6 +7,7 @@ import {
 } from "@orcai/core/chat";
 import { isProcessAlive } from "@orcai/core/daemon-runtime";
 import { createLogger } from "@orcai/core/logger";
+import { providerForAgent, resolveProviderEnvironment } from "@orcai/core/provider-service";
 import type { ChatStore } from "@orcai/db/chat";
 import { discardTurnJournal, listTurnJournals, readTurnJournal } from "./chat-turn-journal.js";
 import type { TranscriptTurn } from "./sessions/transcript.js";
@@ -44,6 +46,29 @@ export function isCatchingUp(threadId: string): boolean {
 export function recoveredMark(thread: ChatThread): string | undefined {
   const turn = interruptedTurns.get(thread.id);
   return turn && turn.runId === thread.turn?.runId ? turn.importedMark : undefined;
+}
+
+/** Live events arrive with provider secrets masked; the agent's own transcript does not. */
+function maskProviderSecrets(thread: ChatThread, turns: TranscriptTurn[]): TranscriptTurn[] {
+  const { agent, providerId } = thread.config;
+  const { redact, stream } = resolveProviderEnvironment(providerForAgent(agent, providerId, true));
+  const mask = (text: string): string => {
+    const suffix = text.match(TRUNCATED)?.[0];
+    // The cut can split a secret, and the stream holds back an end that may belong to one.
+    return suffix ? stream().push(text.slice(0, -suffix.length)) + suffix : redact(text);
+  };
+  return turns.map((turn) => ({
+    ...turn,
+    blocks: turn.blocks.map((block) =>
+      block.type === "tool_use"
+        ? {
+            ...block,
+            input: redactToolInput(block.input, mask),
+            ...(block.result === undefined ? {} : { result: mask(block.result) }),
+          }
+        : { ...block, text: mask(block.text) },
+    ),
+  }));
 }
 
 const withoutSpaces = (text: string) => text.replace(/\s+/g, "");
@@ -198,7 +223,7 @@ async function importMissedOutput(
   const thread = loadThread();
   if (!thread || thread.turn?.runId !== turn.runId) return false;
   if (!mark || !turns) return true;
-  const ours = addMissedOutput(thread, turn.segmentIds, turns);
+  const ours = addMissedOutput(thread, turn.segmentIds, maskProviderSecrets(thread, turns));
   if (ours) thread.transcriptMark = mark;
   save(thread);
   turn.importedMark = mark;
