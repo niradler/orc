@@ -114,7 +114,14 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
         !!thread.turn.backgroundTasks?.length;
       if (!parked && thread.turn.status !== "running") return;
       const lease = thread.turn;
-      thread.turn = { ...lease, status: "interrupted" };
+      // Only a turn the user was waiting on becomes unfinished work in the session list.
+      if (parked) thread.turn = { ...lease, backgroundTasks: undefined };
+      else if (lease.automation === "idle_compaction")
+        thread.turn = { ...lease, status: "stopped" };
+      else {
+        thread.turn = { ...lease, status: "interrupted" };
+        thread.updatedAt = now;
+      }
       if (thread.supervision) thread.supervision.status = "paused";
       if (lease.backgroundTasks?.length) {
         thread.lostBackgroundWork = {

@@ -185,3 +185,20 @@ test("process-only native discoveries are identifiable until their transcript is
     expect(row).not.toHaveProperty("transcript_pending");
   }
 });
+
+test("the chat list says which chats failed or were cut off", async () => {
+  const insert = getSqlite().query(
+    "INSERT INTO chat_threads (id, title, updated_at, data) VALUES (?, ?, 1, ?)",
+  );
+  for (const status of ["failed", "interrupted", "stopped", "completed"])
+    insert.run(crypto.randomUUID(), status, JSON.stringify({ turn: { status } }));
+  const { threads } = await (await req(app, "GET", "/chat/threads")).json<{
+    threads: { title: string; outcome?: string }[];
+  }>();
+  expect(Object.fromEntries(threads.map((thread) => [thread.title, thread.outcome]))).toEqual({
+    failed: "failed",
+    interrupted: "interrupted",
+    stopped: undefined,
+    completed: undefined,
+  });
+});

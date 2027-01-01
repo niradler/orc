@@ -509,7 +509,7 @@ interface SteerOrderWindow {
     log: string[];
     requests: string[];
     requestedAt: number[];
-    respond: "accept" | "refuse" | "hold" | "unconfirmed" | "drop" | "lost";
+    respond: "accept" | "refuse" | "cut" | "hold" | "unconfirmed" | "drop" | "lost";
     release: () => void;
     ready: () => void;
     ask: () => void;
@@ -633,6 +633,13 @@ async function openSteerOrder(
               release = resolve;
             });
             fixture.respond = "accept";
+          }
+          if (respond === "cut") {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            fixture.respond = "accept";
+            throw new TypeError("Failed to fetch");
           }
           if (respond === "hold" || respond === "refuse") {
             emit({ type: "interjection", message });
@@ -904,6 +911,25 @@ test("waiting steers keep their order across a tab switch, Stop and reload", asy
   await expect.poll(chat.reached).toEqual(["turn: first", "steered: second"]);
   await chat.act("finish");
   await expect.poll(chat.reached).toEqual(["turn: first", "steered: second", "turn: third"]);
+});
+
+test("a steer cut off by a lost connection keeps its place ahead of later messages @sanity", async ({
+  page,
+}) => {
+  const chat = await openSteerOrder(page);
+  await chat.respond("cut");
+  await chat.send("first");
+  await expect.poll(chat.requests).toHaveLength(1);
+  await chat.send("second");
+  await chat.act("release");
+  await chat.expand();
+  await expect(chat.queued).toHaveText(["first", "second"]);
+  await chat.send("third");
+  await expect
+    .poll(chat.reached)
+    .toEqual([START, "steered: first", "steered: second", "steered: third"]);
+  const ids = (await chat.requests()).filter((entry) => entry.startsWith("first "));
+  expect(new Set(ids).size).toBe(1);
 });
 
 test("a waiting steer that may have arrived is never sent again", async ({ page }) => {

@@ -2588,6 +2588,10 @@ app.openapi(
                   title: z.string(),
                   updatedAt: z.number(),
                   running: z.boolean(),
+                  outcome: z
+                    .enum(["failed", "interrupted"])
+                    .optional()
+                    .openapi({ description: "How the last turn ended, when it did not finish" }),
                   assistantId: z.string().optional(),
                   workingChildren: z.number().int(),
                   waitingChildren: z.number().int(),
@@ -2611,6 +2615,7 @@ app.openapi(
     const { include_hidden } = c.req.valid("query");
     const threads = store().list();
     const hiddenIds = store().hiddenIds();
+    const outcomes = store().unfinishedOutcomes();
     const sourceIds = [
       ...new Set(threads.flatMap((thread) => (thread.sourceId ? [thread.sourceId] : []))),
     ];
@@ -2658,11 +2663,14 @@ app.openapi(
     return c.json({
       threads: visible.map(({ resumed, backend, assistantId, ...thread }) => {
         const count = counts.get(thread.id);
+        const running = !!threadRun(thread.id);
+        const outcome = running ? undefined : outcomes.get(thread.id);
         return {
           ...thread,
+          ...(outcome ? { outcome } : {}),
           ...(assistantId ? { assistantId } : {}),
           title: sourceTitle({ ...thread, resumed }) || thread.title,
-          running: !!threadRun(thread.id),
+          running,
           workingChildren: count?.working ?? 0,
           waitingChildren: count?.waiting ?? 0,
         };
@@ -4542,7 +4550,7 @@ async function beginTurn(
       );
   }
   if (setup.messageId && thread.messages.some((message) => message.id === setup.messageId))
-    throw new ConflictError("This message was already sent.");
+    throw new ConflictError("This message was already sent.", "CHAT_MESSAGE_EXISTS");
   if (
     JSON.stringify(thread.messages.slice(thread.importedMessages ?? 0)).length >
     MAX_CHAT_HISTORY_CHARS
@@ -4794,7 +4802,9 @@ async function beginTurn(
   // compare-and-set against exactly this value, so a competing request that
   // lands first wins and this one starts no turn. A lease still recorded as
   // `running` here is a leftover the busy check found no live owner for.
-  const inheritedTasks = new Set(thread.turn?.backgroundTasks?.map((item) => item.id));
+  const inheritedTasks = new Set(
+    (thread.turn?.backgroundTasks ?? thread.lostBackgroundWork?.items)?.map((item) => item.id),
+  );
   const observedEpoch = thread.turn?.epoch ?? 0;
   let leaseEpoch: number;
   const notifyUser =

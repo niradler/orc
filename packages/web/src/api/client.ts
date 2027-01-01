@@ -1072,6 +1072,7 @@ export const api = {
           title: string;
           updatedAt: number;
           running: boolean;
+          outcome?: "failed" | "interrupted";
           assistantId?: string | null;
           workingChildren: number;
           waitingChildren: number;

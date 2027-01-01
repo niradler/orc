@@ -10,9 +10,9 @@ export const SESSION_FILTER_LABELS: Record<SessionFilter, string> = {
   done: "Done",
 };
 
-/** A failure is a request for the user's attention, so it counts as Needs you. */
+/** A failure or an unsent message is a request for the user's attention, so it counts as Needs you. */
 export function needsUser(state: AgentState): boolean {
-  return state === "needs-you" || state === "failed";
+  return state === "needs-you" || state === "not-sent" || state === "failed";
 }
 
 export function matchesFilter(state: AgentState, filter: SessionFilter): boolean {

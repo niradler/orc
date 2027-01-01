@@ -719,8 +719,7 @@ test("@sanity Assistant sessions stay separate across agents and return to regul
   if (!(await drawer.getByTestId("chat-session-search").isVisible()))
     await drawer.getByTestId("chat-session-search-toggle").click();
   await drawer.getByTestId("chat-session-search").clear();
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).not.toContainText("release notes");
+  await expect(rows).toHaveCount(0);
   await page.keyboard.press("Escape");
   await actions.click();
   await expect(picker).toHaveValue("reviewer");

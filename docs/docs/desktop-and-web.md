@@ -29,6 +29,8 @@ While an agent responds, use **Send now** to steer the current response when the
 
 Expand **pending** above the composer to review queued messages. After a reload, ORC restores unsent messages and attachments for a saved chat in the same browser. The restored queue is paused. **Send now** stops any active response and sends the selected message first. Sending a new message also resumes the queue. Clearing site data clears unsent messages.
 
+If ORC is unreachable when you send, the message returns to **pending** and the session shows **Not sent**. ORC sends it once when the connection is back. If that also fails, the queue pauses until you select **Send now**. Keep the page open, because after a reload the queue stays paused.
+
 Select a file path in a reply or tool call to open it in **Inspector → Files**. Relative, `~/`, absolute and `file://` paths work, and a `:42` or `#L42` suffix jumps to that line. A partial path such as `src/cart/total.ts` opens the matching file nearest the session folder. In the browser, an absolute path outside the checkout opens read-only if the conversation names that exact file. Images display inline and HTML opens as source. Missing files, folders, `.git` paths and files over the preview limit show an error.
 
 In a read-only preview outside the checkout, select the filename to see the full path.

@@ -31,6 +31,10 @@ type SessionSummary = Omit<ChatSummary, "assistantId" | "resumed"> & {
   queued: number;
 };
 
+export type UnfinishedOutcome = "failed" | "interrupted";
+const UNFINISHED_TURN =
+  "json_valid(data) AND json_extract(data, '$.turn.status') IN ('failed', 'interrupted')";
+
 type LinkedChat = {
   id: string;
   title: string;
@@ -56,6 +60,8 @@ export function installChat(sqlite: Database): void {
     ON chat_threads(json_extract(data, '$.spawnedBy.sessionId')) WHERE json_valid(data)`);
   sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_summary_idx
     ON chat_threads(updated_at, id, ${chatSummary.expressions.join(", ")})`);
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS chat_threads_outcome_idx
+    ON chat_threads(json_extract(data, '$.turn.status')) WHERE ${UNFINISHED_TURN}`);
   sqlite.exec(`CREATE TABLE IF NOT EXISTS assistant_bindings (
     instance_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL UNIQUE,
@@ -112,6 +118,16 @@ export class ChatStore {
       .all();
     return new Set(rows.map((row) => row.id));
   }
+  /** Chats whose last turn failed or was cut off, with how it ended. */
+  unfinishedOutcomes(): Map<string, UnfinishedOutcome> {
+    const rows = this.db
+      .query<{ id: string; outcome: UnfinishedOutcome }, []>(
+        `SELECT id, json_extract(data, '$.turn.status') AS outcome
+         FROM chat_threads INDEXED BY chat_threads_outcome_idx WHERE ${UNFINISHED_TURN}`,
+      )
+      .all();
+    return new Map(rows.map((row) => [row.id, row.outcome]));
+  }
   assistantOwner(id: string): string | undefined {
     return (
       this.db
@@ -146,8 +162,9 @@ export class ChatStore {
   assistantConversations(instanceId: string): AssistantConversation[] {
     // Project only the first prompt, never whole transcripts or handoff instructions.
     const rows = this.db
-      .query<AssistantConversation & { previous: string | null }, [string]>(
+      .query<AssistantConversation & { previous: string | null; messages: number }, [string]>(
         `SELECT id, updated_at AS updatedAt, json_extract(data, '$.assistant.previous') AS previous,
+        json_array_length(data, '$.messages') AS messages,
         (SELECT substr(json_extract(m.value, '$.content'), 1, 96)
          FROM json_each(data, '$.messages') m
          WHERE json_extract(m.value, '$.role') = 'user'
@@ -161,14 +178,16 @@ export class ChatStore {
     const parents = new Set(rows.map((row) => row.previous));
     return rows
       .filter((row) => !parents.has(row.id))
-      .map(({ id, updatedAt }) => {
+      .flatMap(({ id, updatedAt }) => {
         let root = byId.get(id);
+        let messages = root?.messages ?? 0;
         const seen = new Set<string>();
         while (root?.previous && byId.has(root.previous) && !seen.has(root.id)) {
           seen.add(root.id);
           root = byId.get(root.previous);
+          messages += root?.messages ?? 0;
         }
-        return { id, updatedAt, title: root?.title?.trim() || "New session" };
+        return messages ? [{ id, updatedAt, title: root?.title?.trim() || "New session" }] : [];
       });
   }
 
