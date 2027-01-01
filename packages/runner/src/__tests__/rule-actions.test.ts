@@ -63,6 +63,10 @@ test("actual job dispatch runs once, cancelled policies do not run, crashes reta
     tool: "Write",
     input: {},
   };
+  const addWaitingRetry = db.query(
+    "INSERT INTO job_runs(id,job_id,status,retry_num,retry_of,retry_at) VALUES(?,'job','pending',1,'earlier',unixepoch()+3600)",
+  );
+  for (let retry = 0; retry < 8; retry++) addWaitingRetry.run(`waiting-${retry}`);
   store.evaluate(event);
   store.evaluate(event);
   await Promise.all([drainRuleActions(), drainRuleActions()]);

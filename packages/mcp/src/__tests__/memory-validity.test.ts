@@ -128,7 +128,7 @@ describe("MCP memory tools", () => {
     expect(() => store().get("mem-a", "api-port")).toThrow("not found");
 
     const { changes } = JSON.parse(
-      await executeTool("memory_history", { name: "api-port", project: "mem-a" }),
+      await executeTool("memory_read", { history: true, name: "api-port", project: "mem-a" }),
     ) as { changes: { id: string; action: string; reason: string | null }[] };
     expect(changes.map((c) => c.action)).toEqual([
       "memory.deleted",
@@ -139,22 +139,26 @@ describe("MCP memory tools", () => {
 
     const [deleted] = changes;
     expect(
-      await executeTool("memory_revert", {
+      await executeTool("memory_update", {
         name: "api-port",
-        change_id: deleted?.id,
-        expected_change_id: deleted?.id,
-        reason: "deleted by mistake",
+        revert: {
+          change_id: deleted?.id,
+          expected_change_id: deleted?.id,
+          reason: "deleted by mistake",
+        },
         project: "mem-a",
       }),
     ).toBe("Reverted memory api-port");
     expect(store().get("mem-a", "api-port").content).toBe("The API listens on 7711 in dev.");
 
     await expect(
-      executeTool("memory_revert", {
+      executeTool("memory_update", {
         name: "api-port",
-        change_id: deleted?.id,
-        expected_change_id: deleted?.id,
-        reason: "stale",
+        revert: {
+          change_id: deleted?.id,
+          expected_change_id: deleted?.id,
+          reason: "stale",
+        },
         project: "mem-a",
       }),
     ).rejects.toThrow("Memory changed since review");

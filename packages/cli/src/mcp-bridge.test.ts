@@ -422,7 +422,7 @@ test("runs a job without a folder in the folder of the app", async () => {
     {},
     true,
     async (mcp) => {
-      const created = await mcp.call("job_create", {
+      const created = await mcp.call("job_save", {
         name: "where",
         command: "pwd",
         trigger_type: "manual",

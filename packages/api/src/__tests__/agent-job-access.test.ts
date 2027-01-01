@@ -60,7 +60,7 @@ test("jobs and their run logs follow the private project, even for an allowed pe
     ] as const) {
       expect((await req(app, "POST", "/jobs", { ...job, name, project_id })).status).toBe(201);
     }
-    const list = await (await tool(peer.id, "job_list", {})).text();
+    const list = await (await tool(peer.id, "job_status", {})).text();
     expect(list).toContain("shared-review");
     expect(list).toContain("global-review");
     expect(list).not.toContain(job.name);
@@ -82,7 +82,7 @@ test("jobs and their run logs follow the private project, even for an allowed pe
           arguments: {
             code: `return [
               await tools.call("job_status", ${JSON.stringify(status)}),
-              await tools.call("job_list", {})
+              await tools.call("job_status", {})
             ];`,
           },
         },
@@ -95,16 +95,16 @@ test("jobs and their run logs follow the private project, even for an allowed pe
     expect(output).not.toContain(job.name);
     expect(output).not.toContain("private-log");
     for (const session of [owner.id, undefined]) {
-      expect(await (await tool(session, "job_list", { project })).text()).toContain(job.name);
+      expect(await (await tool(session, "job_status", { project })).text()).toContain(job.name);
       expect(await (await tool(session, "job_status", status)).text()).toContain("private-log");
     }
     for (const [name, args] of [
-      ["job_list", { project }],
+      ["job_status", { project }],
       ["job_status", { run_id: status.run_id }],
       ["job_status", { ...status, project: "release" }],
-      ["job_create", { ...job, name: "peer-review", project }],
-      ["job_update", { job: id, enabled: false }],
-      ["job_update", { job: job.name, project, name: "changed" }],
+      ["job_save", { ...job, name: "peer-review", project }],
+      ["job_save", { job: id, enabled: false }],
+      ["job_save", { job: job.name, project, name: "changed" }],
       ["job_run", { name: job.name }],
       ["job_delete", { job: id }],
     ] as const) {
@@ -123,19 +123,19 @@ test("jobs and their run logs follow the private project, even for an allowed pe
       { id: status.run_id },
     ]);
     expect(
-      (await tool(peer.id, "job_create", { ...job, name: "release-report", project: "release" }))
+      (await tool(peer.id, "job_save", { ...job, name: "release-report", project: "release" }))
         .status,
     ).toBe(200);
     expect(
       (
-        await tool(peer.id, "job_update", {
+        await tool(peer.id, "job_save", {
           job: "release-report",
           enabled: false,
           project: "release",
         })
       ).status,
     ).toBe(200);
-    expect((await tool(owner.id, "job_update", { job: id, enabled: false })).status).toBe(200);
+    expect((await tool(owner.id, "job_save", { job: id, enabled: false })).status).toBe(200);
     expect(db.query("SELECT enabled FROM jobs WHERE id=?").get(id)).toEqual({ enabled: 0 });
   } finally {
     server.stop(true);

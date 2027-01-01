@@ -53,8 +53,7 @@ function argEquals(key: string, value: string, prefixes: string[]): Condition[] 
   }));
 }
 
-const skillWrites =
-  "skill_create|skill_update|skill_file_write|skill_revert|agent_create|agent_update|agent_package_import|agent_package_update";
+const skillWrites = "skill_create|skill_update|agent_update|agent_package_update";
 
 const assistantApprovals = [
   {

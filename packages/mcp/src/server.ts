@@ -18,6 +18,7 @@ import { checkNestedTool } from "./code-rule-guard.js";
 import { createHumanElicit } from "./elicit.js";
 import { maybeAugmentCallTool, registerMcpTasks, TASKS_EXTENSION_ID } from "./mcp-tasks.js";
 import { normalizeMcpProjects, parseMcpProjects, resolveMcpProjects } from "./project-scope.js";
+import { retiredToolMessage } from "./retired-tools.js";
 
 export { type McpProject, parseMcpProjects, resolveMcpProjects } from "./project-scope.js";
 
@@ -90,6 +91,10 @@ function errorCodeFor(err: unknown): ToolErrorCode {
   return "TOOL_ERROR";
 }
 
+function hasPreviewId(args: unknown): boolean {
+  return typeof args === "object" && args !== null && "id" in args && args.id !== undefined;
+}
+
 function stripOutcomeMeta(outcome: CallToolOutcome): ToolResult {
   const { errorCode: _errorCode, ...result } = outcome;
   return result;
@@ -103,7 +108,10 @@ const toolList = z
   .transform(([value]) => value.split(",").map((name) => name.trim()))
   .pipe(
     z.array(
-      z.string().refine((name) => selectableNames.has(name), "Expected a known MCP tool name"),
+      z.string().refine((name) => selectableNames.has(name), {
+        error: (issue) =>
+          retiredToolMessage(String(issue.input)) ?? `Unknown MCP tool: ${issue.input}`,
+      }),
     ),
   )
   .transform((names) => new Set(names))
@@ -213,8 +221,16 @@ export function createMcpServer({
     signal: AbortSignal,
     askCaller?: ElicitFn,
   ): Promise<CallToolOutcome> {
+    const retired = retiredToolMessage(name);
+    if (retired)
+      return {
+        content: [{ type: "text", text: retired }],
+        isError: true,
+        errorCode: "NOT_FOUND",
+      };
     const toolDef = selectedTools.find((tool) => tool.name === name);
     const preview = toolDef && "preview" in toolDef ? toolDef.preview : undefined;
+    const delivery = preview === "status" && hasPreviewId(args);
     logger.debug(
       `Tool call: ${name}`,
       !toolDef ||
@@ -239,10 +255,7 @@ export function createMcpServer({
           errorCode: "FORBIDDEN",
         };
       // Status stays readable after a disconnect. The handler still checks its session scope.
-      if (
-        !toolDef ||
-        (preview && preview !== "status" && !(await servedTools(args)).includes(toolDef))
-      ) {
+      if (!toolDef || (preview && !delivery && !(await servedTools(args)).includes(toolDef))) {
         return {
           content: [
             {
@@ -265,7 +278,12 @@ export function createMcpServer({
         )
       )
         return {
-          content: [{ type: "text" as const, text: `${name} is not available in this session` }],
+          content: [
+            {
+              type: "text" as const,
+              text: `${name}${options.denied(name, {}) ? "" : " with these arguments"} is not available in this session`,
+            },
+          ],
           isError: true,
           errorCode: "FORBIDDEN",
         };
@@ -290,9 +308,10 @@ export function createMcpServer({
         ...(askCaller ? { askCaller } : {}),
         ...(selected ? { projectScopes: selected } : {}),
       });
-      const status = preview
-        ? z.object({ status: z.string() }).safeParse(JSON.parse(detailed.text))
-        : null;
+      const status =
+        preview && (preview !== "status" || delivery)
+          ? z.object({ status: z.string() }).safeParse(JSON.parse(detailed.text))
+          : null;
       return {
         content: previewToolContent(name, detailed.text),
         ...(detailed.data !== undefined ? { structuredContent: detailed.data } : {}),

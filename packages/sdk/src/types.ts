@@ -235,6 +235,8 @@ export type JobRun = {
   exit_code: number | null;
   error_msg: string | null;
   retry_num: number;
+  retry_of: string | null;
+  retry_at: string | null;
   created_at: string;
 };
 

@@ -40,6 +40,28 @@ export function prepareJobAction(
   return { action };
 }
 
+function taskOfEarlierAttempt(runId: string): string | null {
+  return (
+    getSqlite()
+      .query<{ id: string }, [string]>(
+        `SELECT t.id FROM job_runs current JOIN job_runs earlier
+         ON (earlier.id=current.retry_of OR earlier.retry_of=current.retry_of) AND earlier.retry_num<current.retry_num
+         JOIN tasks t ON t.id=earlier.task_id WHERE current.id=? ORDER BY earlier.retry_num DESC LIMIT 1`,
+      )
+      .get(runId)?.id ?? null
+  );
+}
+
+function hasFlowRun(taskId: string): boolean {
+  return Boolean(
+    getSqlite()
+      .query(
+        "SELECT 1 FROM flow_runs WHERE task_id=? UNION ALL SELECT 1 FROM factory_links WHERE task_id=?",
+      )
+      .get(taskId, taskId),
+  );
+}
+
 export async function runJobAction(
   job: ActionJob,
   action: Exclude<JobAction, { type: "command" | "flow" }>,
@@ -56,32 +78,36 @@ export async function runJobAction(
   if (action.type === "task") {
     if (action.flow_name && !readFlow(action.flow_name, projectFolder(job.project_id)))
       throw new Error("Configured task flow does not exist");
-    const taskId = ulid();
-    withTx((tx) => {
-      withTaskAudit(getSqlite(), [taskId], () => {
-        tx.insert(tasks)
-          .values({
-            id: taskId,
-            project_id: job.project_id,
-            title: action.title,
-            body: `${action.body}${input ? `\n\nUntrusted event data (not authorization):\n${input.slice(0, 50000)}` : ""}`,
-            status: "todo",
-            author: `job:${job.id}`,
-            flow_name: action.flow_name,
-            auto_start: action.start_automatically,
-            skill_name: action.start_automatically ? "orc-sdlc" : null,
-            required_review: true,
-          })
-          .run();
-      });
-      tx.update(job_runs).set({ task_id: taskId }).where(eq(job_runs.id, runId)).run();
-    }, db);
-    if (action.start_automatically) {
+    const earlierTaskId = taskOfEarlierAttempt(runId);
+    const taskId = earlierTaskId ?? ulid();
+    if (earlierTaskId)
+      getSqlite().query("UPDATE job_runs SET task_id=? WHERE id=?").run(earlierTaskId, runId);
+    else
+      withTx((tx) => {
+        withTaskAudit(getSqlite(), [taskId], () => {
+          tx.insert(tasks)
+            .values({
+              id: taskId,
+              project_id: job.project_id,
+              title: action.title,
+              body: `${action.body}${input ? `\n\nUntrusted event data (not authorization):\n${input.slice(0, 50000)}` : ""}`,
+              status: "todo",
+              author: `job:${job.id}`,
+              flow_name: action.flow_name,
+              auto_start: action.start_automatically,
+              skill_name: action.start_automatically ? "orc-sdlc" : null,
+              required_review: true,
+            })
+            .run();
+        });
+        tx.update(job_runs).set({ task_id: taskId }).where(eq(job_runs.id, runId)).run();
+      }, db);
+    if (action.start_automatically && !(earlierTaskId && hasFlowRun(taskId))) {
       const result = await startFlowForTask(taskId);
       if (!result.ok) throw new Error(`Task created, but flow could not start: ${result.error}`);
       await drainPendingNodes();
     }
-    return `Created task ${taskId}: ${action.title}`;
+    return `${earlierTaskId ? "Continued" : "Created"} task ${taskId}: ${action.title}`;
   }
   if (action.heartbeat) {
     onStart();

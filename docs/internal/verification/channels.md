@@ -120,7 +120,7 @@ flowchart LR
   K --> L["Deliver to originating agent and continue"]
 ```
 
-`channel_send`, `channel_message_get` and `channel_message_update` share the API service. Explicit native fields replace generated defaults; ORC retains credentials and destination. Provider acceptance is not proof that a person read a message. Ambiguous network outcomes are not blindly retried. Sensitive or oversized approvals require review in ORC.
+`channel_send` (send and edit) and `channel_list` `message_id` share the API service. Explicit native fields replace generated defaults; ORC retains credentials and destination. Provider acceptance is not proof that a person read a message. Ambiguous network outcomes are not blindly retried. Sensitive or oversized approvals require review in ORC.
 
 ## Evidence and limits
 

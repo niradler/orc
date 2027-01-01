@@ -24,12 +24,14 @@ import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { kbOwner } from "@orcai/db/kb";
+import { KbDigestStore } from "@orcai/db/kb-digest";
 import { AgentProjectAccess } from "@orcai/db/session-messages";
 import { getKnowledgeService, parseCitation } from "@orcai/knowledge";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import { callerEnv } from "./caller.js";
 import { waitForInlineResponse } from "./elicit.js";
+import { checkVariant } from "./tool-variant.js";
 
 const projectParam = z
   .string()
@@ -65,44 +67,93 @@ const moveSchema = z
   })
   .strict();
 
+const noteParam = z.string().trim().min(1).max(1000);
+const documentFields = {
+  title: KbDocumentCreateSchema.shape.title.optional(),
+  path: KbDocumentCreateSchema.shape.path,
+  description: KbDocumentCreateSchema.shape.description,
+  labels: KbDocumentUpdateSchema.shape.labels,
+};
+const markdownSchema = z.object({
+  ...documentFields,
+  path: KbDocumentCreateSchema.shape.path
+    .unwrap()
+    .regex(/\.[mM](?:[dD]|[aA][rR][kK][dD][oO][wW][nN])$/, "Use a .md or .markdown path")
+    .optional(),
+  content: KbDocumentCreateSchema.shape.content,
+  note: noteParam,
+});
+const urlParam = z.string().trim().min(1).max(2000);
+const urlSchema = z
+  .object({
+    project: projectParam,
+    kb_id: z.string(),
+    url: urlParam,
+    ...documentFields,
+    note: noteParam.optional(),
+    session_id: sessionParam,
+  })
+  .strict();
+const digestCompleteSchema = z
+  .object({
+    action: z.literal("complete"),
+    project: projectParam,
+    token: z.string().uuid(),
+    outcome: z.enum(["applied", "no_change"]),
+    note: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+
 export const kbToolDefinitions = [
-  {
-    name: "kb_move",
-    projectDefault: false,
-    inputSchema: moveSchema,
-    description:
-      "In Assistant chat, request a move of selected documents between two project KBs. Use kb_list scope all and kb_documents for exact IDs. Shows a human approval preview and waits. Only approval commits the batch, including revision history. Never copy as a fallback.",
-  },
   {
     name: "kb_list",
     description:
-      "List knowledge bases visible from the project (its KBs + global) with document counts, whether you may edit them, and IDs.",
-    inputSchema: z.object({
-      project: projectParam,
-      scope: z.enum(KB_SCOPES).optional(),
-    }),
+      "List knowledge bases visible from the project (its KBs + global) or, with kb_id, one KB's documents. " +
+      "KBs: document counts, whether you may edit them, and IDs. Documents: title, path, labels, revision, state, reads.",
+    inputSchema: z
+      .object({
+        project: projectParam,
+        scope: z.enum(KB_SCOPES).optional(),
+        kb_id: z.string().optional().describe("List the documents in this knowledge base"),
+        folder: z.string().optional().describe("With kb_id"),
+        label: z.string().optional().describe("With kb_id"),
+      })
+      .refine((v) => v.kb_id !== undefined || (v.folder ?? v.label) === undefined, {
+        message: "folder and label need kb_id",
+      })
+      .refine((v) => v.kb_id === undefined || v.scope === undefined, {
+        message: "Pass scope to list knowledge bases, or kb_id to list one's documents",
+      }),
   },
   {
     name: "kb_search",
     description:
-      "Search KB documents (exact title/path, full-text and vectors, fused). Returns documents with short passages and " +
-      "citation handles kb:<doc>@<rev>#<n>. Read more with kb_read; for an answer-ready pack use kb_evidence.",
-    inputSchema: z.object({
-      query: z.string().min(1).max(2000),
-      ...filterParams,
-      limit: z.number().int().min(1).max(20).optional().default(8),
-    }),
-  },
-  {
-    name: "kb_evidence",
-    description:
-      "Budgeted evidence pack for answering a question: cited passages from several documents (agent-written summaries " +
-      "are flagged as derived, not independent corroboration). Cite the handles in your answer.",
-    inputSchema: z.object({
-      query: z.string().min(1).max(2000),
-      ...filterParams,
-      token_budget: z.number().int().min(500).max(16000).optional().default(6000),
-    }),
+      "Search KB documents (exact title/path, full-text and vectors, fused) or pack cited evidence for a question with token_budget. Returns documents with short passages and " +
+      "citation handles kb:<doc>@<rev>#<n>. Read more with kb_read. With " +
+      "token_budget: returns a pack of full cited passages instead (agent-written summaries are flagged as derived, " +
+      "not independent corroboration). Cite the handles in your answer.",
+    inputSchema: z
+      .object({
+        query: z.string().min(1).max(2000),
+        ...filterParams,
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe("Documents to return (default 8)"),
+        token_budget: z
+          .number()
+          .int()
+          .min(500)
+          .max(16000)
+          .optional()
+          .describe("Return an evidence pack of about this size; 6000 suits most questions"),
+      })
+      .refine((v) => v.limit === undefined || v.token_budget === undefined, {
+        message: "Pass limit for search results or token_budget for an evidence pack, not both",
+      }),
   },
   {
     name: "kb_read",
@@ -126,116 +177,120 @@ export const kbToolDefinitions = [
     }),
   },
   {
-    name: "kb_documents",
-    description:
-      "List documents in a knowledge base (title, path, labels, revision, state, reads).",
-    inputSchema: z.object({
-      project: projectParam,
-      kb_id: z.string(),
-      folder: z.string().optional(),
-      label: z.string().optional(),
-    }),
-  },
-  {
     name: "kb_write",
     description:
-      "Write Markdown to a KB you may edit (kb_list shows which): a new document (kb_id + title) or a full " +
+      "Write Markdown or add a web page by url to a KB you may edit (kb_list shows which). Markdown: a new document (kb_id + title) or a full " +
       "replacement of one (document_id + expected_revision from your last read). For a few changes in a long " +
       "document use kb_document action edit instead. Give a note saying why, and derived_from with the " +
-      "document IDs a summary was built from so it is flagged when they change.",
-    inputSchema: z.object({
-      project: projectParam,
-      kb_id: z.string().optional().describe("Knowledge base for a new document"),
-      document_id: z.string().optional().describe("Document to replace"),
-      expected_revision: z.number().int().min(1).optional(),
-      title: KbDocumentCreateSchema.shape.title.optional(),
-      path: KbDocumentCreateSchema.shape.path
-        .unwrap()
-        .regex(/\.[mM](?:[dD]|[aA][rR][kK][dD][oO][wW][nN])$/, "Use a .md or .markdown path")
-        .optional()
-        .describe(
-          "Relative Markdown path ending in .md or .markdown (case-insensitive). For new documents, omit to generate from title.",
+      "document IDs a summary was built from so it is flagged when they change. Web page: a cited " +
+      "source; pass kb_id + url without content: it is fetched, parsed and stored with its URL, fetch date and " +
+      "content hash, and a URL the KB already has is refetched, not duplicated. Private or failed fetches leave a KB comment.",
+    inputSchema: z
+      .object({
+        project: projectParam,
+        kb_id: z.string().optional().describe("Knowledge base for a new document or page"),
+        document_id: z.string().optional().describe("Document to replace"),
+        expected_revision: z.number().int().min(1).optional(),
+        url: urlParam.optional().describe("Absolute http:// or https:// URL of a page to add"),
+        ...documentFields,
+        path: documentFields.path.describe(
+          "Relative path; Markdown needs .md or .markdown. Omit to generate from title.",
         ),
-      description: KbDocumentCreateSchema.shape.description,
-      labels: KbDocumentUpdateSchema.shape.labels,
-      content: KbDocumentCreateSchema.shape.content,
-      note: z.string().trim().min(1).max(1000),
-      derived_from: KbDocumentUpdateSchema.shape.derived_from,
-      session_id: sessionParam,
-    }),
-  },
-  {
-    name: "kb_add_url",
-    description:
-      "Add a web page to a KB as a cited source document: fetches the URL, parses it (HTML becomes Markdown), " +
-      "and stores the original with its URL, fetch date and content hash. Adding a URL the KB already has refetches " +
-      "it instead of duplicating. Private or failed fetches leave a KB comment. Check a stored source for changes " +
-      "with kb_document action refetch.",
-    inputSchema: z.object({
-      project: projectParam,
-      kb_id: z.string().describe("Knowledge base to add the page to"),
-      url: z.string().trim().min(1).max(2000).describe("Absolute http:// or https:// URL"),
-      title: KbDocumentCreateSchema.shape.title.optional(),
-      path: KbDocumentCreateSchema.shape.path,
-      description: KbDocumentCreateSchema.shape.description,
-      labels: KbDocumentUpdateSchema.shape.labels,
-      note: z.string().trim().min(1).max(1000).optional(),
-      session_id: sessionParam,
-    }),
-  },
-  {
-    name: "kb_maintenance",
-    description:
-      "Upkeep queue for a KB: stale derived documents (a source changed), failed files, links to missing documents.",
-    inputSchema: z.object({ kb_id: z.string(), project: projectParam }),
+        content: KbDocumentCreateSchema.shape.content.optional().describe("Required without url"),
+        note: noteParam.optional().describe("Why; required without url"),
+        derived_from: KbDocumentUpdateSchema.shape.derived_from,
+        session_id: sessionParam,
+      })
+      .superRefine((input, ctx) =>
+        input.url === undefined
+          ? checkVariant(markdownSchema, input, ctx, "Write Markdown")
+          : checkVariant(urlSchema, input, ctx, "Add a URL"),
+      ),
   },
   {
     name: "kb_manage",
     description:
-      "enable_learnings opts a project into a Learnings KB and enabled daily digest. Create, update or delete a knowledge base. create: name (+ description) in the project, or global:true. " +
+      "Create, update or delete a knowledge base, or read its maintenance queue. enable_learnings opts a project into a Learnings KB and enabled daily digest. create: name (+ description) in the project, or global:true. " +
       "update/delete need a KB that allows mcp (kb_list shows editable). delete removes every document and the " +
-      "digest; pass confirm = the KB's exact name.",
-    inputSchema: z.object({
-      action: z.enum(["create", "update", "delete", "enable_learnings"]),
-      kb_id: z.string().optional().describe("For update and delete"),
-      name: KbCreateSchema.shape.name.optional(),
-      description: KbUpdateSchema.shape.description,
-      global: z.boolean().optional().describe("create: a KB for every project instead of this one"),
-      confirm: z.string().optional().describe("delete: the KB's exact name"),
-      project: projectParam,
-    }),
+      "digest; pass confirm = the KB's exact name. maintenance: upkeep queue of any KB (stale derived documents, " +
+      "failed files, links to missing documents).",
+    inputSchema: z
+      .object({
+        action: z.enum(["create", "update", "delete", "enable_learnings", "maintenance"]),
+        kb_id: z.string().optional().describe("For update, delete and maintenance"),
+        name: KbCreateSchema.shape.name.optional(),
+        description: KbUpdateSchema.shape.description,
+        global: z
+          .boolean()
+          .optional()
+          .describe("create: a KB for every project instead of this one"),
+        confirm: z.string().optional().describe("delete: the KB's exact name"),
+        project: projectParam,
+      })
+      .refine((v) => v.action !== "maintenance" || v.kb_id !== undefined, {
+        message: "maintenance needs kb_id",
+      }),
   },
   {
     name: "kb_document",
+    projectDefault: (input: Record<string, unknown>) => input.action !== "move",
     description:
-      "Change one KB document. edit: partial edits of a long document, each {old, new[, replace_all]} for exact " +
+      "Change one KB document, read its history, or move documents between KBs. edit: partial edits of a long document, each {old, new[, replace_all]} for exact " +
       "text or {start_line, end_line, new} for whole lines (end_line = start_line - 1 inserts); all edits refer to " +
       "expected_revision as read (kb_read with start_line/end_line shows numbered lines), so later edits never " +
       "shift. update: title, path (move), description or labels. history: revisions. restore: bring back a past " +
-      "revision. refetch: refresh a URL source. delete: move to Trash. undelete: restore from Trash with all revisions. Pass document_id (or its legacy alias id).",
-    inputSchema: z.object({
-      project: projectParam,
-      action: z.enum(["edit", "update", "history", "restore", "refetch", "delete", "undelete"]),
-      document_id: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("Document ID; required unless id is supplied"),
-      id: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("Legacy alias for document_id; must match if both are supplied"),
-      expected_revision: z.number().int().min(1).optional().describe("edit, update, restore"),
-      edits: KbDocumentEditSchema.shape.edits.optional(),
-      title: KbDocumentUpdateSchema.shape.title,
-      path: KbDocumentUpdateSchema.shape.path,
-      description: KbDocumentUpdateSchema.shape.description,
-      labels: KbDocumentUpdateSchema.shape.labels,
-      revision: z.number().int().min(1).optional().describe("restore: the revision to bring back"),
-      note: z.string().trim().min(1).max(1000).optional().describe("Why; required for edit"),
-      session_id: sessionParam,
-    }),
+      "revision. refetch: refresh a URL source. delete: move to Trash. undelete: restore from Trash with all revisions. Pass document_id (or its legacy alias id). " +
+      "move (Assistant chat only): request a move of documents between two project KBs; shows a human approval preview " +
+      "and waits. Only approval commits the batch, with revision history. Use kb_list for exact IDs; never copy as a fallback.",
+    inputSchema: z
+      .object({
+        project: projectParam,
+        action: z.enum([
+          "edit",
+          "update",
+          "history",
+          "restore",
+          "refetch",
+          "delete",
+          "undelete",
+          "move",
+        ]),
+        document_id: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Document ID; required unless id is supplied"),
+        id: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Legacy alias for document_id; must match if both are supplied"),
+        expected_revision: z.number().int().min(1).optional().describe("edit, update, restore"),
+        edits: KbDocumentEditSchema.shape.edits.optional(),
+        title: KbDocumentUpdateSchema.shape.title,
+        path: KbDocumentUpdateSchema.shape.path,
+        description: KbDocumentUpdateSchema.shape.description,
+        labels: KbDocumentUpdateSchema.shape.labels,
+        revision: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("restore: the revision to bring back"),
+        note: z.string().trim().min(1).max(1000).optional().describe("Why; required for edit"),
+        source_kb_id: moveSchema.shape.source_kb_id.optional().describe("move"),
+        destination_kb_id: moveSchema.shape.destination_kb_id.optional().describe("move"),
+        document_ids: moveSchema.shape.document_ids.optional().describe("move: 1-50 documents"),
+        session_id: sessionParam,
+      })
+      .superRefine(({ action, ...input }, ctx) => {
+        if (action === "move") checkVariant(moveSchema, input, ctx, "Move documents");
+        else if (input.source_kb_id ?? input.destination_kb_id ?? input.document_ids)
+          ctx.addIssue({
+            code: "custom",
+            message: "source_kb_id, destination_kb_id and document_ids need action move",
+          });
+      }),
   },
   {
     name: "kb_comment",
@@ -262,25 +317,34 @@ export const kbToolDefinitions = [
   {
     name: "kb_digest",
     description:
-      "The digest keeps a KB current: an agent runs its instructions on a schedule (an ORC job). get: settings and " +
+      "Manage, run or complete a KB digest: an agent keeps the KB current by running its instructions on a schedule (an ORC job). get: settings and " +
       "last run. template: starter instructions. set: create or change instructions, backend " +
       "(any backend; one that cannot enforce a tool whitelist runs the digest without it), " +
       "schedule {type:cron, cron} or {type:manual}, enabled, min_items or max_age_minutes. Pending comments bypass batching. run: start now. runs: history. delete: remove the " +
-      "digest and its job (confirm = the KB's exact name).",
-    inputSchema: z.object({
-      project: projectParam,
-      action: z.enum(["get", "template", "set", "run", "runs", "delete"]),
-      kb_id: z.string().optional().describe("Every action but template"),
-      instructions: KbDigestSetSchema.shape.instructions,
-      backend: KbDigestSetSchema.shape.backend,
-      schedule: KbDigestSetSchema.shape.schedule,
-      min_items: KbDigestSetSchema.shape.min_items,
-      max_age_minutes: KbDigestSetSchema.shape.max_age_minutes,
-      enabled: KbDigestSetSchema.shape.enabled,
-      timeout_secs: KbDigestSetSchema.shape.timeout_secs,
-      confirm: z.string().optional().describe("delete: the KB's exact name"),
-      limit: z.number().int().min(1).max(100).optional(),
-    }),
+      "digest and its job (confirm = the KB's exact name). complete: for the digest agent only, finish its run with " +
+      "the supplied token, an outcome and a note, after processing the assigned inputs.",
+    inputSchema: z
+      .object({
+        project: projectParam,
+        action: z.enum(["get", "template", "set", "run", "runs", "delete", "complete"]),
+        kb_id: z.string().optional().describe("Every action but template and complete"),
+        instructions: KbDigestSetSchema.shape.instructions,
+        backend: KbDigestSetSchema.shape.backend,
+        schedule: KbDigestSetSchema.shape.schedule,
+        min_items: KbDigestSetSchema.shape.min_items,
+        max_age_minutes: KbDigestSetSchema.shape.max_age_minutes,
+        enabled: KbDigestSetSchema.shape.enabled,
+        timeout_secs: KbDigestSetSchema.shape.timeout_secs,
+        confirm: z.string().optional().describe("delete: the KB's exact name"),
+        limit: z.number().int().min(1).max(100).optional(),
+        token: digestCompleteSchema.shape.token.optional().describe("complete"),
+        outcome: digestCompleteSchema.shape.outcome.optional().describe("complete"),
+        note: digestCompleteSchema.shape.note.optional().describe("complete"),
+      })
+      .superRefine((input, ctx) => {
+        if (input.action === "complete")
+          checkVariant(digestCompleteSchema, input, ctx, "Complete a digest");
+      }),
   },
 ] as const;
 
@@ -365,6 +429,14 @@ function checkKnowledgeTargets(
   check("comments", args.comment_id);
 }
 
+export function completeKbDigest(args: Args): string {
+  const { token, outcome, note } = digestCompleteSchema.parse(args);
+  const actor =
+    [callerEnv().ORC_AGENT, callerEnv().CLAUDE_MODEL].filter(Boolean).join("/") || "agent";
+  new KbDigestStore(getSqlite()).complete(token, outcome, note, actor);
+  return "Digest completed";
+}
+
 export async function executeKbTool(
   name: KbToolName,
   args: Args,
@@ -375,8 +447,9 @@ export async function executeKbTool(
   signal?: AbortSignal,
 ): Promise<string> {
   const svc = await getKnowledgeService();
-  if (name === "kb_move") {
-    const input = moveSchema.parse(args);
+  if (name === "kb_document" && args.action === "move") {
+    const { action: _, ...move } = args;
+    const input = moveSchema.parse(move);
     const db = getSqlite();
     const chats = new ChatStore(db);
     const thread = caller ? chats.get(caller) : null;
@@ -424,7 +497,7 @@ export async function executeKbTool(
       kind: "approval",
       title: "Move knowledge documents?",
       prompt,
-      action: { tool: name, input, cwd: thread.cwd, host: "local" },
+      action: { tool: name, input: { action: "move", ...input }, cwd: thread.cwd, host: "local" },
       deliver_to_session: false,
       expires_in_seconds: 120,
       notify: [],
@@ -453,7 +526,7 @@ export async function executeKbTool(
     // Narrow candidate KBs before ranking, evidence construction and usage recording.
     if (
       args.scope === "all" &&
-      (name === "kb_search" || name === "kb_evidence") &&
+      name === "kb_search" &&
       !(args.kb_ids as string[] | undefined)?.length
     ) {
       const ids = svc
@@ -472,6 +545,25 @@ export async function executeKbTool(
   };
   switch (name) {
     case "kb_list": {
+      if (args.kb_id !== undefined) {
+        const list = svc.listDocuments(
+          args.kb_id as string,
+          {
+            ...(args.folder ? { folder: args.folder as string } : {}),
+            ...(args.label ? { label: args.label as string } : {}),
+          },
+          ctx,
+        );
+        if (!list.documents.length) return "No documents.";
+        return list.documents
+          .map(
+            (d) =>
+              `${d.id}  ${d.path}  "${d.title}" rev:${d.revision} ${d.index_state}${d.stale ? " STALE" : ""}` +
+              (d.labels.length ? ` [${d.labels.join(", ")}]` : "") +
+              ` reads:${d.reads}`,
+          )
+          .join("\n");
+      }
       const kbs = svc
         .listKbs(ctx, (args.scope as (typeof KB_SCOPES)[number]) ?? "default")
         .filter((kb) => !access || access.allows(kb.project_id));
@@ -486,6 +578,34 @@ export async function executeKbTool(
         .join("\n");
     }
     case "kb_search": {
+      if (args.token_budget !== undefined) {
+        const pack = await svc.evidence(ctx, {
+          query: args.query as string,
+          token_budget: args.token_budget as number,
+          ...filters(args),
+        });
+        if (!pack.items.length) return pack.note ?? "No evidence found in the knowledge bases.";
+        const out = [
+          `Evidence for "${pack.query}" (${pack.mode}, ~${pack.token_estimate} tokens)${pack.degraded ? ` - ${pack.degraded}` : ""}`,
+        ];
+        for (const i of pack.items) {
+          const where = [i.heading_path.join(" > "), i.locator?.page ? `p.${i.locator.page}` : ""]
+            .filter(Boolean)
+            .join(" ");
+          out.push(
+            "",
+            `[${i.citation}] ${i.title} rev ${i.revision}${where ? ` - ${where}` : ""}${i.derived ? " (agent-derived summary)" : ""}`,
+            i.text,
+          );
+        }
+        if (pack.omitted.length)
+          out.push(
+            "",
+            `Also matched (not included): ${pack.omitted.map((o) => `${o.title} ${o.document_id}`).join("; ")}`,
+          );
+        if (pack.note) out.push("", pack.note);
+        return out.join("\n");
+      }
       const r = await svc.search(ctx, {
         query: args.query as string,
         limit: (args.limit as number) ?? 8,
@@ -509,34 +629,6 @@ export async function executeKbTool(
         }
       }
       return lines.join("\n");
-    }
-    case "kb_evidence": {
-      const pack = await svc.evidence(ctx, {
-        query: args.query as string,
-        token_budget: (args.token_budget as number) ?? 6000,
-        ...filters(args),
-      });
-      if (!pack.items.length) return pack.note ?? "No evidence found in the knowledge bases.";
-      const out = [
-        `Evidence for "${pack.query}" (${pack.mode}, ~${pack.token_estimate} tokens)${pack.degraded ? ` - ${pack.degraded}` : ""}`,
-      ];
-      for (const i of pack.items) {
-        const where = [i.heading_path.join(" > "), i.locator?.page ? `p.${i.locator.page}` : ""]
-          .filter(Boolean)
-          .join(" ");
-        out.push(
-          "",
-          `[${i.citation}] ${i.title} rev ${i.revision}${where ? ` - ${where}` : ""}${i.derived ? " (agent-derived summary)" : ""}`,
-          i.text,
-        );
-      }
-      if (pack.omitted.length)
-        out.push(
-          "",
-          `Also matched (not included): ${pack.omitted.map((o) => `${o.title} ${o.document_id}`).join("; ")}`,
-        );
-      if (pack.note) out.push("", pack.note);
-      return out.join("\n");
     }
     case "kb_read": {
       if (args.citation) {
@@ -577,26 +669,18 @@ export async function executeKbTool(
       ].filter(Boolean);
       return `${head.join("\n")}\n\n${d.content}`;
     }
-    case "kb_documents": {
-      const list = svc.listDocuments(
-        args.kb_id as string,
-        {
-          ...(args.folder ? { folder: args.folder as string } : {}),
-          ...(args.label ? { label: args.label as string } : {}),
-        },
-        ctx,
-      );
-      if (!list.documents.length) return "No documents.";
-      return list.documents
-        .map(
-          (d) =>
-            `${d.id}  ${d.path}  "${d.title}" rev:${d.revision} ${d.index_state}${d.stale ? " STALE" : ""}` +
-            (d.labels.length ? ` [${d.labels.join(", ")}]` : "") +
-            ` reads:${d.reads}`,
-        )
-        .join("\n");
-    }
     case "kb_write": {
+      if (args.url !== undefined) {
+        const d = await svc.addUrl(ctx, need(args, "kb_id", "Adding a URL"), {
+          url: need(args, "url", "Adding a URL"),
+          ...(args.title ? { title: args.title as string } : {}),
+          ...(args.path ? { path: args.path as string } : {}),
+          ...(args.description !== undefined ? { description: args.description as string } : {}),
+          ...(args.labels ? { labels: args.labels as string[] } : {}),
+          ...(args.note ? { note: args.note as string } : {}),
+        });
+        return `Stored ${d.id} "${d.title}" at ${d.path} (revision ${d.revision}) from ${d.source_url}.`;
+      }
       const optional = {
         ...(args.path ? { path: args.path as string } : {}),
         ...(args.labels ? { labels: args.labels as string[] } : {}),
@@ -622,40 +706,29 @@ export async function executeKbTool(
       });
       return `Created ${d.id} "${d.title}" at ${d.path} (revision 1).`;
     }
-    case "kb_add_url": {
-      const d = await svc.addUrl(ctx, need(args, "kb_id", "kb_add_url"), {
-        url: need(args, "url", "kb_add_url"),
-        ...(args.title ? { title: args.title as string } : {}),
-        ...(args.path ? { path: args.path as string } : {}),
-        ...(args.description !== undefined ? { description: args.description as string } : {}),
-        ...(args.labels ? { labels: args.labels as string[] } : {}),
-        ...(args.note ? { note: args.note as string } : {}),
-      });
-      return `Stored ${d.id} "${d.title}" at ${d.path} (revision ${d.revision}) from ${d.source_url}.`;
-    }
-    case "kb_maintenance": {
-      const q = svc.maintenanceQueue(args.kb_id as string);
-      const lines: string[] = [];
-      if (q.stale.length)
-        lines.push(
-          "Stale (refresh from sources):",
-          ...q.stale.map(
-            (d) => `  ${d.id} ${d.title} rev:${d.revision} from:${d.derived_from.join(",")}`,
-          ),
-        );
-      if (q.failed.length)
-        lines.push(
-          "Failed:",
-          ...q.failed.map((d) => `  ${d.id} ${d.title}: ${d.warnings.join("; ")}`),
-        );
-      if (q.unresolved_links.length)
-        lines.push(
-          "Links to missing documents:",
-          ...q.unresolved_links.map((l) => `  [[${l.target}]] in ${l.title} (${l.document_id})`),
-        );
-      return lines.length ? lines.join("\n") : "Nothing to maintain.";
-    }
     case "kb_manage": {
+      if (args.action === "maintenance") {
+        const q = svc.maintenanceQueue(args.kb_id as string);
+        const lines: string[] = [];
+        if (q.stale.length)
+          lines.push(
+            "Stale (refresh from sources):",
+            ...q.stale.map(
+              (d) => `  ${d.id} ${d.title} rev:${d.revision} from:${d.derived_from.join(",")}`,
+            ),
+          );
+        if (q.failed.length)
+          lines.push(
+            "Failed:",
+            ...q.failed.map((d) => `  ${d.id} ${d.title}: ${d.warnings.join("; ")}`),
+          );
+        if (q.unresolved_links.length)
+          lines.push(
+            "Links to missing documents:",
+            ...q.unresolved_links.map((l) => `  [[${l.target}]] in ${l.title} (${l.document_id})`),
+          );
+        return lines.length ? lines.join("\n") : "Nothing to maintain.";
+      }
       if (args.action === "enable_learnings") {
         if (!projectId || args.global) throw new ValidationError("Select a project for Learnings");
         if (svc.jobHooks) {

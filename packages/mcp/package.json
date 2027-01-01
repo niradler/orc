@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./bridge": "./src/bridge.ts",
     "./meta-tools": "./src/meta-tools.ts",
+    "./retired-tools": "./src/retired-tools.ts",
     "./server": "./src/server.ts",
     "./tools": "./src/tools.ts"
   },

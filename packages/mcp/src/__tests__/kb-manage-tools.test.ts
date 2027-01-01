@@ -10,6 +10,7 @@ import { ChatStore } from "@orcai/db/chat";
 import { closeDb, createTestDb, getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { closeKnowledgeService, getKnowledgeService } from "@orcai/knowledge";
+import { runAsCaller } from "../caller.js";
 import { createMcpServer } from "../server.js";
 import { executeTool } from "../tools.js";
 
@@ -65,19 +66,18 @@ describe("MCP kb management, edits, comments and digests", () => {
       const { tools } = await client.listTools();
       const path = tools.find((tool) => tool.name === "kb_write")?.inputSchema.properties?.path;
       expect(path).toHaveProperty("description", expect.stringContaining(".md"));
-      expect(path).toHaveProperty("pattern");
       const base = idOf(
         await executeTool("kb_manage", { action: "create", name: "Contract", global: true }),
       );
-      expect(
-        await call("kb_write", {
-          kb_id: base,
-          title: "Invalid path",
-          path: "scratch/repro",
-          content: "x",
-          note: "repro",
-        }),
-      ).toHaveProperty("isError", true);
+      const refused = await call("kb_write", {
+        kb_id: base,
+        title: "Invalid path",
+        path: "scratch/repro",
+        content: "x",
+        note: "repro",
+      });
+      expect(refused).toHaveProperty("isError", true);
+      expect(JSON.stringify(refused)).toContain("Use a .md or .markdown path");
       for (const key of ["document_id", "id"]) {
         const id = idOf(
           await executeTool("kb_write", {
@@ -283,6 +283,42 @@ describe("MCP kb management, edits, comments and digests", () => {
     expect(list).toContain('on "Releases"');
   });
 
+  test("a digest completed through the bridge is recorded under the calling app", async () => {
+    const sqlite = getSqlite();
+    (await getKnowledgeService()).jobHooks = { sync: () => {}, run: async () => "run" };
+    const id = idOf(
+      await executeTool("kb_manage", { action: "create", name: "Caller digest", global: true }),
+    );
+    await executeTool("kb_digest", {
+      action: "set",
+      kb_id: id,
+      backend: "claude",
+      schedule: { type: "manual" },
+    });
+    const token = crypto.randomUUID();
+    sqlite
+      .query("UPDATE kb_digests SET token=?, claimed_at=?, expires_at=? WHERE kb_id=?")
+      .run(token, Date.now(), Date.now() + 60_000, id);
+    await runAsCaller(
+      {
+        env: { ORC_AGENT: "codex", CLAUDE_MODEL: "app-model" },
+        activeProject: undefined,
+        pid: 1,
+        cwd: root,
+      },
+      () =>
+        executeTool("kb_digest", {
+          action: "complete",
+          token,
+          outcome: "no_change",
+          note: "Nothing new",
+        }),
+    );
+    expect(
+      sqlite.query("SELECT actor FROM audit_log WHERE action='kb.digest.completed'").all(),
+    ).toEqual([{ actor: "codex/app-model" }]);
+  });
+
   test("kb_digest in the daemon uses the service; from stdio it asks the API", async () => {
     expect(await executeTool("kb_digest", { action: "template" })).toContain("open comment");
     expect(await executeTool("kb_digest", { action: "get", kb_id: kb })).toContain("No digest");
@@ -358,7 +394,12 @@ test("KB list identifies owners and moves require live Assistant approval", asyn
   expect(result).toContain("Same [project: ScopeA]");
   expect(result).toContain("Same [project: ScopeB]");
   await expect(
-    executeTool("kb_move", { source_kb_id: a.id, destination_kb_id: b.id, document_ids: ["d"] }),
+    executeTool("kb_document", {
+      action: "move",
+      source_kb_id: a.id,
+      destination_kb_id: b.id,
+      document_ids: ["d"],
+    }),
   ).rejects.toThrow("Assistant");
 });
 
@@ -396,14 +437,14 @@ test("Assistant previews the exact selection, waits for human consent, then enfo
   const store = new HumanRequestStore(db);
   for (const approved of [false, true]) {
     const moving = executeTool(
-      "kb_move",
-      { source_kb_id: a.id, destination_kb_id: b.id, document_ids: [doc.id] },
+      "kb_document",
+      { action: "move", source_kb_id: a.id, destination_kb_id: b.id, document_ids: [doc.id] },
       { agentSessionId: id, signal: AbortSignal.timeout(3500) },
     );
     await Bun.sleep(10);
     const request = store
       .list()
-      .find((r) => r.status === "pending" && r.input.action?.tool === "kb_move");
+      .find((r) => r.status === "pending" && r.input.action?.tool === "kb_document");
     if (!request) throw new Error("Missing move preview");
     expect(request.input.prompt).toContain(doc.path);
     expect(request.input.prompt).not.toContain("private fixture");
