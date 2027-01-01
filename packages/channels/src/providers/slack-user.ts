@@ -3,7 +3,7 @@ import { extractFromDesktop } from "@niradler55/earshot/session";
 import type { ChannelInbound } from "@orcai/core/channels";
 import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
-import { ORC_PREFIX, slack, slackSection } from "./slack.js";
+import { ORC_PREFIX, slack, slackCalls, slackSection } from "./slack.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
 import { slackReading } from "./slack-read.js";
 
@@ -104,8 +104,7 @@ export function slackUserInbound(
     kind: "message",
     is_direct: direct,
     is_mention:
-      !system &&
-      ((!fromOrc && matchesTrigger(raw, triggers)) || (!!mention && raw.includes(mention))),
+      !system && ((!fromOrc && matchesTrigger(raw, triggers)) || slackCalls(raw, mention)),
   };
 }
 

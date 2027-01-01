@@ -2051,8 +2051,10 @@ test("another ORC gets a read-only answer, even as a named sender, and runs no c
   expect(calls[offset]?.opts.humanRequestContext).toEqual({ projectId: "p1", notify: [] });
   expect(calls[offset]?.opts).toMatchObject({ autoApprove: false, orcMcp: false });
   expect(calls[offset]?.sent).toContain("Another ORC (<@U9>) wrote this");
+  expect(sent.at(-1)?.text).toBe("ORC: <@U9> *Reply received*");
   await service.receive({ ...orc, from_orc: false, message_id: "C9:3", text: "person" });
   expect(calls.at(-1)?.opts).toMatchObject({ autoApprove: true });
+  expect(sent.at(-1)?.text).toBe("ORC: For <@U9>: *Reply received*");
   const chats = getSqlite()
     .query<{ n: number }, []>(
       `SELECT COUNT(*) AS n FROM bridge_chats WHERE substr(id,1,17)='["channel","team"'`,

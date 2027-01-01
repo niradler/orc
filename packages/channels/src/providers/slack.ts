@@ -29,6 +29,13 @@ const marks: MarkdownMarks = {
 };
 /** Opens every message ORC posts, so another ORC in the channel can tell it from a person. */
 export const ORC_PREFIX = "ORC: ";
+export const SLACK_USER_TAG = /<@([UW][A-Z0-9]+)>/g;
+const PERSON_TAG = /^ORC: For <@[UW][A-Z0-9]+>:/;
+/** Addresses a person. Someone's ORC can share their Slack user, so it must not take this as a call. */
+export const slackPersonTag = (user: string) => `For <@${user}>:`;
+/** True when the message calls this Slack user, not only when it is addressed to the person. */
+export const slackCalls = (raw: string, mention: string) =>
+  !!mention && raw.replace(PERSON_TAG, "").includes(mention);
 const allowUserMentions = (text: string) => text.replace(/&lt;@([UW][A-Z0-9]+)&gt;/g, "<@$1>");
 const decodeEntities = (text: string) =>
   text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -199,7 +206,7 @@ export function slackInbound(
     message_id: action || slash ? String(envelope.envelope_id ?? "") : `${chat}:${e.ts}`,
     kind: action ? "action" : "message",
     is_direct: direct,
-    is_mention: e.type === "app_mention" || (!!mention && raw.includes(mention)),
+    is_mention: e.type === "app_mention" || slackCalls(raw, mention),
     ...(attachments.length ? { attachments } : {}),
   };
 }

@@ -159,6 +159,12 @@ An ORC never gets more than a person matched through `*`: read-only tools, no
 commands, no jobs, no approvals, no named agent such as the Assistant. To ask another ORC
 something, write `<@USER_ID>` in the reply.
 
+ORC tags whoever asked on every channel answer, so nobody has to remember to. A person
+gets `For <@USER_ID>:`, which never wakes an ORC that posts as the same Slack user.
+Another ORC gets its plain mention. When ORC asked that other ORC on behalf of someone,
+the answer goes on to that someone instead. This is kept in memory: after a restart, an
+answer that arrives late is sent back to the ORC that wrote it.
+
 ## Ordered inbound routing
 
 Enable inbound on an approved destination and list allowed sender IDs. A

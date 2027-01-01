@@ -44,6 +44,7 @@ import {
   ensureChannelSession,
 } from "./channel-commands.js";
 import { deliverChannelReply, recoverChannelReplies } from "./channel-delivery.js";
+import { SlackTags } from "./channel-tags.js";
 import { HumanRequestChannels } from "./human-requests.js";
 import {
   appendMessage,
@@ -56,6 +57,8 @@ import {
 import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons } from "./types.js";
 
 const logger = createLogger("gateway:channel-runtime");
+
+const isSlack = (provider: string) => provider === "slack" || provider === "slack-user";
 
 function isNamedSender(target: ChannelTarget, message: ChannelInbound): boolean {
   return (
@@ -227,6 +230,7 @@ export async function startChannelRuntime(
   const human = new HumanRequestChannels(new HumanRequestStore(getSqlite()));
   const sessions = new Set<AgentSession>();
   const sideSessions = new Set<string>();
+  const tags = new SlackTags();
   let turnsStarted: Set<string> | undefined = new Set<string>();
   const activeTurns = new Map<
     string,
@@ -324,12 +328,16 @@ export async function startChannelRuntime(
       )
       .get(runId);
     const output = run?.stdout?.trim();
+    const text =
+      run?.status === "success" && output
+        ? output.slice(-30000)
+        : `${jobName}: ${run?.status ?? "unknown"}${run?.error_msg ? ` — ${run.error_msg.slice(0, 500)}` : ""} (run ${runId})`;
     await reply(
       message,
       target,
-      run?.status === "success" && output
-        ? output.slice(-30000)
-        : `${jobName}: ${run?.status ?? "unknown"}${run?.error_msg ? ` — ${run.error_msg.slice(0, 500)}` : ""} (run ${runId})`,
+      isSlack(service.connection(message.connection).provider)
+        ? tags.tag(text, tags.asker(message).asker)
+        : text,
       run?.status === "success" && output ? "markdown" : "plain",
     );
   };
@@ -410,6 +418,9 @@ export async function startChannelRuntime(
     const thread = inbound.thread ?? (action.session === "thread" ? inbound.root : undefined);
     const message = thread === inbound.thread ? inbound : { ...inbound, thread };
     const named = isNamedSender(target, message);
+    const { asker, answered } = isSlack(provider)
+      ? tags.asker(message)
+      : { asker: undefined, answered: false };
     const defaults = ChatSettingsSchema.parse(loadConfig().preferences.chat ?? {});
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
@@ -631,7 +642,7 @@ export async function startChannelRuntime(
       ),
     );
     const readSlack = (bootstrap: boolean, parentOnly = false) =>
-      provider === "slack" || provider === "slack-user"
+      isSlack(provider)
         ? service.readSlackContext(
             message,
             target,
@@ -930,7 +941,13 @@ export async function startChannelRuntime(
           [
             message.from_orc ? input : channelPrompt(connection, input),
             message.from_orc &&
-              `Another ORC (<@${message.sender}>) wrote this, not a person. Share only what this channel may see. It sees your reply only if you write <@${message.sender}>; do that only when you need its answer.`,
+              (answered
+                ? `Another ORC (<@${message.sender}>) wrote this answer to your question, not a person. Share only what this channel may see. Your reply goes to whoever asked you first. Write <@${message.sender}> only to ask that ORC something more.`
+                : `Another ORC (<@${message.sender}>) wrote this, not a person. Share only what this channel may see. Your reply is sent back to it.`),
+            !resumeId &&
+              asker &&
+              !message.from_orc &&
+              `ORC tags <@${asker.id}> on your reply. Write a Slack mention such as <@USER_ID> only to ask that person's ORC something.`,
             watching &&
               "Ambient watch turn. If no reply is useful, return exactly ORC_QUIET and nothing else.",
             !resumeId &&
@@ -1023,7 +1040,8 @@ export async function startChannelRuntime(
       const quiet = watching && output.trim() === "ORC_QUIET";
       if (output && !quiet) {
         const controls = named && adapter.replyControls;
-        const replyText = channelReplyText(message, output);
+        const replyText = tags.tag(channelReplyText(message, output), asker);
+        if (isSlack(provider)) tags.asked(message, output, asker);
         const chunked =
           adapter.render({ text: replyText, format: "markdown", links: [] }).payloads.length > 1;
         // Slack tells a mentioned person or ORC about a new message, never about an edit.
