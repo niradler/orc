@@ -841,11 +841,18 @@ export class ChannelService {
     if (everything)
       return this.onlyReadable(c.id, await search.run(source, { query, limit, cursor }));
     return searchChosen(chats, page, time, async (chat, scoped) => {
-      const found = await search.run(source, { query, chat, ...scoped }).catch((error) => {
-        if (error instanceof ProviderFailure) error.detail.chat = chat;
+      try {
+        const found = await search.run(source, { query, chat, ...scoped });
+        return this.onlyReadable(c.id, found, chat);
+      } catch (error) {
+        if (!(error instanceof ProviderFailure)) throw error;
+        if (["channel_not_found", "not_in_channel"].includes(error.providerCode)) {
+          const reason = providerFailureMessage(c.provider, error.providerCode);
+          return { messages: [], next_cursor: null, skipped: [{ chat_id: chat, reason }] };
+        }
+        error.detail.chat = chat;
         throw error;
-      });
-      return this.onlyReadable(c.id, found, chat);
+      }
     });
   }
   private async readConversation(c: ChannelConnection, input: ChannelRead, time: ReadingTime) {

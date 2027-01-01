@@ -413,6 +413,12 @@ for (const width of [1440, 390]) {
       await page.getByTestId("channel-save").click();
       await expect(page.getByText('Agent reading cannot use "#ops"')).toBeVisible();
       await expect.poll(savedChats).toEqual(["*"]);
+      await page.getByText("Provider configuration (advanced)").click();
+      const json = page.getByLabel("Provider configuration JSON");
+      await json.fill('{"read_chats":["C0987654321"]}');
+      await expect(page.getByTestId("channel-read-chats")).toHaveValue("C0987654321");
+      await json.fill("{");
+      await expect(page.getByTestId("channel-save")).toBeDisabled();
       await access.selectOption("off");
       await save();
       await expect.poll(savedChats).toEqual([]);
