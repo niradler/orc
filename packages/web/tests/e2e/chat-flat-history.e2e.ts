@@ -56,7 +56,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
       route.fulfill({ json: { threads: summaries } }),
     );
     await page.route("**/api/sessions/live?**", (route) =>
@@ -290,10 +290,10 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
       route.fulfill({ json: { threads } }),
     );
-    await page.route(`**/api/chat/threads/${active.id}{,?window=tail}`, (route) =>
+    await page.route(`**/api/chat/threads/${active.id}{,?window=tail*}`, (route) =>
       route.fulfill({ json: active }),
     );
     await page.route(`**/api/chat/threads/${active.id}/live`, (route) =>
@@ -425,10 +425,10 @@ test("loading older history preserves one descending list and does not pin an ol
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.fulfill({ json: { threads: summaries } }),
   );
-  await page.route(`**/api/chat/threads/${oldest.id}{,?window=tail}`, (route) =>
+  await page.route(`**/api/chat/threads/${oldest.id}{,?window=tail*}`, (route) =>
     route.fulfill({ json: thread }),
   );
   await page.route(`**/api/chat/threads/${oldest.id}/live`, (route) =>

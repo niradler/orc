@@ -1177,6 +1177,7 @@ export const ChatThreadSchema = z.object({
   messages: z.array(ChatMessageSchema),
   historyBefore: z.number().int().nonnegative().nullable().optional(),
   olderId: z.string().nullable().optional(),
+  activityDeferred: z.boolean().optional(),
   importedMessages: z.number().int().nonnegative().optional(),
   projectId: z.string().optional(),
   secretRefs: SecretRefsMapSchema.optional(),
@@ -1242,17 +1243,22 @@ export function parseChatThread(value: unknown): ChatThread {
   if (!isRecord(value) || !Array.isArray(value.messages)) return ChatThreadSchema.parse(value);
   return ChatThreadSchema.parse({
     ...value,
-    messages: value.messages.map((message) => {
-      if (!isRecord(message) || !Array.isArray(message.activity)) return message;
-      const { activity, provider } = readChatActivity(message.activity);
-      const existing = Array.isArray(message.providerActivity) ? message.providerActivity : [];
-      return {
-        ...message,
-        activity,
-        ...(provider.length ? { providerActivity: [...existing, ...provider].slice(-200) } : {}),
-      };
-    }),
+    messages: value.messages.map(splitUnknownActivity),
   });
+}
+/** {@link parseChatThread} for one message. */
+export function parseChatMessage(value: unknown): ChatMessage {
+  return ChatMessageSchema.parse(splitUnknownActivity(value));
+}
+function splitUnknownActivity(message: unknown): unknown {
+  if (!isRecord(message) || !Array.isArray(message.activity)) return message;
+  const { activity, provider } = readChatActivity(message.activity);
+  const existing = Array.isArray(message.providerActivity) ? message.providerActivity : [];
+  return {
+    ...message,
+    activity,
+    ...(provider.length ? { providerActivity: [...existing, ...provider].slice(-200) } : {}),
+  };
 }
 /**
  * The only send refusal the always-resumable contract allows: a genuinely live

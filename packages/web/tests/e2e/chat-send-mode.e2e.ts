@@ -198,7 +198,7 @@ for (const width of [390, 1440]) {
     await expect(badge).toContainText("Goal complete");
     await expect(badge).toContainText("1/1 met");
     const id = new URL(page.url()).searchParams.get("chatThread");
-    await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
+    await page.route(`**/api/chat/threads/${id}{,?window=tail*}`, async (route) => {
       const response = await route.fetch();
       const thread = await response.json();
       thread.supervision.work = {
@@ -381,7 +381,7 @@ for (const width of [390, 1440]) {
     await expect(status).toContainText("Needs input");
     const id = new URL(page.url()).searchParams.get("chatThread");
     let preview = true;
-    await page.route(`**/api/chat/threads/${id}{,?window=tail}`, async (route) => {
+    await page.route(`**/api/chat/threads/${id}{,?window=tail*}`, async (route) => {
       const response = await route.fetch();
       const thread = await response.json();
       if (preview) {

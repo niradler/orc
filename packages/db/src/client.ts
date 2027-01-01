@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { installAudit } from "./audit.js";
 import { installChangeTracking, stopChangeTracking } from "./changes.js";
 import { installChat } from "./chat.js";
+import { backupBeforeChatActivity } from "./chat-activity-backup.js";
 import { installFactory } from "./factory.js";
 import { installFactoryEffects } from "./factory-effects.js";
 import { HumanRequestStore } from "./human-requests.js";
@@ -838,6 +839,12 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
   // checkpoint (see checkpointWal) to stop the WAL growing unbounded.
   sqlite.exec("PRAGMA wal_autocheckpoint=1000;");
 
+  try {
+    backupBeforeChatActivity(sqlite, path);
+  } catch (error) {
+    sqlite.close();
+    throw error;
+  }
   setupDb(sqlite);
   sqlite.exec(`CREATE TABLE IF NOT EXISTS session_handoffs (
     id TEXT PRIMARY KEY,

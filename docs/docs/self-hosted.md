@@ -74,6 +74,18 @@ Stop writes or create a consistent volume snapshot before backing up the persist
 
 To restore, stop ORC, restore the complete volume snapshot to the data volume, then start ORC and verify health and representative projects. Do not restore only the database while leaving out its secret key or related files. Test recovery periodically on an isolated copy.
 
+### Go back to an older version
+
+ORC stores the tool activity of a chat in its own table. Always run `orc doctor restore-chat-format` before you start an older version. Without it, the older version shows no tool activity in those chats, and continuing one can lose some for good: when the older version adds an item to an existing message, such as an interrupted status, that item replaces the message's saved activity at the next save in the newer version. To go back without losing any:
+
+1. Stop ORC with `orc daemon stop` and close the desktop app.
+2. With the newer version still installed, run `orc doctor restore-chat-format`.
+3. Install the older version, then start it.
+
+The command stops without changing anything while another program has the database open. Each chat changes on its own, so you can run it again after an interruption.
+
+The first start of the newer version also saves a copy of the database as it was, in `backups/<database name>-before-chat-activity.db` next to the database. Chats written after that start are not in it. ORC never deletes this copy. Delete it once you no longer need it.
+
 ## Related
 
 See [Install](./install.md) for deployment methods and [Configuration](./configuration.md) for environment variables, authentication, ports and storage paths.

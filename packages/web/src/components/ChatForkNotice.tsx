@@ -31,7 +31,7 @@ export function ChatForkNotice({ thread }: { thread: ChatThread | undefined }) {
   async function openSource(): Promise<void> {
     setError(null);
     try {
-      chat.openThread(await api.chat.get(sourceThreadId));
+      chat.openThread(await api.chat.open(sourceThreadId));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The source chat could not be opened.");
     }

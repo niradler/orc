@@ -185,6 +185,8 @@ export interface ChatTab extends PendingQueue {
   activity: ChatActivity[];
   turn?: ChatTurn | undefined;
   error: string | null;
+  /** The tool activity this chat was opened without was refused, so nothing is loading. */
+  activityFailed?: boolean;
   permissions: PendingPermission[];
   questions: ChatQuestion[];
   runId: string;
@@ -205,18 +207,38 @@ export interface ChatTab extends PendingQueue {
  * loaded, matching them through the oldest message the window and tab share.
  */
 function mergeWindow(
-  tab: Pick<ChatTab, "messages" | "historyBefore">,
+  tab: Pick<ChatTab, "thread" | "messages" | "historyBefore">,
   fresh: ChatThread,
 ): Pick<ChatTab, "messages" | "historyBefore"> {
   const oldest = fresh.messages[0];
   if (!oldest) return { messages: tab.messages, historyBefore: tab.historyBefore };
   const first = tab.messages.findIndex((message) => message.id === oldest.id);
-  return first > 0
+  // Text-only messages outside this read would never get their activity: page them again instead.
+  return first > 0 && !tab.thread?.activityDeferred
     ? {
         messages: [...tab.messages.slice(0, first), ...fresh.messages],
         historyBefore: tab.historyBefore,
       }
     : { messages: fresh.messages, historyBefore: threadCursor(fresh) };
+}
+
+/** Puts the activity `source` has into `messages`, except where one changed since `before`. */
+function fillActivity(
+  messages: readonly ChatMessage[],
+  source: readonly ChatMessage[],
+  before: readonly ChatMessage[] = messages,
+): ChatMessage[] {
+  const known = new Map(source.map((message) => [message.id, message]));
+  return messages.map((message) => {
+    const { activity, providerActivity } = known.get(message.id) ?? {};
+    if (!activity && !providerActivity) return message;
+    if ((message.activity || message.providerActivity) && !before.includes(message)) return message;
+    return {
+      ...message,
+      ...(activity ? { activity } : {}),
+      ...(providerActivity ? { providerActivity } : {}),
+    };
+  });
 }
 
 function blankTab(config: ChatConfig, projectId?: string | null): ChatTab {
@@ -533,7 +555,7 @@ function useChatStore(desktopViewport: boolean) {
         signal.throwIfAborted();
         if (apiUrl !== getApiUrl()) throw new DOMException("API changed", "AbortError");
         try {
-          const thread = await api.chat.get(
+          const thread = await api.chat.open(
             id,
             AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
           );
@@ -1169,6 +1191,56 @@ function useChatStore(desktopViewport: boolean) {
     [follow, update],
   );
 
+  const loadActivity = useCallback(
+    async (key: string, id: string) => {
+      const pending = () => {
+        const thread = find(key)?.thread;
+        return thread?.id === id && thread.activityDeferred === true;
+      };
+      if (pending()) update(key, () => ({ activityFailed: false }));
+      for (let failures = 0; pending(); ) {
+        const before = find(key)?.messages;
+        try {
+          const fresh = await api.chat.get(id, AbortSignal.timeout(60_000));
+          if (!pending()) return;
+          queryClient.setQueryData(chatTailKey(id), fresh);
+          update(key, (tab) => {
+            if (!tab.thread) return {};
+            const thread = { ...tab.thread, activityDeferred: undefined };
+            const known = new Set(fresh.messages.map((entry) => entry.id));
+            if (thread.messages.every((entry) => known.has(entry.id)))
+              return { thread, messages: fillActivity(tab.messages, fresh.messages, before) };
+            // The chat changed between the two reads: page what this read no longer covers.
+            const from = tab.messages.findIndex((entry) => known.has(entry.id));
+            if (from === -1)
+              return tab.streaming ? {} : { thread: fresh, ...mergeWindow(tab, fresh) };
+            return {
+              thread,
+              messages: fillActivity(tab.messages.slice(from), fresh.messages, before),
+              historyBefore: threadCursor(fresh),
+            };
+          });
+          return;
+        } catch (cause) {
+          if (cause instanceof ApiError && cause.status < 500 && cause.status !== 429) {
+            if (pending())
+              update(key, () => ({
+                activityFailed: true,
+                error: `Tool activity could not be loaded. ${cause.message}`,
+              }));
+            return;
+          }
+          await waitToReconnect(
+            reconnectDelay(++failures),
+            AbortSignal.timeout(60_000),
+            wakeOnConnectivity,
+          ).catch(() => undefined);
+        }
+      }
+    },
+    [find, queryClient, update],
+  );
+
   const refresh = useCallback(
     async (surface: ChatSurface, rebuild = false, recover = false) => {
       const key = activeKeysRef.current[surface];
@@ -1195,6 +1267,7 @@ function useChatStore(desktopViewport: boolean) {
           questions: [],
           reconnecting: false,
         }));
+        void loadActivity(key, fresh.id);
         void attach(key, fresh.id);
       } catch (cause) {
         update(key, () => ({ error: message(cause, "Chat could not be refreshed.") }));
@@ -1202,7 +1275,7 @@ function useChatStore(desktopViewport: boolean) {
         update(key, () => ({ refreshing: false }));
       }
     },
-    [attach, find, update, restoreThread],
+    [attach, find, loadActivity, update, restoreThread],
   );
 
   const openThread = useCallback(
@@ -1223,7 +1296,10 @@ function useChatStore(desktopViewport: boolean) {
               ? existing.projectId
               : (inferred ?? undefined),
         thread: next,
-        messages: next.messages,
+        messages:
+          existing && next.activityDeferred
+            ? fillActivity(next.messages, existing.messages)
+            : next.messages,
         config: next.config,
         ...(remembered && remembered.updatedAt === next.updatedAt
           ? { config: remembered.config, providerDrafts: remembered.providerDrafts }
@@ -1274,11 +1350,12 @@ function useChatStore(desktopViewport: boolean) {
           });
       }
       if (options.activate !== false) activate(surface, key);
+      void loadActivity(key, next.id);
       if (existing?.streaming) return key;
       if (options.follow !== false) void attach(key, next.id);
       return key;
     },
-    [activate, attach, isActiveElsewhere, mutate, update, find, projectForCwd, scope],
+    [activate, attach, isActiveElsewhere, loadActivity, mutate, update, find, projectForCwd, scope],
   );
   const showThread = useCallback(
     async (surface: ChatSurface, id: string, isCurrent?: () => boolean) => {
@@ -1288,7 +1365,7 @@ function useChatStore(desktopViewport: boolean) {
         return;
       }
       const cached = queryClient.getQueryData<ChatThread>(chatTailKey(id));
-      const thread = cached ?? (await (isCurrent ? restoreThread : api.chat.get)(id));
+      const thread = cached ?? (await (isCurrent ? restoreThread : api.chat.open)(id));
       if (isCurrent && !isCurrent()) return;
       if (!cached) {
         openThread(surface, thread);
@@ -2840,6 +2917,7 @@ function useChatSurfaceController(
     streamText: tab.streamText,
     activity: tab.activity,
     error: tab.error,
+    activityFailed: tab.activityFailed,
     workspace: tab.workspace,
     workspacePickerSession,
     workspacePickerOpen,

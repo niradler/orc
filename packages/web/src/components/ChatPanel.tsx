@@ -335,6 +335,7 @@ export function ChatPanel({
     activity,
     turn,
     error,
+    activityFailed,
     config,
     ready,
     thread,
@@ -589,7 +590,7 @@ export function ChatPanel({
     try {
       // A spawned chat opens directly; a discovered native subagent resumes into chat
       // the same way the session list opens a live session.
-      openThread(native ? await api.chat.resume(sessionId) : await api.chat.get(sessionId));
+      openThread(native ? await api.chat.resume(sessionId) : await api.chat.open(sessionId));
     } catch (cause) {
       setBackgroundError(
         cause instanceof Error ? cause.message : "That session could not be opened.",
@@ -623,7 +624,7 @@ export function ChatPanel({
     setParentError(null);
     try {
       if (parentSession.kind === "chat") {
-        const next = await api.chat.get(parentSession.id);
+        const next = await api.chat.open(parentSession.id);
         openThread(next);
         if (surface === "page") {
           home.go({ viewId: null, terminalId: null, liveId: null }, { chatThread: next.id });
@@ -642,7 +643,7 @@ export function ChatPanel({
   const openDeliverySession = useCallback(
     async (sessionId: string, _kind: SessionDelivery["kind"]) => {
       try {
-        const next = await api.chat.get(sessionId);
+        const next = await api.chat.open(sessionId);
         openThread(next);
         if (surface === "page") {
           home.go({ viewId: null, terminalId: null, liveId: null }, { chatThread: next.id });
@@ -1928,6 +1929,17 @@ export function ChatPanel({
                   )}
                 </div>
               </ThreadPrimitive.Viewport>
+              {thread?.activityDeferred && !activityFailed && scroll.pinned && (
+                <div
+                  role="status"
+                  data-testid="chat-activity-loading"
+                  className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center px-4"
+                >
+                  <span className="flex min-h-8 items-center rounded-md border border-outline-variant bg-background px-3 text-xs text-on-surface-variant">
+                    Loading tool activity…
+                  </span>
+                </div>
+              )}
               {!scroll.pinned && messages.length > 0 && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center px-4">
                   <button

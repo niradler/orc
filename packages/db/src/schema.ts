@@ -54,6 +54,18 @@ export const chat_threads = sqliteTable(
   ],
 );
 
+export const chat_activity = sqliteTable(
+  "chat_activity",
+  {
+    thread_id: text("thread_id").notNull(),
+    message_id: text("message_id").notNull(),
+    kind: text("kind").notNull(),
+    position: integer("position").notNull(),
+    data: text("data").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.thread_id, t.message_id, t.kind, t.position] })],
+);
+
 export const projects = sqliteTable(
   "projects",
   {

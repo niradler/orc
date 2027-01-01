@@ -226,7 +226,13 @@ import { loadSessionCacheUsage } from "../sessions/cache-usage.js";
 import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
 import { initialChatTitle } from "../sessions/chat-title.js";
-import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
+import {
+  CHAT_WINDOW,
+  chatWindow,
+  deferActivity,
+  findTool,
+  tailThread,
+} from "../sessions/chat-window.js";
 import {
   continuesPrivateWork,
   reportWaitingChild,
@@ -1270,6 +1276,19 @@ const windowQuery = z.object({ window: z.literal("tail").optional() });
 const windowed = (thread: ChatThread, window: "tail" | undefined) =>
   window ? tailThread(thread) : thread;
 const modelCatalogs = new ModelCatalogCache();
+
+/** Reads a chat for showing: text first, activity only for the messages `read` asks for. */
+function viewThread<T>(
+  id: string,
+  read: (thread: ChatThread, message: (index: number) => ChatMessage) => T,
+): T {
+  const view = store().view(id, (thread, message) => {
+    thread.config.providerId ??= thread.config.agent;
+    return { value: read(thread, message) };
+  });
+  if (!view) throw new NotFoundError("Chat", id);
+  return view.value;
+}
 
 export function requireThread(id: string): ChatThread {
   const thread = store().get(id);
@@ -2684,17 +2703,17 @@ app.openapi(
     path: "/chat/threads/{id}",
     tags: ["Chat"],
     description:
-      "Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history.",
-    request: { params, query: windowQuery },
+      "Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history. Add activity=defer to get the text first: when the tool activity is large it is left out and activityDeferred is true, and the same read without activity=defer returns it.",
+    request: { params, query: windowQuery.extend({ activity: z.literal("defer").optional() }) },
     responses: response,
   }),
-  async (c) =>
-    c.json(
-      windowed(
-        await linkNativeSource(requireThread(c.req.valid("param").id)),
-        c.req.valid("query").window,
-      ),
-    ),
+  async (c) => {
+    const { id } = c.req.valid("param");
+    const { window, activity } = c.req.valid("query");
+    if (!window) return c.json(await linkNativeSource(requireThread(id)));
+    const tail = await linkNativeSource(viewThread(id, tailThread));
+    return c.json(activity ? deferActivity(tail) : tail);
+  },
 );
 app.openapi(
   createRoute({
@@ -3298,7 +3317,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    const thread = requireThread(c.req.valid("param").id);
+    const { id } = c.req.valid("param");
     const { before, beforeId, view } = c.req.valid("query");
     const inventory = (messages: ChatMessage[]) =>
       view === "inventory"
@@ -3310,17 +3329,21 @@ app.openapi(
               ),
           )
         : messages;
-    if (beforeId !== undefined) {
-      const end = thread.messages.findIndex((message) => message.id === beforeId);
-      if (end === -1)
-        throw new ConflictError("The conversation changed. Reopen it to load its history.");
-      const page = chatWindow(thread.messages, end, CHAT_WINDOW.page);
-      return c.json({
-        messages: inventory(page.messages),
-        before: page.olderId ? null : (thread.historyBefore ?? null),
-        beforeId: page.olderId,
-      });
-    }
+    if (beforeId !== undefined)
+      return c.json(
+        viewThread(id, (thread, message) => {
+          const end = thread.messages.findIndex((entry) => entry.id === beforeId);
+          if (end === -1)
+            throw new ConflictError("The conversation changed. Reopen it to load its history.");
+          const page = chatWindow(thread.messages, end, CHAT_WINDOW.page, message);
+          return {
+            messages: inventory(page.messages),
+            before: page.olderId ? null : (thread.historyBefore ?? null),
+            beforeId: page.olderId,
+          };
+        }),
+      );
+    const thread = viewThread(id, (entry) => entry);
     if (before === undefined) throw new ValidationError("Pass before or beforeId.");
     if (before > (thread.historyBefore ?? 0))
       throw new ValidationError("No older history is available at this position.");

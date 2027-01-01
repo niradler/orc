@@ -83,7 +83,7 @@ for (const width of [1440, 390]) {
         },
       }),
     );
-    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
       route.fulfill({ json: thread }),
     );
     await page.goto("/chat?project=all&sessionView=context-fixture");

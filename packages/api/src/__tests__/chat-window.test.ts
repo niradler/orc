@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { type ChatMessage, type ChatThread, ChatThreadSchema } from "@orcai/core/chat";
 import { ChatStore } from "@orcai/db/chat";
+import { restoreInlineActivity } from "@orcai/db/chat-activity";
 import { getSqlite } from "@orcai/db/client";
 import { req, setupTestApp, teardownTestApp } from "./helpers";
 
@@ -173,4 +174,35 @@ test("the last stored page hands over to the native transcript cursor", async ()
   }
   expect(page?.before).toBe(7);
   expect(seen).toHaveLength(60);
+});
+
+test("text first leaves large activity out of the same window, and small activity in", async () => {
+  const full = await tail(tools);
+  const response = await req(app, "GET", `/chat/threads/${tools}?window=tail&activity=defer`);
+  const text = await response.json();
+  expect(text).toEqual({
+    ...full,
+    activityDeferred: true,
+    messages: full.messages.map(({ activity: _, ...message }) => message),
+  });
+  const small = await req(app, "GET", `/chat/threads/${native}?window=tail&activity=defer`);
+  expect(await small.json()).toEqual(await tail(native));
+});
+
+test("a chat in the old form reads the same as one with activity rows", async () => {
+  const db = getSqlite();
+  const read = async () => [
+    await tail(tools),
+    await everything(tools),
+    await (await req(app, "GET", `/chat/threads/${tools}`)).json(),
+    await (await req(app, "GET", `/chat/threads/${tools}?window=tail&activity=defer`)).json(),
+    await (await req(app, "GET", `/chat/threads/${tools}/tools/tool-3`)).json(),
+  ];
+  const rows = () =>
+    db.query("SELECT COUNT(*) AS n FROM chat_activity WHERE thread_id = ?").get(tools);
+  expect(rows()).toEqual({ n: 30 });
+  const stored = await read();
+  restoreInlineActivity(db);
+  expect(rows()).toEqual({ n: 0 });
+  expect(await read()).toEqual(stored);
 });

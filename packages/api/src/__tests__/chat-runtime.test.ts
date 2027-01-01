@@ -4367,7 +4367,7 @@ test("steering enters the active native session and persists the message without
     expect(nativeSteers.filter((input) => input === "parallel steering")).toHaveLength(1);
     const durableId = crypto.randomUUID();
     getSqlite().exec(
-      "CREATE TEMP TRIGGER fail_delivery_status BEFORE UPDATE ON chat_threads WHEN instr(NEW.data, 'durable steering') > 0 AND instr(NEW.data, 'Sending this message') = 0 BEGIN SELECT RAISE(FAIL, 'fixture delivery status failure'); END",
+      "CREATE TEMP TRIGGER fail_delivery_status BEFORE UPDATE ON chat_threads WHEN instr(NEW.data, 'durable steering') > 0 AND NOT EXISTS (SELECT 1 FROM chat_activity WHERE thread_id = NEW.id AND instr(data, 'Sending this message') > 0) BEGIN SELECT RAISE(FAIL, 'fixture delivery status failure'); END",
     );
     try {
       expect(

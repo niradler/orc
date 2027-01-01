@@ -42,7 +42,7 @@ export function SessionLineage({ sessionId }: { sessionId: string | null }) {
         await openSession(node.id);
         return;
       }
-      chat.openThread(await api.chat.get(node.id));
+      chat.openThread(await api.chat.open(node.id));
       if (chat.surface === "page" && home.viewId) home.go({ viewId: null }, { replace: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The session could not be opened.");

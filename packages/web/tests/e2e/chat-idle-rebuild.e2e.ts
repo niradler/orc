@@ -76,7 +76,7 @@ test("rebuilding an idle session's transcript does not pop the working panel", a
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.fulfill({
       json: {
         threads: [
@@ -94,7 +94,7 @@ test("rebuilding an idle session's transcript does not pop the working panel", a
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${threadId}{,?window=tail}`, (route) =>
+  await page.route(`**/api/chat/threads/${threadId}{,?window=tail*}`, (route) =>
     route.fulfill({ json: thread }),
   );
   let healed = false;
@@ -120,7 +120,7 @@ test("rebuilding an idle session's transcript does not pop the working panel", a
     }),
   );
   let refreshed = 0;
-  await page.route(`**/api/chat/threads/${threadId}/refresh{,?window=tail}`, async (route) => {
+  await page.route(`**/api/chat/threads/${threadId}/refresh{,?window=tail*}`, async (route) => {
     refreshed++;
     healed = true;
     await new Promise((resolve) => setTimeout(resolve, 500));

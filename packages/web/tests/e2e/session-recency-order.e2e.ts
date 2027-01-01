@@ -5,7 +5,7 @@ import { closeChatHistory, openChatHistory, searchSessions, showSessionSection }
 import { openFinalFormStep } from "./_form-ui";
 import { API_SECRET, repoRoot } from "./_helpers";
 
-import { liveRows, mockDemo } from "./_session-demo";
+import { liveRows, mockDemo, SEEN_KEY } from "./_session-demo";
 
 const screen = (name: string) => join(repoRoot(), "docs", "public", "screens", name);
 
@@ -41,7 +41,7 @@ async function stubSessionRoutes(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.fulfill({ json: { threads: [] } }),
   );
   await page.route("**/api/sessions/live?**", (route) =>
@@ -146,7 +146,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
       route.request().method() === "GET"
         ? route.fulfill({ json: { threads: [] } })
         : route.fulfill({ json: resumed }),
@@ -175,7 +175,7 @@ for (const width of [1440, 390]) {
           ]
         : resumed.messages,
     });
-    await page.route(`**/api/chat/threads/${resumedId}{,?window=tail}`, (route) =>
+    await page.route(`**/api/chat/threads/${resumedId}{,?window=tail*}`, (route) =>
       route.fulfill({ json: persisted() }),
     );
     await page.route(`**/api/chat/threads/${resumedId}/live`, (route) =>
@@ -256,7 +256,7 @@ test("Projects groups sessions by project and Recents stays a single descending 
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.fulfill({ json: { threads: [] } }),
   );
   await page.route("**/api/sessions/live?**", (route) =>
@@ -377,7 +377,7 @@ for (const width of [1440, 390]) {
     await page.route("**/api/chat/models?**", (route) =>
       route.fulfill({ json: { models: [], warning: null } }),
     );
-    await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+    await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
       route.fulfill({ json: { threads: [] } }),
     );
     await page.route("**/api/sessions/live?**", (route) =>
@@ -655,6 +655,11 @@ for (const width of [1440, 390])
       })),
     ).flat();
     await stubSessionRoutes(page, sessions, projects);
+    // A failure from before the first visit counts as seen, so this client visited earlier.
+    await page.addInitScript(
+      ([key, since]) => localStorage.setItem(key, JSON.stringify({ since, seen: {} })),
+      [SEEN_KEY, now - 4 * 60_000] as const,
+    );
     await page.goto("/chat?sessionList=show&project=all");
     await showSessionSection(page, "projects");
     const list = page.getByTestId("session-project-list");

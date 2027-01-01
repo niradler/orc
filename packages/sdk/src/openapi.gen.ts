@@ -1538,6 +1538,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -2426,6 +2427,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -3086,6 +3088,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -3217,11 +3220,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history. */
+        /** @description Read a conversation. window=tail returns only its newest turns, with large tool output clipped; olderId pages the rest through /history. Add activity=defer to get the text first: when the tool activity is large it is left out and activityDeferred is true, and the same read without activity=defer returns it. */
         get: {
             parameters: {
                 query?: {
                     window?: "tail";
+                    activity?: "defer";
                 };
                 header?: never;
                 path: {
@@ -3675,6 +3679,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4316,6 +4321,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -4964,6 +4970,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -5559,6 +5566,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -6470,6 +6478,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -7154,6 +7163,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -7959,6 +7969,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -8603,6 +8614,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -26249,6 +26261,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {
@@ -26875,6 +26888,7 @@ export interface paths {
                             }[];
                             historyBefore?: number | null;
                             olderId?: string | null;
+                            activityDeferred?: boolean;
                             importedMessages?: number;
                             projectId?: string;
                             secretRefs?: {

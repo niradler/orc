@@ -103,7 +103,7 @@ for (const width of [1440, 390, 320]) {
       if (path.endsWith("/job-native-conversation")) return route.fulfill({ json: session });
       return route.fulfill({ json: { sessions: [session] } });
     });
-    await page.route("**/api/chat/threads{,?window=tail}", (route) => {
+    await page.route("**/api/chat/threads{,?window=tail*}", (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       expect(route.request().postDataJSON()).toEqual({
         sourceSessionId: "job-native-conversation",
