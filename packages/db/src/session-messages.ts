@@ -945,16 +945,21 @@ export class SessionMessageStore {
     }
   }
 
-  /** Whether a message from one of these sessions is still on its way to the target. */
-  hasPendingFrom(targetId: string, senderIds: readonly string[]): boolean {
-    if (!senderIds.length) return false;
+  /** Whether a message from these sessions, or a terminal child of `spawnIds`, is still on its way. */
+  hasPendingFrom(
+    targetId: string,
+    senderIds: readonly string[],
+    spawnIds: readonly string[],
+  ): boolean {
     return !!this.db
-      .query<{ id: string }, [string, string]>(
+      .query<{ id: string }, [string, string, string]>(
         `SELECT id FROM session_messages
          WHERE target_session_id = ? AND state IN ('queued','delivering') AND NOT ${NOTIFY}
-           AND sender_session_id IN (SELECT value FROM json_each(?)) LIMIT 1`,
+           AND (sender_session_id IN (SELECT value FROM json_each(?))
+             OR EXISTS (SELECT 1 FROM gateway_sessions g WHERE g.id = sender_session_id
+               AND g.spawned_from_session_id IN (SELECT value FROM json_each(?)))) LIMIT 1`,
       )
-      .get(targetId, JSON.stringify(senderIds));
+      .get(targetId, JSON.stringify(senderIds), JSON.stringify(spawnIds));
   }
 
   /**

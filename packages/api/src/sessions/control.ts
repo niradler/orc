@@ -349,7 +349,10 @@ const nativeBackend = (backend: string | null | undefined) =>
  * with its own running children is itself running, so the rollup stays honest without
  * walking the whole tree on every status read. Batched: two queries for any list size.
  */
-export function childWorkCountsMany(parents: ChildWorkParent[]): Map<string, ChildWorkCounts> {
+export function childWorkCountsMany(
+  parents: ChildWorkParent[],
+  { launches = true }: { launches?: boolean } = {},
+): Map<string, ChildWorkCounts> {
   const sqlite = getSqlite();
   const counts = new Map<string, ChildWorkCounts>(
     parents.map((parent) => [parent.id, { working: 0, waiting: 0 }]),
@@ -412,7 +415,7 @@ export function childWorkCountsMany(parents: ChildWorkParent[]): Map<string, Chi
          FROM gateway_sessions WHERE status = 'running' AND parent_session_id IN (${marks})`,
       )
       .all(...nativeIds);
-    for (const child of [...children, ...runningNativeLaunches(nativeIds)]) {
+    for (const child of [...children, ...(launches ? runningNativeLaunches(nativeIds) : [])]) {
       const owner = ownerByKey.get(
         `${child.backend}\u0000${child.parent_session_id}\u0000${child.host}`,
       );
@@ -426,7 +429,7 @@ export function childWorkCountsMany(parents: ChildWorkParent[]): Map<string, Chi
   return counts;
 }
 
-export function childWorkCounts(id: string): ChildWorkCounts {
+export function childWorkCounts(id: string, options: { launches?: boolean } = {}): ChildWorkCounts {
   const sqlite = getSqlite();
   const thread = threadWorkFields(sqlite, id);
   const lookup = sqlite.query<
@@ -438,14 +441,17 @@ export function childWorkCounts(id: string): ChildWorkCounts {
   // A running chat may not have its runtime id yet; the discovered source links it.
   const native = lookup.get(id) ?? (thread?.sourceId ? lookup.get(thread.sourceId) : undefined);
   return (
-    childWorkCountsMany([
-      {
-        id,
-        nativeId: thread?.runtimeId ?? native?.runtime_session_id ?? null,
-        backend: thread?.backend ?? native?.backend ?? null,
-        host: thread?.host ?? native?.execution_host ?? null,
-      },
-    ]).get(id) ?? { working: 0, waiting: 0 }
+    childWorkCountsMany(
+      [
+        {
+          id,
+          nativeId: thread?.runtimeId ?? native?.runtime_session_id ?? null,
+          backend: thread?.backend ?? native?.backend ?? null,
+          host: thread?.host ?? native?.execution_host ?? null,
+        },
+      ],
+      options,
+    ).get(id) ?? { working: 0, waiting: 0 }
   );
 }
 
