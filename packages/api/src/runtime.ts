@@ -1,4 +1,5 @@
 import { changes } from "@orcai/core/changes";
+import { dropInheritedClaudeSession } from "@orcai/core/claude-starter";
 import { loadConfig } from "@orcai/core/config";
 import { installationIdentity } from "@orcai/core/installation";
 import { createLogger } from "@orcai/core/logger";
@@ -146,6 +147,7 @@ if (server.port === undefined) throw new Error("ORC API did not bind a TCP port"
 // Keep callbacks and spawned clients on the bound port when the OS selected it.
 config.api.port = server.port;
 process.env.ORC_API_PORT = String(server.port);
+dropInheritedClaudeSession();
 // Persist discovery after publishing the bound port to callers holding this config.
 if (agentPathReady) {
   // First-run discovery persists its results. Do not save an incomplete list
@@ -161,6 +163,8 @@ if (agentPathReady) {
   initializeAgentPreferences();
 }
 
+// Held child results must be loaded before the watcher reports any change.
+const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopSessionWatcher = startSessionWatcher();
 const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
 proxyMaintenance.unref();
@@ -174,7 +178,6 @@ const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
 const stopMonitorScheduler = await startMonitorScheduler();
-const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
 
 const stopNotificationMaintenance = startNotificationMaintenance();

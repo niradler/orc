@@ -6,6 +6,7 @@ import {
   folderLabels,
   folderLocation,
   folderProjectName,
+  groupByStarter,
   historyEntryState,
   nativeHistoryEntry,
   nestedLabel,
@@ -682,6 +683,116 @@ test("a session started from a chat in another project still lists under its own
   expect(ids("unassigned")).toEqual([[`chat:${coordinator.id}`, [`chat:${worker.id}`]]]);
   expect(ids("all")).toEqual([[`chat:${coordinator.id}`, [`chat:${worker.id}`]]]);
 });
+
+test("runs started from another project form one group in their own project", () => {
+  const native = (id: string, project_id: string, starter = false) => ({
+    ...live,
+    id,
+    session_id: `cli-${id}`,
+    name: id,
+    project_id,
+    spawned_from_id: starter ? "starter" : null,
+    starter: starter ? { id: "starter", title: "Plan release", project_id: "shop" } : null,
+  });
+  const starter = native("starter", "shop");
+  const runs = [
+    native("a", "billing", true),
+    native("b", "billing", true),
+    native("c", "billing", true),
+  ];
+  const same = native("same", "shop", true);
+  const list = (sessions: LiveSession[], scope = "all", grouped = false) =>
+    chatHistoryList([], [], sessions, [], "", scope, [], [], undefined, grouped);
+  const all = [starter, ...runs, same];
+
+  const [nested, ...rest] = list(all);
+  expect(rest).toHaveLength(0);
+  expect(nested.children).toHaveLength(4);
+
+  const rows = list(all, "all", true);
+  const parent = rows.find((row) => row.id === "native:starter");
+  expect(parent?.children?.map((row) => row.id)).toEqual(["native:same"]);
+  const billing = rows.filter((row) => row.projectId === "billing");
+  expect(billing).toHaveLength(3);
+  const [group, ...others] = groupByStarter(billing);
+  expect(others).toHaveLength(0);
+  expect(group).toMatchObject({ starter: { id: "native:starter", entry: { id: parent?.id } } });
+
+  for (const grouped of [true, false]) {
+    const scoped = groupByStarter(list([...runs, native("own", "billing")], "billing", grouped));
+    expect(scoped).toHaveLength(2);
+    expect(scoped).toContainEqual(
+      expect.objectContaining({
+        starter: { id: "native:starter", title: "Plan release", projectId: "shop" },
+      }),
+    );
+  }
+  expect(groupByStarter(list([same], "shop"))).toMatchObject([{ id: "native:same" }]);
+});
+
+const nativeRun = (id: string, project_id: string, from: string | null = null): LiveSession => ({
+  ...live,
+  id,
+  session_id: `cli-${id}`,
+  name: id,
+  project_id,
+  spawned_from_id: from,
+  starter: null,
+});
+const tree = (entries: ReturnType<typeof chatHistoryList>): unknown[] =>
+  entries.map((entry) => [entry.id, tree(entry.children ?? [])]);
+
+for (const grouped of [true, false]) {
+  const list = (sessions: LiveSession[], chats: (typeof saved)[] = [], scope = "all") =>
+    chatHistoryList([], chats, sessions, [], "", scope, [], [], undefined, grouped);
+
+  test(`only shell runs leave their starter in another project, grouped ${grouped}`, () => {
+    const started = {
+      ...saved,
+      id: "orc-child",
+      sourceId: null as never,
+      runtimeId: "orc-child-run",
+      running: true,
+      projectId: "billing",
+      spawnedFrom: "root",
+    };
+    const sessions = [nativeRun("root", "shop"), nativeRun("app-child", "billing", "root")];
+    const [root, ...rest] = list(sessions, [started]);
+    expect(rest).toHaveLength(0);
+    expect(root?.children?.map((child) => child.id).sort()).toEqual([
+      "chat:orc-child",
+      "native:app-child",
+    ]);
+    expect(root?.observedState).toBe("working");
+
+    const scoped = list(sessions, [started], "billing");
+    expect(scoped.map((entry) => entry.id).sort()).toEqual(["chat:orc-child", "native:app-child"]);
+    expect(groupByStarter(scoped)).toEqual(scoped);
+  });
+
+  test(`a chain that alternates projects stays one tree, grouped ${grouped}`, () => {
+    const chain = [
+      nativeRun("a1", "a"),
+      nativeRun("b1", "b", "a1"),
+      nativeRun("a2", "a", "b1"),
+      nativeRun("b2", "b", "a2"),
+    ];
+    expect(tree(list(chain))).toEqual([
+      ["native:a1", [["native:b1", [["native:a2", [["native:b2", []]]]]]]],
+    ]);
+  });
+
+  test(`an ORC-started chat stays nested when a shell link agrees, grouped ${grouped}`, () => {
+    const chat = { ...saved, id: "chat", projectId: "billing", spawnedFrom: "root" };
+    const run = {
+      ...nativeRun(saved.sourceId, "billing", "root"),
+      starter: { id: "root", title: "root", project_id: "shop" },
+    };
+    expect(tree(list([nativeRun("root", "shop"), run], [chat]))).toEqual([
+      ["native:root", [["chat:chat", []]]],
+    ]);
+  });
+}
 
 test("folder groups with the same name show enough of the path to tell them apart", () => {
   const folders = ["/tmp/a/e330/repo", "/tmp/a/e330b/repo", "/Users/nir/orc", null];

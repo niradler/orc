@@ -611,8 +611,8 @@ export function ChatPanel({
   const ownsSessionHome = fullscreen || pathname !== "/chat";
   const home = useSessionHome();
   const leaveAssistant = useLeaveAssistantView();
-  const lineage = useSessionLineage(thread?.sourceId ? thread.id : null);
-  const parentSession = thread?.sourceId ? (lineage.data?.parent ?? null) : null;
+  const lineage = useSessionLineage(thread?.id ?? null);
+  const parentSession = lineage.data?.parent ?? null;
   const openSession = useOpenLiveSession();
   const [parentOpening, setParentOpening] = useState(false);
   const [parentError, setParentError] = useState<string | null>(null);
@@ -1470,7 +1470,11 @@ export function ChatPanel({
                             tab.error),
                       )
                 }
-                className={cn(iconButton, "min-h-11 min-w-11 shrink-0")}
+                className={cn(
+                  iconButton,
+                  "min-h-11 min-w-11 shrink-0",
+                  parentSession && "max-[22.5rem]:hidden",
+                )}
                 onClick={() => {
                   if (assistantSessions) return assistantSessions.choose({ action: "new" });
                   leaveAssistant();
