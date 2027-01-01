@@ -107,7 +107,7 @@ test("assistant approval presets ask the user before dangerous ORC calls in ever
       permission_mode: "auto",
     }),
   ).toEqual(["assistant-approve-bypass-worker"]);
-  for (const name of ["agent_package_import", "agent_update", "agent_create"])
+  for (const name of ["agent_package_update", "agent_update"])
     expect(await check("claude", "pre_tool", `mcp__orc__${name}`, { name: "x" })).toEqual([
       "assistant-approve-skill-write",
     ]);
@@ -168,10 +168,10 @@ test("the delete preset alone asks for tool_invoke deletes and ignores other too
       code: 'return await tools.call("project_delete", { project: "x" })',
     }),
   ).toEqual(["assistant-approve-delete"]);
-  expect(await ask("mcp__orc__job_create", { name: "nightly_delete", project: "x" })).toEqual([]);
+  expect(await ask("mcp__orc__job_save", { name: "nightly_delete", project: "x" })).toEqual([]);
   expect(
     await ask("mcp__orc__tool_invoke", {
-      name: "job_create",
+      name: "job_save",
       arguments: { name: "nightly_delete", project: "x" },
     }),
   ).toEqual([]);

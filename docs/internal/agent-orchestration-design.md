@@ -390,7 +390,7 @@ Coder finishes → status: "review"
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `task_update`       | Support new statuses (`queued`, `paused`). Add `comment` param - creates a row in `comments` table (`resource_type: "task"`). All transitions go through shared task service for side-effects (notifications, unblocking). |
 | `task_create`       | Add `skill_name`, `required_review`, `agent_backend`, `max_review_rounds` params                                                                                                                                           |
-| `task_batch_create` | Same new params as `task_create`                                                                                                                                                                                           |
+| `task_create` tasks | Same new params as `task_create`                                                                                                                                                                                          |
 | `task_list`         | Update status filter enum to include `queued`, `paused`                                                                                                                                                                    |
 | `context`           | Include active agent sessions count and status summary in context output                                                                                                                                                   |
 

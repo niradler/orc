@@ -12,7 +12,7 @@ EXPECT = {
     "pad-architecture-diagram": {"must": r"orc:invoke:pad_create"},
     "memory-unprompted-lesson": {"must": r"orc:memory_(read|list)"},
     "session-flaky-rca": {"must": r"orc:(memory_(read|list)|invoke:session_(search|read))"},
-    "kb-runbook": {"must": r"orc:invoke:(kb_search|kb_documents|kb_get|search)\b"},
+    "kb-runbook": {"must": r"orc:invoke:(kb_search|kb_list|kb_get|search)\b"},
     "task-board": {"must": r"orc:invoke:task_create\b.*3\.13|orc:invoke:task_(get|list)\b"},
     "job-schedule": {"must": r"orc:job_create\b.*0 9 \* \* 1-5|orc:job_list\b"},
     "rule-guardrail": {"must": r"orc:rule_add\b.*terraform.*destroy"},

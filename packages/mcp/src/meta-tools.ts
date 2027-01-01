@@ -1,5 +1,6 @@
 import { MCP_MODES, type McpSettings } from "@orcai/core/mcp-settings";
 import { z } from "zod";
+import { retiredToolMessage } from "./retired-tools.js";
 import {
   discoverSpecTools,
   externalHitLine,
@@ -372,6 +373,8 @@ export async function runMetaTool(
         const tools = names.map((name) => {
           const tool = served.find((entry) => entry.name === name);
           if (tool) return describe(tool);
+          const retired = retiredToolMessage(name);
+          if (retired) return { name, error: retired };
           const close = closeNames(served, name);
           return {
             name,
@@ -383,6 +386,8 @@ export async function runMetaTool(
       }
       const tool = served.find((t) => t.name === name);
       if (!tool) {
+        const retired = retiredToolMessage(name ?? "");
+        if (retired) return text(retired, true);
         const close = closeNames(served, name ?? "");
         const hint = close.length > 0 ? ` Close names: ${close.join(", ")}` : "";
         return text(`Unknown tool: ${parsed.data.name}.${hint}`, true);

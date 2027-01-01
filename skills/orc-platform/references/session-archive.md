@@ -173,7 +173,7 @@ Embedding batches are internal provider requests, not whole-document results.
 
 Native metadata/ripgrep search remains available alongside archive retrieval.
 KB search still returns document metadata and cited passages, with kb_read for
-more context and kb_evidence for token-budgeted evidence. It is also top-k,
+more context and kb_search token_budget for bounded evidence. It is also top-k,
 not cursor-paginated. Archive pagination currently uses bounded limit/offset;
 concurrent updates can reorder pages. Snapshot cursors, resumable part uploads,
 retention/garbage collection and interactive conflict-resolution tooling are

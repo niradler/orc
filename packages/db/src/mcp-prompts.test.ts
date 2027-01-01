@@ -4,8 +4,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { globalConfigPath, resetConfig } from "@orcai/core/config";
-import { DEFAULT_MCP_PROMPTS } from "@orcai/core/mcp-prompts";
-import { importConfigMcpPrompts, installMcpPrompts, McpPromptStore } from "./mcp-prompts";
+import { DEFAULT_MCP_PROMPTS, type McpPrompt } from "@orcai/core/mcp-prompts";
+import shippedPrompts from "./__fixtures__/shipped-prompts-0.1.92.json";
+import {
+  importConfigMcpPrompts,
+  installMcpPrompts,
+  McpPromptStore,
+  promptHash,
+  SHIPPED_PROMPT_HASHES,
+} from "./mcp-prompts";
 
 const original = {
   HOME: process.env.HOME,
@@ -33,6 +40,38 @@ afterAll(() => {
   restore("ORC_HOME");
   resetConfig();
   rmSync(home, { recursive: true, force: true });
+});
+
+const shipped = shippedPrompts as McpPrompt[];
+
+test("upgrade refreshes every untouched shipped prompt", () => {
+  expect(shipped.map((p) => p.name)).toEqual(DEFAULT_MCP_PROMPTS.map((p) => p.name));
+  const db = freshDb();
+  const store = new McpPromptStore(db);
+  store.replace(shipped);
+  installMcpPrompts(db);
+  expect(store.list()).toEqual(DEFAULT_MCP_PROMPTS);
+  db.close();
+});
+
+test.each(["title", "description", "content"] as const)(
+  "upgrade keeps every shipped prompt whose %s was edited",
+  (field) => {
+    const db = freshDb();
+    const store = new McpPromptStore(db);
+    const edited = shipped.map((p) => ({ ...p, [field]: `${p[field]} mine` }));
+    store.replace(edited);
+    installMcpPrompts(db);
+    expect(store.list()).toEqual(edited);
+    db.close();
+  },
+);
+
+test("every current prompt is recorded as shipped, so the next change can refresh it", () => {
+  for (const prompt of DEFAULT_MCP_PROMPTS)
+    expect({ [prompt.name]: SHIPPED_PROMPT_HASHES[prompt.name]?.at(-1) }).toEqual({
+      [prompt.name]: promptHash(prompt),
+    });
 });
 
 test("upgrade replaces only untouched built-ins", () => {

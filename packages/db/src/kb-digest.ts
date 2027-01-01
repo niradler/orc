@@ -213,7 +213,7 @@ export class KbDigestStore {
       .run(sessionId, sessionId, token);
   }
 
-  /** Called by the digest agent (digest_complete). Moves the watermark to the claim's start. */
+  /** Called by the digest agent (kb_digest action complete). Moves the watermark to the claim's start. */
   complete(token: string, outcome: "applied" | "no_change", note: string, actor: string): void {
     this.sqlite.transaction(() => {
       const digest = this.sqlite
