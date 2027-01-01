@@ -70,7 +70,6 @@ import {
   isSessionGoalCommand,
   nativeChatAgent,
   nativeChatResumeUnavailableReason,
-  ownsChatActivity,
   supportsSessionGoal,
 } from "@orcai/core/chat";
 import { ChatAnalyticsSchema } from "@orcai/core/chat-analytics";
@@ -167,6 +166,14 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { heartbeatJob, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
+import {
+  catchUpInterruptedTurns,
+  catchUpThread,
+  isCatchingUp,
+  type NativeTranscriptReader,
+  recoveredMark,
+} from "../chat-restart-output.js";
+import { applySegmentEvent, type SealedSegment, TurnJournal } from "../chat-turn-journal.js";
 import { searchCheckoutFiles } from "../git/files.js";
 import { rememberTerminalFolder } from "../git/registry.js";
 import { getHandoffService } from "../handoffs/service.js";
@@ -348,7 +355,6 @@ interface ChatRun {
   /** Freeze the prose streamed so far as its own assistant message, before `beforeId`. */
   sealAssistant?: (beforeId?: string) => ChatMessage | undefined;
   /** Undo a seal whose human message was refused, when no later interjection owns it. */
-  checkpoint?: () => void;
   unsealAssistant?: (sealed: ChatMessage, beforeId: string) => void;
   settleHeld?: () => Promise<void>;
 }
@@ -2306,24 +2312,35 @@ async function captureTurnUsage(
   }
 }
 
-async function importTranscript(thread: ChatThread, source: NativeSource): Promise<boolean> {
+async function readTranscriptTurns(thread: ChatThread, source: NativeSource) {
+  const path = source.transcript_path;
   const runtime = hostRuntime(execHostFor(thread.host));
-  if (!source.transcript_path || !(await runtime.isFile(source.transcript_path))) return false;
-  const mark = await transcriptMark(thread, source);
+  if (!path || !(await runtime.isFile(path))) return null;
   const externalId = source.runtime_session_id ?? null;
-  const bytes = await loadTranscriptBytes(
-    runtime,
-    source.backend,
-    source.transcript_path,
-    externalId,
+  const bytes = await loadTranscriptBytes(runtime, source.backend, path, externalId);
+  const cacheKey = transcriptCacheKey(thread.host ?? "local", source.backend, path, externalId);
+  return parseTranscriptBytes(bytes, source.backend, cacheKey);
+}
+
+const nativeTranscript: NativeTranscriptReader = {
+  readMark: (thread) => transcriptMark(thread),
+  readTurns: async (thread) => {
+    const source = await nativeSource(thread);
+    return source ? readTranscriptTurns(thread, source) : null;
+  },
+};
+
+/** Imports what agents wrote after the previous daemon died mid-turn. */
+export function recoverInterruptedOutput(): Promise<void> {
+  return catchUpInterruptedTurns(store(), nativeTranscript, () =>
+    changes.publish("session-activity"),
   );
-  const cacheKey = transcriptCacheKey(
-    thread.host ?? "local",
-    source.backend,
-    source.transcript_path,
-    externalId,
-  );
-  const turns = await parseTranscriptBytes(bytes, source.backend, cacheKey);
+}
+
+async function importTranscript(thread: ChatThread, source: NativeSource): Promise<boolean> {
+  const mark = await transcriptMark(thread, source);
+  const turns = await readTranscriptTurns(thread, source);
+  if (!turns) return false;
   const recent = turns.slice(-CHAT_HISTORY_PAGE_SIZE);
   const observedFromTranscript = [...recent]
     .reverse()
@@ -2931,6 +2948,7 @@ app.openapi(
             schema: z.object({
               title: z.string(),
               changed: z.boolean(),
+              recoveredMark: z.string().optional(),
               running: z.boolean(),
               idleCompactionRunId: z.uuid().optional(),
               backgroundRunId: z.uuid().optional(),
@@ -2968,7 +2986,7 @@ app.openapi(
     const thread = requireThread(c.req.valid("param").id);
     const running = !!threadRun(thread.id);
     let changed = false;
-    if (!running && thread.runtimeId) {
+    if (!running && thread.runtimeId && !isCatchingUp(thread.id)) {
       const mark = await transcriptMark(thread);
       const latest = requireThread(thread.id);
       if (mark && !latest.transcriptMark && !threadRun(thread.id)) {
@@ -2993,10 +3011,12 @@ app.openapi(
         : source && !running
           ? await settleStaleRun(source)
           : source?.status;
+    const recovered = recoveredMark(thread);
     const childWork = childWorkCounts(thread.id);
     return c.json({
       title: thread.title,
       changed,
+      ...(recovered ? { recoveredMark: recovered } : {}),
       running,
       ...(thread.turn?.automation === "idle_compaction"
         ? { idleCompactionRunId: thread.turn.runId }
@@ -4555,6 +4575,7 @@ async function beginTurn(
     )
       throw new ConflictError("Idle compaction is no longer eligible.");
   }
+  if (isCatchingUp(thread.id)) await catchUpThread(thread, nativeTranscript);
   const key = thread.runtimeId ? turnKey(thread.host, thread.backend, thread.runtimeId) : thread.id;
   if (!setup.reserved) {
     // A confirmed push was settled before this thread was loaded; anything still
@@ -4718,7 +4739,8 @@ async function beginTurn(
   // A human interjection splits the turn: the prose so far becomes its own
   // message before the human's, and later events stream into a fresh segment.
   // Only the final segment carries the turn's outcome and timing.
-  const sealedSegments: ChatMessage[] = [];
+  const sealedSegments: SealedSegment[] = [];
+  let journal: TurnJournal | undefined;
   run.sealAssistant = (beforeId) => {
     if (!assistant.content && !assistant.activity?.length) return undefined;
     const sealed: ChatMessage = { ...assistant, timestamp: Date.now() };
@@ -4726,8 +4748,9 @@ async function beginTurn(
     const index = beforeId ? thread.messages.findIndex((entry) => entry.id === beforeId) : -1;
     if (index >= 0) thread.messages.splice(index, 0, sealed);
     else thread.messages.push(sealed);
-    sealedSegments.push(sealed);
+    sealedSegments.push({ message: sealed, beforeId });
     assistant = newSegment();
+    journal?.recordSnapshot();
     return sealed;
   };
   run.unsealAssistant = (sealed, beforeId) => {
@@ -4741,11 +4764,11 @@ async function beginTurn(
     )
       return;
     thread.messages.splice(at, 1);
-    const sealedAt = sealedSegments.indexOf(sealed);
+    const sealedAt = sealedSegments.findIndex((segment) => segment.message === sealed);
     if (sealedAt >= 0) sealedSegments.splice(sealedAt, 1);
     assistant.content = sealed.content + (assistant.content ? `\n\n${assistant.content}` : "");
     assistant.activity = [...(sealed.activity ?? []), ...(assistant.activity ?? [])].slice(-200);
-    run.checkpoint?.();
+    journal?.recordSnapshot();
   };
   // The lease claims the turn durably before any provider work starts: a crash
   // from here on is reconciled to `interrupted` at the next boot, never lost.
@@ -4904,20 +4927,11 @@ async function beginTurn(
     // Tracks whether a tool call interrupted the prose, so the next text starts a
     // new paragraph instead of running into the previous remark.
     let proseInterrupted = false;
-    let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
-    let checkpointId: string | undefined;
-    const checkpoint = () => {
-      clearTimeout(checkpointTimer);
-      checkpointTimer = undefined;
-      if (!assistant.content) return;
-      try {
-        checkpointId = assistant.id;
-        store().checkpointReply(thread.id, runId, leaseEpoch, assistant);
-      } catch (error) {
-        logger.warn("Could not checkpoint the live reply", { threadId: thread.id, error });
-      }
-    };
-    run.checkpoint = checkpoint;
+    journal = new TurnJournal(runId, () => ({
+      threadId: thread.id,
+      live: assistant,
+      sealed: sealedSegments,
+    }));
     const emit = async (event: ChatEvent) => {
       if (
         event.type !== "thread" &&
@@ -4937,35 +4951,21 @@ async function beginTurn(
             ? `\n\n${event.text}`
             : event.text;
         proseInterrupted = false;
-        assistant.content += text;
-        if (checkpointId !== assistant.id) checkpoint();
-        else checkpointTimer ??= setTimeout(checkpoint, 3000);
         // The break travels with the text event so the live stream and the stored
         // message stay identical.
         event = { ...event, text };
       }
-      if (event.type === "tool_use") {
-        if (checkpointTimer) checkpoint();
-        proseInterrupted = true;
-      }
+      if (event.type === "tool_use") proseInterrupted = true;
       if (event.type === "error") failure ??= event.message;
-      // Stateful updates belong to the segment that owns the entry: a seal must not
-      // orphan a running tool call, plan or subagent in the prose above the interjection.
-      if (!ownsChatActivity(assistant.activity, event)) {
-        const owner = [...sealedSegments]
-          .reverse()
-          .find((segment) => ownsChatActivity(segment.activity, event));
-        if (owner) {
-          owner.activity = appendChatActivity(owner.activity ?? [], event);
-          publish(run, event);
-          return;
-        }
-      }
-      assistant.activity = appendChatActivity(
-        assistant.activity ?? [],
+      const at = Date.now();
+      applySegmentEvent(
+        assistant,
+        sealedSegments.map((segment) => segment.message),
         event,
-        assistant.content.length,
+        at,
       );
+      journal?.recordEvent(event, at);
+      journal?.recordAgentPids(run.session?.processIds?.() ?? []);
       publish(run, event);
     };
     const recordObservedModel = async (observed: string | undefined) => {
@@ -4975,9 +4975,10 @@ async function beginTurn(
       observedTurnModel = model;
       thread.runtimeModel = model;
       assistant.model = model;
-      for (const seg of sealedSegments) {
-        if (!seg.model || seg.model === turnModel) seg.model = model;
+      for (const { message } of sealedSegments) {
+        if (!message.model || message.model === turnModel) message.model = model;
       }
+      journal?.recordSnapshot();
       if (changed) {
         if (thread.sourceId) {
           getDb()
@@ -5662,11 +5663,9 @@ async function beginTurn(
       run.ended = true;
       delete run.sealAssistant;
       delete run.unsealAssistant;
-      delete run.checkpoint;
       delete run.settleHeld;
       clearTimeout(timer);
       clearTimeout(stopFallback);
-      if (checkpointTimer) checkpoint();
       if (timedOut) {
         // The stop path is otherwise silent; without this the chat shows a
         // stopped turn with no explanation of why the agent went quiet. The
@@ -5925,6 +5924,7 @@ async function beginTurn(
           );
         }
         saved = true;
+        journal?.discard();
         if (
           webContext &&
           thread.runtimeId &&
@@ -5988,6 +5988,7 @@ async function beginTurn(
               "This response could not be saved. The conversation up to its last saved turn is intact; send again to continue.",
           });
       } finally {
+        journal?.close();
         active.delete(key);
         if (nativeKey && nativeKey !== key) active.delete(nativeKey);
         runs.delete(runId);

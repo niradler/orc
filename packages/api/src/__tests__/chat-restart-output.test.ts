@@ -1,0 +1,247 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { hostname } from "node:os";
+import { type ChatMessage, parseChatThread } from "@orcai/core/chat";
+import { ChatStore, installChat } from "@orcai/db/chat";
+import { reconcileChatTurnLeases } from "../chat-recovery.js";
+import {
+  catchUpInterruptedTurns,
+  isCatchingUp,
+  type NativeTranscriptReader,
+  recoveredMark,
+} from "../chat-restart-output.js";
+import { listTurnJournals, TurnJournal } from "../chat-turn-journal.js";
+import type { TranscriptBlock, TranscriptTurn } from "../sessions/transcript.js";
+
+const STARTED_AT = Date.parse("2027-01-01T10:00:00Z");
+const FAST = { pollMs: 1, quietMs: 3, missingTranscriptMs: 20, limitMs: 2_000 };
+
+const text = (value: string): TranscriptBlock => ({ type: "text", text: value });
+const tool = (id: string, result?: string): TranscriptBlock => ({
+  type: "tool_use",
+  id,
+  name: "Read",
+  input: "{}",
+  ...(result === undefined ? {} : { result }),
+});
+
+function turn(role: TranscriptTurn["role"], blocks: TranscriptBlock[], second = 5): TranscriptTurn {
+  return { index: 0, role, time: new Date(STARTED_AT + second * 1_000).toISOString(), blocks };
+}
+
+async function crash(streamed: string, tools: string[] = [], human?: ChatMessage) {
+  const db = new Database(":memory:");
+  installChat(db);
+  const store = new ChatStore(db);
+  const id = crypto.randomUUID();
+  const runId = crypto.randomUUID();
+  const prompt: ChatMessage = {
+    id: crypto.randomUUID(),
+    role: "user",
+    content: "go",
+    timestamp: STARTED_AT,
+  };
+  store.save(
+    parseChatThread({
+      id,
+      title: "Crashed chat",
+      config: { agent: "claude" },
+      cwd: "C:/repo",
+      host: null,
+      backend: "claude",
+      sourceId: null,
+      runtimeId: "ses_native",
+      transcriptMark: "old",
+      messages: [prompt, ...(human ? [human] : [])],
+      updatedAt: 1,
+      turn: {
+        runId,
+        startedAt: STARTED_AT,
+        status: "running",
+        pid: 2_147_483_647,
+        host: hostname(),
+        lastHeartbeatAt: STARTED_AT,
+        epoch: 1,
+      },
+    }),
+  );
+  const segment = (content: string): ChatMessage => ({
+    id: crypto.randomUUID(),
+    role: "assistant",
+    content,
+    timestamp: STARTED_AT,
+    activity: [],
+  });
+  const live = { ...segment(""), turn: { startedAt: STARTED_AT } };
+  const journal = new TurnJournal(runId, () => ({
+    threadId: id,
+    live,
+    sealed: human ? [{ message: segment("SEALED"), beforeId: human.id }] : [],
+  }));
+  if (streamed) journal.recordEvent({ type: "text", text: streamed }, STARTED_AT + 1_000);
+  for (const toolId of tools)
+    journal.recordEvent(
+      { type: "tool_use", data: { id: toolId, name: "Read", input: "{}" } },
+      STARTED_AT + 2_000,
+    );
+  journal.close();
+  await reconcileChatTurnLeases({ db, now: STARTED_AT + 10_000 });
+  return { store, id, runId, liveId: live.id };
+}
+
+function reader(turns: TranscriptTurn[], mark = "new"): NativeTranscriptReader {
+  return { readMark: async () => mark, readTurns: async () => turns };
+}
+
+const last = (store: ChatStore, id: string) => store.get(id)?.messages.at(-1);
+const steps = (message: ChatMessage | undefined) =>
+  message?.activity?.map((item) => (item.type === "tool" ? [item.id, item.result] : item.type));
+
+test("output the agent wrote after the crash joins the same message", async () => {
+  const { store, id, runId, liveId } = await crash("ALPHA one", ["read-1"]);
+  await catchUpInterruptedTurns(
+    store,
+    reader([
+      turn("user", [text("go")], 0),
+      turn("assistant", [text("ALPHA one"), tool("read-1", "file text")]),
+      turn("assistant", [tool("read-2", "more"), text("OMEGA")]),
+    ]),
+    () => {},
+    FAST,
+  );
+  const thread = store.get(id);
+  expect(thread?.messages).toHaveLength(2);
+  expect(thread?.messages.at(-1)).toMatchObject({ id: liveId, content: "ALPHA one\n\nOMEGA" });
+  expect(steps(thread?.messages.at(-1))).toEqual([
+    ["read-1", "file text"],
+    ["read-2", "more"],
+    "status",
+  ]);
+  expect(thread?.transcriptMark).toBe("new");
+  expect(thread && recoveredMark(thread)).toBe("new");
+  expect(isCatchingUp(id)).toBe(false);
+  expect(listTurnJournals()).not.toContain(runId);
+});
+
+test("text cut in the middle of a word is completed, not repeated", async () => {
+  const { store, id } = await crash("Intro.\n\nAL");
+  await catchUpInterruptedTurns(
+    store,
+    reader([turn("assistant", [text("Intro.")]), turn("assistant", [text("ALPHA then OMEGA")])]),
+    () => {},
+    FAST,
+  );
+  expect(last(store, id)?.content).toBe("Intro.\n\nALPHA then OMEGA");
+});
+
+test("a Codex step recorded under another id is not shown twice", async () => {
+  const { store, id } = await crash("Looking.", ["item_1"]);
+  await catchUpInterruptedTurns(
+    store,
+    reader([
+      turn("assistant", [text("Looking.")]),
+      turn("assistant", [tool("call_a", "first")]),
+      turn("assistant", [tool("call_b", "second")]),
+    ]),
+    () => {},
+    FAST,
+  );
+  expect(steps(last(store, id))).toEqual([["item_1", "first"], ["call_b", "second"], "status"]);
+});
+
+test("a message sent during the turn stays between the two parts of the reply", async () => {
+  const human: ChatMessage = {
+    id: crypto.randomUUID(),
+    role: "user",
+    content: "and this",
+    timestamp: STARTED_AT + 3_000,
+  };
+  const { store, id } = await crash("LIVE", [], human);
+  await catchUpInterruptedTurns(
+    store,
+    reader([
+      turn("user", [text("go")], 0),
+      turn("assistant", [text("SEALED")]),
+      turn("user", [text("and this")]),
+      turn("assistant", [text("LIVE")]),
+      turn("assistant", [text("DONE")]),
+    ]),
+    () => {},
+    FAST,
+  );
+  expect(store.get(id)?.messages.map((message) => message.content)).toEqual([
+    "go",
+    "SEALED",
+    "and this",
+    "LIVE\n\nDONE",
+  ]);
+});
+
+test("a session continued in a terminal keeps its later turns out of the interrupted reply", async () => {
+  const { store, id } = await crash("ALPHA");
+  await catchUpInterruptedTurns(
+    store,
+    reader([
+      turn("user", [text("go")], 0),
+      turn("assistant", [text("ALPHA OMEGA")]),
+      turn("user", [text("typed in a terminal")]),
+      turn("assistant", [text("another answer")]),
+    ]),
+    () => {},
+    FAST,
+  );
+  expect(last(store, id)?.content).toBe("ALPHA OMEGA");
+  expect(store.get(id)?.transcriptMark).toBe("old");
+});
+
+test("an agent that outlives the daemon keeps adding to the same message", async () => {
+  const { store, id } = await crash("ALPHA");
+  const agent = Bun.spawn([process.execPath, "-e", "await Bun.sleep(60_000)"], {
+    windowsHide: true,
+  });
+  try {
+    const { store: liveStore, id: liveId } = await crash("ALPHA");
+    const journal = new TurnJournal(liveStore.get(liveId)?.turn?.runId ?? "", () => ({
+      threadId: liveId,
+      live: liveStore.get(liveId)?.messages.at(-1) as ChatMessage,
+      sealed: [],
+    }));
+    journal.recordAgentPids([agent.pid]);
+    journal.close();
+    let mark = "1";
+    const turns = [turn("assistant", [text("ALPHA")])];
+    let imports = 0;
+    await catchUpInterruptedTurns(
+      liveStore,
+      { readMark: async () => mark, readTurns: async () => turns },
+      () => {
+        imports++;
+        if (imports === 1) {
+          turns.push(turn("assistant", [text("BETA")]));
+          mark = "2";
+        } else if (imports === 2) {
+          turns.push(turn("assistant", [text("OMEGA")]));
+          mark = "3";
+        } else agent.kill();
+      },
+      FAST,
+    );
+    expect(last(liveStore, liveId)?.content).toBe("ALPHA\n\nBETA\n\nOMEGA");
+    expect(last(store, id)?.content).toBe("ALPHA");
+  } finally {
+    agent.kill();
+    await agent.exited;
+  }
+});
+
+test("a missing transcript leaves the recorded reply as it was", async () => {
+  const { store, id } = await crash("ALPHA");
+  await catchUpInterruptedTurns(
+    store,
+    { readMark: async () => null, readTurns: async () => null },
+    () => {},
+    FAST,
+  );
+  expect(last(store, id)?.content).toBe("ALPHA");
+  expect(isCatchingUp(id)).toBe(false);
+});

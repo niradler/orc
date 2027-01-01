@@ -1,13 +1,22 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { appendFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { CHAT_TURN_LEASE_STALE_MS, type ChatTurnLease, parseChatThread } from "@orcai/core/chat";
+import { join } from "node:path";
+import {
+  CHAT_TURN_LEASE_STALE_MS,
+  type ChatMessage,
+  type ChatTurnLease,
+  parseChatThread,
+} from "@orcai/core/chat";
+import { orcHome } from "@orcai/core/home";
 import { ChatStore, installChat } from "@orcai/db/chat";
 import {
   reconcileChatTurnLeases,
   TURN_INTERRUPTED_NOTICE,
   TURN_INTERRUPTED_NOTICE_NO_SESSION,
 } from "../chat-recovery.js";
+import { discardTurnJournal, TurnJournal } from "../chat-turn-journal.js";
 
 function seed(lease: ChatTurnLease, runtimeId: string | null = "ses_native") {
   const db = new Database(":memory:");
@@ -126,28 +135,53 @@ test("restart reports lost work after a completed reply once and leaves settled 
   }
 });
 
-test("checkpoints survive same-run saves, stay out of live history and recover exactly once", async () => {
+test("a killed turn keeps its streamed text, steps and message boundaries exactly once", async () => {
   const { db, id } = seed(deadLease);
   const store = new ChatStore(db);
   const thread = store.get(id);
   if (!thread) throw new Error("Missing fixture");
-  const reply = {
+  const message = (content: string): ChatMessage => ({
     id: crypto.randomUUID(),
-    role: "assistant" as const,
-    content: "first part",
-    timestamp: 1200,
-  };
-  store.checkpointReply(id, deadLease.runId, 1, reply);
-  thread.title = "Edited while streaming";
+    role: "assistant",
+    content,
+    timestamp: 1_200,
+    activity: [],
+  });
+  const human: ChatMessage = { ...message("also check this"), role: "user" };
+  const sealed = message("before the question");
+  const live = { ...message(""), turn: { startedAt: deadLease.startedAt } };
+  thread.messages = [human];
   store.save(thread);
-  store.checkpointReply(id, deadLease.runId, 2, { ...reply, content: "wrong epoch" });
-  expect(store.get(id)?.messages).toEqual([]);
-  await reconcileChatTurnLeases({ db, now: 5000 });
-  await reconcileChatTurnLeases({ db, now: 6000 });
-  expect(store.get(id)?.messages).toMatchObject([
-    { id: reply.id, content: reply.content, turn: { outcome: "interrupted" } },
+
+  const journal = new TurnJournal(deadLease.runId, () => ({
+    threadId: id,
+    live,
+    sealed: [{ message: sealed, beforeId: human.id }],
+  }));
+  journal.recordEvent({ type: "text", text: "first " }, 1_300);
+  journal.recordEvent({ type: "text", text: "part" }, 1_400);
+  journal.recordEvent(
+    { type: "tool_use", data: { id: "tool-1", name: "Read", input: "{}" } },
+    1_500,
+  );
+  journal.close();
+  const path = join(orcHome(), "chat-turns", `${deadLease.runId}.jsonl`);
+  appendFileSync(path, '{"type":"event","at":1600,"eve');
+
+  await reconcileChatTurnLeases({ db, now: 5_000 });
+  await reconcileChatTurnLeases({ db, now: 6_000 });
+  const messages = store.get(id)?.messages;
+  expect(messages?.map((entry) => [entry.id, entry.content])).toEqual([
+    [sealed.id, sealed.content],
+    [human.id, human.content],
+    [live.id, "first part"],
   ]);
-  expect(store.readReplyCheckpoint(id, deadLease.runId)).toBeNull();
+  expect(messages?.at(-1)?.turn?.outcome).toBe("interrupted");
+  expect(messages?.at(-1)?.activity).toMatchObject([
+    { type: "tool", id: "tool-1" },
+    { type: "status", text: TURN_INTERRUPTED_NOTICE },
+  ]);
+  discardTurnJournal(deadLease.runId);
   db.close();
 });
 

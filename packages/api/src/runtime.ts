@@ -33,7 +33,12 @@ import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
 import { provisionAgents } from "./routes/agent-instances.js";
-import { currentAssistant, drainChatTurns, rearmAssistantHandoff } from "./routes/chat.js";
+import {
+  currentAssistant,
+  drainChatTurns,
+  rearmAssistantHandoff,
+  recoverInterruptedOutput,
+} from "./routes/chat.js";
 import { createApp } from "./server.js";
 import { startSessionMessageDelivery } from "./session-message-delivery.js";
 import { reconcileSessionProjects, startSessionWatcher } from "./session-watcher.js";
@@ -161,6 +166,9 @@ const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
 proxyMaintenance.unref();
 void reconcileSessionProjects().catch((error) =>
   logger.error("Initial session project mapping failed", error),
+);
+void recoverInterruptedOutput().catch((error) =>
+  logger.error("Importing output of interrupted chat turns failed", error),
 );
 const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();

@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { hostname } from "node:os";
 import {
   type ChatMessage,
-  ChatMessageSchema,
+  type ChatThread,
   type ChatTurnLease,
   ChatTurnLeaseSchema,
 } from "@orcai/core/chat";
@@ -10,6 +10,7 @@ import { chatTurnLeaseIsLive } from "@orcai/core/chat-lease";
 import { createLogger } from "@orcai/core/logger";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
+import { readTurnJournal, type SealedSegment } from "./chat-turn-journal.js";
 import { recordChildOutcome } from "./sessions/child-results.js";
 
 const logger = createLogger("api:chat-recovery");
@@ -85,6 +86,16 @@ export async function reconcileChatTurnLeases(
   return summary;
 }
 
+function restoreSealedSegments(thread: ChatThread, sealed: SealedSegment[]): void {
+  for (const { message, beforeId } of sealed) {
+    const saved = thread.messages.findIndex((entry) => entry.id === message.id);
+    const before = thread.messages.findIndex((entry) => entry.id === beforeId);
+    if (saved >= 0) thread.messages[saved] = message;
+    else if (before >= 0) thread.messages.splice(before, 0, message);
+    else thread.messages.push(message);
+  }
+}
+
 /**
  * Settles one stale lease: `interrupted` status plus a single transcript note
  * explaining it. Guarded on the lease epoch and runId inside the write, so a
@@ -123,22 +134,18 @@ function interruptStaleLease(db: Database, threadId: string, runId: string, now:
       const lostNotice = lease.backgroundTasks?.length
         ? ` Background work cancelled by restart: ${lease.backgroundTasks.map((item) => item.label).join(", ")}.`
         : "";
-      const checkpoint = !parked ? store.readReplyCheckpoint(threadId, runId) : null;
-      const partial = ChatMessageSchema.safeParse(checkpoint);
-      const reply =
-        partial.success &&
-        partial.data.role === "assistant" &&
-        !thread.messages.some((message) => message.id === partial.data.id)
-          ? partial.data
-          : undefined;
+      const recorded = parked ? undefined : readTurnJournal(runId);
+      const live = recorded?.threadId === threadId ? recorded.live : undefined;
+      if (live) restoreSealedSegments(thread, recorded?.sealed ?? []);
       const note: ChatMessage = {
-        id: reply?.id ?? crypto.randomUUID(),
+        id: live?.id ?? crypto.randomUUID(),
         role: "assistant",
-        content: reply?.content ?? "",
-        ...(reply?.model ? { model: reply.model } : {}),
+        content: live?.content ?? "",
+        ...(live?.model ? { model: live.model } : {}),
         timestamp: now,
         agent: thread.config.agent,
         activity: [
+          ...(live?.activity ?? []).slice(-199),
           {
             type: "status",
             id: crypto.randomUUID(),

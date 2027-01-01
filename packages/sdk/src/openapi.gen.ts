@@ -5706,6 +5706,7 @@ export interface paths {
                         "application/json": {
                             title: string;
                             changed: boolean;
+                            recoveredMark?: string;
                             running: boolean;
                             /** Format: uuid */
                             idleCompactionRunId?: string;

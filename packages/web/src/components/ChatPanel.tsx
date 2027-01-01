@@ -484,6 +484,15 @@ export function ChatPanel({
     followedChange.current = session.dataUpdatedAt;
     void refresh(true).finally(() => session.refetch());
   }, [sessionChanged, thread, error, refresh, session.dataUpdatedAt, session.refetch]);
+  const recoveredMark = session.data?.recoveredMark;
+  const followedRecovery = useRef<string | null>(null);
+  useEffect(() => {
+    if (!recoveredMark || !thread || streaming || refreshing) return;
+    const recovery = `${thread.id}:${recoveredMark}`;
+    if (thread.transcriptMark === recoveredMark || followedRecovery.current === recovery) return;
+    followedRecovery.current = recovery;
+    void refresh(false);
+  }, [recoveredMark, thread, streaming, refreshing, refresh]);
   const followedSession = useRef<string | null>(null);
   useEffect(() => {
     if (!session.data?.running) followedSession.current = null;

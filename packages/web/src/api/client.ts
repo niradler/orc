@@ -1135,6 +1135,7 @@ export const api = {
       req<{
         title: string;
         changed: boolean;
+        recoveredMark?: string;
         running: boolean;
         idleCompactionRunId?: string;
         backgroundRunId?: string;

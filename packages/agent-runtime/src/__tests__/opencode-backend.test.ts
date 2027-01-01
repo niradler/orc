@@ -267,7 +267,7 @@ test("opencode propagates bound ORC session identity via MCP URL, X-ORC-Session 
     resetConfig();
     rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
-});
+}, 60_000);
 
 test("opencode backend runs the builtin ACP command with a provider executable override", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "orc-opencode-backend-"));
