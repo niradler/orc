@@ -889,7 +889,8 @@ export function startSessionWatcher(
       const runtime = hostRuntime(host);
       void Promise.all([piSessionRoots(runtime), opencodeDbPath(runtime)])
         .then(([roots, db]) => {
-          const paths = [...roots, db, `${db}-wal`, `${db}-shm`];
+          // Not -shm: reading the database touches it, so watching it makes every sync trigger the next.
+          const paths = [...roots, db, `${db}-wal`];
           if (stopped || generation !== watcherGeneration) return;
           if (host.kind === "ssh")
             fileWatchers.push(watchRemotePaths(host, paths, () => schedule()));

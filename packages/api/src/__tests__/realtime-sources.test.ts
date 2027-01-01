@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changes, type ResourceChange } from "@orcai/core/changes";
@@ -13,7 +14,7 @@ import {
   watchResourcePath,
 } from "../realtime/sources.js";
 import { startSessionWatcher, syncNow } from "../session-watcher.js";
-import { setupTestApp, teardownTestApp } from "./helpers.js";
+import { removeTempTree, setupTestApp, teardownTestApp } from "./helpers.js";
 
 async function waitForChange(count: () => number, previous: number): Promise<void> {
   const deadline = Date.now() + 3000;
@@ -150,6 +151,58 @@ test("registry writes refresh Claude immediately without forcing unrelated sessi
     teardownTestApp();
   }
 });
+
+test("should scan OpenCode sessions again after a write to their database, not after its own read", async () => {
+  setupTestApp();
+  const root = mkdtempSync(join(tmpdir(), "orc-opencode-watch-"));
+  const isolated = {
+    HOME: root,
+    USERPROFILE: root,
+    APPDATA: root,
+    XDG_DATA_HOME: root,
+    CODEX_HOME: join(root, ".codex"),
+    CLAUDE_CONFIG_DIR: join(root, ".claude"),
+  };
+  const original = Object.keys(isolated).map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, isolated);
+  const live = join(root, "live.db");
+  const path = join(root, "opencode", "opencode.db");
+  mkdirSync(join(root, "opencode"));
+  const setup = new Database(live);
+  setup.run("PRAGMA journal_mode = WAL");
+  setup.run(`CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT,
+    time_created INTEGER, time_updated INTEGER, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER)`);
+  // Copied while open: an OpenCode that did not exit cleanly leaves its -wal and -shm files.
+  for (const suffix of ["", "-wal", "-shm"]) copyFileSync(live + suffix, path + suffix);
+  setup.close();
+  let reads = 0;
+  const watcher = watch(join(root, "opencode"), (_event, name) => {
+    if (name === "opencode.db-shm") reads++;
+  });
+  const stop = startSessionWatcher({ registryDir: null, liveRegistryDir: null });
+  try {
+    await Bun.sleep(3000);
+    const settled = reads;
+    await Bun.sleep(3000);
+    expect(reads).toBe(settled);
+    const writer = new Database(path);
+    writer.run("INSERT INTO session VALUES ('ses_new', NULL, '/work', 'New', 1, 2, 0, 0, 0)");
+    const found = () =>
+      getSqlite().query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = 'ses_new'").all()
+        .length;
+    await waitForChange(found, 0);
+    writer.close();
+  } finally {
+    stop();
+    watcher.close();
+    for (const [key, value] of original) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    teardownTestApp();
+    await removeTempTree(root);
+  }
+}, 20_000);
 
 test("should name only the session whose transcript changed when its metadata does not change", async () => {
   setupTestApp();
