@@ -86,7 +86,8 @@ export const retiredTools: Readonly<Record<string, RetiredTool>> = {
   task_batch_create: { replacement: "task_create", usage: "{tasks: [...]}", removeIn },
   task_link: {
     replacement: "task_update",
-    usage: '{id, link: {action: "list" | "add" | "remove", to_task_id?, link_type?}}',
+    usage:
+      '{id, link: {action: "list" | "add" | "remove", to_task_id?, link_type?, link_id?, target?}}',
     removeIn,
   },
   job_create: { replacement: "job_save", usage: "the same fields, without job", removeIn },

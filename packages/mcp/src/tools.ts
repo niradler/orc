@@ -1267,7 +1267,14 @@ export const toolDefinitions = [
           .describe("Id or name of the job to change; omit to create a new job"),
       })
       .superRefine((input, ctx) => {
-        if (input.job === undefined) checkVariant(jobCreateParams, input, ctx, "Create");
+        if (input.job !== undefined) return;
+        checkVariant(jobCreateParams, input, ctx, "Create");
+        if (input.name === undefined || input.trigger_type === undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: ["job"],
+            message: "To change an existing job, pass job with its id or name",
+          });
       }),
   },
   {

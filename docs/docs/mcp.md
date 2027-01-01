@@ -108,7 +108,7 @@ stdio:
 | `session` | `/mcp?session=<id>` | Bind caller session identity (also accepted via `X-ORC-Session` header) |
 | `client` | `/mcp?client=grok-bot` | Name the coordinator for an unbound authenticated connection |
 
-Choose either `project` or `projects`. Supply each filter once with comma-separated tool names. Exclusions win. URL filters control discovery and do not enforce permissions.
+Choose either `project` or `projects`. Supply each filter once with comma-separated tool names. Exclusions win. URL filters control discovery and do not enforce permissions. A filter selects a whole tool: including `memory_read` also includes its history.
 
 ### Session identity
 

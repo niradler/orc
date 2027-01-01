@@ -126,3 +126,96 @@ test.each(["pre_tool", "runtime:permission_request"])(
   verifyNestedRule,
   10000,
 );
+
+test("a block saved on a retired tool still refuses its merged use in scripts and native hooks", async () => {
+  const previousRules = process.env.ORC_RULES_ENABLED;
+  const app = setupTestApp();
+  process.env.ORC_RULES_ENABLED = "true";
+  resetConfig();
+  try {
+    const db = getSqlite();
+    const workspace = process.cwd();
+    const session = crypto.randomUUID();
+    db.run("INSERT INTO chat_threads(id,title,updated_at,data) VALUES(?,?,?,?)", [
+      session,
+      "Rule fixture",
+      Date.now(),
+      JSON.stringify({ cwd: workspace, config: { agent: "claude" } }),
+    ]);
+    const store = new RuleStore(db);
+    const conditions = [
+      { predicate: { field: "tool", operator: "equals", value: "mcp__orc__memory_history" } },
+    ];
+    store.activate(
+      {
+        workspace,
+        project_id: null,
+        rules: [
+          {
+            id: "no-history",
+            kind: "event",
+            enabled: true,
+            reason: "History is private",
+            scope: { agents: ["claude"], events: ["pre_tool"] },
+            filter: { match: "all", conditions },
+            target: { type: "block" },
+          },
+        ],
+      },
+      null,
+      "Saved before the merge",
+    );
+    const script = async (args: Record<string, unknown>, query: string) => {
+      const response = await app.request(`/mcp?mode=meta${query}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: "Bearer test-secret",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "tool_execute",
+            arguments: { code: `return await tools.call("memory_read", ${JSON.stringify(args)});` },
+          },
+        }),
+      });
+      const body = await response.text();
+      const rpc = JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1));
+      return rpc.result.structuredContent.result;
+    };
+    const bound = `&session=${session}`;
+    expect(await script({ id: "m", history: true }, bound)).toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN", message: expect.stringContaining("rule no-history covers") },
+    });
+    expect(await script({ id: "m", history: true }, "")).toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
+    for (const query of [bound, ""])
+      expect((await script({ id: "m" }, query)).error?.code).not.toBe("FORBIDDEN");
+
+    const native = (input: Record<string, unknown>) =>
+      store.evaluateCommand({
+        id: crypto.randomUUID(),
+        session_id: session,
+        backend: "claude",
+        cwd: workspace,
+        phase: "pre_tool",
+        tool: "mcp__orc__memory_read",
+        input,
+        failed: false,
+      }).decision;
+    expect(native({ id: "m", history: true })).toBe("deny");
+    expect(native({ id: "m" })).toBe("abstain");
+    expect(store.active()[0]?.policy?.rules[0]).toMatchObject({ filter: { conditions } });
+  } finally {
+    if (previousRules === undefined) delete process.env.ORC_RULES_ENABLED;
+    else process.env.ORC_RULES_ENABLED = previousRules;
+    teardownTestApp();
+  }
+});

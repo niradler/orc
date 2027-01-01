@@ -179,6 +179,13 @@ test("should reflect only the caller's session/client capabilities through real 
     (await meta.callTool({ name: "tool_describe", arguments: { name: "preview_browser_act" } }))
       .isError,
   ).not.toBe(true);
+  const script = text(
+    await meta.callTool({
+      name: "tool_execute",
+      arguments: { code: 'return tools.call("preview_read", { format: "screenshot" });' },
+    }),
+  );
+  expect(script).toContain("with these arguments is not callable from tool_execute");
   previewBroker.register(id, session, lease, false);
   expect(await previewNames(full)).toContain("preview_open");
   expect(await previewNames(full)).not.toContain("preview_browser_act");

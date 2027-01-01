@@ -50,9 +50,12 @@ import {
   handoffTrigger,
 } from "../sessions/assistant";
 import {
+  ASSISTANT_PROFILE_TEMPLATE,
   ASSISTANT_TOOL_GUIDANCE,
+  assistantProfileHash,
   LEGACY_TOOL_GUIDANCE,
   PREVIOUS_ASSISTANT_PROFILE,
+  SHIPPED_ASSISTANT_HASHES,
 } from "../sessions/builtin-assistant";
 import { sendToSession } from "../sessions/control";
 import { ensureCoordinatorSession } from "../sessions/coordinator";
@@ -1028,6 +1031,21 @@ test("Assistant native tools persist, change on the next turn and can all be blo
       LEGACY_TOOL_GUIDANCE,
     ).replaceAll("\n", "\r\n");
     try {
+      const shipped = readFileSync(
+        join(import.meta.dir, "fixtures", "assistant-0.1.92.agent.md"),
+        "utf8",
+      );
+      expect(shipped).toContain("flow_catalog");
+      writeFileSync(profile, shipped);
+      expect(assistantLaunch(true, thread.cwd).instructions).not.toContain("flow_catalog");
+      expect(readFileSync(profile, "utf8")).toBe(shipped);
+      writeFileSync(profile, `${shipped}Only coordinate work.`);
+      const edited = assistantLaunch(true, thread.cwd).instructions;
+      expect(edited).toContain("flow_catalog");
+      expect(edited).toContain("Only coordinate work.");
+      expect(SHIPPED_ASSISTANT_HASHES.at(-1)).toBe(
+        assistantProfileHash(ASSISTANT_PROFILE_TEMPLATE),
+      );
       writeFileSync(profile, PREVIOUS_ASSISTANT_PROFILE);
       expect(assistantLaunch(true, thread.cwd).instructions).toContain("## Track standing goals");
       writeFileSync(profile, legacy);

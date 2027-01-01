@@ -14,7 +14,7 @@ import { acquireAgentSlot } from "./agent-slots.js";
 
 const logger = createLogger("runner:kb-digest");
 
-/** What a digest agent may use: KB reads and writes, comments, and read-only ORC history. */
+/** What a digest agent may use: KB tools (kb_manage can also delete a knowledge base) and read-only ORC history. */
 export const KB_DIGEST_TOOLS = [
   "ToolSearch",
   "WebFetch",
