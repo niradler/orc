@@ -4,6 +4,9 @@ import { channelProvider, channelProviderInfo } from "@orcai/channels/providers"
 import { localSlackSession } from "@orcai/channels/providers/slack-user";
 import { routeMessage } from "@orcai/channels/routing";
 import {
+  ChannelHistorySchema,
+  ChannelReadingInfoSchema,
+  ChannelReadSchema,
   ChannelReceiptSchema,
   ChannelRetryViewSchema,
   ChannelSaveSchema,
@@ -148,6 +151,7 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
               ),
               documentation: z.string(),
               capabilities: z.record(z.string(), z.boolean()),
+              reading: ChannelReadingInfoSchema,
               setup: z.array(z.string()),
             }),
           ),
@@ -243,6 +247,20 @@ export function createChannelsRouter(service: () => ChannelService = getChannelS
           .find((v) => v.id === c.req.valid("param").id)?.targets ?? [],
       );
     },
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/channels/{id}/read",
+      tags: ["Channels"],
+      summary: "Read or search messages in the conversations this connection lets agents read",
+      request: {
+        params: id,
+        body: { content: { "application/json": { schema: ChannelReadSchema } } },
+      },
+      responses: { 200: json(ChannelHistorySchema) },
+    }),
+    async (c) => c.json(await service().read(c.req.valid("param").id, c.req.valid("json"))),
   );
   app.openapi(
     createRoute({

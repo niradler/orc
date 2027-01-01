@@ -50,6 +50,7 @@ beforeAll(async () => {
     targets: [{ id: "me", name: "Nir", chat_id: "D1", project_ids: ["p1"] }],
   });
   const router = createChannelsRouter(() => service);
+  router.onError((error, c) => c.json({ error: error.message }, 400));
   server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -118,4 +119,32 @@ test("MCP discovery/send/status/edit use the real HTTP service and default proje
     ),
   );
   expect(other).toEqual([]);
+});
+
+test("channel_read follows the connection's reading setting", async () => {
+  const read = (args: Record<string, unknown>) =>
+    executeTool("channel_read", { connection: "slack", ...args }, {});
+  await expect(read({ chat_id: "C0123456789" })).rejects.toThrow("Reading is off for Work Slack");
+  const { credentials: _credentials, ...saved } = service.connection("slack");
+  await service.save({ ...saved, config: { read_chats: ["C0123456789"] } });
+  const link = "https://acme.slack.com/archives/C0123456789/p1732000000000100";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith("https://slack.com/")) return originalFetch(input, init);
+    return Response.json({
+      ok: true,
+      messages: [{ ts: "1732000000.000100", text: "Deploy finished" }],
+    });
+  }) as typeof fetch;
+  try {
+    expect(JSON.parse(await read({ link })).messages).toEqual([
+      expect.objectContaining({ text: "Deploy finished", chat_id: "C0123456789" }),
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  await expect(read({ chat_id: "D0123456789" })).rejects.toThrow("may not read D0123456789");
+  await expect(read({ query: "deploy" })).rejects.toThrow("cannot search");
+  await expect(read({ link, query: "deploy" })).rejects.toThrow("exactly one");
 });

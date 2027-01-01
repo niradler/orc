@@ -251,7 +251,7 @@ export function ChatVoiceButton({ voice, disabled }: { voice: VoiceMode; disable
         onClick={() => void voice.start()}
         className={cn(
           touchTarget,
-          "text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40",
+          "chat-voice-button text-on-surface-variant hover:bg-surface hover:text-on-surface disabled:opacity-40",
         )}
       >
         <AudioLines size={16} />
