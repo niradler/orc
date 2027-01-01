@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,8 +73,13 @@ describe("remote target", () => {
 });
 
 describe("task move", () => {
+  let sourceUrl: string;
+  let destinationUrl: string;
+  beforeAll(async () => {
+    [sourceUrl, destinationUrl] = await Promise.all([start("source"), start("dest")]);
+  }, 20000);
+
   test("should copy an open task and its comment, then delete it on the source", async () => {
-    const [sourceUrl, destinationUrl] = await Promise.all([start("source"), start("dest")]);
     const source = createOrcClient({ baseUrl: sourceUrl, secret, source: "cli" });
     const destination = createOrcClient({ baseUrl: destinationUrl, secret, source: "cli" });
     const project = await source.projects.create({

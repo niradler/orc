@@ -15,6 +15,7 @@ import {
   telegramFiles,
   telegramReaction,
 } from "./telegram-inbound.js";
+import { telegramReading } from "./telegram-read.js";
 
 const marks: MarkdownMarks = {
   strong: (t) => `<b>${t}</b>`,
@@ -71,6 +72,7 @@ export const telegram: ChannelProvider = {
       "Confirm your identity in ORC, choose inbound routes, and send a test.",
     ],
   },
+  reading: telegramReading,
   accountKey: "token",
   replyControls: true,
   render(message) {

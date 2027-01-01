@@ -526,6 +526,7 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 | Tool | Description |
 | --- | --- |
 | `channel_list` | Configured channels, readiness and capabilities. Pass `connection` for its approved destinations and aliases such as `me`, or `message_id` for a delivery receipt |
+| `channel_read` | Read a conversation, thread or message link, or search messages, where [reading is allowed](./configuration.md#let-agents-read-messages) |
 | `channel_send` | Send a message through a channel, or edit an accepted one with `message_id` |
 
 ### Audit

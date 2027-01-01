@@ -25,8 +25,14 @@ type Snapshot = {
   loginChecked: boolean;
 };
 
+function missingElectronLibraries(): boolean {
+  if (process.platform !== "linux") return false;
+  const electron = createRequire(import.meta.path)("electron") as string;
+  return Bun.spawnSync(["ldd", electron]).stdout.toString().includes("not found");
+}
+
 // Native Electron acceptance stays local; CI runners do not provide its GTK libraries.
-test.skipIf(Boolean(process.env.CI))(
+test.skipIf(Boolean(process.env.CI) || missingElectronLibraries())(
   "should honor foreground and background launch intent through desktop startup",
   async () => {
     const require = createRequire(import.meta.path);

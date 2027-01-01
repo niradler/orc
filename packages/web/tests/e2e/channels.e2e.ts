@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { settingsSection } from "./_chat-ui";
 import {
+  API_BASE,
+  AUTH_HEADERS,
   apiDelete,
   apiGet,
   apiPatch,
@@ -319,7 +321,7 @@ for (const width of [1440, 390]) {
   test(`Slack user session setup shows session credentials and self-pairing guidance at ${width}px`, async ({
     page,
     request,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "settings");
     await settingsSection(page, "connections", { connectionsTab: "channels" });
@@ -366,6 +368,96 @@ for (const width of [1440, 390]) {
     await page.screenshot({
       path: `../../.claude/docs/channels-slack-user-setup-${width}.png`,
     });
+    const id = tid("slack-reader");
+    await page.getByTestId("channel-id").fill(id);
+    await page.getByTestId("channel-name").fill(`Slack reader ${width}`);
+    const access = page.getByTestId("channel-read-access");
+    await expect(access).toHaveValue("off");
+    await access.selectOption("chosen");
+    await page.getByTestId("channel-read-chats").fill("C0123456789, D0123456789,");
+    const save = async () => {
+      await page.getByTestId("channel-save").click();
+      await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
+    };
+    const savedChats = async () =>
+      (
+        await apiGet<Array<{ id: string; config: { read_chats?: string[] } }>>(request, "/channels")
+      ).find((connection) => connection.id === id)?.config.read_chats;
+    try {
+      await save();
+      await expect.poll(savedChats).toEqual(["C0123456789", "D0123456789"]);
+      await access.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`channel-reading-chosen-${width}.png`) });
+      await page.reload();
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
+      await page.getByRole("button", { name: `Edit Slack reader ${width}`, exact: true }).click();
+      await expect(access).toHaveValue("chosen");
+      await expect(page.getByTestId("channel-read-chats")).toHaveValue("C0123456789, D0123456789");
+      await access.selectOption("all");
+      await expect(page.getByTestId("channel-read-everything")).toContainText(
+        "Agents in every project can read",
+      );
+      await access.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`channel-reading-all-${width}.png`) });
+      await save();
+      await expect.poll(savedChats).toEqual(["*"]);
+      await access.selectOption("chosen");
+      await page.getByTestId("channel-read-chats").fill("");
+      await page.getByTestId("channel-save").click();
+      await expect(page.getByText("Agent reading has no chosen conversations")).toBeVisible();
+      await page.getByTestId("channel-read-chats").fill("#ops");
+      await page.getByTestId("channel-save").click();
+      await expect(page.getByText('Agent reading cannot use "#ops"')).toBeVisible();
+      await expect.poll(savedChats).toEqual(["*"]);
+      await access.selectOption("off");
+      await save();
+      await expect.poll(savedChats).toEqual([]);
+    } finally {
+      await apiDelete(request, `/channels/${id}`);
+    }
+  });
+
+  test(`GitHub and Telegram explain agent reading at ${width}px`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const id = tid("github-reader");
+    const created = await request.put(`${API_BASE}/channels/${id}`, {
+      headers: AUTH_HEADERS,
+      data: {
+        id,
+        name: `GitHub reader ${width}`,
+        provider: "github",
+        enabled: false,
+        config: { repository: "Acme/App", transport: "webhook", read_chats: ["ACME/app"] },
+        credentials: { token: "fixture", webhook_secret: "fixture-secret-0123456789abcdef-0123" },
+      },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    try {
+      await gotoView(page, "settings");
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
+      await page.getByRole("button", { name: `Edit GitHub reader ${width}`, exact: true }).click();
+      const access = page.getByTestId("channel-read-access");
+      await expect(access).toHaveValue("chosen");
+      await expect(page.getByTestId("channel-read-chats")).toHaveValue("acme/app");
+      await access.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`channel-reading-github-${width}.png`) });
+      await access.selectOption("all");
+      await expect(page.getByTestId("channel-read-everything")).toContainText("repository");
+
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByLabel("New channel provider").selectOption("telegram");
+      await page.getByTestId("channel-add").click();
+      const unavailable = page.getByTestId("channel-read-unavailable");
+      await expect(unavailable).toContainText("bot");
+      await expect(access.filter({ visible: true })).toHaveCount(0);
+      await unavailable.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`channel-reading-telegram-${width}.png`) });
+    } finally {
+      await apiDelete(request, `/channels/${id}`);
+    }
   });
 }
 

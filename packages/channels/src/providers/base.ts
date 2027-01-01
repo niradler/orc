@@ -1,8 +1,11 @@
 import type {
   ChannelConnection,
+  ChannelHistory,
   ChannelInbound,
   ChannelMessage,
   ChannelProviderInfo,
+  ChannelRead,
+  ChannelReadingInfo,
 } from "@orcai/core/channels";
 import { OrcError, ValidationError } from "@orcai/core/errors";
 import { UPLOAD_MAX_BYTES, type UploadFile } from "@orcai/core/session-file-types";
@@ -25,6 +28,36 @@ export type SlackContext = {
   history?: string | undefined;
   through?: string | undefined;
 };
+export type ChannelConversation = {
+  chat_id: string;
+  thread_id?: string | undefined;
+  /** First message wanted inside the thread, when a link names one. */
+  from_id?: string | undefined;
+};
+export type ChannelPage = Pick<ChannelRead, "limit" | "cursor">;
+export type ReadingSource = {
+  connection: ChannelConnection;
+  credentials: Record<string, string>;
+  /** Milliseconds the next request may take. Throws once the whole call is out of time. */
+  timeout(): number;
+};
+type ReadingOperation<Input> =
+  | {
+      help: string;
+      /** Each message's chat_id must name where the provider says it came from. */
+      run(source: ReadingSource, input: Input & ChannelPage): Promise<ChannelHistory>;
+    }
+  | { unavailable: string };
+export type ChannelReading = {
+  chat: { label: string; placeholder: string; help: string; everything: string };
+  /** The canonical ID, or null when this connection can never read that conversation. */
+  normalizeChat(chat: string, connection: ChannelConnection): string | null;
+  fromLink(link: string, connection: ChannelConnection): ChannelConversation | null;
+  read: ReadingOperation<ChannelConversation>;
+  /** With `chat`, results and next_cursor must depend on that conversation only. Fail instead of returning a short page. */
+  search: ReadingOperation<{ query: string; chat?: string | undefined }>;
+  failureMessage?(code: string): string | undefined;
+};
 export type ChannelTransport = {
   readSlackContext?(message: ChannelInbound, options: SlackContextOptions): Promise<SlackContext>;
   downloadFile?(file: ChannelAttachment): Promise<UploadFile>;
@@ -43,7 +76,8 @@ export type TransportFactory = (
 ) => ChannelTransport;
 
 export type ChannelProvider = {
-  info: ChannelProviderInfo;
+  info: Omit<ChannelProviderInfo, "reading">;
+  reading: ChannelReading;
   accountKey: string;
   replyControls: boolean;
   manifest?: Record<string, unknown>;
@@ -54,11 +88,33 @@ export type ChannelProvider = {
   pairing(identity: ProviderIdentity, token: string): { url: string; message: string };
 };
 
+export function readingInfo({ chat, read, search }: ChannelReading): ChannelReadingInfo {
+  const support = (operation: { help: string } | { unavailable: string }) =>
+    "unavailable" in operation
+      ? { available: false, note: operation.unavailable }
+      : { available: true, note: operation.help };
+  return {
+    chat_label: chat.label,
+    chat_placeholder: chat.placeholder,
+    chat_help: chat.help,
+    everything: chat.everything,
+    read: support(read),
+    search: support(search),
+  };
+}
+
+export type FailureDetail = {
+  retryAfter?: number | undefined;
+  scope?: string | undefined;
+  chat?: string | undefined;
+};
+
 export class ProviderFailure extends OrcError {
   constructor(
     readonly providerCode: string,
     readonly ambiguous = false,
     message = `Channel provider: ${providerCode}`,
+    readonly detail: FailureDetail = {},
   ) {
     super(message, "CHANNEL_PROVIDER_ERROR", 502);
   }
@@ -87,7 +143,11 @@ const knownCodes = new Set([
   "restricted_action",
   "session_expired",
   "workspace_mismatch",
-  "slack_read_failed",
+  "read_failed",
+  "conversation_moved",
+  "reading_unfinished",
+  "thread_not_found",
+  "invalid_cursor",
   "invalid_file_path",
   "file_download_failed",
 ]);
@@ -105,12 +165,26 @@ const providerLabels: Record<string, string> = {
   github: "GitHub",
 };
 
-export function providerFailureMessage(provider: string, value: string): string {
+export function retryAfterSeconds(headers: Headers): number | undefined {
+  const seconds = Number(headers.get("retry-after") || Number.NaN);
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : undefined;
+}
+
+export function providerFailureMessage(
+  provider: string,
+  value: string,
+  detail: FailureDetail = {},
+): string {
   const code = safeProviderCode(value);
   const label = providerLabels[provider] ?? "The provider";
-  if (code === "rate_limited") return `${label} is rate limiting requests. Try again shortly.`;
+  if (code === "rate_limited")
+    return `${label} is rate limiting requests. Try again ${detail.retryAfter === undefined ? "shortly" : `in ${detail.retryAfter} seconds`}.`;
+  if (code === "missing_scope" && detail.scope)
+    return `${label} needs a permission this connection does not have: ${detail.scope}. Add it, then save the connection again.`;
   if (code === "network_or_timeout")
     return `Could not reach ${label}. Check the network and try again.`;
+  if (code === "reading_unfinished")
+    return `ORC stopped before ${label} finished, so nothing was returned. Narrow the search with more words or dates, or ask for fewer messages.`;
   if (code === "invalid_response")
     return `${label} returned an unexpected response. Try again or check the credentials.`;
   if (provider === "telegram") {
@@ -153,8 +227,10 @@ export function providerFailureMessage(provider: string, value: string): string 
     if (code === "not_in_channel")
       return "The Slack user session is not in that channel. Check the destination and try again.";
     if (code === "restricted_action") return "Slack blocked this action for this user session.";
-    if (code === "slack_read_failed")
+    if (code === "read_failed")
       return "Slack could not read the conversation history. Check the session token and cookie.";
+    if (code === "thread_not_found") return "Slack could not find that thread.";
+    if (code === "invalid_cursor") return "That page has expired. Start reading again without it.";
     if (code === "invalid_socket_url" || code.startsWith("socket_"))
       return "Slack Socket Mode disconnected. Check the session and settings; ORC will retry.";
     return "Slack rejected this user session. Paste a fresh token and cookie, then save the connection.";
@@ -170,8 +246,10 @@ export function providerFailureMessage(provider: string, value: string): string 
   if (code === "restricted_action") return "Slack blocked this action for the ORC app.";
   if (code === "workspace_mismatch")
     return "The Slack bot and app tokens belong to different workspaces. Use tokens from the same workspace.";
-  if (code === "slack_read_failed")
+  if (code === "read_failed")
     return "Slack could not read the conversation history. Check the app permissions.";
+  if (code === "thread_not_found") return "Slack could not find that thread.";
+  if (code === "invalid_cursor") return "That page has expired. Start reading again without it.";
   if (code === "invalid_socket_url" || code.startsWith("socket_"))
     return "Slack Socket Mode could not connect. Check the app token and Socket Mode settings, then save the connection to retry.";
   return "Slack rejected the request. Check the bot and app tokens and the app permissions.";
