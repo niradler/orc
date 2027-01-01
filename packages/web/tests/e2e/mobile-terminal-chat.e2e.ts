@@ -323,16 +323,13 @@ test("Android chat keeps a long draft and send control above the software keyboa
   ).toBeVisible();
   await input.fill("A long draft\n".repeat(30));
   for (const height of [240, 200]) {
-    await page.evaluate(
-      (height) =>
-        (window as unknown as { setKeyboardHeight: (height: number) => void }).setKeyboardHeight(
-          height,
-        ),
-      height,
-    );
-    await messages.evaluate((element) => {
+    // Same frame: the reader scrolls up while the keyboard is still resizing the chat.
+    await messages.evaluate((element, height) => {
+      (window as unknown as { setKeyboardHeight: (height: number) => void }).setKeyboardHeight(
+        height,
+      );
       element.scrollTop = 0;
-    });
+    }, height);
     await expect(sheet.getByRole("button", { name: "Jump to latest", exact: true })).toBeVisible();
     await expect
       .poll(async () => {

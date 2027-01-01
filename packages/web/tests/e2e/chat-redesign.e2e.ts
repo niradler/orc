@@ -2,31 +2,22 @@ import { ChatSettingsSchema } from "@orcai/core/chat";
 import { DEFAULT_ENABLED_AGENTS } from "@orcai/core/coding-agents";
 import { expect, test } from "@playwright/test";
 import { chooseChatAgent, openChatSurface } from "./_chat-ui";
-import { API_SECRET } from "./_helpers";
+import { API_SECRET, apiGet, apiPatch } from "./_helpers";
 
 let previousSettings: { agents?: string[]; chat?: unknown };
 
 test.beforeEach(async ({ request }) => {
-  const current = await request.get("/api/settings", {
-    headers: { Authorization: `Bearer ${API_SECRET}` },
+  previousSettings = await apiGet(request, "/settings");
+  await apiPatch(request, "/settings", {
+    agents: ["claude", "codex"],
+    chat: ChatSettingsSchema.parse({}),
   });
-  expect(current.ok()).toBe(true);
-  previousSettings = await current.json();
-  const response = await request.patch("/api/settings", {
-    headers: { Authorization: `Bearer ${API_SECRET}` },
-    data: { agents: ["claude", "codex"], chat: ChatSettingsSchema.parse({}) },
-  });
-  expect(response.ok()).toBe(true);
 });
 test.afterEach(async ({ request }) => {
-  const response = await request.patch("/api/settings", {
-    headers: { Authorization: `Bearer ${API_SECRET}` },
-    data: {
-      agents: previousSettings.agents ?? [...DEFAULT_ENABLED_AGENTS],
-      chat: ChatSettingsSchema.parse(previousSettings.chat ?? {}),
-    },
+  await apiPatch(request, "/settings", {
+    agents: previousSettings.agents ?? [...DEFAULT_ENABLED_AGENTS],
+    chat: ChatSettingsSchema.parse(previousSettings.chat ?? {}),
   });
-  expect(response.ok()).toBe(true);
 });
 
 async function saveClaudeDefault(page: import("@playwright/test").Page) {

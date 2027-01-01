@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getApiUrl } from "@/api/client";
+import { useResourceFallback } from "@/hooks/useResourceFallback";
 
 export function usePeers(enabled = true) {
   return useQuery({
@@ -17,7 +18,7 @@ export function useMoves() {
     queryFn: api.peers.moves,
     select: (data) => data.items,
     staleTime: 5_000,
-    refetchInterval: 15_000,
+    refetchInterval: useResourceFallback(),
   });
 }
 
