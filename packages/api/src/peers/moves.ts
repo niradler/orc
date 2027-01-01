@@ -177,16 +177,24 @@ export function listMoves(): Move[] {
 type Parcel = { kind: Kind; title: string; facts: string[]; text: string; project: string | null };
 
 /** Everything a person should read before accepting, in full. */
+const details = (value: unknown) =>
+  JSON.stringify(value, (_key, part) => (part === null ? undefined : part), 2);
 const bundleText = ({ project, tasks, comments, memories, ...rest }: ProjectBundle) => {
-  const more = { jobs: rest.jobs, webhooks: rest.webhooks, flows: rest.flows, rules: rest.rules };
+  const more = {
+    jobs: rest.jobs,
+    webhooks: rest.webhooks,
+    flows: rest.flows,
+    rules: rest.rules,
+    "task details": tasks.map(({ title: _title, body: _body, ...task }) => task),
+  };
   return [
-    JSON.stringify(project, null, 2),
-    ...tasks.map(({ body, ...task }) => `${JSON.stringify(task, null, 2)}\n${body ?? ""}`),
+    ...tasks.map((task) => `${task.title}\n${task.body ?? ""}`.trim()),
     ...comments.map((comment) => `Comment by ${comment.author}\n${comment.content}`),
     ...memories.map((one) => `${one.name}\n${one.description}\n${one.content}`),
     ...Object.entries(more)
       .filter(([, list]) => list.length)
-      .map(([name, list]) => `${name}\n${JSON.stringify(list, null, 2)}`),
+      .map(([name, list]) => `${name}\n${details(list)}`),
+    `project\n${details(project)}`,
   ].join("\n\n");
 };
 /** Channels are this ORC's own, and notes on memories are not tied to one project. */

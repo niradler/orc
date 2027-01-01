@@ -94,17 +94,23 @@ export function findPeer(id: string): Peer {
   return PeerSchema.parse(JSON.parse(row.data));
 }
 
-/** The persistent agent's own project: never listed, offered or accepted over a connection. */
-export function isPrivateProject(id: string): boolean {
-  return Boolean(getSqlite().query("SELECT 1 FROM assistant_bindings WHERE project_id=?").get(id));
+/** Persistent agents' own projects: never listed, offered or accepted over a connection. */
+function privateProjects(): Set<string> {
+  const bound = getSqlite()
+    .query<{ project_id: string }, []>("SELECT project_id FROM assistant_bindings")
+    .all();
+  const builtin = loadConfig().assistant_state?.project_id;
+  return new Set([...bound.map((row) => row.project_id), ...(builtin ? [builtin] : [])]);
 }
 
+export const isPrivateProject = (id: string): boolean => privateProjects().has(id);
+
 export function shareableProjects() {
+  const hidden = privateProjects();
   return getSqlite()
-    .query<{ id: string; name: string }, []>(
-      "SELECT id,name FROM projects WHERE id NOT IN (SELECT project_id FROM assistant_bindings) ORDER BY name",
-    )
-    .all();
+    .query<{ id: string; name: string }, []>("SELECT id,name FROM projects ORDER BY name")
+    .all()
+    .filter((project) => !hidden.has(project.id));
 }
 
 export function visibleProjects(peer: Peer) {

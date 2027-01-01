@@ -8,6 +8,7 @@ import { getSqlite } from "@orcai/db/client";
 import { GLOBAL_MEMORY, MemoryStore } from "@orcai/db/memories";
 import { RuleStore } from "@orcai/db/rules";
 import { driveMoves } from "../peers/moves.js";
+import { saveAssistantState } from "../sessions/assistant.js";
 import { skillDownloads } from "../skill-downloads.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -34,7 +35,7 @@ beforeEach(async () => {
   db.run(
     "INSERT INTO tasks(id,project_id,title,author) VALUES('t-shop','shop','Fix login','me'),('t-two','shop','Second','me'),('t-mind','mind','Diary','me')",
   );
-  db.run("INSERT INTO assistant_bindings(instance_id,project_id) VALUES('assistant','mind')");
+  saveAssistantState({ project_id: "mind" });
   // Stands in for the other ORC: it remembers offers and answers as each test decides.
   server = Bun.serve({
     hostname: "127.0.0.1",

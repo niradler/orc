@@ -7,6 +7,7 @@ import { TokenSigner } from "../lib/signed-token.js";
 import { actAsPeer, endWithPeer, refusePassOn } from "../peers/access.js";
 import { acceptWayBack } from "../peers/links.js";
 import { portProxy } from "../port-proxy/manager.js";
+import { saveAssistantState } from "../sessions/assistant.js";
 import { mintSessionSync } from "../sessions/sync-grants.js";
 import { outgoing } from "../team/access.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -15,11 +16,14 @@ let app: ReturnType<typeof setupTestApp>;
 beforeEach(() => {
   app = setupTestApp();
   const db = getSqlite();
-  db.run("INSERT INTO projects(id,name) VALUES('shop','Shop'),('home','Home'),('mind','Private')");
   db.run(
-    "INSERT INTO tasks(id,project_id,title,author) VALUES('t-shop','shop','Fix login','me'),('t-home','home','Secret plan','me'),('t-mind','mind','Diary','me')",
+    "INSERT INTO projects(id,name) VALUES('shop','Shop'),('home','Home'),('mind','Private'),('helper','Private helper')",
   );
-  db.run("INSERT INTO assistant_bindings(instance_id,project_id) VALUES('assistant','mind')");
+  db.run(
+    "INSERT INTO tasks(id,project_id,title,author) VALUES('t-shop','shop','Fix login','me'),('t-home','home','Secret plan','me'),('t-mind','mind','Diary','me'),('t-helper','helper','Notes','me')",
+  );
+  saveAssistantState({ project_id: "mind" });
+  saveAssistantState({ project_id: "helper" }, "partner");
 });
 afterEach(teardownTestApp);
 
@@ -77,7 +81,7 @@ test("off shows nothing, chosen shows only the choice, and the private project n
   await req(app, "PATCH", `/peers/${other}`, { access: "chosen", projects: ["shop"] });
   expect((await me()).projects).toEqual([{ id: "shop", name: "Shop" }]);
   expect((await call("/peer/tasks/t-shop", token)).status).toBe(200);
-  for (const hidden of ["t-home", "t-mind", "missing"]) {
+  for (const hidden of ["t-home", "t-mind", "t-helper", "missing"]) {
     const answer = await call(`/peer/tasks/${hidden}`, token);
     expect([answer.status, await answer.text()]).toEqual([
       404,
@@ -85,8 +89,9 @@ test("off shows nothing, chosen shows only the choice, and the private project n
     ]);
   }
   expect((await call("/api/projects", token)).status).toBe(403);
-  const refused = await req(app, "PATCH", `/peers/${other}`, { projects: ["mind"] });
-  expect(refused.status).toBe(400);
+  for (const hidden of ["mind", "helper"])
+    expect((await req(app, "PATCH", `/peers/${other}`, { projects: [hidden] })).status).toBe(400);
+  expect(await (await req(app, "GET", "/peers")).text()).not.toContain("Private");
 
   await req(app, "PATCH", `/peers/${other}`, { access: "everything" });
   expect(JSON.stringify(await me())).not.toContain("Private");
