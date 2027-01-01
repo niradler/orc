@@ -346,24 +346,22 @@ describe("MCP kb management, edits, comments and digests", () => {
     // A stdio MCP process has no job hooks: scheduling and runs go to the daemon's API.
     svc.jobHooks = null;
     const seen: { call: string; source: string | null; session: string | null }[] = [];
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request) {
-        const url = new URL(request.url);
-        seen.push({
-          call: `${request.method} ${url.pathname}${url.search}`,
-          source: request.headers.get("x-orc-source"),
-          session: request.headers.get("x-orc-session-id"),
-        });
-        if (url.pathname.endsWith("/digest/run"))
-          return Response.json({ run_id: "run-api" }, { status: 202 });
-        if (request.method === "DELETE")
-          return Response.json({ error: "Set confirm", code: "VALIDATION_ERROR" }, { status: 400 });
-        return Response.json(svc.getDigest(kb));
-      },
-    });
-    process.env.ORC_API_BASE = `http://127.0.0.1:${server.port}`;
+    // A real request here makes Bun's Windows test runner miss timers in later tests.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      seen.push({
+        call: `${request.method} ${url.pathname}${url.search}`,
+        source: request.headers.get("x-orc-source"),
+        session: request.headers.get("x-orc-session-id"),
+      });
+      if (url.pathname.endsWith("/digest/run"))
+        return Response.json({ run_id: "run-api" }, { status: 202 });
+      if (request.method === "DELETE")
+        return Response.json({ error: "Set confirm", code: "VALIDATION_ERROR" }, { status: 400 });
+      return Response.json(svc.getDigest(kb));
+    }) as typeof fetch;
     try {
       expect(await executeTool("kb_digest", { action: "run", kb_id: kb })).toContain("run-api");
       expect(
@@ -373,7 +371,7 @@ describe("MCP kb management, edits, comments and digests", () => {
         executeTool("kb_digest", { action: "delete", kb_id: kb, confirm: "Les sons" }),
       ).rejects.toThrow("Set confirm");
     } finally {
-      server.stop(true);
+      globalThis.fetch = realFetch;
     }
     expect(seen.map((s) => s.call)).toEqual([
       `POST /api/kb/bases/${kb}/digest/run`,
