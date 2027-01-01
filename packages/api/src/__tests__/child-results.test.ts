@@ -176,9 +176,16 @@ test("a message an unrelated session slipped into the turn keeps its text privat
 test.each([
   ["a person's turn whose background task already ended", { origin: "human" }, true],
   ["a parent's own turn", { origin: "spawn" }, false],
-])("a parent message after %s", (_name, origin, expected) => {
+  ["a person's turn cut off by a restart", { origin: "human", status: "interrupted" }, true],
+  [
+    "a failed turn that continued a person's work",
+    { origin: "system", continuesPrivate: true, status: "failed" },
+    true,
+  ],
+  ["a parent's own failed turn", { origin: "spawn", status: "failed" }, false],
+])("a parent message after %s", (_name, turn, expected) => {
   const { child } = seedFamily("claude", "codex", {
-    turn: finishedTurn({ ...origin, ranBackgroundTasks: true }),
+    turn: finishedTurn({ ranBackgroundTasks: !("status" in turn), ...turn }),
   });
   expect(continuesPrivateWork(child, "session")).toBe(expected);
 });

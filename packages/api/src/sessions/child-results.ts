@@ -167,8 +167,12 @@ export function continuesPrivateWork(
   db: Database = getSqlite(),
 ): boolean {
   const previous = thread.turn;
+  if (!previous) return origin === "system";
   const carriesResults =
-    origin === "system" || previous?.ranBackgroundTasks || !!previous?.backgroundTasks?.length;
+    origin === "system" ||
+    previous.status !== "completed" ||
+    !!previous.ranBackgroundTasks ||
+    !!previous.backgroundTasks?.length;
   return carriesResults && !parentMayRead(thread, db);
 }
 
