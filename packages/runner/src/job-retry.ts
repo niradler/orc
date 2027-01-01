@@ -24,7 +24,7 @@ export function retryDelayMs(attempt: number, random: () => number = Math.random
   return Math.round(delay * (0.8 + random() * 0.4));
 }
 
-function hasOwnRetryRules(trigger: string): boolean {
+export function hasOwnRetryRules(trigger: string): boolean {
   return trigger === "rule" || trigger === "completion" || trigger.startsWith("factory:");
 }
 
@@ -82,6 +82,17 @@ export function queueRetry(
     );
   if (triggerInput.input || triggerInput.envOverrides || triggerInput.retryRefusal)
     triggerInputs.set(runId, triggerInput);
+}
+
+/** Whether a retry of this job is waiting or running, so its current set of attempts is not over. */
+export function hasOpenRetry(jobId: string): boolean {
+  return Boolean(
+    getSqlite()
+      .query(
+        "SELECT 1 FROM job_runs WHERE job_id=? AND retry_of IS NOT NULL AND status IN ('pending','running') LIMIT 1",
+      )
+      .get(jobId),
+  );
 }
 
 export function dueRetries(): WaitingRetry[] {

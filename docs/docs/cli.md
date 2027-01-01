@@ -243,6 +243,14 @@ starts the job.
 To stop a waiting retry, lower the job's retries or delete the job. Disabling the job also
 stops it for scheduled, file-watch, webhook and channel runs, but not for runs started by
 hand or through the API.
+If ORC stops while an attempt is running, that attempt is marked failed on the next start
+and counts as used, so the job runs again only if it has retries left.
+Waiting retries of one job run one after the other, and at most
+`runner.max_concurrent_jobs` (default 5) retries run at once.
+A scheduled job starts no new run while one of its retries is waiting or running. With the
+default overlap setting, any other new run is skipped while an attempt is running.
+A scheduled job is turned off after three failures in a row. A run and its retries count
+once, and skipped and cancelled runs do not count.
 After an upgrade, existing jobs that already have retries above 0 start retrying.
 You get one notification, after the last attempt. Skipped and cancelled runs are not
 retried, flow steps follow the flow's own rules, and `orc job run --wait` returns the

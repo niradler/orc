@@ -1,10 +1,19 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { loadConfig, resetConfig } from "@orcai/core/config";
 import { createTestDb, getDb, getSqlite } from "@orcai/db/client";
 import { jobs } from "@orcai/db/schema";
 import { failQueuedAgentRuns } from "../agent-slots.js";
 import { executeJob, type RunOptions } from "../executor.js";
+import { settleInterruptedRuns } from "../interrupted-runs.js";
 import { retryDelayMs, waitForFinalAttempt } from "../job-retry.js";
-import { checkCircuitBreaker, drainRetries } from "../scheduler.js";
+import { recordRunOwner } from "../run-owner.js";
+import {
+  checkCircuitBreaker,
+  drainRetries,
+  pruneHistory,
+  scheduleCronJob,
+  stopScheduler,
+} from "../scheduler.js";
 
 beforeAll(() => {
   process.env.ORC_DB_PATH = ":memory:";
@@ -212,3 +221,214 @@ test("the repeated-failure stop counts a run and its retries once", async () => 
   await runToEnd(id, { triggerBy: "cron" });
   expect(enabled()).toBe(0);
 }, 30000);
+
+function makeRetriesDue(...jobIds: string[]): void {
+  for (const jobId of jobIds)
+    getSqlite()
+      .query("UPDATE job_runs SET retry_at=unixepoch()-1 WHERE job_id=? AND status='pending'")
+      .run(jobId);
+}
+
+function addRun(jobId: string, values: Partial<Run> & { created_at?: number } = {}): string {
+  const id = crypto.randomUUID();
+  getSqlite()
+    .query(
+      "INSERT INTO job_runs(id,job_id,status,trigger_by,retry_num,retry_of,created_at) VALUES(?,?,?,?,?,?,?)",
+    )
+    .run(
+      id,
+      jobId,
+      values.status ?? "running",
+      values.trigger_by ?? "api",
+      values.retry_num ?? 0,
+      values.retry_of ?? null,
+      values.created_at ?? Math.floor(Date.now() / 1000),
+    );
+  return id;
+}
+
+function enabledJob(jobId: string): boolean {
+  return Boolean(getSqlite().query("SELECT 1 FROM jobs WHERE id=? AND enabled=1").get(jobId));
+}
+
+async function stoppedPid(): Promise<number> {
+  const child = Bun.spawn([process.execPath, "-e", ""], { stdio: ["ignore", "ignore", "ignore"] });
+  await child.exited;
+  return child.pid;
+}
+
+/** Leaves a run as a daemon that has stopped would. */
+function ownedByStoppedDaemon(runId: string, pid: number, commandPid?: number): void {
+  recordRunOwner(getSqlite(), runId, 30_000, commandPid);
+  getSqlite()
+    .query("UPDATE channel_leases SET owner=json_set(owner,'$.pid',?) WHERE resource=?")
+    .run(pid, `job-run:${runId}`);
+}
+
+test("@sanity stopping ORC during the last retry reports the failure once", async () => {
+  const id = addJob("interrupted-last", { max_retries: 1 });
+  const first = addRun(id, { status: "failed" });
+  const retry = addRun(id, { retry_num: 1, retry_of: first });
+  ownedByStoppedDaemon(retry, await stoppedPid());
+  await drainRetries();
+  await drainRetries();
+  expect(runsOf(id).map((run) => run.status)).toEqual(["failed", "failed"]);
+  expect(runsOf(id)[1]?.error_msg).toContain("Interrupted");
+  expect(notificationsOf(id)).toMatchObject([{ type: "job.failed" }]);
+});
+
+test("an interrupted attempt counts against the job's retries", async () => {
+  const id = addJob("interrupted-first", { max_retries: 1 });
+  ownedByStoppedDaemon(addRun(id), await stoppedPid());
+  settleInterruptedRuns();
+  expect(runsOf(id)).toMatchObject([{ status: "failed" }, { status: "pending", retry_num: 1 }]);
+  expect(notificationsOf(id)).toEqual([]);
+  await runDueRetry(id);
+  expect(runsOf(id).map((run) => run.status)).toEqual(["failed", "failed"]);
+  expect(notificationsOf(id)).toHaveLength(1);
+});
+
+test("a run is left alone while its daemon or its command is still alive", async () => {
+  const id = addJob("interrupted-alive", { max_retries: 0 });
+  const child = Bun.spawn([process.execPath, "-e", "setTimeout(()=>{},60000)"], {
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  const stopped = await stoppedPid();
+  ownedByStoppedDaemon(addRun(id), child.pid);
+  ownedByStoppedDaemon(addRun(id), stopped, child.pid);
+  addRun(id);
+  settleInterruptedRuns();
+  expect(runsOf(id).map((run) => run.status)).toEqual(["running", "running", "running"]);
+  child.kill();
+  await child.exited;
+  settleInterruptedRuns();
+  expect(runsOf(id).map((run) => run.status)).toEqual(["failed", "failed", "running"]);
+});
+
+test("a finished run leaves no owner record", async () => {
+  await executeJob({ jobId: addJob("owner-cleared", { max_retries: 0 }), triggerBy: "api" });
+  const id = runsOf("owner-cleared")[0]?.id;
+  expect(
+    getSqlite().query("SELECT 1 FROM channel_leases WHERE resource=?").get(`job-run:${id}`),
+  ).toBeNull();
+});
+
+test("retries of one job run one after the other", async () => {
+  const id = addJob("retry-serial", { overlap: "kill", max_retries: 1 });
+  for (let run = 0; run < 2; run++) await executeJob({ jobId: id, triggerBy: "api" });
+  getSqlite().query("UPDATE jobs SET command='sleep 1; echo done' WHERE id=?").run(id);
+  makeRetriesDue(id);
+  const firstDrain = drainRetries();
+  await drainRetries();
+  await firstDrain;
+  expect(runsOf(id).filter((run) => run.status === "pending")).toHaveLength(1);
+  await drainRetries();
+  expect(runsOf(id).map((run) => run.status)).toEqual(["failed", "success", "failed", "success"]);
+}, 20000);
+
+test("only a limited number of waiting retries start together", async () => {
+  const ids = Array.from({ length: 7 }, (_, index) =>
+    addJob(`retry-burst-${index}`, { max_retries: 1 }),
+  );
+  for (const id of ids) await executeJob({ jobId: id, triggerBy: "api" });
+  makeRetriesDue(...ids);
+  const waiting = () => ids.filter((id) => runsOf(id)[1]?.status === "pending").length;
+  await drainRetries();
+  expect(waiting()).toBe(2);
+  await drainRetries();
+  expect(waiting()).toBe(0);
+}, 30000);
+
+test("a job never runs more than 10 retries", async () => {
+  const id = addJob("retry-cap", { max_retries: 50 });
+  const first = addRun(id, { status: "failed" });
+  for (let attempt = 1; attempt <= 9; attempt++)
+    addRun(id, { status: "failed", retry_num: attempt, retry_of: first });
+  ownedByStoppedDaemon(addRun(id, { retry_num: 10, retry_of: first }), await stoppedPid());
+  settleInterruptedRuns();
+  expect(runsOf(id)).toHaveLength(11);
+  expect(notificationsOf(id)).toHaveLength(1);
+});
+
+test("a run stopped by its caller is not retried", async () => {
+  const id = addJob("retry-aborted", { command: "sleep 20" });
+  const stop = new AbortController();
+  const run = executeJob({ jobId: id, triggerBy: "api", signal: stop.signal });
+  while (runsOf(id)[0]?.status !== "running") await Bun.sleep(20);
+  await Bun.sleep(300);
+  stop.abort();
+  await run.catch(() => {});
+  expect(runsOf(id).map((entry) => entry.status)).toEqual(["failed"]);
+}, 20000);
+
+test("overlapping skipped and cancelled runs do not hide repeated failures", async () => {
+  const id = addJob("breaker-overlap", { trigger_type: "cron", cron_expr: "0 0 1 1 *" });
+  for (let chain = 0; chain < 3; chain++) {
+    const first = addRun(id, { status: "failed", trigger_by: "cron" });
+    for (let skipped = 0; skipped < 4; skipped++)
+      addRun(id, { status: "skipped", trigger_by: "cron" });
+    addRun(id, {
+      status: chain ? "skipped" : "cancelled",
+      trigger_by: "cron",
+      retry_num: 1,
+      retry_of: first,
+    });
+    await checkCircuitBreaker(id, id);
+    expect(enabledJob(id)).toBe(chain < 2);
+  }
+});
+
+test("a schedule starts nothing new while a retry is waiting, even when runs outlast the interval", async () => {
+  const id = addJob("cron-slow", {
+    command: "sleep 1.5; exit 1",
+    trigger_type: "cron",
+    cron_expr: "* * * * * *",
+    max_retries: 10,
+  });
+  scheduleCronJob(id, id, "* * * * * *");
+  while (runsOf(id)[1]?.status !== "pending") await Bun.sleep(50);
+  await Bun.sleep(2500);
+  stopScheduler();
+  expect(runsOf(id).map((run) => run.status)).toEqual(["failed", "pending"]);
+}, 20000);
+
+test("cleanup keeps earlier attempts until the last one is over", () => {
+  const id = addJob("prune-chain");
+  const old = { created_at: 1000 };
+  const first = addRun(id, { ...old, status: "failed" });
+  addRun(id, { ...old, status: "failed", retry_num: 1, retry_of: first });
+  const last = addRun(id, { ...old, status: "pending", retry_num: 2, retry_of: first });
+  pruneHistory();
+  expect(runsOf(id)).toHaveLength(3);
+  getSqlite().query("UPDATE job_runs SET status='failed' WHERE id=?").run(last);
+  pruneHistory();
+  expect(runsOf(id)).toHaveLength(0);
+});
+
+test("a retry of a task job continues the task it already created", async () => {
+  const id = addJob("retry-task", {
+    action: {
+      type: "task",
+      title: "Only one task",
+      body: "",
+      flow_name: null,
+      start_automatically: true,
+    } as never,
+  });
+  loadConfig().agent_loop.default_flow = "no-such-flow";
+  try {
+    await executeJob({ jobId: id, triggerBy: "api" }).catch(() => {});
+    expect(runsOf(id)[0]?.error_msg).toContain("flow could not start");
+    await runDueRetry(id);
+  } finally {
+    resetConfig();
+  }
+  expect(
+    getSqlite().query("SELECT count(*) AS count FROM tasks WHERE title='Only one task'").get(),
+  ).toEqual({ count: 1 });
+  expect(
+    getSqlite()
+      .query("SELECT count(DISTINCT task_id) AS count FROM job_runs WHERE job_id=? AND retry_num<2")
+      .get(id),
+  ).toEqual({ count: 1 });
+}, 20000);

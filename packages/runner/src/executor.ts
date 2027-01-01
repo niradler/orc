@@ -25,6 +25,7 @@ import { dispatchFlowTarget } from "./factory-jobs.js";
 import { prepareJobAction, runJobAction } from "./job-actions.js";
 import { queueRetry } from "./job-retry.js";
 import { runKbDigest } from "./kb-digest.js";
+import { clearRunOwner, recordRunOwner } from "./run-owner.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
 const logger = createLogger("runner:executor");
@@ -74,6 +75,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
   // us, so a row to mark "failed" exists even if setup below throws.
   let runRowExists = Boolean(opts.runId);
   let redact = (text: string): string => text;
+  let timeoutMs = 0;
 
   const mutateRun = (mutation: () => unknown): void => {
     const sqlite = getSqlite(db);
@@ -92,6 +94,8 @@ export async function executeJob(opts: RunOptions): Promise<string> {
           )
           .get(runId);
         if (!row || row.status === previous?.status) return;
+        if (row.status === "running") recordRunOwner(sqlite, runId, timeoutMs);
+        else clearRunOwner(sqlite, runId);
         if (!["running", "success", "failed", "timeout"].includes(row.status)) return;
         new AuditLog(sqlite).record({
           action: row.status === "running" ? "job_run.started" : `job_run.${row.status}`,
@@ -116,6 +120,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     if (!job) throw new Error(`Job not found: ${opts.jobId}`);
     opts.validateJob?.(job);
     signal.throwIfAborted();
+    timeoutMs = opts.execution?.timeout_ms ?? (job.timeout_secs ?? 300) * 1000;
     // Rule scripts supply validated argv and stdin from the active policy.
     // Their internal marker must never be interpreted as a shell command.
     const ruleScript =
@@ -302,8 +307,6 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     const stdin = opts.execution?.stdin ?? opts.input?.stdin;
     const stdinBytes = stdin === undefined ? "ignore" : new TextEncoder().encode(stdin);
 
-    const timeout = opts.execution?.timeout_ms ?? (job.timeout_secs ?? 300) * 1000;
-
     const host = opts.execution
       ? null
       : job.settings?.host === undefined
@@ -388,11 +391,14 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         stderr: "pipe",
         stdin: stdinBytes,
         // On Windows the timer below must stop the tree before the shell exits.
-        ...(process.platform === "win32" ? {} : { timeout, killSignal: "SIGKILL" as const }),
+        ...(process.platform === "win32"
+          ? {}
+          : { timeout: timeoutMs, killSignal: "SIGKILL" as const }),
         windowsHide: true,
         detached: process.platform !== "win32",
       });
       group?.attach(local.pid);
+      recordRunOwner(getSqlite(db), runId, timeoutMs, local.pid);
       handle = {
         proc: local,
         kill: () => {
@@ -450,7 +456,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
         flushTimer = setTimeout(() => void flushLogs().catch(() => {}), LOG_FLUSH_MS);
     };
 
-    const timeoutHandle = setTimeout(() => handle.kill(), timeout);
+    const timeoutHandle = setTimeout(() => handle.kill(), timeoutMs);
 
     const readStream = async (reader: ReadableStream<Uint8Array>, stream: "stdout" | "stderr") => {
       const dec = new TextDecoder();
@@ -601,6 +607,7 @@ export async function executeJob(opts: RunOptions): Promise<string> {
     releaseRun();
     if (runRowExists) {
       try {
+        clearRunOwner(getSqlite(db), runId);
         publishJobNotification(getSqlite(db), runId);
       } catch (error) {
         logger.error("Could not record job notification", error);
