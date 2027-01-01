@@ -13,6 +13,7 @@ import type {
   PreviewProfileChoice,
   PreviewStoreProfile,
 } from "@orcai/core/desktop-preview";
+import type { LiveSession } from "@/api/client";
 import type { NotificationLevel } from "./agent-notifications";
 
 export interface DesktopNotification {
@@ -93,6 +94,11 @@ export type DesktopConnectionTest = {
   version: string;
 };
 
+export type OrcSessionState = Pick<
+  LiveSession,
+  "status" | "waiting_for_human" | "working_children" | "waiting_children"
+>;
+
 export interface DesktopConnection {
   state(): Promise<DesktopConnectionState>;
   test(draft: DesktopServerDraft): Promise<DesktopConnectionTest>;
@@ -100,6 +106,10 @@ export interface DesktopConnection {
   use(id: string | null): Promise<DesktopConnectionState>;
   remove(id: string): Promise<DesktopConnectionState>;
   openLocalSettings(): Promise<void>;
+  /** Absent from desktop builds before the ORC menu; `sessions: null` means sign-in is needed. */
+  live?(id: string): Promise<{ sessions: OrcSessionState[] | null }>;
+  /** Native switcher: a page from another ORC must not read the saved list. */
+  menu?(): Promise<void>;
 }
 
 /** Exposed by the Electron preload; absent in a plain browser. */

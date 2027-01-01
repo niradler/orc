@@ -63,7 +63,7 @@ Open **Tasks** to create work, inspect its status and review submitted results. 
 
 ## Open another server in a browser
 
-In a browser, open **Settings → Servers** and choose **Add server** to save the address of another ORC installation, with an optional access token and proxy headers. **Save and use** switches the dashboard to it.
+In a browser, open **Settings → Connect → Servers, hosts and team** and choose **Add server** to save the address of another ORC installation, with an optional access token and proxy headers. **Save and use** switches the dashboard to it.
 
 The server's name and address stay saved in this browser. Its token and headers stay in the current tab only, including after a reload. To reuse them in other tabs and after a browser restart, turn on **Remember credentials in this browser** for that server.
 

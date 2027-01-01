@@ -229,6 +229,22 @@ export function draftToken(
   return saved && saved.url === url && !draft.clear_token ? (saved.token ?? "") : "";
 }
 
+/** A blank value keeps the saved one, which like the token stays with the address it was saved for. */
+export function draftHeaders(
+  draft: ServerDraft,
+  saved: SavedServer | undefined,
+  url: string,
+): HeaderPair[] {
+  return normalizeHeaders(draft.headers).map(({ name, value }) => {
+    const kept =
+      saved?.url === url
+        ? saved.headers?.find((header) => header.name.toLowerCase() === name.toLowerCase())?.value
+        : undefined;
+    if (!value && !kept) throw new Error(`Enter a value for the ${name} header.`);
+    return { name, value: value || (kept ?? "") };
+  });
+}
+
 /** Creates or replaces a saved server; a new one becomes the active target. */
 export function applyServerDraft(
   draft: ServerDraft,
@@ -237,7 +253,7 @@ export function applyServerDraft(
   const saved = draft.id ? current.servers.find((server) => server.id === draft.id) : undefined;
   if (draft.id && !saved) throw new Error("That server is no longer saved.");
   const url = normalizeServerUrl(draft.url ?? "");
-  const headers = normalizeHeaders(draft.headers);
+  const headers = draftHeaders(draft, saved, url);
   const token = draftToken(draft, saved, url);
   const label = (draft.label ?? "").trim() || new URL(url).host;
   if (label.length > 200) throw new Error("The server name is too long.");
@@ -267,6 +283,9 @@ export function removeServer(current: ConnectionSettings, id: string): Connectio
   };
 }
 
+const headerNames = (server: SavedServer | undefined): HeaderPair[] =>
+  (server?.headers ?? []).map(({ name }) => ({ name, value: "" }));
+
 export function publicConnection(
   settings: ConnectionSettings,
   editable: boolean,
@@ -279,8 +298,8 @@ export function publicConnection(
     current: current ?? mode,
     url: server?.url ?? "",
     has_token: Boolean(server?.token),
-    // A remote page must not learn the proxy headers, tokens or other servers saved here.
-    headers: editable ? (server?.headers ?? []) : [],
+    // No page reads back saved values, and a remote page must not learn the other servers.
+    headers: editable ? headerNames(server) : [],
     editable,
     active: settings.active,
     servers: editable
@@ -289,7 +308,7 @@ export function publicConnection(
           label: item.label,
           url: item.url,
           has_token: Boolean(item.token),
-          headers: item.headers ?? [],
+          headers: headerNames(item),
         }))
       : [],
   };

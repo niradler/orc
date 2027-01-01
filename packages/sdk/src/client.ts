@@ -172,6 +172,7 @@ import type {
   SkillSource,
   SkillUpdate,
   SkillVisibility,
+  SkillVisibilityUpdate,
   SystemAbout,
   Task,
   TaskFlowRunSummary,
@@ -849,7 +850,7 @@ export function createOrcClient(options?: OrcClientOptions) {
       download: (name: string, ref: string, scope: ScopeQuery = {}) =>
         c<SkillDownload>("POST", `/skills/${e(name)}/download`, { ref, ...scope }),
       visibility: () => c<SkillVisibility>("GET", "/skills/settings/visibility"),
-      setVisibility: (policy: Partial<SkillVisibility> | string[]) =>
+      setVisibility: (policy: SkillVisibilityUpdate | string[]) =>
         c<SkillVisibility>(
           "PUT",
           "/skills/settings/visibility",
@@ -1110,7 +1111,12 @@ export function createOrcClient(options?: OrcClientOptions) {
     transfer: {
       exportProject: (project: string) => c<ProjectBundle>("POST", "/export", { project }),
       exportTask: (task: string) => c<ProjectBundle>("POST", "/export", { task }),
-      importBundle: (bundle: ProjectBundle) => c<ImportResult>("POST", "/import", bundle),
+      importBundle: (bundle: ProjectBundle, overwrite = false) =>
+        c<ImportResult>("POST", "/import", bundle, { overwrite: overwrite ? "true" : undefined }),
+      importMemories: (bundle: ProjectBundle, overwrite = false) =>
+        c<ImportResult>("POST", "/import/memories", bundle, {
+          overwrite: overwrite ? "true" : undefined,
+        }),
     },
 
     usage: {

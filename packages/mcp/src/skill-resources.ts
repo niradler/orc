@@ -131,6 +131,7 @@ export function registerSkillResources(server: Server, options: SkillResourcesOp
   function accessibleSkills(): SkillListItem[] {
     return history
       .list(null, { ...(projectIds ? { projectIds } : {}), include_hidden: true })
+      .filter((skill) => !skill.off)
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 

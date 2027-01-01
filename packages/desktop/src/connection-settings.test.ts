@@ -152,6 +152,9 @@ test("should keep a saved token only while the server address is unchanged", () 
   expect(edit({ url: "https://other.example.com" }).token).toBeUndefined();
   expect(edit({ url: "https://orc.example.com", token: "new" }).token).toBe("new");
   expect(edit({ url: "https://orc.example.com", clear_token: true }).token).toBeUndefined();
+  const blank = [{ name: "cf-access-client-id", value: "" }];
+  expect(edit({ url: "https://orc.example.com", headers: blank }).headers?.[0]?.value).toBe("id");
+  expect(() => edit({ url: "https://other.example.com", headers: blank })).toThrow("Enter a value");
   expect(() => applyServerDraft({ id: "gone", url: "https://x.example.com" }, current)).toThrow(
     "no longer saved",
   );
@@ -194,7 +197,12 @@ test("should persist the list and not expose tokens or other servers to a remote
     editable: true,
     active: "work",
     servers: [
-      { id: "work", label: "Work", has_token: true, headers: work.headers },
+      {
+        id: "work",
+        label: "Work",
+        has_token: true,
+        headers: [{ name: "CF-Access-Client-Id", value: "" }],
+      },
       { id: "b", label: "B", has_token: false, headers: [] },
     ],
   });

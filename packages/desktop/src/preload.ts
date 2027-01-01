@@ -247,6 +247,8 @@ contextBridge.exposeInMainWorld("orcDesktop", {
     remove: (id: string) => ipcRenderer.invoke("orc:connection", { action: "delete", id }),
     openLocalSettings: () =>
       ipcRenderer.invoke("orc:connection", { action: "open-local-settings" }),
+    live: (id: string) => ipcRenderer.invoke("orc:connection", { action: "live", id }),
+    menu: () => ipcRenderer.invoke("orc:connection", { action: "menu" }),
   },
   ...(localWindow
     ? {

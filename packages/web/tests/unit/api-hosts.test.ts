@@ -320,6 +320,25 @@ describe("api hosts", () => {
     expect(readApiHosts()[0]).toMatchObject({ id: saved.id, url, token: "", headers: [] });
   });
 
+  test("an ORC opened through a server follows its sign-in and leaves with it", () => {
+    const parent = { ...host([], "one"), rememberCredentials: true };
+    saveApiHost(parent);
+    saveApiHost({ ...parent, id: "peer-b", url: `${parent.url}/peers/b/open` });
+    saveApiHost({ ...parent, id: "other", url: "https://other.example.com/api", token: "keep" });
+    const token = (id: string) => readApiHosts().find((item) => item.id === id)?.token;
+
+    saveApiHost({ ...parent, token: "two" });
+    expect([token("peer-b"), token("other")]).toEqual(["two", "keep"]);
+
+    saveApiHost({ ...parent, token: "three", rememberCredentials: false });
+    expect(store.get(API_HOSTS_KEY)).not.toContain("two");
+    expect(token("peer-b")).toBe("three");
+
+    deleteApiHost(parent.id);
+    expect(readApiHosts().map((item) => item.id)).toEqual(["other"]);
+    expect([...tabStore.values()].join()).not.toContain("three");
+  });
+
   test("ignores a host list it cannot read instead of throwing", () => {
     store.set("orc_api_hosts", "{not json");
     expect(readApiHosts()).toEqual([]);

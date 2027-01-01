@@ -16,7 +16,12 @@ import {
   toDateInput,
   type WorkspacePreferences,
 } from "@/lib/api-credentials";
-import { readPreviousApiUrl, restorePreviousApiHost } from "@/lib/api-hosts";
+import {
+  API_ACTIVE_HOST_KEY,
+  API_URL_KEY,
+  readPreviousApiUrl,
+  restorePreviousApiHost,
+} from "@/lib/api-hosts";
 import { TERMINAL_FONT_KEY } from "@/lib/terminal-runtime";
 import { setTheme } from "@/lib/theme";
 
@@ -80,8 +85,15 @@ export function ApiAccessGate({ children }: { children: ReactNode }) {
       queryClient.clear();
       setConnection({ url: getApiUrl() });
     };
+    const switchedInAnotherTab = (event: StorageEvent) => {
+      if (event.key === API_URL_KEY || event.key === API_ACTIVE_HOST_KEY) recheck();
+    };
     window.addEventListener(API_ACCESS_CHANGED, recheck);
-    return () => window.removeEventListener(API_ACCESS_CHANGED, recheck);
+    window.addEventListener("storage", switchedInAnotherTab);
+    return () => {
+      window.removeEventListener(API_ACCESS_CHANGED, recheck);
+      window.removeEventListener("storage", switchedInAnotherTab);
+    };
   }, [queryClient]);
 
   async function login(): Promise<void> {

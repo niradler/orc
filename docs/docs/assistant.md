@@ -72,4 +72,4 @@ In **Settings → Connections → Channels**, edit a connection. Under **Recipie
 
 ## Team access
 
-To connect installations, enable API authentication and open **Settings → Team** on each one. Copy the installation IDs, configure trusted HTTPS peers and select an enabled Claude SDK provider for remote turns. Confirm the target project and agent before sending a request.
+To connect installations, enable API authentication and open **Settings → Connect → Servers, hosts and team** on each one. Copy the installation IDs, configure trusted HTTPS peers and select an enabled Claude SDK provider for remote turns. Confirm the target project and agent before sending a request.

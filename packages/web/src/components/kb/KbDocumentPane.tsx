@@ -13,12 +13,14 @@ import {
   MoreHorizontal,
   Pencil,
   RefreshCw,
+  Send,
   Trash2,
 } from "lucide-react";
 import { Fragment, type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SendToOrc } from "@/components/connect/SendToOrc";
 import { DocumentWorkspace } from "@/components/DocumentWorkspace";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +33,7 @@ import {
   useKbRevisions,
 } from "@/hooks/useKnowledge";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
+import { viewingPeer } from "@/lib/orc-servers";
 import { saveFile } from "@/lib/save-file";
 import { cn, formatBytes } from "@/lib/utils";
 import { wikiLinkKey } from "@/lib/wiki-links";
@@ -137,6 +140,7 @@ export function KbDocumentPane({
   const openComments = useKbComments(doc.kb_id, { document_id: doc.id }).data?.counts.open ?? 0;
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [sending, setSending] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Beside the document only on wide screens; narrower ones open details over it.
   const wide = useBreakpoint("lg");
@@ -281,6 +285,10 @@ export function KbDocumentPane({
         {upload &&
           menuItem("kb-doc-replace", <FileUp size={14} />, "Replace file", () =>
             replaceInput.current?.click(),
+          )}
+        {!viewingPeer() &&
+          menuItem("send-orc-document", <Send size={14} />, "Send to another ORC", () =>
+            setSending(true),
           )}
         {doc.origin !== "external" &&
           menuItem(
@@ -484,6 +492,19 @@ export function KbDocumentPane({
             // The dialog refetches before this runs; compare with the document as it was opened.
             setRenamedFrom(beforeEdit.current);
           }}
+        />
+      )}
+      {sending && (
+        <SendToOrc
+          item={{
+            kind: "document",
+            ref: doc.id,
+            title: doc.title,
+            copyOnly: hasOriginal
+              ? "Only the text of an uploaded file is sent, so it can only be copied."
+              : undefined,
+          }}
+          onClose={() => setSending(false)}
         />
       )}
       <ConfirmDialog

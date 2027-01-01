@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { olderConnections } from "./_chat-ui";
 import { gotoView } from "./_helpers";
 
 const pages = [
@@ -69,7 +69,7 @@ for (const scenario of pages) {
     try {
       await gotoView(page, scenario.view);
       if (scenario.view === "settings") {
-        await settingsSection(page, "hosts");
+        await olderConnections(page);
         await page.getByTestId("ssh-host-change").click();
       }
       await expect(loading.first()).toBeVisible();
@@ -82,6 +82,7 @@ for (const scenario of pages) {
       state = "empty";
       await page.reload();
       if (scenario.view === "settings") {
+        await olderConnections(page);
         await expect(page.getByTestId("hosts-settings")).toBeVisible();
         await expect(page.getByTestId("ssh-settings")).toBeHidden();
         await page.getByTestId("ssh-host-change").click();

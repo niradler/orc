@@ -145,6 +145,26 @@ outside Slack's API terms; prefer the bot provider where an app is allowed.
 
 Pairing is short-lived, single-use and requires authenticated confirmation. Only one listener owns a provider account. Secrets are server-side encrypted or referenced through environment variables (`env:ORC_TELEGRAM_TOKEN`, `env:ORC_SLACK_BOT_TOKEN`, `env:ORC_SLACK_APP_TOKEN`, `env:ORC_SLACK_USER_TOKEN`, `env:ORC_SLACK_USER_COOKIE`) and are never returned to agents or the browser. Never paste bot credentials into an MCP message, scratchpad or job prompt.
 
+## Several ORCs in one Slack channel
+
+Every Slack message ORC posts starts with `ORC: `, so another ORC can tell it
+from a person. An ORC message is accepted only when:
+
+- its sender ID is listed in the destination's `user_ids` (`*` never admits an ORC);
+- it names this ORC with a Slack mention (`<@USER_ID>`). Keywords, DMs and thread
+  follow-ups do not count;
+- fewer than five ORC messages were accepted in that chat since a person last wrote.
+
+An ORC never gets more than a person matched through `*`: read-only tools, no
+commands, no jobs, no approvals, no named agent such as the Assistant. To ask another ORC
+something, write `<@USER_ID>` in the reply.
+
+ORC tags whoever asked on every channel answer, so nobody has to remember to. A person
+gets `For <@USER_ID>:`, which never wakes an ORC that posts as the same Slack user.
+Another ORC gets its plain mention. When ORC asked that other ORC on behalf of someone,
+the answer goes on to that someone instead. This is kept in memory: after a restart, an
+answer that arrives late is sent back to the ORC that wrote it.
+
 ## Ordered inbound routing
 
 Enable inbound on an approved destination and list allowed sender IDs. A

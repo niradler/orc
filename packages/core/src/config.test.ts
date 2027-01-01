@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  encryptSavedRemoteHosts,
   globalConfigPath,
   loadConfig,
   OrcConfigSchema,
@@ -120,6 +121,44 @@ test("ORC_HOME is the data root for config and the database", () => {
     else process.env.ORC_HOME = previous.orcHome;
     if (previous.dbPath === undefined) delete process.env.ORC_DB_PATH;
     else process.env.ORC_DB_PATH = previous.dbPath;
+    resetConfig();
+  }
+});
+
+test("plain server secrets from an older version are encrypted once and still load", () => {
+  const home = mkdtempSync(join(tmpdir(), "orc-hosts-"));
+  tempDirs.push(home);
+  const previous = process.env.ORC_HOME;
+  process.env.ORC_HOME = home;
+  const host = { id: "lab", label: "Lab", url: "https://lab.example" };
+  const write = (token: string) =>
+    writeFileSync(
+      globalConfigPath(),
+      JSON.stringify({
+        theme: "kept",
+        remote_hosts: [{ ...host, token, headers: [{ name: "X-Key", value: "plain-header" }] }],
+      }),
+    );
+  try {
+    write("plain-token");
+    encryptSavedRemoteHosts();
+    const first = readFileSync(globalConfigPath(), "utf8");
+    expect(first).not.toContain("plain-");
+    expect(JSON.parse(first).theme).toBe("kept");
+    encryptSavedRemoteHosts();
+    expect(readFileSync(globalConfigPath(), "utf8")).toBe(first);
+    resetConfig();
+    expect(loadConfig().remote_hosts[0]).toMatchObject({
+      token: "plain-token",
+      headers: [{ name: "X-Key", value: "plain-header" }],
+    });
+
+    write("enc:v1:broken");
+    resetConfig();
+    expect(loadConfig().remote_hosts[0]).toMatchObject({ id: "lab", token: "" });
+  } finally {
+    if (previous === undefined) delete process.env.ORC_HOME;
+    else process.env.ORC_HOME = previous;
     resetConfig();
   }
 });

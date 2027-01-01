@@ -36,6 +36,7 @@ import { mcpToolRouter } from "./routes/mcp-tool.js";
 import { memoriesRouter } from "./routes/memories.js";
 import { monitorsRouter } from "./routes/monitors.js";
 import { notificationsRouter } from "./routes/notifications.js";
+import { connectedRouter, peersRouter } from "./routes/peers.js";
 import { portForwardsRouter } from "./routes/port-forwards.js";
 import { primitivesRouter } from "./routes/primitives.js";
 import { projectSecretsRouter } from "./routes/project-secrets.js";
@@ -158,6 +159,8 @@ export function createApp() {
   app.route("/api", authRouter);
   app.route("/api", teamRouter);
   app.route("/", peerRouter);
+  app.route("/", connectedRouter);
+  app.route("/api", peersRouter);
   app.route("/api", portForwardsRouter);
   app.route("/api", humanRequestsRouter);
   app.route("/api", notificationsRouter);

@@ -72,6 +72,19 @@ import type {
   NotificationUpdate,
   OrcNotification,
 } from "@orcai/core/notifications";
+import type {
+  Move,
+  MoveAccept,
+  MovePreview,
+  Peer,
+  PeerActivity,
+  PeerCode,
+  PeerConnect,
+  PeerList,
+  PeerStatus,
+  PeerUpdate,
+  SendItem,
+} from "@orcai/core/peers";
 import type { PortForward, PortForwardInput, PortForwardPage } from "@orcai/core/port-proxy";
 import type { PackageDiscovery } from "@orcai/core/primitive-types";
 import type {
@@ -156,6 +169,7 @@ import type {
   SkillSyncResult,
   SkillUpdate,
   SkillVisibility,
+  SkillVisibilityUpdate,
   SystemAbout,
 } from "@orcai/sdk/types";
 
@@ -789,7 +803,25 @@ function remoteTarget(host: string | null | undefined): { id: string; host: stri
   return match?.[1] ? { id: match[1], host: match[2] ?? null } : null;
 }
 
+const peerPath = (id: string, rest = ""): string => `/peers/${encodeURIComponent(id)}${rest}`;
+const movePath = (id: string, rest = ""): string => `/peers/moves/${encodeURIComponent(id)}${rest}`;
+
 export const api = {
+  peers: {
+    list: () => req<PeerList>("GET", "/peers"),
+    code: () => req<PeerCode>("POST", "/peers/code"),
+    cancelCode: () => req<{ ok: true }>("DELETE", "/peers/code"),
+    connect: (input: PeerConnect) => req<Peer>("POST", "/peers", input),
+    update: (id: string, input: PeerUpdate) => req<Peer>("PATCH", peerPath(id), input),
+    disconnect: (id: string) => req<unknown>("DELETE", peerPath(id)),
+    status: (id: string) => req<PeerStatus>("GET", peerPath(id, "/status")),
+    activity: (id: string) => req<{ items: PeerActivity[] }>("GET", peerPath(id, "/activity")),
+    send: (id: string, item: SendItem) => req<Move>("POST", peerPath(id, "/send"), item),
+    moves: () => req<{ items: Move[] }>("GET", "/peers/moves"),
+    move: (id: string) => req<MovePreview>("GET", movePath(id)),
+    accept: (id: string, target: MoveAccept) => req<Move>("POST", movePath(id, "/accept"), target),
+    decline: (id: string) => req<Move>("POST", movePath(id, "/decline")),
+  },
   team: {
     read: () => req<TeamSettings>("GET", "/settings/team"),
     change: (input: TeamChange) =>
@@ -1914,7 +1946,7 @@ export const api = {
 
   skills: {
     visibility: () => req<SkillVisibility>("GET", "/skills/settings/visibility"),
-    setVisibility: (policy: Partial<SkillVisibility>) =>
+    setVisibility: (policy: SkillVisibilityUpdate) =>
       req<SkillVisibility>("PUT", "/skills/settings/visibility", policy),
     updateInstructions: (name: string, input: Omit<SkillUpdate, "skill_name">) =>
       req<SkillFull>("PUT", `/skills/${encodeURIComponent(name)}/instructions`, input),

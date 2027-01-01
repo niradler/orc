@@ -37,7 +37,10 @@ test("desktop hosts save, use and delete servers through the preload bridge", as
               label: (draft.label as string) || "orc.example.com",
               url: draft.url as string,
               has_token: Boolean(draft.token),
-              headers: draft.headers as Server["headers"],
+              headers: (draft.headers as Server["headers"]).map(({ name }) => ({
+                name,
+                value: "",
+              })),
             };
             state.servers = draft.id
               ? state.servers.map((item) => (item.id === id ? server : item))
@@ -57,6 +60,10 @@ test("desktop hosts save, use and delete servers through the preload bridge", as
             return snapshot();
           },
           openLocalSettings: async () => {},
+          live: async (id: string) => {
+            if (id === "server-2") throw new Error("offline");
+            return { sessions: [{ status: "waiting", waiting_for_human: true }] };
+          },
         },
       },
     });
@@ -84,6 +91,16 @@ test("desktop hosts save, use and delete servers through the preload bridge", as
   await page.getByTestId("desktop-host-save").click();
   await expect(page.getByTestId("desktop-host-server-2")).toContainText("Active");
 
+  await page.getByTestId("desktop-host-edit-server-1").click();
+  await expect(page.getByLabel("Header value 1")).toHaveValue("");
+  await expect(page.getByLabel("Header value 1")).toHaveAttribute("placeholder", /Saved value/);
+  await page.getByTestId("desktop-host-save").click();
+
+  await page.getByTestId("workspace-connection-status").click();
+  await expect(page.getByTestId("orc-menu-server-2")).toContainText("No answer");
+  await expect(page.getByTestId("orc-menu-server-1")).toContainText("1 need you");
+  await page.getByTestId("orc-menu-server-1").click();
+  await expect(page.getByTestId("orc-menu-server-1")).toHaveCount(0);
   await page.getByTestId("desktop-host-use-server-1").click();
   await expect(page.getByTestId("desktop-host-server-1")).toContainText("Active");
   await page.getByTestId("desktop-host-delete-server-1").click();
@@ -112,6 +129,17 @@ test("desktop hosts save, use and delete servers through the preload bridge", as
         headers: [],
       },
     },
+    {
+      save: {
+        id: "server-1",
+        label: "Work",
+        url: "https://orc.example.com",
+        token: "",
+        clear_token: false,
+        headers: [{ name: "CF-Access-Client-Id", value: "" }],
+      },
+    },
+    { use: "server-1" },
     { use: "server-1" },
     { remove: "server-1" },
   ]);
@@ -144,11 +172,18 @@ test("a remote desktop window cannot edit the servers from the remote page", asy
             throw new Error("not allowed");
           },
           openLocalSettings: async () => {},
+          menu: async () => {
+            document.title = "native menu";
+          },
         },
       },
     });
   });
   await gotoView(page, "settings");
+  await page.getByTestId("workspace-connection-status").click();
+  await expect(page.getByTestId("orc-menu-remote")).toContainText("orc.example.com");
+  await page.getByTestId("orc-menu-native").click();
+  await expect(page).toHaveTitle("native menu");
   await page.goto("/settings?settingsSection=servers");
   await expect(page.getByTestId("host-row-api")).toContainText("https://orc.example.com");
   await expect(page.getByTestId("desktop-host-add")).toHaveCount(0);

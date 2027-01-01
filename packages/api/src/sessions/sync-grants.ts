@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NotFoundError, UnauthorizedError, ValidationError } from "@orcai/core/errors";
 import { getSqlite } from "@orcai/db/client";
+import { refuseLasting } from "../peers/access.js";
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 type Project = { id: string; name: string; git_remote_url: string | null };
@@ -20,6 +21,7 @@ export function mintSessionSync(origin: string, names?: string[], now = Date.now
     : db.query<Project, []>("SELECT id, name, git_remote_url FROM projects ORDER BY name").all();
   if (!projects.length)
     throw new ValidationError("Create or select a project before syncing sessions");
+  refuseLasting();
   const token = randomBytes(32).toString("base64url");
   const expires = now + 60 * 60 * 1000;
   db.run("INSERT INTO session_sync_grants (token_hash, project_ids, expires_at) VALUES (?, ?, ?)", [

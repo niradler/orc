@@ -10,6 +10,7 @@ import {
   type MemorySort,
 } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SendToOrcButton } from "@/components/connect/SendToOrc";
 import { DetailField } from "@/components/DetailField";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
@@ -528,6 +529,18 @@ function MemoryDetailSheet({
                 >
                   <Trash2 size={12} className="mr-1" /> Delete
                 </Button>
+                <SendToOrcButton
+                  item={{
+                    kind: "memory",
+                    ref: memory.name,
+                    scope: memory.project_id,
+                    title: memory.name,
+                    copyOnly:
+                      memory.project_id === "global"
+                        ? "A global memory can only be copied."
+                        : undefined,
+                  }}
+                />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <DetailField label="Project">{projectName}</DetailField>

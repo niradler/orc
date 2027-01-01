@@ -1,10 +1,8 @@
 export const SETTINGS_GROUP_IDS = [
   "general",
-  "servers",
-  "hosts",
+  "connect",
   "agents",
   "assistant",
-  "team",
   "connections",
   "knowledge",
   "secrets",
@@ -40,15 +38,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     domain: "workspace",
   },
   {
-    id: "servers",
-    label: "Servers",
-    description: "ORC servers this app opens",
-    domain: "workspace",
-  },
-  {
-    id: "hosts",
-    label: "Hosts",
-    description: "Where agents run",
+    id: "connect",
+    label: "Connect",
+    description: "Other ORCs, servers, hosts and team",
     domain: "workspace",
   },
   {
@@ -61,12 +53,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     id: "assistant",
     label: "Assistant",
     description: "Provider, model and session handoff",
-    domain: "workspace",
-  },
-  {
-    id: "team",
-    label: "Team",
-    description: "Assistant access, trusted peers and connections",
     domain: "workspace",
   },
   {
@@ -134,10 +120,11 @@ type SettingsTarget = {
 /** Older `?settingsSection=` links and deep links keep landing on the right panel. */
 const SETTINGS_TARGETS: Record<string, SettingsTarget> = {
   general: { group: "general" },
-  connection: { group: "servers" },
-  servers: { group: "servers" },
-  hosts: { group: "hosts" },
-  execution: { group: "hosts" },
+  connection: { group: "connect" },
+  servers: { group: "connect" },
+  hosts: { group: "connect" },
+  execution: { group: "connect" },
+  team: { group: "connect" },
   appearance: { group: "general" },
   terminals: { group: "general" },
   voice: { group: "general" },

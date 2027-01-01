@@ -180,6 +180,16 @@ export async function closeChatHistory(page: Page): Promise<void> {
     await page.keyboard.press("Escape");
 }
 
+/** Settings → Connect, with the older servers, hosts and team lists unfolded. */
+export async function olderConnections(page: Page): Promise<void> {
+  await settingsSection(page, "connect");
+  const older = page.getByTestId("connect-older");
+  await expect(older).toBeVisible();
+  if ((await page.locator("details", { has: older }).getAttribute("open")) === null)
+    await older.click();
+  await expect(page.locator("#connect-servers")).toBeVisible();
+}
+
 export async function settingsSection(
   page: Page,
   group: SettingsGroupId,

@@ -9,6 +9,7 @@ import {
   type PortForwardPage,
   PortProxyConfigSchema,
 } from "@orcai/core/port-proxy";
+import { refuseLasting } from "../peers/access.js";
 
 export interface ProxyIdentity {
   key: string;
@@ -169,6 +170,7 @@ export class PortProxyManager {
   }
 
   grant(id: string, identity: ProxyIdentity): string {
+    refuseLasting();
     this.prune();
     if (this.grants.size >= 256) throw new ConflictError("Too many outstanding preview launches");
     this.get(id);

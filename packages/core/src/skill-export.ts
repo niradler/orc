@@ -121,6 +121,8 @@ function planItem(
       reason: "Skill not found",
     };
   const base = { name, description: skill.description, path };
+  if (skill.off)
+    return { ...base, status: "blocked", can_overwrite: false, reason: "Turn it on first" };
   let files: SkillBundle;
   try {
     files = readOrcSkillBundle(skill, readEntry);

@@ -40,7 +40,9 @@ export function importCommand() {
   return new Command("import")
     .description("Import a project bundle produced by orc export")
     .argument("<file>", "Bundle JSON file, or - to read stdin")
-    .action(async (file: string) => {
+    .option("--overwrite", "Replace a project, or memories, that already exist here")
+    .option("--memories", "Import only the memories, after reading them in the bundle")
+    .action(async (file: string, opts: { overwrite?: boolean; memories?: boolean }) => {
       const text = file === "-" ? await Bun.stdin.text() : readFileSync(file, "utf8");
       let bundle: unknown;
       try {
@@ -49,7 +51,11 @@ export function importCommand() {
         fail("Bundle is not valid JSON");
       }
       const client = createOrcClient({ source: "cli" });
-      const result = unwrap(await client.transfer.importBundle(bundle as ProjectBundle));
+      const result = unwrap(
+        opts.memories
+          ? await client.transfer.importMemories(bundle as ProjectBundle, opts.overwrite)
+          : await client.transfer.importBundle(bundle as ProjectBundle, opts.overwrite),
+      );
       if (isJson()) return jsonOut(result);
       const where = result.project_name ?? "unscoped tasks";
       console.log(

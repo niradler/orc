@@ -309,7 +309,7 @@ describe("project export and import", () => {
     expect(result.counts).toMatchObject({
       tasks: 2,
       comments: 1,
-      memories: 1,
+      memories: 0,
       jobs: 2,
       webhooks: 1,
       flows: 1,
@@ -321,6 +321,44 @@ describe("project export and import", () => {
     expect(result.issued[0].token).not.toBe(createdHook.token);
 
     const db = getSqlite();
+    const memory = () =>
+      db
+        .query<{ content: string }, []>("SELECT content FROM memories WHERE name='build-notes'")
+        .get()?.content;
+    expect(result.skipped).toContainEqual(
+      expect.objectContaining({ kind: "memory", name: "build-notes" }),
+    );
+    expect(memory()).toBeUndefined();
+    bundle.comments.push({
+      resource_type: "memory",
+      resource_id: "build-notes",
+      content: "Still true",
+      author: "user",
+      created_at: 1,
+    });
+    const reviewed = await req(app, "POST", "/import/memories", bundle);
+    expect(reviewed.status).toBe(200);
+    expect((await reviewed.json()).counts).toMatchObject({
+      tasks: 0,
+      jobs: 0,
+      comments: 1,
+      memories: 1,
+    });
+    const roundTrip = await (
+      await req(app, "POST", "/export", { project: "transfer-proj" })
+    ).json();
+    expect(
+      roundTrip.comments.map((c: { resource_type: string }) => c.resource_type).sort(),
+    ).toEqual(["memory", "task"]);
+    expect(memory()).toBe("Run bun test");
+    const edited = structuredClone(bundle);
+    edited.memories[0].content = "Run something else";
+    const clash = await req(app, "POST", "/import/memories", edited);
+    expect(clash.status).toBe(409);
+    expect((await clash.json()).error).toContain("build-notes");
+    expect(memory()).toBe("Run bun test");
+    expect((await req(app, "POST", "/import/memories?overwrite=true", edited)).status).toBe(200);
+    expect(memory()).toBe("Run something else");
     const restored = db
       .query<{ id: string; scope: string; max_workers: number }, [string]>(
         "SELECT id, scope, max_workers FROM projects WHERE name=?",
@@ -338,16 +376,11 @@ describe("project export and import", () => {
     ]);
     expect(
       db
-        .query<{ content: string }, []>("SELECT content FROM comments")
+        .query<{ content: string }, []>("SELECT content FROM comments ORDER BY rowid")
         .all()
         .map((row) => row.content),
-    ).toEqual(["still open"]);
+    ).toEqual(["still open", "Still true"]);
     expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task_links").get()?.n).toBe(1);
-    expect(
-      db
-        .query<{ content: string }, []>("SELECT content FROM memories WHERE name='build-notes'")
-        .get()?.content,
-    ).toBe("Run bun test");
     expect(
       db
         .query<{ n: number }, [string, string]>(
@@ -414,7 +447,16 @@ describe("project export and import", () => {
       }),
       "deploy-transfer",
     );
-    const again = await req(app, "POST", "/import", bundle);
+    db.query("UPDATE tasks SET title='Newer here', updated_at=updated_at+100 WHERE id=?").run(
+      open.id,
+    );
+    const refused = await req(app, "POST", "/import", bundle);
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toContain("2 task(s) (1 changed here more recently)");
+    expect(
+      db.query<{ title: string }, [string]>("SELECT title FROM tasks WHERE id=?").get(open.id),
+    ).toEqual({ title: "Newer here" });
+    const again = await req(app, "POST", "/import?overwrite=true", bundle);
     expect(again.status).toBe(200);
     expect((await again.json()).counts.tasks).toBe(0);
     expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM tasks").get()?.n).toBe(2);

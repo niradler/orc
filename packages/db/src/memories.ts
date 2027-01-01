@@ -193,7 +193,7 @@ function chars(text: string): number {
   return [...text].length;
 }
 
-function validateName(name: string): void {
+export function validateName(name: string): void {
   try {
     validateSkillName(name);
   } catch {

@@ -27,6 +27,16 @@ const marks: MarkdownMarks = {
       .map((line) => `&gt; ${line}`)
       .join("\n")}\n`,
 };
+/** Opens every message ORC posts, so another ORC in the channel can tell it from a person. */
+export const ORC_PREFIX = "ORC: ";
+export const SLACK_USER_TAG = /<@([UW][A-Z0-9]+)>/g;
+const PERSON_TAG = /^ORC: For <@[UW][A-Z0-9]+>:/;
+/** Addresses a person. Someone's ORC can share their Slack user, so it must not take this as a call. */
+export const slackPersonTag = (user: string) => `For <@${user}>:`;
+/** True when the message calls this Slack user, not only when it is addressed to the person. */
+export const slackCalls = (raw: string, mention: string) =>
+  !!mention && raw.replace(PERSON_TAG, "").includes(mention);
+const allowUserMentions = (text: string) => text.replace(/&lt;@([UW][A-Z0-9]+)&gt;/g, "<@$1>");
 const decodeEntities = (text: string) =>
   text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const label = (text: string) => Array.from(text).slice(0, 75).join("");
@@ -164,7 +174,7 @@ export function slackInbound(
   const e = payload.event ?? {};
   const action = payload.actions?.[0];
   const slash = envelope.type === "slash_commands" && payload.command === "/orc";
-  if (e.bot_id || (botId && e.user === botId)) return null;
+  if ((e.bot_id && !e.user) || (botId && e.user === botId)) return null;
   if (e.subtype && !["file_share", "thread_broadcast"].includes(e.subtype)) return null;
   const attachments = action || slash ? [] : slackFiles(e as Record<string, unknown>);
   if (!action && !slash && !e.text && !attachments.length) return null;
@@ -175,9 +185,12 @@ export function slackInbound(
   const thread = e.thread_ts ?? payload.message?.thread_ts;
   const mention = botId ? `<@${botId}>` : "";
   const raw = String(action?.value ?? action?.action_id ?? e.text ?? "");
+  const fromOrc = !action && !slash && (!!e.bot_id || raw.startsWith(ORC_PREFIX));
+  const body = fromOrc && raw.startsWith(ORC_PREFIX) ? raw.slice(ORC_PREFIX.length) : raw;
   return {
     connection,
     sender,
+    ...(fromOrc ? { from_orc: true } : {}),
     sender_name: payload.user?.username ?? payload.user?.name ?? payload.user_name,
     slack: {
       workspace: payload.team_id,
@@ -189,11 +202,11 @@ export function slackInbound(
     ...(!action && !slash && e.ts ? { root: String(e.ts) } : {}),
     text: slash
       ? `/orc ${String(payload.text ?? "help")}`
-      : (mention ? raw.replaceAll(mention, "") : raw).replace(/\s+/g, " ").trim(),
+      : (mention ? body.replaceAll(mention, "") : body).replace(/\s+/g, " ").trim(),
     message_id: action || slash ? String(envelope.envelope_id ?? "") : `${chat}:${e.ts}`,
     kind: action ? "action" : "message",
     is_direct: direct,
-    is_mention: e.type === "app_mention" || (!!mention && raw.includes(mention)),
+    is_mention: e.type === "app_mention" || slackCalls(raw, mention),
     ...(attachments.length ? { attachments } : {}),
   };
 }
@@ -234,14 +247,14 @@ export const slack: ChannelProvider = {
     const { chunks, plain, warnings } = renderText(
       message,
       marks,
-      message.links.length ? 3000 : 30000,
+      (message.links.length ? 3000 : 30000) - ORC_PREFIX.length,
     );
     if (message.links.some((link) => Array.from(link.label).length > 75))
       warnings.push(
         "Slack button labels shortened to 75 characters; link destinations are unchanged.",
       );
     const payloads: NativePayload[] = chunks.map((text) => ({
-      text,
+      text: ORC_PREFIX + allowUserMentions(text),
       mrkdwn: !plain,
       unfurl_links: false,
       unfurl_media: false,
@@ -262,6 +275,10 @@ export const slack: ChannelProvider = {
       ];
     return { payloads, warnings };
   },
+  sign: (payload) =>
+    String(payload.text ?? "").startsWith(ORC_PREFIX)
+      ? payload
+      : { ...payload, text: ORC_PREFIX + (payload.text ?? "") },
   destination: (chat, thread) => ({ channel: chat, ...(thread ? { thread_ts: thread } : {}) }),
   controls(text, format, rows) {
     const rendered = slack.render({ text: text || " ", format, links: [] }).payloads[0];

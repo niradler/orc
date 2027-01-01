@@ -6,6 +6,7 @@ import {
   USE_DEFAULT_BACKEND,
   useEffectiveBackend,
 } from "@/components/BackendPicker";
+import { SendToOrcButton } from "@/components/connect/SendToOrc";
 import { DetailField } from "@/components/DetailField";
 import { ErrorState } from "@/components/ErrorState";
 import { FormDialog } from "@/components/FormDialog";
@@ -213,6 +214,7 @@ export function TaskDetailSheet({
                 <div className="flex items-center gap-2">
                   <StatusBadge status={task.status} />
                   <PriorityBadge priority={task.priority} />
+                  <SendToOrcButton item={{ kind: "task", ref: task.id, title: task.title }} />
                 </div>
               </div>
             ) : (

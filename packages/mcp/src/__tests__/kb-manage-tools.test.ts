@@ -449,7 +449,7 @@ test("Assistant previews the exact selection, waits for human consent, then enfo
     expect(svc.getDocument(ctx, doc.id).kb_id).toBe(a.id);
     store.respond(request.id, request.version, { kind: "approval", approved });
     if (approved) expect(await moving).toContain("Moved 1 document");
-    else await expect(moving).rejects.toThrow("denied");
+    else expect(String(await moving.catch((error) => error))).toContain("denied");
   }
   expect(svc.getDocument(ctx, doc.id).kb_id).toBe(b.id);
   await expect(executeTool("kb_read", { project: "From", id: doc.id })).rejects.toThrow(

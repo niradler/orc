@@ -318,6 +318,10 @@ function persist(hosts: ApiHost[]): boolean {
   }
 }
 
+/** Connected ORCs opened through this host; they carry its sign-in, so they follow its changes. */
+const openedThrough = (host: Pick<ApiHost, "url">, hosts: ApiHost[]): ApiHost[] =>
+  hosts.filter((item) => item.url.startsWith(`${host.url}/peers/`));
+
 /** Creates or replaces a host. Returns the stored copy with its final id. */
 export function saveApiHost(draft: ApiHostDraft): ApiHost {
   const host: ApiHost = {
@@ -335,6 +339,7 @@ export function saveApiHost(draft: ApiHostDraft): ApiHost {
   const hosts = readSavedHosts();
   const stored = host.rememberCredentials ? host : withoutCredentials(host);
   const index = hosts.findIndex((item) => item.id === host.id);
+  const before = hosts[index];
   if (index === -1) hosts.push(stored);
   else hosts[index] = stored;
   const key = tabCredentialsKey(host.id);
@@ -346,12 +351,25 @@ export function saveApiHost(draft: ApiHostDraft): ApiHost {
     throw new Error("The host list could not be written to this browser.");
   }
   if (!needsTab) clearTabCredentials(host.id);
+  if (before && before.url !== host.url)
+    for (const child of openedThrough(before, hosts)) deleteApiHost(child.id);
+  for (const child of openedThrough(host, readApiHosts()))
+    saveApiHost({
+      ...child,
+      token: host.token,
+      headers: host.headers,
+      rememberCredentials: host.rememberCredentials === true,
+    });
   return host;
 }
 
 /** Removes a saved host. Returns false when the browser refused the write. */
 export function deleteApiHost(id: string): boolean {
-  if (!persist(readSavedHosts().filter((host) => host.id !== id))) return false;
+  const saved = readSavedHosts();
+  const gone = saved.find((host) => host.id === id);
+  const children = gone ? openedThrough(gone, saved) : [];
+  if (!persist(saved.filter((host) => host.id !== id))) return false;
+  for (const child of children) deleteApiHost(child.id);
   clearTabCredentials(id);
   if (readActiveHostId() === id) writeActiveHostId(null);
   // A stale previous server would offer a target that no longer exists.

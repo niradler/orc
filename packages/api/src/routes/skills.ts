@@ -192,10 +192,18 @@ const VisibilitySchema = z
     hidden_skills: z.array(z.string().min(1).max(64)).max(512),
   })
   .strict();
-const VisibilityUpdateSchema = VisibilitySchema.partial().refine(
-  (policy) => policy.hidden_builtins !== undefined || policy.hidden_skills !== undefined,
-  "Provide hidden_skills or hidden_builtins",
-);
+const VisibilityUpdateSchema = VisibilitySchema.partial()
+  .extend({
+    turn_on: z
+      .array(z.string().min(1).max(64))
+      .max(512)
+      .optional()
+      .describe("Skills received switched off that may be used from now on"),
+  })
+  .refine(
+    (policy) => policy.hidden_builtins ?? policy.hidden_skills ?? policy.turn_on,
+    "Provide hidden_skills, hidden_builtins or turn_on",
+  );
 app.openapi(
   createRoute({
     method: "get",
@@ -209,7 +217,10 @@ app.openapi(
       },
     },
   }),
-  (c) => c.json(skillVisibility()),
+  (c) => {
+    const { hidden_builtins, hidden_skills } = skillVisibility();
+    return c.json({ hidden_builtins, hidden_skills });
+  },
 );
 
 app.openapi(
@@ -250,6 +261,7 @@ app.openapi(
       raw.skills = {
         ...(raw.skills as Record<string, unknown> | undefined),
         ...policy,
+        off_skills: current.off_skills.filter((name) => !input.turn_on?.includes(name)),
       };
     });
     return c.json(policy);
@@ -310,6 +322,7 @@ const SkillMetaSchema = z
     metadata: z.record(z.string(), z.unknown()),
     mutation: SkillMutationSchema.optional(),
     discovery_hidden: z.boolean().optional(),
+    off: z.boolean().optional(),
   })
   .openapi("SkillMeta");
 
