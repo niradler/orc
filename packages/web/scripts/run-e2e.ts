@@ -275,12 +275,14 @@ try {
   for (const shard of shards) {
     await shard.reservation.release();
     shard.api = Bun.spawn({
-      cmd: ["bun", "packages/api/src/index.ts"],
+      cmd: [process.execPath, "packages/api/src/index.ts"],
       cwd: repoRoot,
       env: shard.env,
       stdout: "inherit",
       stderr: "inherit",
       stdin: "ignore",
+      // The API stops itself when this channel closes, so a killed run leaves no server behind.
+      ipc: () => {},
       windowsHide: process.platform === "win32",
     });
   }
@@ -306,8 +308,9 @@ try {
               ? playwrightArgs
               : [...playwrightArgs, `--shard=${index + 1}/${shards.length}`];
           const budgetMinutes = shards.length === 1 ? 50 : 25;
+          // Started directly: behind `bun x`, Playwright outlives a killed run on Windows.
           return runExit(
-            ["bun", "x", "playwright", "test", ...shardArgs],
+            ["node", require.resolve("@playwright/test/cli"), "test", ...shardArgs],
             { ...shard.env, PW_SUITE_TIMEOUT_MS: String((budgetMinutes - 2) * 60_000) },
             budgetMinutes * 60_000,
           );
