@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { olderConnections, settingsSection } from "./_chat-ui";
 import { API_BASE, API_SECRET, AUTH_HEADERS } from "./_helpers";
 
 test.afterEach(async ({ request }) => {
@@ -146,7 +146,7 @@ test("changing the API address does not forward credentials from the previous se
   await page.goto("/settings");
   await page.getByTestId("api-login-secret").fill(API_SECRET);
   await page.getByTestId("api-login-submit").click();
-  await settingsSection(page, "servers");
+  await olderConnections(page);
   let forwardedSecret: string | undefined;
   await page.route("**/other-api/settings", (route) => {
     forwardedSecret = route.request().headers().authorization;

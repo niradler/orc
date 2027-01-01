@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { olderConnections, settingsSection } from "./_chat-ui";
 import { apiPost, gotoView, toggleThemeInPlace } from "./_helpers";
 
 test("Team settings grant only the selected agents and retain a separate Assistant", async ({
@@ -11,7 +11,7 @@ test("Team settings grant only the selected agents and retain a separate Assista
   });
   await page.setViewportSize({ width: 1440, height: 920 });
   await gotoView(page, "settings");
-  await settingsSection(page, "team");
+  await olderConnections(page);
   const by = (name: string) => page.getByTestId(`team-${name}`);
   await expect(by("settings")).toBeVisible();
   await by("membership-toggle").click();

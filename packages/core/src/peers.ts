@@ -49,6 +49,7 @@ export const PeerListSchema = z.object({
   peers: z.array(PeerSchema),
   projects: z.array(PeerProjectSchema),
 });
+export type PeerList = z.infer<typeof PeerListSchema>;
 
 const codeField = z
   .string()
@@ -69,6 +70,7 @@ export const PeerConnectSchema = z
     (value) => Boolean(value.url) !== Boolean(value.ssh),
     "Enter a web address or an SSH host",
   );
+export type PeerConnect = z.input<typeof PeerConnectSchema>;
 
 export const PeerUpdateSchema = z
   .object({
@@ -78,8 +80,10 @@ export const PeerUpdateSchema = z
     url: z.string().max(2048).nullable().optional(),
   })
   .strict();
+export type PeerUpdate = z.infer<typeof PeerUpdateSchema>;
 
 export const PeerCodeSchema = z.object({ code: z.string(), expires: z.number().int() });
+export type PeerCode = z.infer<typeof PeerCodeSchema>;
 export const PeerTaskSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -95,6 +99,7 @@ export const PeerActivitySchema = z.object({
   action: z.string(),
   note: z.string().nullable(),
 });
+export type PeerActivity = z.infer<typeof PeerActivitySchema>;
 
 export const PeerPairSchema = z
   .object({
@@ -147,6 +152,7 @@ export const SendItemSchema = z
     mode: MoveModeSchema.default("copy"),
   })
   .strict();
+export type SendItem = z.input<typeof SendItemSchema>;
 
 export const MAX_PARCEL_CHARS = 16_000_000;
 export const OfferSchema = z
@@ -184,6 +190,8 @@ export const MovePreviewSchema = z.object({
   truncated: z.boolean(),
   project: z.string().nullable(),
 });
+export type MovePreview = z.infer<typeof MovePreviewSchema>;
 export const MoveAcceptSchema = z
   .object({ project_id: z.string().max(64).optional(), kb_id: z.string().max(64).optional() })
   .strict();
+export type MoveAccept = z.infer<typeof MoveAcceptSchema>;

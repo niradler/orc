@@ -5,10 +5,12 @@ import {
   type ApiHost,
   activeApiHost,
   CURRENT_HOST_ID,
+  deleteApiHost,
   hostHeaders,
   listApiHosts,
   readApiUrl,
   rememberApiHostSwitch,
+  saveApiHost,
   writeActiveHostId,
   writeApiUrl,
 } from "./api-hosts";
@@ -50,6 +52,30 @@ export function switchApiHost(host: ApiHost): void {
   writeApiUrl(host.url);
   writeActiveHostId(host.id);
   window.dispatchEvent(new Event(API_ACCESS_CHANGED));
+}
+
+const peerHostId = (id: string): string => `peer-${id}`;
+
+/** Opens a connected ORC through this one, which holds the credential. */
+export function openPeer(peer: { id: string; name: string }): void {
+  const via = activeApiHost();
+  switchApiHost(
+    saveApiHost({
+      id: peerHostId(peer.id),
+      label: peer.name,
+      url: `${readApiUrl()}/peers/${peer.id}/open`,
+      token: via?.token ?? "",
+      headers: via?.headers ?? [],
+      rememberCredentials: via?.rememberCredentials === true,
+    }),
+  );
+}
+
+/** True while the app shows a connected ORC instead of its own. */
+export const viewingPeer = (): boolean => /\/peers\/[^/]+\/open$/.test(readApiUrl());
+
+export function forgetPeerHost(id: string): void {
+  deleteApiHost(peerHostId(id));
 }
 
 function readSeen(): Record<string, string> {

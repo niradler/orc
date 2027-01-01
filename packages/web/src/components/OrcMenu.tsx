@@ -1,9 +1,10 @@
 import { useQueries } from "@tanstack/react-query";
-import { Check, ChevronsUpDown, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, Inbox, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionHelp } from "@/components/ActionHelp";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useWaitingCount } from "@/hooks/usePeers";
 import { type DesktopConnectionState, desktopBridge } from "@/lib/desktop-bridge";
 import {
   checkOrc,
@@ -36,6 +37,7 @@ export function OrcMenu({
   onNavigate?: (() => void) | undefined;
 }) {
   const navigate = useNavigate();
+  const waiting = useWaitingCount();
   const bridge = desktopBridge()?.connection;
   const [open, setOpen] = useState(false);
   const [desktop, setDesktop] = useState<DesktopConnectionState | null>(null);
@@ -105,7 +107,7 @@ export function OrcMenu({
   function connect(): void {
     close();
     if (remoteWindow) void bridge?.openLocalSettings();
-    else navigate("/settings?settingsSection=servers");
+    else navigate("/settings?settingsSection=connect");
   }
 
   const trigger = (
@@ -130,6 +132,9 @@ export function OrcMenu({
         {!compact && (
           <>
             <span className="min-w-0 flex-1 truncate text-left">{current?.label}</span>
+            {waiting > 0 && (
+              <span className="shrink-0 text-xs text-tertiary">{waiting} waiting</span>
+            )}
             <ChevronsUpDown aria-hidden className="size-3.5 shrink-0" />
           </>
         )}
@@ -203,6 +208,20 @@ export function OrcMenu({
           </p>
         )}
         <div className="mt-1 border-t border-border pt-1">
+          {waiting > 0 && (
+            <button
+              type="button"
+              className={row}
+              data-testid="orc-menu-waiting"
+              onClick={() => {
+                close();
+                navigate("/settings?settingsSection=connect");
+              }}
+            >
+              <Inbox aria-hidden className="size-4 shrink-0" />
+              Waiting for you · {waiting}
+            </button>
+          )}
           {remoteWindow && bridge?.menu ? (
             <button
               type="button"

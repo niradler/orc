@@ -16,6 +16,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api, type SkillFull, type SkillRefContent, type SkillSource } from "@/api/client";
 import { CodeEditor } from "@/components/CodeEditor";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SendToOrcButton } from "@/components/connect/SendToOrc";
 import { DetailField } from "@/components/DetailField";
 import { DocumentTabs } from "@/components/DocumentTabs";
 import { confirmDocumentClose, DocumentWorkspace } from "@/components/DocumentWorkspace";
@@ -954,6 +955,11 @@ function SkillDetailSheet({
           <SheetTitle>{skill?.name ?? "Skill Details"}</SheetTitle>
           {skill?.description && (
             <p className="font-body text-sm text-muted-foreground mt-1">{skill.description}</p>
+          )}
+          {skill?.source === "user" && (
+            <div className="mt-2">
+              <SendToOrcButton item={{ kind: "skill", ref: skill.name, title: skill.name }} />
+            </div>
           )}
           {scopeReady && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

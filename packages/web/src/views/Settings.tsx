@@ -11,8 +11,8 @@ import { BackgroundSetting } from "@/components/BackgroundSetting";
 import { BrowserSettings } from "@/components/BrowserSettings";
 import { ChannelSettings } from "@/components/ChannelSettings";
 import { ChatSettingsForm } from "@/components/ChatSettingsForm";
+import { ConnectSettings } from "@/components/connect/ConnectSettings";
 import { HelpPopover } from "@/components/HelpPopover";
-import { HostsSettings, ServersSettings } from "@/components/HostsSettings";
 import { IntegrationsSettings } from "@/components/IntegrationsSettings";
 import { KnowledgeSettings } from "@/components/kb/KnowledgeSettings";
 import { McpSettingsForm } from "@/components/McpSettingsForm";
@@ -23,7 +23,6 @@ import { RetentionSettings } from "@/components/RetentionSettings";
 import { SecuritySettings } from "@/components/SecuritySettings";
 import { ServerSettings } from "@/components/ServerSettings";
 import { SettingsList, SettingsSidebar } from "@/components/SettingsNav";
-import { TeamSettingsPanel } from "@/components/TeamSettings";
 import { UsageSettings } from "@/components/UsageSettings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -341,21 +340,15 @@ export default function Settings() {
               </div>
             )}
 
-            {mounted("servers") && (
-              <div hidden={activeGroup !== "servers"}>
-                <ServersSettings />
+            {mounted("connect") && (
+              <div hidden={activeGroup !== "connect"}>
+                <ConnectSettings section={rawSection} />
               </div>
             )}
 
             {mounted("port-proxy") && (
               <div hidden={activeGroup !== "port-proxy"}>
                 <PortProxySettings active={activeGroup === "port-proxy"} />
-              </div>
-            )}
-
-            {mounted("hosts") && (
-              <div hidden={activeGroup !== "hosts"}>
-                <HostsSettings expandExecution={rawSection === "execution"} />
               </div>
             )}
 
@@ -461,7 +454,6 @@ export default function Settings() {
 
             {activeGroup === "usage" && <UsageSettings active />}
 
-            {activeGroup === "team" && <TeamSettingsPanel />}
             {mounted("security") && (
               <div hidden={activeGroup !== "security"}>
                 <SecuritySettings active={panelVisible && activeGroup === "security"} />

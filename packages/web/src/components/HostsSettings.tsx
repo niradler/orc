@@ -48,7 +48,7 @@ export function ServersSettings() {
   return (
     <section aria-labelledby="servers-title" data-testid="servers-settings">
       <div className="mb-4 flex items-center gap-1">
-        <h2 id="servers-title" className="hidden text-base font-medium md:block">
+        <h2 id="servers-title" className="text-base font-medium">
           Servers
         </h2>
         <HelpPopover label="servers" testId="servers-help">
@@ -66,7 +66,7 @@ export function HostsSettings({ expandExecution = false }: { expandExecution?: b
   return (
     <section aria-labelledby="hosts-title" data-testid="hosts-settings">
       <div className="mb-4 flex items-center gap-1">
-        <h2 id="hosts-title" className="hidden text-base font-medium md:block">
+        <h2 id="hosts-title" className="text-base font-medium">
           Hosts
         </h2>
         <HelpPopover label="hosts" testId="hosts-help">

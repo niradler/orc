@@ -7,7 +7,6 @@ test("saved ORC servers keep credentials in the tab until the user opts in to re
   await gotoView(page, "settings");
   await page.goto("/settings?settingsSection=servers");
   await expect(page.getByTestId("servers-settings")).toBeVisible();
-  await expect(page.getByTestId("host-row-ssh")).toHaveCount(0);
 
   let authorization: string | undefined;
   let proxyHeader: string | undefined;
@@ -159,8 +158,10 @@ test("phone settings opens a list, then a section with back to the list", async 
   await gotoView(page, "settings");
   await expect(page.getByTestId("settings-list")).toBeVisible();
   await expect(page.getByTestId("settings-back")).toBeHidden();
-  await page.getByTestId("settings-list-hosts").click();
+  await page.getByTestId("settings-list-connect").click();
   await expect(page.getByTestId("settings-back")).toBeVisible();
+  await expect(page.getByTestId("connect-settings")).toBeVisible();
+  await page.getByTestId("connect-older").click();
   await expect(page.getByTestId("hosts-settings")).toBeVisible();
   await expect(page.getByTestId("host-row-ssh")).toBeVisible();
   await expect(page.getByTestId("settings-list")).toBeHidden();
@@ -178,10 +179,13 @@ test("desktop keeps the grouped sidebar and opens each panel", async ({ page }) 
   await page.setViewportSize({ width: 1280, height: 900 });
   await gotoView(page, "settings");
   await expect(page.getByTestId("settings-list")).toBeHidden();
-  await page.getByTestId("settings-section-hosts").click();
-  await expect(page.getByTestId("settings-section-hosts")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("settings-section-connect").click();
+  await expect(page.getByTestId("settings-section-connect")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.getByTestId("connect-older").click();
   await expect(page.getByTestId("hosts-settings")).toBeVisible();
-  await expect(page.getByTestId("api-host-add")).toHaveCount(0);
   await page.getByTestId("ssh-host-change").click();
   await expect(page.getByTestId("ssh-settings")).toBeVisible();
   await page.getByTestId("settings-section-agents").click();
@@ -265,5 +269,5 @@ test("the bottom-left menu shows every saved ORC and switches the whole app", as
   await page.getByTestId("mobile-nav-open").click();
   await trigger.click();
   await page.getByTestId("orc-menu-connect").click();
-  await expect(page.getByTestId("servers-settings")).toBeVisible();
+  await expect(page.getByTestId("connect-settings")).toBeVisible();
 });

@@ -3,6 +3,7 @@ import { type EventRule, EventRuleSchema, type RulePolicy } from "@orcai/core/ru
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
+import { SendToOrcButton } from "@/components/connect/SendToOrc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -398,6 +399,14 @@ export function RulesPanel() {
                           >
                             {rule.enabled ? "Disable" : "Enable"}
                           </Button>
+                          <SendToOrcButton
+                            item={{
+                              kind: "rule",
+                              ref: rule.id,
+                              scope: policy.workspace,
+                              title: rule.id,
+                            }}
+                          />
                         </div>
                       </td>
                     </tr>
