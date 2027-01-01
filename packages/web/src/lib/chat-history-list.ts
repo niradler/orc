@@ -62,7 +62,7 @@ export function groupByStarter(
   rows: readonly ChatHistoryEntry[],
 ): (ChatHistoryEntry | StartedGroup)[] {
   const groups = new Map<string, StartedGroup>();
-  return rows.flatMap((row) => {
+  return rows.flatMap<ChatHistoryEntry | StartedGroup>((row) => {
     if (!row.startedBy) return [row];
     const group = groups.get(row.startedBy.id);
     if (group) {
