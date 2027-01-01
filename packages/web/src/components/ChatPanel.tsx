@@ -2361,7 +2361,11 @@ export function ChatPanel({
                         : undefined
                     }
                     placeholder={
-                      assistant ? assistantMessage : "Ask anything. / for commands, @ for files"
+                      assistant
+                        ? assistantMessage
+                        : phone
+                          ? "Ask anything"
+                          : "Ask anything. / for commands, @ for files"
                     }
                     disabled={!ready || scheduledIssue}
                     value={scheduledIssue ? issueStart?.prompt.split("\n\n", 1)[0] : draft}

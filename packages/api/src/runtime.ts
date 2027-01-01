@@ -28,6 +28,11 @@ import {
   registerShutdownHandler,
   runShutdownHooks,
 } from "./lifecycle.js";
+import {
+  handleMcpBridgeUpgrade,
+  type McpBridgeSocketData,
+  mcpBridgeWebsocket,
+} from "./mcp-bridge.js";
 import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
 import { portProxy } from "./port-proxy/manager.js";
@@ -104,13 +109,15 @@ try {
   logger.warn("Assistant handoff timer was not re-armed", error);
 }
 
-type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData;
+type SocketData = TerminalSocketData | VoiceSocketData | ProxySocketData | McpBridgeSocketData;
 const socketHandler = (ws: ServerWebSocket<SocketData>) =>
   ("kind" in ws.data
     ? proxyWebsocket
-    : "threadId" in ws.data
-      ? voiceWebsocket
-      : terminalWebsocket) as WebSocketHandler<SocketData>;
+    : "bridge" in ws.data
+      ? mcpBridgeWebsocket
+      : "threadId" in ws.data
+        ? voiceWebsocket
+        : terminalWebsocket) as WebSocketHandler<SocketData>;
 
 const server = Bun.serve<SocketData>({
   port: config.api.port,
@@ -119,6 +126,8 @@ const server = Bun.serve<SocketData>({
     if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const proxy = await handleProxyUpgrade(req, srv as Server<ProxySocketData>);
       if (proxy !== null) return proxy;
+      const bridge = handleMcpBridgeUpgrade(req, srv as Server<McpBridgeSocketData>);
+      if (bridge !== null) return bridge;
       const terminal = handleTerminalUpgrade(req, srv as Server<TerminalSocketData>);
       if (terminal !== null) return terminal;
       const voice = handleVoiceUpgrade(req, srv as Server<VoiceSocketData>);

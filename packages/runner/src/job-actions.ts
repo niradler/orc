@@ -72,6 +72,7 @@ export async function runJobAction(
   outputRedactor: JobOutputRedactor = createJobOutputRedactor([]),
   onStart: () => void = () => {},
   signal?: AbortSignal,
+  defaultCwd: string = process.cwd(),
 ): Promise<string> {
   const db = getDb();
   if (action.type === "task") {
@@ -135,7 +136,7 @@ export async function runJobAction(
   // and the session share the host-valid dir: prepareJobWorkspace returns it unchanged
   // in directory mode and derives worktrees from it. A container-local working dir
   // (the Assistant's routines) does not exist on an SSH host.
-  const repository = await hostWorkingDir(host, job.working_dir ?? project?.scope ?? process.cwd());
+  const repository = await hostWorkingDir(host, job.working_dir ?? project?.scope ?? defaultCwd);
   let cwd = repository;
   let workspace: JobWorkspace = { cwd, base: "", managed: false, cleanup: async () => "" };
   await acquireAgentSlot(() => {

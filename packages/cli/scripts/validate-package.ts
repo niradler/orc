@@ -16,13 +16,14 @@
  *   5. Lists and searches tools over the installed `orc mcp` stdio server.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const CLI_DIR = resolve(import.meta.dir, "..");
 const DIST_ENTRY = join(CLI_DIR, "dist", "index.js");
+const DIST_CLI = join(CLI_DIR, "dist", "cli.js");
 
 // Replicates how @anthropic-ai/claude-agent-sdk locates its `claude` CLI at
 // runtime: newer versions ship the binary in a platform-specific optional
@@ -180,15 +181,20 @@ console.log("→ Validating orc-ai package\n");
 
 // 1. The bundle must exist and must NOT have inlined the external SDK.
 console.log("[1/4] Static bundle checks");
-if (!existsSync(DIST_ENTRY)) {
-  fail(`${DIST_ENTRY} missing — run \`bun run build\` first`);
+if (!existsSync(DIST_ENTRY) || !existsSync(DIST_CLI)) {
+  fail(`${DIST_ENTRY} or ${DIST_CLI} missing — run \`bun run build\` first`);
 } else {
-  ok("dist/index.js exists");
-  const bundle = readFileSync(DIST_ENTRY, "utf-8");
+  ok("dist/index.js and dist/cli.js exist");
+  if (statSync(DIST_ENTRY).size > 64 * 1024) {
+    fail("dist/index.js contains the full CLI; `orc mcp` must start from a light entry");
+  } else {
+    ok("dist/index.js is a light entry");
+  }
+  const bundle = readFileSync(DIST_CLI, "utf-8");
   // This string only lives inside the SDK; its presence means the SDK got
   // bundled instead of externalized — the exact bug we're guarding against.
   if (bundle.includes("Native CLI binary for")) {
-    fail("@anthropic-ai/claude-agent-sdk appears bundled into dist/index.js (must be --external)");
+    fail("@anthropic-ai/claude-agent-sdk appears bundled into dist/cli.js (must be --external)");
   } else {
     ok("@anthropic-ai/claude-agent-sdk is not inlined into the bundle");
   }

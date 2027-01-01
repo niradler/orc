@@ -8,7 +8,10 @@ const RETRY_BASE_MS = 10_000;
 const RETRY_MAX_MS = 300_000;
 const FINAL_ATTEMPT_POLL_MS = 500;
 
-export type TriggerInput = Pick<RunOptions, "input" | "envOverrides" | "retryRefusal">;
+export type TriggerInput = Pick<
+  RunOptions,
+  "input" | "envOverrides" | "retryRefusal" | "defaultCwd"
+>;
 
 export type WaitingRetry = {
   id: string;
@@ -80,8 +83,7 @@ export function queueRetry(
       Math.ceil((now + retryDelayMs(attempt)) / 1000),
       Math.floor(now / 1000),
     );
-  if (triggerInput.input || triggerInput.envOverrides || triggerInput.retryRefusal)
-    triggerInputs.set(runId, triggerInput);
+  if (Object.values(triggerInput).some(Boolean)) triggerInputs.set(runId, triggerInput);
 }
 
 /** Whether a retry of this job is waiting or running, so its current set of attempts is not over. */

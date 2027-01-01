@@ -109,8 +109,9 @@ export const VEC0_ASSET: { path: string; name: string } | null = { path: vec0, n
     [
       "bun",
       "build",
-      "./src/bin-entry.ts",
+      "./src/bin.ts",
       "--compile",
+      "--splitting",
       "--no-compile-autoload-dotenv",
       "--no-compile-autoload-bunfig",
       "--minify",

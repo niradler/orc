@@ -36,4 +36,4 @@ if (VEC0_ASSET && !process.env.ORC_SQLITE_VEC_PATH) {
   if (path) process.env.ORC_SQLITE_VEC_PATH = path;
 }
 
-await import("./index.js");
+await import("./cli.js");

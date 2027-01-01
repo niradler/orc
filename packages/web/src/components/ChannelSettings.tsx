@@ -7,12 +7,14 @@ import {
   ChannelConnectionSchema,
   type ChannelProviderId,
   type ChannelProviderInfo,
+  ChannelReadChatsSchema,
   type ChannelRoute,
   ChannelRouteSchema,
   type ChannelTarget,
   ChannelTargetSchema,
   type ChannelView,
   channelCommands,
+  channelReadChats,
   isChannelCatchAll,
   validChannelCondition,
 } from "@orcai/core/channels";
@@ -662,11 +664,36 @@ function ConnectionEditor({
   const [removeOpen, setRemoveOpen] = useState(false);
   const [configText, setConfigText] = useState(JSON.stringify(draft.config, null, 2));
   const [configError, setConfigError] = useState("");
+  const savedReadChats = ChannelReadChatsSchema.safeParse(draft.config.read_chats ?? []);
+  const readChats = savedReadChats.success ? savedReadChats.data : [];
+  const [readText, setReadText] = useState(
+    readChats.filter((chat) => chat !== CHANNEL_ANY).join(", "),
+  );
+  const [choosingReads, setChoosingReads] = useState(false);
+  const reading = readChats.includes(CHANNEL_ANY)
+    ? "all"
+    : readChats.length || choosingReads
+      ? "chosen"
+      : "off";
+  const setReadChats = (read_chats: string[]) => {
+    const config = { ...draft.config, read_chats };
+    update({ ...draft, config });
+    setConfigText(JSON.stringify(config, null, 2));
+  };
+  const chatIds = (text: string) => [
+    ...new Set(
+      text
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id && id !== CHANNEL_ANY),
+    ),
+  ];
   const pairState = useQuery({
     queryKey: ["channel-pairing", pair?.id],
     queryFn: () => api.channels.pairing(pair?.id ?? ""),
     enabled: !!pair,
   });
+  const agentReading = provider.reading;
   const github = draft.provider === "github";
   const signedWebhook = github && draft.config.transport === "webhook";
   const webhookUrl = `${window.location.origin}/webhooks/github-channels/${encodeURIComponent(draft.id)}`;
@@ -773,9 +800,19 @@ function ConnectionEditor({
             disabled={!!target || !!rule || !!shortcut || !!replyTarget || !!configError}
             onClick={() =>
               void run(async () => {
+                if (reading === "chosen" && !readChats.length)
+                  throw new Error(
+                    "Agent reading has no chosen conversations. Add at least one, or set it to Off.",
+                  );
                 const result = await api.channels.save(draft);
                 update(connectionDraft(result));
                 setConfigText(JSON.stringify(result.config, null, 2));
+                setChoosingReads(false);
+                setReadText(
+                  channelReadChats(result.config)
+                    .filter((chat) => chat !== CHANNEL_ANY)
+                    .join(", "),
+                );
                 await client.invalidateQueries({ queryKey: ["channels"] });
                 return result.error ? `Saved. ${result.error}` : "Connection saved.";
               })
@@ -1042,6 +1079,75 @@ function ConnectionEditor({
             >
               Copy Slack app manifest
             </Button>
+          )}
+          {agentReading.read.available ? (
+            <>
+              <Field
+                label="Agent reading"
+                help={
+                  <HelpPopover label="Agent reading" testId="channel-read-help">
+                    Lets agents in every project read messages through this connection. Chosen
+                    conversations keeps the rest private. {agentReading.chat_help}
+                  </HelpPopover>
+                }
+              >
+                <select
+                  className={control}
+                  data-testid="channel-read-access"
+                  value={reading}
+                  onChange={(event) => {
+                    setChoosingReads(event.target.value === "chosen");
+                    setReadChats(
+                      event.target.value === "all"
+                        ? [CHANNEL_ANY]
+                        : event.target.value === "chosen"
+                          ? chatIds(readText)
+                          : [],
+                    );
+                  }}
+                >
+                  <option value="off">Off</option>
+                  <option value="chosen">Chosen conversations</option>
+                  <option value="all">Everything this connection can see</option>
+                </select>
+              </Field>
+              {reading === "chosen" && (
+                <Field label={agentReading.chat_label}>
+                  <Input
+                    data-testid="channel-read-chats"
+                    placeholder={agentReading.chat_placeholder}
+                    value={readText}
+                    onChange={(event) => {
+                      setChoosingReads(true);
+                      setReadText(event.target.value);
+                      setReadChats(chatIds(event.target.value));
+                    }}
+                  />
+                </Field>
+              )}
+              {reading === "all" && (
+                <p
+                  role="status"
+                  data-testid="channel-read-everything"
+                  className="text-sm text-muted-foreground"
+                >
+                  Agents in every project can read {agentReading.everything}.
+                </p>
+              )}
+              {!agentReading.search.available && (
+                <p
+                  data-testid="channel-search-unavailable"
+                  className="text-sm text-muted-foreground"
+                >
+                  {agentReading.search.note}
+                </p>
+              )}
+            </>
+          ) : (
+            <div data-testid="channel-read-unavailable" className="space-y-1 text-sm">
+              <p className="font-medium">Agent reading is not available</p>
+              <p className="text-muted-foreground">{agentReading.read.note}</p>
+            </div>
           )}
           <details>
             <summary className="min-h-11 cursor-pointer py-3 text-sm">
