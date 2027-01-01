@@ -2181,24 +2181,36 @@ function useChatStore(desktopViewport: boolean) {
       setResponding(true);
       const outcome = await steerInput(key, input, requestId, retry);
       setResponding(false);
+      const entry: QueuedMessage = {
+        id: requestId,
+        role: "user",
+        content: input.trim(),
+        timestamp: Date.now(),
+        steer: true,
+      };
+      const place = (queued: QueuedMessage[]) => {
+        const index = queued.map((item) => earlier.has(item.id)).lastIndexOf(true) + 1;
+        return [...queued.slice(0, index), entry, ...queued.slice(index)];
+      };
+      const overtaken =
+        outcome === "failed" && !!find(key)?.queued.some((item) => !earlier.has(item.id));
       if (
-        (outcome === "steered" || outcome === "unavailable") &&
+        (outcome === "steered" || outcome === "unavailable" || overtaken) &&
         steeringRequest.current?.requestId === requestId
       )
         steeringRequest.current = null;
       if (outcome === "unavailable") {
-        const entry: QueuedMessage = {
-          id: requestId,
-          role: "user",
-          content: input.trim(),
-          timestamp: Date.now(),
-          steer: true,
-        };
-        refusedSteer(key, requestId, (queued) => {
-          const index = queued.map((item) => earlier.has(item.id)).lastIndexOf(true) + 1;
-          return [...queued.slice(0, index), entry, ...queued.slice(index)];
-        });
+        refusedSteer(key, requestId, place);
         update(key, (tab) => (tab.stopRequested ? {} : { queuePaused: false, error: null }));
+        return "queued";
+      }
+      if (overtaken) {
+        update(key, (tab) => ({
+          steering: undefined,
+          queuePaused: true,
+          steerDoubt: requestId,
+          queued: place(tab.queued),
+        }));
         return "queued";
       }
       update(key, (tab) => ({
