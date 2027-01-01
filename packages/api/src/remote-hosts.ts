@@ -1,5 +1,6 @@
 import { loadConfig, type RemoteHost } from "@orcai/core/config";
 import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { refusePassOn } from "./peers/access.js";
 
 export function findRemoteHost(id: string): RemoteHost {
   const host = loadConfig().remote_hosts.find((item) => item.id === id);
@@ -20,6 +21,7 @@ export async function remoteFetch(
   init: RequestInit = {},
   timeoutMs = 10_000,
 ): Promise<Response> {
+  refusePassOn();
   try {
     return await fetch(`${host.url}/api${path}`, {
       ...init,

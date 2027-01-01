@@ -398,23 +398,27 @@ function closeTunnel(alias: string): void {
 }
 
 function killOrphanTunnel(alias: string): void {
-  const file = tunnelPidFile(alias);
-  if (tunnels.has(alias) || !existsSync(file)) return;
+  if (!tunnels.has(alias)) killLeftoverSsh(tunnelPidFile(alias));
+}
+
+/** Stops the ssh process a killed daemon left behind, if that process ID is still an ssh. */
+export function killLeftoverSsh(file: string): void {
+  if (!existsSync(file)) return;
   const pid = Number(readFileSync(file, "utf8").trim());
   try {
     unlinkSync(file);
   } catch {}
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
-  const list = Bun.spawnSync(["tasklist", "/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], {
-    stdout: "pipe",
-    stderr: "ignore",
-    windowsHide: true,
-    timeout: 5_000,
-  });
-  if (!/^"ssh(\.exe)?"/i.test(list.stdout.toString().trim())) return;
+  const list = Bun.spawnSync(
+    process.platform === "win32"
+      ? ["tasklist", "/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]
+      : ["ps", "-p", String(pid), "-o", "comm="],
+    { stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 5_000 },
+  );
+  if (!/^"?(\S*\/)?ssh(\.exe)?("|$)/i.test(list.stdout.toString().trim())) return;
   try {
     process.kill(pid);
-    logger.info("Stopped SSH tunnel left by a previous orc", { alias, pid });
+    logger.info("Stopped SSH connection left by a previous orc", { pid });
   } catch {}
 }
 

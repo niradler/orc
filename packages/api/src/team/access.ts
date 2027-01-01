@@ -21,6 +21,7 @@ import { getSqlite } from "@orcai/db/client";
 import { sign, verify } from "hono/jwt";
 import { z } from "zod";
 import { secretMatches } from "../lib/access-tokens.js";
+import { refusePassOn } from "../peers/access.js";
 import { requireProfile } from "../sessions/agent-definitions.js";
 import { assistantDefinition } from "../sessions/assistant.js";
 
@@ -338,6 +339,7 @@ export function grants(caller: Caller) {
     .map((g) => ({ ...g, revision: row("grant", grantId(g))?.credential }));
 }
 export async function outgoing(name: string) {
+  refusePassOn();
   requireAuth();
   const s = settings();
   const c = s.connections.find((candidate) => candidate.name === name);

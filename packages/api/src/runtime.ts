@@ -35,6 +35,7 @@ import {
 } from "./mcp-bridge.js";
 import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
+import { startPeerLinks } from "./peers/links.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
@@ -193,6 +194,7 @@ const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
 const stopMonitorScheduler = await startMonitorScheduler();
 const stopGithubIssueSync = startGithubIssueSync();
+const stopPeerLinks = startPeerLinks();
 
 const stopNotificationMaintenance = startNotificationMaintenance();
 const stopFlowSupervisor = startFlowSupervisor();
@@ -272,6 +274,7 @@ async function shutdown(signal: string, exitCode = 0) {
 
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
+  stopPeerLinks();
   await stopGithubIssueSync();
   await (await channels)();
   shutdownTerminals();

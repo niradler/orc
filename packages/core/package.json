@@ -115,6 +115,7 @@
     "./agent-run": "./src/agent-run.ts",
     "./installation": "./src/installation.ts",
     "./team": "./src/team.ts",
+    "./peers": "./src/peers.ts",
     "./home": "./src/home.ts"
   },
   "scripts": {
