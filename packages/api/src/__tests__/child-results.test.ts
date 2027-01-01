@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { hostname } from "node:os";
 import { type ChatThread, parseChatThread } from "@orcai/core/chat";
-import type { SessionMessage } from "@orcai/core/session-messages";
+import { SESSION_MESSAGE_HOURLY_LIMIT, type SessionMessage } from "@orcai/core/session-messages";
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
 import { SessionMessageStore } from "@orcai/db/session-messages";
@@ -9,9 +9,11 @@ import { reconcileChatTurnLeases } from "../chat-recovery.js";
 import {
   continuesPrivateWork,
   loadHeldResults,
+  recordNativeOutcome,
   releaseHeldResults,
   saveChildOutcome,
 } from "../sessions/child-results.js";
+import { activeTurns, chatControl, turnKey } from "../sessions/turns.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
 beforeAll(() => {
@@ -206,25 +208,195 @@ test("a failed save leaves no note behind", () => {
   expect(notesFor(parent.id)).toEqual([]);
 });
 
-test("a result waits for the child's own children", () => {
+function spawnedBy(parent: ChatThread): Record<string, unknown> {
+  return { spawnedBy: { sessionId: parent.id, label: parent.title, at: 1 } };
+}
+
+function sessionSender(
+  chat: ChatThread,
+): Parameters<SessionMessageStore["spawnRequest"]>[0]["parent"] {
+  return {
+    kind: "session",
+    session_id: chat.id,
+    native_id: chat.runtimeId ?? null,
+    backend: chat.backend,
+    label: chat.title,
+  };
+}
+
+function seedGrandchild(child: ChatThread, extra: Record<string, unknown> = {}): ChatThread {
+  const grandchild = buildChat("claude", { ...spawnedBy(child), ...extra });
+  new ChatStore(getSqlite()).save(grandchild);
+  return grandchild;
+}
+
+function heldBy(chatId: string): ChatThread["heldResult"] {
+  return new ChatStore(getSqlite()).get(chatId)?.heldResult;
+}
+
+test("a result waits for a grandchild's held result, then for its undelivered note", () => {
   const { parent, child } = seedFamily("claude", "codex");
-  const chats = new ChatStore(getSqlite());
-  const grandchild = buildChat("claude", {
-    spawnedBy: { sessionId: child.id, label: child.title, at: 1 },
-    heldResult: { eventId: "grandchild", requestIds: [], human: false },
+  const mails = new SessionMessageStore(getSqlite());
+  const grandchild = seedGrandchild(child);
+  const request = mails.spawnRequest({
+    target: { id: grandchild.id, backend: "claude", runtimeId: grandchild.runtimeId },
+    parent: sessionSender(child),
+    body: "find a part of the answer",
   });
-  chats.save(grandchild);
+  new ChatStore(getSqlite()).save({
+    ...grandchild,
+    heldResult: { eventId: "grandchild", requestIds: [request.id], human: false },
+    turn: parseChatThread({
+      ...grandchild,
+      turn: finishedTurn({
+        origin: "spawn",
+        backgroundTasks: [{ kind: "shell", id: "tests", label: "tests" }],
+      }),
+    }).turn,
+  });
   finish(child);
   releaseHeldResults();
+  releaseHeldResults();
   expect(notesFor(parent.id)).toEqual([]);
-  expect(chats.get(child.id)?.heldResult).toBeDefined();
 
-  chats.clearHeldResult(grandchild.id, "grandchild");
+  new ChatStore(getSqlite()).save({
+    ...grandchild,
+    heldResult: { eventId: "grandchild", requestIds: [request.id], human: false },
+  });
+  releaseHeldResults();
+  expect(heldBy(grandchild.id)).toBeUndefined();
+  expect(notesFor(child.id).filter((note) => note.state === "queued")).toHaveLength(1);
+  releaseHeldResults();
+  expect(notesFor(parent.id)).toEqual([]);
+
+  const note = mails.claimTarget(child.id);
+  mails.deliver(
+    note.map((message) => message.id),
+    "chat",
+  );
   releaseHeldResults();
   releaseHeldResults();
   expect(notesFor(parent.id)).toHaveLength(1);
   expect(notesFor(parent.id)[0]?.body).toContain("the answer");
-  expect(chats.get(child.id)?.heldResult).toBeUndefined();
+  expect(heldBy(child.id)).toBeUndefined();
+});
+
+test("a grandchild's held result whose request is gone does not block the child", () => {
+  const { parent, child } = seedFamily("claude", "codex");
+  const grandchild = seedGrandchild(child, {
+    heldResult: { eventId: "stale", requestIds: ["pruned-request"], human: false },
+  });
+  finish(child);
+  releaseHeldResults();
+  releaseHeldResults();
+  expect(heldBy(grandchild.id)).toBeUndefined();
+  expect(notesFor(parent.id)).toHaveLength(1);
+});
+
+test("a result waits for the child's background tasks", () => {
+  const { parent, child } = seedFamily("claude", "codex", {
+    turn: finishedTurn({
+      origin: "spawn",
+      backgroundTasks: [{ kind: "shell", id: "build", label: "build" }],
+    }),
+  });
+  finish(child);
+  releaseHeldResults();
+  expect(notesFor(parent.id)).toEqual([]);
+  expect(heldBy(child.id)).toBeDefined();
+
+  new ChatStore(getSqlite()).save({
+    ...child,
+    turn: parseChatThread({ ...child, turn: finishedTurn({ origin: "spawn" }) }).turn,
+  });
+  releaseHeldResults();
+  expect(notesFor(parent.id)).toHaveLength(1);
+});
+
+test("a result that could not be stored is kept and sent later", () => {
+  const { parent, child } = seedFamily("claude", "codex");
+  const enqueue = spyOn(SessionMessageStore.prototype, "enqueue").mockImplementationOnce(() => {
+    throw new Error("queue is full");
+  });
+  try {
+    finish(child);
+    expect(notesFor(parent.id)).toEqual([]);
+    expect(heldBy(child.id)).toBeDefined();
+    releaseHeldResults();
+    expect(notesFor(parent.id)).toHaveLength(1);
+  } finally {
+    enqueue.mockRestore();
+  }
+});
+
+test("a human turn leaves a waiting result alone", () => {
+  const { parent, child } = seedFamily("claude", "codex");
+  const held = { eventId: "first", requestIds: ["request"], human: false };
+  child.heldResult = held;
+  child.turn = parseChatThread({ ...child, turn: finishedTurn({ origin: "human" }) }).turn;
+  finish(child);
+  expect(heldBy(child.id)).toEqual(held);
+  expect(notesFor(parent.id)).toEqual([]);
+});
+
+test("a held result is not sent once its request was answered", () => {
+  const { parent, child, request } = seedFamily("claude", "codex");
+  const running = seedGrandchild(child);
+  const waiting = spyOn(chatControl(), "running").mockImplementation((id) => id === running.id);
+  try {
+    finish(child);
+    expect(heldBy(child.id)).toBeDefined();
+  } finally {
+    waiting.mockRestore();
+  }
+  new SessionMessageStore(getSqlite()).enqueue(
+    { session_id: parent.id, body: "explicit answer", mode: "queue", reply_to: request.id },
+    sessionSender(child),
+  );
+  releaseHeldResults();
+  expect(heldBy(child.id)).toBeUndefined();
+  expect(notesFor(parent.id).map((note) => note.body)).toEqual(["explicit answer"]);
+});
+
+test("child notes are not held back by the hourly message limit", () => {
+  const { parent, child } = seedFamily("claude", "codex");
+  for (let i = 0; i <= SESSION_MESSAGE_HOURLY_LIMIT; i++)
+    saveChildOutcome(child, { id: `failure-${i}`, outcome: "failed" }, () => {});
+  expect(notesFor(parent.id)).toHaveLength(SESSION_MESSAGE_HOURLY_LIMIT + 1);
+});
+
+test("a follow-up cut off by a restart is reported once the child finishes it", async () => {
+  const { parent, child } = seedFamily("claude", "codex");
+  finish(child);
+  const mails = new SessionMessageStore(getSqlite());
+  const { message } = mails.enqueue(
+    { session_id: child.id, body: "check again", mode: "queue" },
+    sessionSender(parent),
+  );
+  expect(mails.take(message.id)).toBe(true);
+  new ChatStore(getSqlite()).save(
+    parseChatThread({
+      ...child,
+      messages: [
+        ...child.messages,
+        {
+          id: crypto.randomUUID(),
+          role: "user",
+          content: "check again",
+          timestamp: 2,
+          deliveries: [{ id: message.id, kind: "relay", title: "parent", summary: "check" }],
+        },
+      ],
+    }),
+  );
+  mails.interruptInFlight();
+  expect(mails.get(message.id).state).toBe("interrupted");
+
+  const resumed = new ChatStore(getSqlite()).get(child.id);
+  if (!resumed) throw new Error("child chat is missing");
+  resumed.turn = parseChatThread({ ...child, turn: finishedTurn({ origin: "human" }) }).turn;
+  finish(resumed);
+  expect(notesFor(parent.id)).toHaveLength(2);
 });
 
 test("a held result is found again after a restart", () => {
@@ -239,4 +411,171 @@ test("a held result is found again after a restart", () => {
   loadHeldResults();
   releaseHeldResults();
   expect(notesFor(parent.id)).toHaveLength(1);
+});
+
+type NativeRow = Parameters<typeof recordNativeOutcome>[0] & { spawned_from_session_id: string };
+
+function insertNative(
+  id: string,
+  extra: { runtimeId?: string; spawnedFrom?: string; backend?: string } = {},
+): void {
+  getSqlite()
+    .query(
+      `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title, summary, spawned_from_session_id)
+       VALUES (?, '__live-sessions__', ?, 'direct', ?, 'idle', ?, 'terminal answer', ?)`,
+    )
+    .run(
+      id,
+      extra.backend ?? "claude",
+      extra.runtimeId ?? `runtime-${id}`,
+      id,
+      extra.spawnedFrom ?? null,
+    );
+}
+
+/** A parent and a child that both run in a terminal, with one request the child was given. */
+function seedNative(name: string): { parentId: string; row: NativeRow; requestId: string } {
+  const parentId = `${name}-parent`;
+  const id = `${name}-child`;
+  insertNative(parentId);
+  insertNative(id, { spawnedFrom: parentId });
+  const row = {
+    id,
+    backend: "claude",
+    runtime_session_id: `runtime-${id}`,
+    title: id,
+    summary: "terminal answer",
+    spawned_from_session_id: parentId,
+    notify: "all",
+  };
+  observe(row, "idle", "idle");
+  observe(row, "idle", "running");
+  const mails = new SessionMessageStore(getSqlite());
+  const { message } = mails.enqueue(
+    { session_id: id, body: "find the answer", mode: "queue" },
+    { kind: "session", session_id: parentId, backend: "claude", label: "parent" },
+  );
+  mails.deliver(
+    mails.claim("claude", row.runtime_session_id).map((entry) => entry.id),
+    "hook",
+  );
+  return { parentId, row, requestId: message.id };
+}
+
+function observe(row: NativeRow, previous: string, status: string): void {
+  recordNativeOutcome(row, { previous, status, waiting: false, wasWaiting: false });
+}
+
+test("a terminal child that also runs as a chat is reported only by its chat", () => {
+  const { parentId, row } = seedNative("double");
+  const key = turnKey(null, "claude", row.runtime_session_id ?? "");
+  activeTurns.add(key);
+  try {
+    observe(row, "running", "idle");
+    expect(notesFor(parentId)).toEqual([]);
+  } finally {
+    activeTurns.delete(key);
+  }
+  const chat = buildChat("claude", { runtimeId: row.runtime_session_id });
+  new ChatStore(getSqlite()).save(chat);
+  activeTurns.add(chat.id);
+  try {
+    observe(row, "running", "idle");
+    expect(notesFor(parentId)).toEqual([]);
+  } finally {
+    activeTurns.delete(chat.id);
+  }
+  observe(row, "running", "idle");
+  expect(notesFor(parentId)).toHaveLength(1);
+});
+
+test("a terminal child's held result is saved with its request", () => {
+  const { parentId, row, requestId } = seedNative("saved");
+  const grandchild = buildChat("claude", {
+    spawnedBy: { sessionId: row.id, label: row.id, at: 1 },
+  });
+  new ChatStore(getSqlite()).save(grandchild);
+  const running = spyOn(chatControl(), "running").mockImplementation((id) => id === grandchild.id);
+  try {
+    observe(row, "running", "idle");
+  } finally {
+    running.mockRestore();
+  }
+  const mails = new SessionMessageStore(getSqlite());
+  const saved = () => mails.heldResults().filter((held) => held.childId === row.id);
+  expect(notesFor(parentId)).toEqual([]);
+  expect(saved()).toMatchObject([{ requestIds: [requestId] }]);
+
+  releaseHeldResults();
+  expect(saved()).toEqual([]);
+  expect(notesFor(parentId)).toHaveLength(1);
+  expect(notesFor(parentId)[0]?.body).toContain("terminal answer");
+});
+
+test.each([
+  ["unchanged", "terminal answer", true],
+  ["changed while ORC was down", "typed by a person", false],
+])("a terminal result held before a restart is sent when its text is %s", (name, text, shared) => {
+  const { parentId, row, requestId } = seedNative(`restart-${name}`);
+  const mails = new SessionMessageStore(getSqlite());
+  mails.holdResult([requestId], {
+    childId: row.id,
+    eventId: "finished:1",
+    reply: new Bun.CryptoHasher("sha256").update("terminal answer").digest("hex"),
+  });
+  getSqlite().query("UPDATE gateway_sessions SET summary = ? WHERE id = ?").run(text, row.id);
+  releaseHeldResults();
+  expect(notesFor(parentId)).toEqual([]);
+
+  loadHeldResults();
+  releaseHeldResults();
+  releaseHeldResults();
+  expect(notesFor(parentId)).toHaveLength(1);
+  expect(notesFor(parentId)[0]?.body.includes(text)).toBe(shared);
+  expect(mails.heldResults().some((held) => held.childId === row.id)).toBe(false);
+});
+
+test("a terminal result that could not be stored is kept and sent later", () => {
+  const { parentId, row } = seedNative("unsent");
+  const enqueue = spyOn(SessionMessageStore.prototype, "enqueue").mockImplementationOnce(() => {
+    throw new Error("queue is full");
+  });
+  try {
+    observe(row, "running", "idle");
+    expect(notesFor(parentId)).toEqual([]);
+    releaseHeldResults();
+    expect(notesFor(parentId)).toHaveLength(1);
+  } finally {
+    enqueue.mockRestore();
+  }
+});
+
+test("a terminal held result is not sent once its request was answered", () => {
+  const { parentId, row, requestId } = seedNative("answered");
+  const mails = new SessionMessageStore(getSqlite());
+  mails.holdResult([requestId], { childId: row.id, eventId: "finished:1", reply: null });
+  loadHeldResults();
+  mails.enqueue(
+    { session_id: parentId, body: "explicit answer", reply_to: requestId },
+    mails.resolveSender(row.id),
+  );
+  releaseHeldResults();
+  expect(notesFor(parentId).map((note) => note.body)).toEqual(["explicit answer"]);
+  expect(mails.heldResults().some((held) => held.childId === row.id)).toBe(false);
+});
+
+test("a parent id that matches several sessions ends neither the watcher's pass nor a turn", () => {
+  insertNative("twin-a", { runtimeId: "twin" });
+  insertNative("twin-b", { runtimeId: "twin", backend: "codex" });
+  const row = { id: "twin-child", backend: "claude", runtime_session_id: "twin-child-runtime" };
+  insertNative(row.id, { runtimeId: row.runtime_session_id, spawnedFrom: "twin" });
+  const native = { ...row, title: "twin child", spawned_from_session_id: "twin" };
+  expect(() => observe(native, "running", "idle")).not.toThrow();
+
+  const child = buildChat("claude", {
+    spawnedBy: { sessionId: "twin", label: "twin", at: 1 },
+    turn: finishedTurn({ origin: "spawn", originSessionId: "twin" }),
+  });
+  finish(child);
+  expect(new ChatStore(getSqlite()).get(child.id)).not.toBeNull();
 });

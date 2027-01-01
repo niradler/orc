@@ -541,7 +541,7 @@ export const session_result_reservations = sqliteTable(
   {
     request_id: text("request_id").primaryKey(),
     message_id: text("message_id").notNull(),
-    kind: text("kind", { enum: ["reply", "fallback"] }).notNull(),
+    kind: text("kind", { enum: ["reply", "fallback", "held"] }).notNull(),
     superseded_message_id: text("superseded_message_id"),
     created_at: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },

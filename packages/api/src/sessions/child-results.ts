@@ -32,9 +32,17 @@ type ChildEvent = {
   outcome: SessionNoticeOutcome;
 };
 
-/** Children whose finished result waits for their own children; reloaded from the chats at boot. */
+type HeldNativeResult = {
+  child: ChildSession;
+  event: ChildEvent;
+  requestIds: string[];
+  reply: string;
+  human: boolean;
+};
+
+/** Children whose finished result waits for their own children; reloaded from the database at boot. */
 const heldChats = new Set<string>();
-const heldNative = new Map<string, () => void>();
+const heldNative = new Map<string, HeldNativeResult>();
 
 function openRequests(
   db: Database,
@@ -50,19 +58,20 @@ function openRequests(
   });
 }
 
-function hasUnfinishedChildren(db: Database, child: ChildSession): boolean {
+function hasUnfinishedChildren(
+  db: Database,
+  child: Pick<ChildSession, "id" | "nativeId">,
+): boolean {
   const { working, waiting } = childWorkCounts(child.id);
   if (working || waiting) return true;
-  const children = new ChatStore(db).children(
-    [child.id, child.nativeId].filter((id): id is string => !!id),
-  );
-  return (
-    children.some((grandchild) => !!grandchild.heldResult) ||
-    new SessionMessageStore(db).hasPendingFrom(
-      child.id,
-      children.map((grandchild) => grandchild.id),
-    )
-  );
+  const chats = new ChatStore(db);
+  const childIds = chats
+    .childSpawns([child.id, child.nativeId].filter((id): id is string => !!id))
+    .map((grandchild) => grandchild.id);
+  const held = chats.heldResults(childIds);
+  // A held result can outlive its request, and only the release loop clears it.
+  for (const grandchild of held) heldChats.add(grandchild.id);
+  return held.length > 0 || new SessionMessageStore(db).hasPendingFrom(child.id, childIds);
 }
 
 function sendNotice(
@@ -263,7 +272,12 @@ export function saveChildOutcome(
 function releaseHeldChat(threadId: string): boolean {
   const db = getSqlite();
   const chats = new ChatStore(db);
-  const thread = chats.get(threadId);
+  const [waiting] = chats.heldResults([threadId]);
+  if (waiting) {
+    if (chatControl().running(threadId)) return false;
+    if (hasUnfinishedChildren(db, { id: threadId, nativeId: waiting.runtimeId })) return false;
+  }
+  const thread = waiting ? chats.get(threadId) : null;
   const held = thread?.heldResult;
   if (!thread || !held || !thread.spawnedBy) {
     heldChats.delete(threadId);
@@ -271,10 +285,8 @@ function releaseHeldChat(threadId: string): boolean {
   }
   const inBackground =
     thread.turn?.status !== "interrupted" && !!thread.turn?.backgroundTasks?.length;
-  if (chatControl().running(threadId) || inBackground || thread.supervision?.status === "waiting")
-    return false;
+  if (inBackground || thread.supervision?.status === "waiting") return false;
   const child = chatChild(thread, thread.spawnedBy.sessionId);
-  if (hasUnfinishedChildren(db, child)) return false;
   const open = new Set(openRequests(db, child, held.requestIds));
   const requestIds = held.requestIds.filter((id) => open.has(id));
   const source = thread.messages.find((message) => message.id === held.messageId);
@@ -312,14 +324,89 @@ export function releaseHeldResults(): void {
       });
     }
   }
-  for (const release of [...heldNative.values()]) release();
+  for (const result of [...heldNative.values()]) {
+    try {
+      released = releaseHeldNative(result) || released;
+    } catch (error) {
+      warnUnsent(result.child, error);
+    }
+  }
   if (released) changes.publish("session-messages");
 }
 
 export function loadHeldResults(): void {
   const db = getSqlite();
-  const children = new SessionMessageStore(db).unansweredTargets();
-  for (const id of new ChatStore(db).heldResultIds(children)) heldChats.add(id);
+  const mails = new SessionMessageStore(db);
+  for (const { id } of new ChatStore(db).heldResults(mails.unansweredTargets())) heldChats.add(id);
+  for (const held of mails.heldResults()) {
+    const row = db
+      .query<NativeChildRow & { status: string }, [string]>(
+        `SELECT id, backend, runtime_session_id, title, summary, spawned_from_session_id, notify, status
+         FROM gateway_sessions WHERE id = ?`,
+      )
+      .get(held.childId);
+    const child = row && nativeChild(row);
+    if (!child || row.notify === "none" || row.status === "running") {
+      mails.dropHeldResult(held.childId);
+      continue;
+    }
+    const reply = row.summary ?? "";
+    heldNative.set(child.id, {
+      child,
+      event: { id: held.eventId, outcome: "finished" },
+      requestIds: held.requestIds,
+      reply,
+      // Text written while ORC was down may come from a turn the parent did not start.
+      human: held.reply !== replyKey(reply),
+    });
+  }
+}
+
+function replyKey(reply: string): string {
+  return new Bun.CryptoHasher("sha256").update(reply).digest("hex");
+}
+
+function nativeChild(row: NativeChildRow): ChildSession | null {
+  if (!row.spawned_from_session_id) return null;
+  return {
+    id: row.id,
+    nativeId: row.runtime_session_id,
+    backend: row.backend,
+    title: row.title ?? row.id,
+    parentId: row.spawned_from_session_id,
+  };
+}
+
+function holdNative(db: Database, result: HeldNativeResult): void {
+  heldNative.set(result.child.id, result);
+  new SessionMessageStore(db).holdResult(result.requestIds, {
+    childId: result.child.id,
+    eventId: result.event.id,
+    reply: result.human ? null : replyKey(result.reply),
+  });
+}
+
+function dropHeldNative(db: Database, childId: string): void {
+  if (heldNative.delete(childId)) new SessionMessageStore(db).dropHeldResult(childId);
+}
+
+function releaseHeldNative(result: HeldNativeResult): boolean {
+  const db = getSqlite();
+  const { child, event, reply, human } = result;
+  if (hasUnfinishedChildren(db, child)) return false;
+  const open = new Set(openRequests(db, child));
+  const requestIds = result.requestIds.filter((id) => open.has(id));
+  db.transaction(() => {
+    try {
+      if (requestIds.length) sendNotice(db, child, event, { requestIds, reply, human });
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
+      warnUnsent(child, error);
+    }
+    new SessionMessageStore(db).dropHeldResult(child.id);
+  }).immediate();
+  heldNative.delete(child.id);
+  return requestIds.length > 0;
 }
 
 type NativeChildRow = {
@@ -365,50 +452,56 @@ function runsAsChat(row: NativeChildRow): boolean {
   );
 }
 
-/** The same rule for a child that runs in a terminal, from the session watcher's status changes. */
+/**
+ * The same rule for a child that runs in a terminal, from the session watcher's status changes.
+ * Never throws: one child's problem must not end the watcher's pass or undo its status write.
+ */
 export function recordNativeOutcome(row: NativeChildRow, transition: NativeTransition): void {
-  const turnStart = observeNativeTurn(row.id, transition);
-  if (transition.status === "running") heldNative.delete(row.id);
-  const parentId = row.spawned_from_session_id;
-  if (!parentId || row.notify === "none") return;
-  const outcome = nativeOutcome(transition);
-  if (!outcome || runsAsChat(row)) return;
+  try {
+    const turnStart = observeNativeTurn(row.id, transition);
+    if (transition.status === "running") dropHeldNative(getSqlite(), row.id);
+    reportNativeOutcome(row, nativeOutcome(transition), turnStart);
+  } catch (error) {
+    logger.warn("Could not report a terminal child session", {
+      child: row.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+function reportNativeOutcome(
+  row: NativeChildRow,
+  outcome: SessionNoticeOutcome | null,
+  turnStart: number | null,
+): void {
+  const child = nativeChild(row);
+  if (!child || !outcome || row.notify === "none" || runsAsChat(row)) return;
   const db = getSqlite();
   const mails = new SessionMessageStore(db);
-  const child: ChildSession = {
-    id: row.id,
-    nativeId: row.runtime_session_id,
-    backend: row.backend,
-    title: row.title ?? row.id,
-    parentId,
-  };
   const requestIds = openRequests(db, child);
   if (!requestIds.length) return;
   const inputs =
     turnStart === null
       ? []
       : mails.deliveredRequests({ sessionId: row.id, nativeId: child.nativeId, since: turnStart });
-  // Text typed in a terminal is not recorded, so share a reply only when ORC started the turn.
-  const human = !inputs.length || inputs.some((input) => !isFamilyInput(row.id, input));
-  const event: ChildEvent = {
-    id: `${outcome}:${turnStart ?? requestIds.at(-1)}`,
-    outcome,
+  const result: HeldNativeResult = {
+    child,
+    event: { id: `${outcome}:${turnStart ?? requestIds.at(-1)}`, outcome },
+    requestIds,
+    reply: row.summary ?? "",
+    // Text typed in a terminal is not recorded, so share a reply only when ORC started the turn.
+    human: !inputs.length || inputs.some((input) => !isFamilyInput(row.id, input)),
   };
-  const send = (): void => {
-    if (outcome === "finished" && hasUnfinishedChildren(db, child)) {
-      heldNative.set(child.id, send);
-      return;
-    }
-    heldNative.delete(child.id);
-    try {
-      const open = new Set(openRequests(db, child));
-      const stillOpen = requestIds.filter((id) => open.has(id));
-      if (!stillOpen.length) return;
-      sendNotice(db, child, event, { requestIds: stillOpen, reply: row.summary ?? "", human });
-      changes.publish("session-messages");
-    } catch (error) {
-      warnUnsent(child, error);
-    }
-  };
-  send();
+  const finished = outcome === "finished";
+  if (finished && hasUnfinishedChildren(db, child)) {
+    holdNative(db, result);
+    return;
+  }
+  try {
+    sendNotice(db, child, result.event, result);
+    changes.publish("session-messages");
+  } catch (error) {
+    warnUnsent(child, error);
+    if (finished && !(error instanceof NotFoundError)) holdNative(db, result);
+  }
 }
