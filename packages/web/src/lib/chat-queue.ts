@@ -12,6 +12,7 @@ const snapshot = z.object({
       role: z.literal("user"),
       content: z.string().trim().min(1),
       timestamp: z.number(),
+      steer: z.boolean().optional(),
       files: z
         .array(z.instanceof(File))
         .max(UPLOAD_MAX_FILES)
@@ -20,10 +21,13 @@ const snapshot = z.object({
   ),
 });
 
+/** `steer` marks a message meant for the running turn; without it, it waits for the turn to end. */
+export type QueuedMessage = ChatMessage & { steer?: boolean | undefined };
+
 export type PendingQueue = {
-  queued: ChatMessage[];
+  queued: QueuedMessage[];
   queuedFiles: Record<string, File[]>;
-  sendingQueued?: ChatMessage | undefined;
+  sendingQueued?: QueuedMessage | undefined;
   queueRevision?: string | undefined;
   queueWrite?: Promise<boolean | "memory">;
   queueWarning?: string | undefined;
@@ -104,7 +108,7 @@ export async function readQueue(
   if (!raw || scope !== queueScope()) return;
   const { revision, entries } = snapshot.parse(raw);
   const seen = new Set(history.map((m) => m.id));
-  const queued: ChatMessage[] = [];
+  const queued: QueuedMessage[] = [];
   const queuedFiles: Record<string, File[]> = {};
   for (const { files, ...message } of entries) {
     if (seen.has(message.id)) continue;

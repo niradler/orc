@@ -27,6 +27,7 @@ import { withOrcContext } from "@orcai/core/chat-context";
 import { loadConfig } from "@orcai/core/config";
 import { ConflictError, ValidationError } from "@orcai/core/errors";
 import { execHostFor, hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
 import { upgradeJobAction } from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import type { SessionFile } from "@orcai/core/session-file-types";
@@ -34,6 +35,7 @@ import { storeSessionFiles, uploadPrompt } from "@orcai/core/session-files";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { executeJob } from "@orcai/runner/executor";
+import { hasRetry, waitForFinalAttempt } from "@orcai/runner/job-retry";
 import {
   channelControls,
   channelDirectCommand,
@@ -286,33 +288,81 @@ export async function startChannelRuntime(
     if (result.status !== "accepted")
       throw new ConflictError(result.error ?? "Channel delivery not confirmed");
   };
+  const checkJobAccess = (
+    jobId: string,
+    message: ChannelInbound,
+    target: ChannelTarget,
+  ): { name: string; refusal: string | null } => {
+    const job = getSqlite()
+      .query<{ name: string; enabled: number; action: string | null }, [string]>(
+        "SELECT name,enabled,action FROM jobs WHERE id=?",
+      )
+      .get(jobId);
+    if (!job) throw new ValidationError("The job for this route no longer exists");
+    if (!job.enabled) return { name: job.name, refusal: `${job.name} is disabled.` };
+    const action = job.action ? upgradeJobAction(JSON.parse(job.action)) : null;
+    const needsNamedSender =
+      action?.type === "agent" &&
+      (action.permissions === "auto" || action.permissions === "accept_edits");
+    return {
+      name: job.name,
+      refusal:
+        needsNamedSender && !isNamedSender(target, message)
+          ? `${job.name} only runs for named senders.`
+          : null,
+    };
+  };
+  const replyWithRun = async (
+    runId: string,
+    jobName: string,
+    message: ChannelInbound,
+    target: ChannelTarget,
+  ) => {
+    const run = getSqlite()
+      .query<{ status: string; stdout: string | null; error_msg: string | null }, [string]>(
+        "SELECT status,stdout,error_msg FROM job_runs WHERE id=?",
+      )
+      .get(runId);
+    const output = run?.stdout?.trim();
+    await reply(
+      message,
+      target,
+      run?.status === "success" && output
+        ? output.slice(-30000)
+        : `${jobName}: ${run?.status ?? "unknown"}${run?.error_msg ? ` — ${run.error_msg.slice(0, 500)}` : ""} (run ${runId})`,
+      run?.status === "success" && output ? "markdown" : "plain",
+    );
+  };
   const runJob = async (
     route: ChannelRoute & { action: { type: "job" } },
     message: ChannelInbound,
     target: ChannelTarget,
   ) => {
-    const job = getSqlite()
-      .query<{ name: string; enabled: number; action: string | null }, [string]>(
-        "SELECT name,enabled,action FROM jobs WHERE id=?",
+    const jobId = route.action.job_id;
+    const { name, refusal } = checkJobAccess(jobId, message, target);
+    if (refusal) {
+      await reply(message, target, refusal, "plain");
+      return;
+    }
+    const { revision } = service.connection(message.connection);
+    const retryRefusal = () => {
+      const current = service.connections().find(({ id }) => id === message.connection);
+      if (!current?.enabled || current.revision !== revision)
+        return "the channel was changed or disabled";
+      return checkJobAccess(jobId, message, target).refusal;
+    };
+    const firstRunId = ulid();
+    const triggerBy = `channel:${message.connection}`;
+    getSqlite()
+      .query(
+        "INSERT INTO job_runs(id,job_id,status,trigger_by,created_at) VALUES(?,?,'pending',?,unixepoch())",
       )
-      .get(route.action.job_id);
-    if (!job) throw new ValidationError("The job for this route no longer exists");
-    if (!job.enabled) {
-      await reply(message, target, `${job.name} is disabled.`, "plain");
-      return;
-    }
-    const action = job.action ? upgradeJobAction(JSON.parse(job.action)) : null;
-    if (
-      !isNamedSender(target, message) &&
-      action?.type === "agent" &&
-      (action.permissions === "auto" || action.permissions === "accept_edits")
-    ) {
-      await reply(message, target, `${job.name} only runs for named senders.`, "plain");
-      return;
-    }
-    const runId = await executeJob({
-      jobId: route.action.job_id,
-      triggerBy: `channel:${message.connection}`,
+      .run(firstRunId, jobId, triggerBy);
+    const firstError = await executeJob({
+      jobId,
+      runId: firstRunId,
+      triggerBy,
+      retryRefusal,
       input: {
         stdin: message.text,
         env: {
@@ -325,21 +375,18 @@ export async function startChannelRuntime(
           ORC_CHANNEL_ROUTE: route.id,
         },
       },
-    });
-    const run = getSqlite()
-      .query<{ status: string; stdout: string | null; error_msg: string | null }, [string]>(
-        "SELECT status,stdout,error_msg FROM job_runs WHERE id=?",
-      )
-      .get(runId);
-    const output = run?.stdout?.trim();
-    await reply(
-      message,
-      target,
-      run?.status === "success" && output
-        ? output.slice(-30000)
-        : `${job.name}: ${run?.status ?? "unknown"}${run?.error_msg ? ` — ${run.error_msg.slice(0, 500)}` : ""} (run ${runId})`,
-      run?.status === "success" && output ? "markdown" : "plain",
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
     );
+    if (hasRetry(firstRunId)) {
+      void waitForFinalAttempt(firstRunId, () => stopping)
+        .then((runId) => (stopping ? undefined : replyWithRun(runId, name, message, target)))
+        .catch((error) => logger.error("Could not send the job result to the channel", error));
+      return;
+    }
+    if (firstError) throw firstError;
+    await replyWithRun(firstRunId, name, message, target);
   };
   const dispatch: NonNullable<ChannelService["handler"]> = async (route, inbound, target) => {
     if (stopping || route.action.type === "ignore") return;

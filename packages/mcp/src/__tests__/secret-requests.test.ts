@@ -105,8 +105,8 @@ test("human_request_get claims secret once with secret:true and returns consumed
 
   const acked = JSON.parse(
     await executeTool(
-      "human_request_acknowledge",
-      { id: created.id, version: firstRead.version },
+      "human_request_update",
+      { action: "acknowledge", id: created.id, version: firstRead.version },
       options,
     ),
   );

@@ -164,6 +164,30 @@ describe("MCP code mode", () => {
     });
   });
 
+  test("should refuse merged uses that scripts may not run", async () => {
+    await withClient(async (client) => {
+      const result = await execute(
+        client,
+        `return await tools.allSettled([
+          { name: "memory_update", args: { id: "m", revert: { change_id: "c" } } },
+          { name: "flow_list", args: { catalog: "templates" } },
+          { name: "flow_status", args: { run_id: "r" } },
+          { name: "flow_status", args: { saved_runs: true } },
+        ]);`,
+      );
+      const { result: calls } = result.structuredContent as { result: unknown[] };
+      expect(calls).toHaveLength(4);
+      for (const call of calls)
+        expect(call).toMatchObject({
+          ok: false,
+          error: {
+            code: "FORBIDDEN",
+            message: expect.stringContaining("with these arguments is not callable"),
+          },
+        });
+    });
+  });
+
   test("should reject unknown describe names with catalog-only hints", async () => {
     await withClient(async (client) => {
       const result = await execute(

@@ -28,6 +28,7 @@ import { HumanRequestStore } from "@orcai/db/human-requests";
 import { GLOBAL_MEMORY, MemoryStore } from "@orcai/db/memories";
 import { RuleStore } from "@orcai/db/rules";
 import { SessionMessageStore } from "@orcai/db/session-messages";
+import { closeKnowledgeService } from "@orcai/knowledge";
 import { provisionAgents } from "../routes/agent-instances";
 import {
   currentAssistant,
@@ -49,9 +50,12 @@ import {
   handoffTrigger,
 } from "../sessions/assistant";
 import {
+  ASSISTANT_PROFILE_TEMPLATE,
   ASSISTANT_TOOL_GUIDANCE,
+  assistantProfileHash,
   LEGACY_TOOL_GUIDANCE,
   PREVIOUS_ASSISTANT_PROFILE,
+  SHIPPED_ASSISTANT_HASHES,
 } from "../sessions/builtin-assistant";
 import { sendToSession } from "../sessions/control";
 import { ensureCoordinatorSession } from "../sessions/coordinator";
@@ -203,10 +207,10 @@ test("a restricted job's ORC connection reaches only its read and report tools",
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
   expect(names).toContain("memory_list");
   expect(names).toContain("audit_list");
-  expect(names).not.toContain("job_create");
+  expect(names).not.toContain("job_save");
   for (const [name, args] of [
     ["monitor_create", { type: "command", timeout_secs: 10, command: "id", cwd: "/tmp" }],
-    ["job_create", { name: "x", trigger_type: "manual", action: { type: "agent", prompt: "x" } }],
+    ["job_save", { name: "x", trigger_type: "manual", action: { type: "agent", prompt: "x" } }],
     ["session_start", { prompt: "x" }],
     ["session_send", { session_id: "assistant", mode: "queue", body: "go" }],
     [
@@ -217,12 +221,43 @@ test("a restricted job's ORC connection reaches only its read and report tools",
       },
     ],
     ["kb_document", { action: "delete", kb: "k", document_id: "d" }],
+    [
+      "kb_document",
+      { action: "move", source_kb_id: "a", destination_kb_id: "b", document_ids: ["d"] },
+    ],
+    ["kb_write", { kb_id: "k", url: "https://example.com" }],
+    ["kb_search", { query: "q", token_budget: 1000 }],
+    ["kb_list", { kb_id: "k" }],
+    ["memory_update", { name: "m", revert: { change_id: "1", expected_change_id: "1" } }],
+    ["memory_read", { name: "m", history: true }],
+    ["skill_read", { name: "orc-sdlc", history: true }],
+    ["tool_invoke", { name: "kb_search", arguments: { query: "q", token_budget: 1000 } }],
   ] as const) {
     const result = await call(name, args);
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("is not available in this session");
   }
-  expect((await call("memory_list", {})).isError).not.toBe(true);
+  await req(app, "POST", "/projects", { name: "restricted" });
+  for (const [name, args] of [
+    ["memory_list", {}],
+    [
+      "memory_create",
+      { name: "kept", description: "kept", content: "kept", project: "restricted" },
+    ],
+    ["memory_read", { name: "kept", project: "restricted" }],
+    ["memory_update", { name: "kept", content: "changed", project: "restricted" }],
+    ["skill_read", { name: "orc-sdlc" }],
+    ["kb_list", {}],
+    ["kb_search", { query: "q" }],
+  ] as const) {
+    const result = await call(name, args);
+    expect([name, result.isError ?? false, result.isError ? result.content : null]).toEqual([
+      name,
+      false,
+      null,
+    ]);
+  }
+  await closeKnowledgeService();
 });
 
 test("handoff evidence ignores ids that only appear in ORC tool schemas", () => {
@@ -706,7 +741,7 @@ test("two instances of one package isolate state and wake authority across a dat
     (
       await mcp(session, "tools/call", {
         name: "tool_invoke",
-        arguments: { name: "task_link", arguments: { id: "t-north", ...args } },
+        arguments: { name: "task_update", arguments: { id: "t-north", link: args } },
       })
     ).result;
   const attach = { action: "add", target: { kind: "pad", id: privatePad.id } };
@@ -996,6 +1031,21 @@ test("Assistant native tools persist, change on the next turn and can all be blo
       LEGACY_TOOL_GUIDANCE,
     ).replaceAll("\n", "\r\n");
     try {
+      const shipped = readFileSync(
+        join(import.meta.dir, "fixtures", "assistant-0.1.92.agent.md"),
+        "utf8",
+      );
+      expect(shipped).toContain("flow_catalog");
+      writeFileSync(profile, shipped);
+      expect(assistantLaunch(true, thread.cwd).instructions).not.toContain("flow_catalog");
+      expect(readFileSync(profile, "utf8")).toBe(shipped);
+      writeFileSync(profile, `${shipped}Only coordinate work.`);
+      const edited = assistantLaunch(true, thread.cwd).instructions;
+      expect(edited).toContain("flow_catalog");
+      expect(edited).toContain("Only coordinate work.");
+      expect(SHIPPED_ASSISTANT_HASHES.at(-1)).toBe(
+        assistantProfileHash(ASSISTANT_PROFILE_TEMPLATE),
+      );
       writeFileSync(profile, PREVIOUS_ASSISTANT_PROFILE);
       expect(assistantLaunch(true, thread.cwd).instructions).toContain("## Track standing goals");
       writeFileSync(profile, legacy);

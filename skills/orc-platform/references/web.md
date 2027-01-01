@@ -115,13 +115,13 @@ tab, another conversation or a cached tool name does not enable browser access.
    `session_id` defaults to it. External HTTP clients can use
    `?preview_session=<id>&preview_client=<id>` (client optional). Unbound meta
    discovery accepts `session_id`/`client_id` in search/describe; unbound ordinary
-   listing hides previews. Discover `preview_clients` for that scope. A desktop must be
+   listing hides previews. Call `preview_status` for that scope. A desktop must be
    viewing that session. If multiple clients match, choose the intended returned
    `client_id`; never broadcast. No matching desktop is an unavailable capability,
    not a successful preview. Offer ordinary links or another available authorized
    interface when appropriate; do not start/install/change a desktop as a side effect.
-3. Use `preview_open_url({session_id,url,client_id?})` for HTTP/HTTPS or
-   `preview_open_file({session_id,path,client_id?})` for text/images. File paths are
+3. Use `preview_open({session_id,url,client_id?})` for HTTP/HTTPS or
+   `{session_id,path,client_id?}` for text/images. File paths are
    resolved within the trusted session working folder on its execution host;
    traversal, outside paths and escaping symlinks are denied. File opening does
    not read the editor back to the agent or edit/save files. Use existing file
@@ -133,7 +133,7 @@ tab, another conversation or a cached tool name does not enable browser access.
    Global and per-chat choices persist across app restart. Browser actions appear
    only when the matching desktop also reports an open guest page. Open tools can
    be available before the first page. Discovery and invocation both recheck leases.
-5. With control enabled, use `preview_browser_snapshot` for bounded visible text and
+5. With control enabled, use `preview_read` for bounded visible text and
    interactive controls/refs; scope with `selector` and `max_chars` (default 12,000,
    range 1,000–24,000). `preview_browser_act` takes `command` with
    `click`/`type` plus `selector` (and `text` for typing), `press` plus an allowed
@@ -145,7 +145,7 @@ tab, another conversation or a cached tool name does not enable browser access.
    Prefer condition waits and scoped snapshots over fixed sleeps/screenshots.
    After context compaction, rediscover, list tabs and snapshot the current page;
    do not paste browser output into startup context or infer state from old refs.
-   Navigate through `preview_open_url`, or click a link. `preview_browser_screenshot`
+   Navigate through `preview_open`, or click a link. `format:"screenshot"`
    captures the browser guest only and returns MCP image content. Browser guests
    have no ORC bridge/credentials; automation cannot inspect the ORC app/file editor,
    or edit files through browser evaluation. Explicit `upload` uses `selector` and
@@ -171,8 +171,8 @@ tab, another conversation or a cached tool name does not enable browser access.
    inspect tabs/dialog/download state before repeating an operation with side effects.
 6. Check delivery: `queued` is pending; `opened` acknowledges showing a URL/file,
    not successful site loading; `completed` is a browser command result. Poll
-   `preview_request_get({id})` for a queued open; a browser action still queued
-   after the 10-second wait is cancelled as failed. Failed/expired is not success. A
+   `preview_status({id})` for a queued open; a browser action queued
+   past 10 seconds is cancelled as failed. Failed/expired is not success. A
    delayed acknowledgment can follow execution: inspect the original request/page
    rather than issuing a new click/type request blindly. Results are ephemeral
    across daemon restarts and bounded queue retention. Queued/failed/expired sets

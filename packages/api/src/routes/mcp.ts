@@ -25,6 +25,28 @@ import { reassignSessions } from "./projects.js";
 const RESTRICTED_TOOLS =
   /^(context|search|project_list|skill_read|audit_list|tool_(search|describe|invoke)|memory_(list|read|create|update|delete)|kb_(list|read|search|write|document)|task_(list|get|search)|session_(list|read|status|search|send)|pad_(list|get|create|update))$/;
 
+function isRestrictedUse(name: string, args: Record<string, unknown>): boolean {
+  switch (name) {
+    case "session_send":
+      return args.mode !== "notify";
+    case "kb_document":
+      return args.action === "delete" || args.action === "move";
+    case "kb_write":
+      return args.url !== undefined;
+    case "kb_search":
+      return args.token_budget !== undefined;
+    case "kb_list":
+      return ["kb_id", "folder", "label"].some((key) => args[key] !== undefined);
+    case "memory_update":
+      return args.revert !== undefined;
+    case "memory_read":
+    case "skill_read":
+      return !!args.history;
+    default:
+      return false;
+  }
+}
+
 const app = new Hono();
 
 // Defense-in-depth: the MCP HTTP endpoint exposes the full MCP tool surface
@@ -50,8 +72,7 @@ app.all("/mcp", async (c) => {
   if (!selection.success)
     return c.json(
       {
-        error:
-          "Pass include and exclude at most once each as comma-separated lists of known MCP tool names.",
+        error: `Pass include and exclude at most once each as comma-separated lists of known MCP tool names. ${selection.error.issues.map((issue) => issue.message).join(" ")}`,
       },
       400,
     );
@@ -107,9 +128,7 @@ app.all("/mcp", async (c) => {
         ? {
             listed: (name: string) => RESTRICTED_TOOLS.test(name),
             denied: (name: string, args: Record<string, unknown>) =>
-              !RESTRICTED_TOOLS.test(name) ||
-              (name === "session_send" && args.mode !== "notify") ||
-              (name === "kb_document" && args.action === "delete"),
+              !RESTRICTED_TOOLS.test(name) || isRestrictedUse(name, args),
           }
         : {}),
       ...(callingSessionId ? { agentSessionId: callingSessionId } : {}),

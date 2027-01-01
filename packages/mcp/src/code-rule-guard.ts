@@ -2,8 +2,8 @@ import { loadConfig } from "@orcai/core/config";
 import { ForbiddenError } from "@orcai/core/errors";
 import { runHumanRuleActions } from "@orcai/core/human-request-client";
 import { readRegistrations } from "@orcai/core/live-session";
+import { matchToolRule } from "@orcai/core/retired-tool-uses";
 import { RULE_EVENT_ADAPTERS, type RuleHookBackend } from "@orcai/core/rule-events";
-import { matchesRuleFilter } from "@orcai/core/rule-filters";
 import type { RuleDecision, RuleEvent } from "@orcai/core/rule-types";
 import { getSqlite } from "@orcai/db/client";
 import { RuleStore } from "@orcai/db/rules";
@@ -55,8 +55,8 @@ export function checkNestedTool(
         )
           return true;
         return (
-          matchesRuleFilter(rule.filter, { tool, input }) ||
-          matchesRuleFilter(rule.filter, {
+          !!matchToolRule(rule.filter, { tool, input }) ||
+          !!matchToolRule(rule.filter, {
             tool,
             input: { ...input, _meta: { tool_params: input } },
           })

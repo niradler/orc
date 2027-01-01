@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   ChevronRight,
   EyeOff,
   Folder,
@@ -39,8 +40,14 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { usePanelWidth } from "@/hooks/usePanelWidth";
 import { type SessionHistory, useSessionHistory } from "@/hooks/useSessionHistory";
 import type { SessionHomeNav } from "@/hooks/useSessionHome";
-import { AGENT_STATES, type AgentState } from "@/lib/agent-state";
-import { type ChatHistoryEntry, entryAgent, nestedLabel } from "@/lib/chat-history-list";
+import { AGENT_STATES, type AgentState, rollupState } from "@/lib/agent-state";
+import {
+  type ChatHistoryEntry,
+  entryAgent,
+  groupByStarter,
+  nestedLabel,
+  withDescendants,
+} from "@/lib/chat-history-list";
 import { formatRelative } from "@/lib/relative-time";
 import { filterCounts } from "@/lib/session-filter";
 import { cn } from "@/lib/utils";
@@ -196,6 +203,44 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
       nested={entry.children?.map((child) => renderRow(child, entry))}
     />
   );
+  const renderRows = (rows: readonly ChatHistoryEntry[], limit?: number) =>
+    groupByStarter(rows)
+      .slice(0, limit)
+      .map((item) => {
+        if (!("starter" in item)) return renderRow(item);
+        const { starter, rows: started } = item;
+        const filtering = !!search.trim() || !!history.agentFilter;
+        const state = rollupState(started.map(stateOf));
+        return (
+          <SubagentList
+            key={`${starter.id}:${filtering}`}
+            testId="session-started-group"
+            className="pb-0 pl-1"
+            defaultOpen={filtering || started.flatMap(withDescendants).some(isSelected)}
+            label={`${started.length} ${started.length === 1 ? "session" : "sessions"} started by ${starter.title}`}
+            action={
+              <>
+                {state && <StateBadge state={state} compact />}
+                <ActionHelp label={`Open ${starter.title}`}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    data-testid="session-started-by"
+                    aria-label={`Open ${starter.title}`}
+                    className="shrink-0 text-muted-foreground"
+                    disabled={pending}
+                    onClick={() => history.openStarter(starter)}
+                  >
+                    <ArrowUpRight size={14} />
+                  </Button>
+                </ActionHelp>
+              </>
+            }
+          >
+            {started.map((entry) => renderRow(entry))}
+          </SubagentList>
+        );
+      });
   return (
     <>
       {selectedArchive ? (
@@ -236,8 +281,8 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
                       onNew={project ? () => newProjectSession(project) : undefined}
                       onAdopt={cwd ? () => projectFromFolder(cwd) : undefined}
                     >
-                      {expanded && rows.slice(0, limit).map((entry) => renderRow(entry))}
-                      {expanded && rows.length > limit && (
+                      {expanded && renderRows(rows, limit)}
+                      {expanded && groupByStarter(rows).length > limit && (
                         <Button
                           variant="ghost"
                           data-testid="session-group-more"
@@ -308,10 +353,10 @@ export function SessionListBody({ history }: { history: SessionHistory }) {
                           <span className="min-w-0 truncate">{agentDisplayName(group.agent)}</span>
                           <span className="tabular-nums">{group.rows.length}</span>
                         </p>
-                        {group.rows.map((entry) => renderRow(entry))}
+                        {renderRows(group.rows)}
                       </div>
                     ))
-                  : shown.map((entry) => renderRow(entry))}
+                  : renderRows(shown)}
               </div>
             )}
           </div>
@@ -916,8 +961,10 @@ export function SubagentList({
   testId = "chat-session-subagents",
   defaultOpen = false,
   className,
+  action,
 }: {
   label: string;
+  action?: ReactNode;
   children: ReactNode;
   testId?: string;
   defaultOpen?: boolean;
@@ -926,21 +973,24 @@ export function SubagentList({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div data-testid={testId} className={cn("pb-1 pl-6", className)}>
-      <button
-        type="button"
-        data-testid={`${testId}-toggle`}
-        aria-expanded={open}
-        aria-label={`${open ? "Hide" : "Show"} ${label}`}
-        onClick={() => setOpen(!open)}
-        className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-surface-highest hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
-      >
-        <ChevronRight
-          size={12}
-          aria-hidden
-          className={cn("shrink-0 motion-safe:transition-transform", open && "rotate-90")}
-        />
-        {label}
-      </button>
+      <div className="flex min-w-0 items-center gap-1">
+        <button
+          type="button"
+          data-testid={`${testId}-toggle`}
+          aria-expanded={open}
+          aria-label={`${open ? "Hide" : "Show"} ${label}`}
+          onClick={() => setOpen(!open)}
+          className="inline-flex min-h-6 min-w-0 items-center text-left gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-surface-highest hover:text-on-surface max-sm:min-h-11 pointer-coarse:min-h-11"
+        >
+          <ChevronRight
+            size={12}
+            aria-hidden
+            className={cn("shrink-0 motion-safe:transition-transform", open && "rotate-90")}
+          />
+          <span className="min-w-0 truncate">{label}</span>
+        </button>
+        {action && <span className="ml-auto flex shrink-0 items-center gap-1">{action}</span>}
+      </div>
       {open && <div className="space-y-0.5 border-l border-border pl-1.5">{children}</div>}
     </div>
   );

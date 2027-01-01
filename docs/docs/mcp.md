@@ -166,7 +166,7 @@ Use `tool_execute` to filter results or batch independent reads. Check each resu
 ```js
 const [tasks, jobs, missing] = await tools.allSettled([
   { name: "task_list", args: { limit: 6 } },
-  { name: "job_list", args: {}, timeout_ms: 2000 },
+  { name: "job_status", args: {}, timeout_ms: 2000 },
   { name: "session_list", args: {} },
 ]);
 return {
@@ -217,22 +217,22 @@ The response is `{ "result": "<tool text>" }`.
 
 ## Saved flow tools
 
-1. Find a starter with `flow_catalog({ templates: true })` or `flow_list`.
+1. Find a starter with `flow_list({ catalog: "templates" })`.
 2. Pass a project, `copy_from: "template:wiki-curator"` and `definition: { name: "release-wiki" }` to `flow_preview`.
-3. Reopen with `flow_draft`, check routes with `flow_simulate` and save the reviewed draft with `flow_save`.
-4. Start `flow_run` with a stable key. Use `flow_runs` for history and `flow_inspect` for evidence.
+3. Reopen with `flow_preview({ draft_id })`, check routes by adding `outcomes` and save the reviewed draft with `flow_save`.
+4. Start `flow_run` with a stable key. Use `flow_status` with `saved_runs: true` for history and `run_id` for evidence.
 
 Use `flow_signal` for a matching event or `flow_cancel` to stop. Agents report their `run_id`, `node_run_id` and `outcome` through `flow_report`. Human decisions belong in the dashboard or API.
 
 ## Dev-port proxy tools
 
-| Tool | Inputs | Result |
+| `proxy` action | Inputs | Result |
 | --- | --- | --- |
-| `proxy_create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry |
-| `proxy_list` | Optional `session_id` | Session forwards and available operator capabilities |
-| `proxy_stop` | `id`, optional `session_id` | Stop access and active proxy connections without stopping the app |
+| `create` | `port`, `mode` (`hostname` or `path`), optional `ttl_minutes` (default 60), optional `session_id` | Forward with launch URL and expiry |
+| `list` | Optional `session_id` | Session forwards and available operator capabilities |
+| `stop` | `id`, optional `session_id` | Stop access and active proxy connections without stopping the app |
 
-Start the service on loopback where the daemon can reach it. Check [allowed ports](./configuration.md#temporary-dev-port-proxy) with `proxy_list`. Supply `session_id` on an unbound connection.
+Start the service on loopback where the daemon can reach it. Check [allowed ports](./configuration.md#temporary-dev-port-proxy) with `proxy({ action: "list" })`. Supply `session_id` on an unbound connection.
 
 ## Desktop preview tools
 
@@ -242,13 +242,10 @@ For files on either platform, use `session_attach` and include the returned link
 
 | Tool | Purpose |
 | --- | --- |
-| `preview_clients` | List desktops viewing `session_id`, with browser-control permission state. |
-| `preview_open_url` | Show an HTTP/HTTPS `url` in the session's browser panel. |
-| `preview_open_file` | Show a workspace-relative or absolute `path` inside the session's folder. Does not save or edit. |
-| `preview_browser_snapshot` | Read bounded visible page text, frames and interactive controls with stable `ref` values. Scope with a CSS/ref string or semantic selector object, `max_chars` and optional `tab_id`. |
-| `preview_browser_screenshot` | Return a bounded JPEG image of the active browser tab's guest page only. |
+| `preview_status` | List desktops viewing `session_id`, with browser-control permission state. Pass a request `id` to read its delivery status or result. |
+| `preview_open` | Show an HTTP/HTTPS `url` in the session's browser panel, or a workspace-relative or absolute `path` inside the session's folder. Does not save or edit. |
+| `preview_read` | Read bounded visible page text, frames and interactive controls with stable `ref` values. Scope with a CSS/ref string or semantic selector object, `max_chars` and optional `tab_id`. Use `format: "screenshot"` for a bounded JPEG of the active tab's guest page. |
 | `preview_browser_act` | Send a browser command to the selected tab. Use the tool schema for supported actions. |
-| `preview_request_get` | Read delivery status or results by request `id`. |
 
 - For a separate external MCP client, request desktop access explicitly with `?preview_session=<session-id>`. Select `preview_client` if several desktops are connected. Passing a session ID as a tool argument does not enable desktop tools.
 - A connection bound by `session` or `X-ORC-Session` uses the current chat turn's desktop window. ORC ignores `preview_session` and `preview_client` for that connection, so a preview target cannot change the caller's identity.
@@ -286,12 +283,10 @@ Project facts override shared facts with the same name. Use `global: true` witho
 | Tool | Description |
 | --- | --- |
 | `memory_list` | List memories; without `project`, lists every accessible project grouped by project |
-| `memory_read` | Read a memory by name |
+| `memory_read` | Read a memory by name, or its changes newest first with `history: true` |
 | `memory_create` | Save a short project or explicitly shared fact |
-| `memory_update` | Update a memory's description, content or priority |
+| `memory_update` | Update a memory's description, content or priority, or restore the state from before a change with `revert` |
 | `memory_delete` | Delete a memory that is wrong or no longer useful |
-| `memory_history` | Changes to a memory, newest first, with before/after state |
-| `memory_revert` | Restore the state from before a change |
 
 ### Tasks
 
@@ -299,10 +294,16 @@ Project facts override shared facts with the same name. Use `global: true` witho
 | --- | --- |
 | `task_list` | List active tasks as a compact index |
 | `task_get` | Fetch task details by IDs: status, progress, git links, body, latest comments |
-| `task_create` | Create a task |
-| `task_update` | Update status, fields or git links, or add a comment |
-| `task_batch_create` | Create several tasks with dependency links atomically |
-| `task_link` | List, add or remove links between tasks (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`). To attach a pad, pass `{"action":"add","id":"TASK_ID","target":{"kind":"pad","id":"PAD_ID"}}`. Use `remove` with the same target to detach it. The task and pad must share a project. Listing links includes pads and the watched task when available. |
+| `task_create` | Create a task, or several with dependency links atomically with `tasks` |
+| `task_update` | Update status, fields or git links, add a comment, or manage links with `link` |
+
+`task_update` with `link` lists, adds or removes links (`blocks`, `blocked_by`, `relates_to`, `duplicates`, `clones`, `subtask_of`, `parent_of`). Attach a pad from the same project with:
+
+```js
+task_update({ id: "TASK_ID", link: { action: "add", target: { kind: "pad", id: "PAD_ID" } } })
+```
+
+Use `remove` with the same target to detach it. `link: { action: "list" }` includes pads and the watched task when available. Pass `link` without other changes.
 
 Use `github_sync` with `project` to import [GitHub issues](./task-flows.md#github-issues-as-tasks). Pass `run: false` for configuration only. Check `error` before relying on imported tasks.
 
@@ -312,7 +313,7 @@ See [Task flows](./task-flows.md).
 
 | Tool | Description |
 | --- | --- |
-| `flow_list` | List flow graphs (built-in and user) |
+| `flow_list` | List flow graphs (built-in and user). `catalog` lists saved flows (`saved`) or starters (`templates`) |
 | `flow_read` | Read a flow definition: nodes, edges, limits, entry point |
 | `flow_create` | Create a reusable user flow from JSON |
 | `flow_attach` | Attach a named flow or an inline graph to a task |
@@ -344,28 +345,22 @@ The tracking task ID is the standing goal ID. Use `goal_status` with `id` or `ta
 
 - `standing.kind` accepts `achieve`, `maintain` and `follow_up`. Supply `criteria` and `next_step`. The objective allows 500 characters.
 - Optional fields include `watch_task` (same project), `autonomy` (`observe`, `suggest` or `execute`), `review_at` (ISO timestamp with offset, default now), `review_hours` (1–8760, default 24) and `max_offers` (1–100, default 5). Execute requires `watch_task`.
-- Use `job_update` on the existing heartbeat job. To change limits, preserve the full agent action and edit `action.heartbeat`. Keep `owner` unchanged. Set `time_zone` to an IANA zone, `start_hour` (0–23), exclusive `end_hour` (1–24), `daily_limit` (0–50) and `cooldown_hours` (1–720). Overnight windows are supported. Keep `permissions` as `read_only`, `mcp` as `none` and `notify_on` as `never`. The heartbeat evaluates saved task evidence directly. It does not run the action prompt.
+- Use `job_save` with `job` on the existing heartbeat job. To change limits, preserve the full agent action and edit `action.heartbeat`. Keep `owner` unchanged. Set `time_zone` to an IANA zone, `start_hour` (0–23), exclusive `end_hour` (1–24), `daily_limit` (0–50) and `cooldown_hours` (1–720). Overnight windows are supported. Keep `permissions` as `read_only`, `mcp` as `none` and `notify_on` as `never`. The heartbeat evaluates saved task evidence directly. It does not run the action prompt.
 
 ### Knowledge bases
 
-For `kb_move`, use an active Assistant chat with edit access to both project knowledge bases.
+To move documents, use an active Assistant chat with edit access to both project knowledge bases.
 
 | Tool | Description |
 | --- | --- |
-| `kb_list` | Owning project or global scope, document counts and edit rights |
-| `kb_search` | Search documents (exact title/path, full-text and vectors, fused) |
-| `kb_evidence` | Budgeted evidence pack of cited passages for a question |
+| `kb_list` | Owning project or global scope, document counts and edit rights. Pass `kb_id` to list its documents, with optional `folder` or `label` |
+| `kb_search` | Search documents (exact title/path, full-text and vectors, fused). Pass `token_budget` for an evidence pack of cited passages |
 | `kb_read` | Read a document (whole, one section, a line range) or a passage by citation handle |
-| `kb_documents` | List documents in a knowledge base |
-| `kb_move` | Request approval with `source_kb_id`, `destination_kb_id` and `document_ids` |
-| `kb_write` | Create a Markdown document or fully replace one |
-| `kb_add_url` | Fetch a web page into a KB as a cited source (URL, fetch date, content hash); a known URL is refetched. Failed fetches leave a KB comment |
-| `kb_document` | Edit a document, refresh a URL source with `refetch`, move it to Trash with `delete`, or recover it with `undelete` |
-| `kb_manage` | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest. |
+| `kb_write` | Create a Markdown document or fully replace one. Pass `url` to fetch a web page as a cited source (URL, fetch date, content hash); a known URL is refetched. Failed fetches leave a KB comment |
+| `kb_document` | Edit a document, refresh a URL source with `refetch`, move it to Trash with `delete`, or recover it with `undelete`. `move` requests approval with `source_kb_id`, `destination_kb_id` and `document_ids` |
+| `kb_manage` | Create, update or delete a knowledge base. Use `action: "enable_learnings"` with `project` to enable its Learnings KB and digest. `action: "maintenance"` lists stale derived documents, failed files and broken links |
 | `kb_comment` | Comments on a KB or document: requests, corrections, sources to digest |
-| `kb_digest` | Manage the digest agent. New schedules default to paused unless you pass `enabled: true` |
-| `kb_maintenance` | Upkeep queue: stale derived documents, failed files, broken links |
-| `digest_complete` | Finish an assigned digest run |
+| `kb_digest` | Manage the digest agent. New schedules default to paused unless you pass `enabled: true`. The assigned agent finishes its run with `action: "complete"` |
 
 - Use `kb_document` with `action: "undelete"` and `document_id` to recover a deleted document.
 - Use `restore` to copy an earlier revision into a new one.
@@ -378,12 +373,9 @@ See [Skills](./skills.md). Spec-compliant clients can also use the standard [Ski
 | Tool | Description |
 | --- | --- |
 | `skill_list` | List installed skills (built-in and user) |
-| `skill_read` | Read a skill by name, a supporting file with `ref`, or a signed download with `download: true` |
+| `skill_read` | Read a skill by name, a supporting file with `ref`, its change history with `history: true`, or a signed download with `download: true` |
 | `skill_create` | Create a user skill folder with `SKILL.md` and optional supporting files |
-| `skill_update` | Update effective `SKILL.md` instructions |
-| `skill_file_write` | Edit or add a supporting text file of a user skill |
-| `skill_history` | Instruction change history |
-| `skill_revert` | Revert a skill change |
+| `skill_update` | Update effective `SKILL.md` instructions, edit or add a supporting text file with `path`, or revert a change with `change_id` |
 
 ### Agents and packages
 
@@ -391,27 +383,20 @@ See [Reusable agent packages](./agent-packages.md).
 
 | Tool | Description |
 | --- | --- |
-| `agent_list` | Discover shared APM `.agent.md` role profiles (not execution harnesses; see `session_start`'s `agent` for harness ids) |
-| `agent_read` | Read a profile: original YAML/Markdown, role, model, tools, handoffs |
-| `agent_create` | Create a shared, validated `.agent.md` definition |
-| `agent_update` | Replace an agent definition |
-| `agent_delete` | Delete an agent definition |
-| `agent_package_list` | List shared OpenAPM and Agent Plugins packages |
-| `agent_package_read` | Read a package manifest and file inventory, or one file with `ref` |
-| `agent_package_import` | Import an intact package |
-| `agent_package_update` | Replace a package's manifest and file set |
-| `agent_package_delete` | Remove a package from the shared catalog |
+| `agent_list` | Discover shared APM `.agent.md` role profiles (not execution harnesses; see `session_start`'s `agent` for harness ids). `packages: true` lists shared OpenAPM and Agent Plugins packages |
+| `agent_read` | Read a profile: original YAML/Markdown, role, model, tools, handoffs. Pass `package` for a package manifest and file inventory, or one file with `ref` |
+| `agent_update` | Create a shared, validated `.agent.md` definition, or replace one by passing its current `expected_raw` |
+| `agent_delete` | Delete an agent definition, or a shared package with `package` and `expected_revision` |
+| `agent_package_update` | Import an intact package, or replace its manifest and file set by passing `expected_revision` |
 
 ### Jobs
 
 | Tool | Description |
 | --- | --- |
-| `job_list` | List jobs with the `system` flag, enabled state, trigger, run count and ID |
 | `job_run` | Trigger a job by name |
-| `job_create` | Create a job: `POST /jobs` fields plus `project` |
-| `job_update` | Change a job by `job` (id or name) with `PATCH /jobs/{id}` fields |
-| `job_delete` | Delete a user job by `job` (id or name) with its runs. Disable system jobs with `job_update` instead |
-| `job_status` | Run status, exit code and error; `logs: true` adds output |
+| `job_save` | Create a job (`POST /jobs` fields plus `project`), or change one by `job` (id or name) with `PATCH /jobs/{id}` fields |
+| `job_delete` | Delete a user job by `job` (id or name) with its runs. Disable system jobs with `job_save` instead |
+| `job_status` | List jobs with the `system` flag, enabled state, trigger, run count and ID. Pass `run_id` for status, exit code and error; `logs: true` adds output |
 
 An agent job runs a prompt on a schedule with its own agent, model and profile:
 
@@ -525,9 +510,7 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 | --- | --- |
 | `human_request` | Ask the user a question, approval, reviewed command, or multi-field secret request |
 | `human_request_get` | Read a request's state/answer; claims one-time secret delivery (`secret: true`) |
-| `human_request_acknowledge` | Acknowledge an answer after consuming it |
-| `human_request_snooze` | Snooze a pending request until a future time or duration |
-| `human_request_unsnooze` | Wake a snoozed pending request immediately |
+| `human_request_update` | `acknowledge` an answer after consuming it, `snooze` a pending request until a time or duration, or `unsnooze` it |
 | `command_request` | Ask the user to run a command |
 | `project_secret_list` | List project secret references (`project/<name>`) and metadata only (never values) |
 
@@ -535,11 +518,8 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 
 | Tool | Description |
 | --- | --- |
-| `channel_list` | Configured channels, readiness and capabilities |
-| `channel_targets` | Approved destinations and aliases such as `me` |
-| `channel_send` | Send a message through a channel |
-| `channel_message_get` | Inspect a delivery receipt |
-| `channel_message_update` | Edit an accepted message |
+| `channel_list` | Configured channels, readiness and capabilities. Pass `connection` for its approved destinations and aliases such as `me`, or `message_id` for a delivery receipt |
+| `channel_send` | Send a message through a channel, or edit an accepted one with `message_id` |
 
 ### Audit
 
@@ -550,3 +530,62 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 ### Agent lifecycle
 
 To start a temporary specialist, pass `inventory_agent` to `session_start`. Use `profile` for a composer preset. To reach an existing agent, send to `agent:<id>`.
+
+## Retired tool names
+
+Overlapping tools were merged. Calling an old name runs nothing and returns an error such as:
+
+```text
+kb_evidence was replaced by kb_search. Nothing ran. Call kb_search with {query, token_budget: 6000}.
+```
+
+Saved skills, flows and jobs, and any prompt or Assistant profile you edited, are not rewritten. Update them when you see this error. Unedited shipped prompts and the unedited Assistant profile are refreshed for you. These errors can be removed in **0.2.0**. After that, old names are unknown tools.
+
+- `include` and `exclude` filters that name an old tool return HTTP 400 and name the replacement. Update the filter to connect.
+- A filter, agent tool list or [rule](./agent-rules.md) matches the tool name. Listing a tool allows everything it now does: `job_save` both creates and changes jobs, and `memory_read` also reads history. Check any list you saved before the merge.
+- Rules saved on an old name still apply to the matching use of its replacement. A block on `mcp__orc__memory_history` refuses `memory_read` with `history: true` and leaves other reads alone. The refusal names the rule and the old tool. The saved rule is not changed.
+- A script run by a rule receives the new tool name, so update scripts that compare old names.
+
+| Old name | Use | Arguments |
+| --- | --- | --- |
+| `kb_evidence` | `kb_search` | `{query, token_budget: 6000}` |
+| `kb_add_url` | `kb_write` | `{kb_id, url}` |
+| `kb_move` | `kb_document` | `{action: "move", source_kb_id, destination_kb_id, document_ids}` |
+| `kb_maintenance` | `kb_manage` | `{action: "maintenance", kb_id}` |
+| `kb_documents` | `kb_list` | `{kb_id, folder?, label?}` |
+| `flow_inspect` | `flow_status` | `{run_id}` |
+| `flow_runs` | `flow_status` | `{saved_runs: true, project?, task?, flow_id?}` |
+| `flow_draft` | `flow_preview` | `{draft_id}` |
+| `flow_simulate` | `flow_preview` | `{draft_id, outcomes, input?}` |
+| `flow_catalog` | `flow_list` | `{catalog: "saved" \| "templates", project?}` |
+| `agent_create` | `agent_update` | `{id, content}` |
+| `agent_package_import` | `agent_package_update` | `{name, content, files, format?}` without `expected_revision` |
+| `agent_package_list` | `agent_list` | `{packages: true}` |
+| `agent_package_read` | `agent_read` | `{package, ref?}` |
+| `agent_package_delete` | `agent_delete` | `{package, expected_revision}` |
+| `skill_history` | `skill_read` | `{name, history: true}` |
+| `skill_revert` | `skill_update` | `{skill_name, change_id, expected_change_id, reason}` |
+| `skill_file_write` | `skill_update` | `{skill_name, path, content, expected_content, reason}` |
+| `preview_open_url` | `preview_open` | `{url}` |
+| `preview_open_file` | `preview_open` | `{path}` |
+| `preview_browser_snapshot` | `preview_read` | `{format: "text", selector?}` |
+| `preview_browser_screenshot` | `preview_read` | `{format: "screenshot"}` |
+| `preview_clients` | `preview_status` | `{session_id?}` |
+| `preview_request_get` | `preview_status` | `{id}` |
+| `memory_history` | `memory_read` | `{name, history: true}` |
+| `memory_revert` | `memory_update` | `{name, revert: {change_id, expected_change_id, reason}}` |
+| `task_batch_create` | `task_create` | `{tasks: [...]}` |
+| `task_link` | `task_update` | `{id, link: {action: "list" \| "add" \| "remove", to_task_id?, link_type?}}` |
+| `job_create` | `job_save` | The same fields, without `job` |
+| `job_update` | `job_save` | `{job, ...changed fields}` |
+| `job_list` | `job_status` | `{project?, limit?}` without `run_id` |
+| `human_request_acknowledge` | `human_request_update` | `{action: "acknowledge", id, version}` |
+| `human_request_snooze` | `human_request_update` | `{action: "snooze", id, version, until \| after_seconds}` |
+| `human_request_unsnooze` | `human_request_update` | `{action: "unsnooze", id}` |
+| `channel_targets` | `channel_list` | `{connection}` |
+| `channel_message_get` | `channel_list` | `{message_id}` |
+| `channel_message_update` | `channel_send` | `{message_id, ...new content}` |
+| `proxy_create` | `proxy` | `{action: "create", port, mode}` |
+| `proxy_list` | `proxy` | `{action: "list"}` |
+| `proxy_stop` | `proxy` | `{action: "stop", id}` |
+| `digest_complete` | `kb_digest` | `{action: "complete", token, outcome, note}` |

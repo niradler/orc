@@ -119,43 +119,43 @@ describe("MCP task tools", () => {
     expect(await executeTool("task_get", { ids: ["missing-task"] })).toContain("Task not found");
   });
 
-  test("task_link adds, lists and removes links", async () => {
+  test("task_update link adds, lists and removes links", async () => {
     const other = await executeTool("task_create", { title: "Linked task" });
     const otherId = other.split(" - ")[0]?.replace("Created: ", "").trim() ?? "";
-    const added = await executeTool("task_link", {
+    const added = await executeTool("task_update", {
       id: taskId,
-      action: "add",
-      to_task_id: otherId,
-      link_type: "blocks",
+      link: { action: "add", to_task_id: otherId, link_type: "blocks" },
     });
     const linkId = added.match(/\[link: (\w+)\]/)?.[1] ?? "";
     expect(linkId).not.toBe("");
     await expect(
-      executeTool("task_link", {
+      executeTool("task_update", {
         id: taskId,
-        action: "add",
-        to_task_id: otherId,
-        link_type: "blocks",
+        link: { action: "add", to_task_id: otherId, link_type: "blocks" },
       }),
     ).rejects.toThrow("Link already exists");
     await expect(
-      executeTool("task_link", {
+      executeTool("task_update", {
         id: taskId,
-        action: "add",
-        to_task_id: taskId,
-        link_type: "blocks",
+        link: { action: "add", to_task_id: taskId, link_type: "blocks" },
       }),
     ).rejects.toThrow("itself");
-    expect(await executeTool("task_link", { id: otherId })).toContain(`[link: ${linkId}]`);
-    expect(await executeTool("task_link", { id: taskId, action: "remove", link_id: linkId })).toBe(
-      `Removed link ${linkId}`,
+    expect(await executeTool("task_update", { id: otherId, link: { action: "list" } })).toContain(
+      `[link: ${linkId}]`,
     );
-    expect(await executeTool("task_link", { id: taskId })).toBe(`No links for task ${taskId}.`);
+    expect(
+      await executeTool("task_update", { id: taskId, link: { action: "remove", link_id: linkId } }),
+    ).toBe(`Removed link ${linkId}`);
+    expect(await executeTool("task_update", { id: taskId, link: { action: "list" } })).toBe(
+      `No links for task ${taskId}.`,
+    );
   });
 
   test("connection defaults never block ID-only tools", async () => {
     const scoped = { projectScopes: [{ id: "other-project", name: "other" }] };
-    await expect(executeTool("task_link", { id: taskId }, scoped)).resolves.toContain("No links");
+    await expect(
+      executeTool("task_update", { id: taskId, link: { action: "list" } }, scoped),
+    ).resolves.toContain("No links");
     await expect(executeTool("flow_status", { task: taskId }, scoped)).resolves.toBeString();
     await expect(
       executeTool("task_update", { id: taskId, title: "x" }, scoped),
@@ -168,8 +168,8 @@ describe("MCP task tools", () => {
 describe("MCP job tools", () => {
   let runId: string;
 
-  test("job_list returns a string result", async () => {
-    const result = await executeTool("job_list", { limit: 10 });
+  test("job_status lists jobs as a string result", async () => {
+    const result = await executeTool("job_status", { limit: 10 });
     expect(typeof result).toBe("string");
   });
 
@@ -249,7 +249,7 @@ describe("MCP agent and package tools", () => {
 
   test("agent_update and agent_delete honor the read snapshot", async () => {
     const created = JSON.parse(
-      await executeTool("agent_create", {
+      await executeTool("agent_update", {
         id: "mcp-reviewer",
         content: "---\ndescription: Review\n---\nOriginal.",
       }),
@@ -282,13 +282,13 @@ describe("MCP agent and package tools", () => {
     );
   });
 
-  test("agent_package_update and agent_package_delete require the current revision", async () => {
-    await executeTool("agent_package_import", {
+  test("agent_package_update and agent_delete require the current revision", async () => {
+    await executeTool("agent_package_update", {
       name: "mcp-pkg",
       content: "name: mcp-pkg\nversion: 1.0.0\n",
       files: [{ path: "references/a.md", content: "A" }],
     });
-    const read = JSON.parse(await executeTool("agent_package_read", { name: "mcp-pkg" })) as {
+    const read = JSON.parse(await executeTool("agent_read", { package: "mcp-pkg" })) as {
       revision: string;
     };
     expect(read.revision).toMatch(/^[0-9a-f]{64}$/);
@@ -303,11 +303,11 @@ describe("MCP agent and package tools", () => {
     expect(updated.manifest.version).toBe("2.0.0");
     expect(updated.files).toEqual([]);
     await expect(
-      executeTool("agent_package_delete", { name: "mcp-pkg", expected_revision: read.revision }),
+      executeTool("agent_delete", { package: "mcp-pkg", expected_revision: read.revision }),
     ).rejects.toThrow();
     expect(
-      await executeTool("agent_package_delete", {
-        name: "mcp-pkg",
+      await executeTool("agent_delete", {
+        package: "mcp-pkg",
         expected_revision: updated.revision,
       }),
     ).toBe("Deleted package mcp-pkg");
@@ -582,7 +582,7 @@ describe("MCP tool schemas", () => {
   });
 
   test("every tool that takes arguments advertises them", () => {
-    const argless = new Set(["project_list", "agent_list", "agent_package_list"]);
+    const argless = new Set(["project_list"]);
     for (const { name, schema } of advertised()) {
       if (argless.has(name)) continue;
       const props = Object.keys(schema.properties ?? {});

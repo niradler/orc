@@ -40809,6 +40809,15 @@ export interface components {
              * @default null
              */
             spawned_from_id: string | null;
+            /**
+             * @description Session whose shell started this run, which can be in another project. Display only.
+             * @default null
+             */
+            starter: {
+                id: string;
+                title: string | null;
+                project_id: string | null;
+            } | null;
             name: string | null;
             summary: string | null;
             tokens_used: number | null;
@@ -41701,7 +41710,15 @@ export interface components {
             ended_at: string | null;
             exit_code: number | null;
             error_msg: string | null;
+            /** @description 0 for the first attempt, then 1 for the first retry. */
             retry_num: number;
+            /** @description The first attempt's run id when this is a retry. */
+            retry_of: string | null;
+            /**
+             * Format: date-time
+             * @description When a pending retry is due to start.
+             */
+            retry_at: string | null;
             /** Format: date-time */
             created_at: string;
         };

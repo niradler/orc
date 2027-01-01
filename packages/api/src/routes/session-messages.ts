@@ -270,7 +270,7 @@ app.openapi(
   (c) => {
     const id = c.req.valid("param").id;
     const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
-    const current = chatStatus(id, visibleSession(id, access));
+    const current = visibleStatus(id, access);
     return c.json(current, 200);
   },
 );
@@ -302,7 +302,7 @@ app.openapi(
   (c) => {
     const id = c.req.valid("param").id;
     const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
-    const current = chatStatus(id, visibleSession(id, access));
+    const current = visibleStatus(id, access);
     const pending = chatControl().question?.(current.session_id);
     if (!pending) throw new NotFoundError("Pending question", current.session_id);
     return c.json(
@@ -339,11 +339,13 @@ app.openapi(
       }
     }
     const children = new ChatStore(getSqlite()).children([...ids]).map((child) => child.id);
-    const native = nativeLaunchFamily(resolved?.gateway ?? null);
+    const native = nativeLaunchFamily(resolved?.gateway ?? null, (project) =>
+      access.allows(project),
+    );
     return c.json(
       {
         sessions: [...new Set([...children, ...native.children])]
-          .map((child) => chatStatus(child))
+          .map((child) => chatStatus(child, undefined, (project) => access.allows(project)))
           .filter((child) => access.allows(child.project_id)),
       },
       200,
@@ -368,9 +370,16 @@ app.openapi(
   (c) => {
     const id = c.req.valid("param").id;
     const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
-    return c.json(sessionLineage(id, visibleSession(id, access)), 200);
+    return c.json(
+      sessionLineage(id, visibleSession(id, access), (project) => access.allows(project)),
+      200,
+    );
   },
 );
+
+function visibleStatus(id: string, access: AgentProjectAccess) {
+  return chatStatus(id, visibleSession(id, access), (project) => access.allows(project));
+}
 
 function visibleSession(id: string, access: AgentProjectAccess) {
   const ref = resolveSessionRef(id);
@@ -410,7 +419,7 @@ function waitFor(
   callerId: string | undefined,
 ): Promise<{ sessions: SessionStatus[]; timedOut: boolean }> {
   const access = new AgentProjectAccess(getSqlite(), callerId);
-  const read = (id: string) => chatStatus(id, visibleSession(id, access));
+  const read = (id: string) => visibleStatus(id, access);
   const initial = ids.map(read);
   const done = (current: SessionStatus[]) => {
     const flags = current.map((status, index) =>

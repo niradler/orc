@@ -235,6 +235,8 @@ export type JobRun = {
   exit_code: number | null;
   error_msg: string | null;
   retry_num: number;
+  retry_of: string | null;
+  retry_at: string | null;
   created_at: string;
 };
 
@@ -289,6 +291,7 @@ export type LiveSession = {
   chat_thread_id?: string;
   parent_id?: string | null;
   spawned_from_id?: string | null;
+  starter?: { id: string; title: string | null; project_id: string | null } | null;
   name: string | null;
   summary: string | null;
   tokens_used: number | null;
