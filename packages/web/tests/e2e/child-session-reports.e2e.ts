@@ -114,15 +114,14 @@ test("@sanity a child reports to its parent only for parent-started turns and wa
   expect(first?.body).toContain("outcome=finished");
   expect(first?.body).toContain("Last reply:");
 
-  // AC2: the child was told who spawned it and how to report back, with reply_to.
+  // AC2: the child was told who spawned it and that ORC passes its final reply on.
   const childThread = await readThread(request, child.session_id);
   const wrapper = childThread.messages.find((message) =>
     message.content.includes("started you with the task below"),
   );
   expect(wrapper?.content).toContain(`Session \`${parent.id}\``);
   expect(wrapper?.content).toContain("Messages typed in this chat are from a human");
-  expect(wrapper?.content).toContain("send the result once with session_send");
-  expect(wrapper?.content).toContain(`"reply_to"`);
+  expect(wrapper?.content).toContain("end your turn with the result as your final reply");
 
   // AC1: a human turn in the child's own chat is never forwarded.
   await chatTurn(request, "Just answer me here", child.session_id);

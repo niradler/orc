@@ -13,7 +13,7 @@ import {
 import { ChatStore } from "@orcai/db/chat";
 import { getSqlite } from "@orcai/db/client";
 import { SessionMessageStore } from "@orcai/db/session-messages";
-import { childWorkCounts, lastReply } from "./control.js";
+import { childWorkCounts, lastReply, sessionRelationship } from "./control.js";
 import { observeNativeTurn } from "./native-turns.js";
 import { activeTurns, chatControl, turnKey } from "./turns.js";
 
@@ -130,6 +130,29 @@ function warnUnsent(child: ChildSession, error: unknown): void {
   });
 }
 
+function isRelated(childId: string, senderId: string | null | undefined): boolean {
+  const relationship = sessionRelationship(childId, senderId);
+  return relationship === "parent" || relationship === "child";
+}
+
+function isFamilyInput(
+  childId: string,
+  input: { sender_kind: string; sender_session_id: string | null },
+): boolean {
+  if (input.sender_kind === "system") return true;
+  return input.sender_kind === "session" && isRelated(childId, input.sender_session_id);
+}
+
+/** Whether only the child's own family line took part in the thread's latest turn. */
+export function parentMayRead(thread: ChatThread, db: Database = getSqlite()): boolean {
+  const turn = thread.turn;
+  if (!turn?.origin || turn.origin === "human" || turn.continuesPrivate) return false;
+  if (turn.origin === "session" && !isRelated(thread.id, turn.originSessionId)) return false;
+  return new SessionMessageStore(db)
+    .sendersOf(turn.originRequestIds ?? [])
+    .every((input) => isFamilyInput(thread.id, input));
+}
+
 /**
  * Tell the parent how a child's turn went, only while a request from that parent is unanswered.
  * Changes `thread.heldResult`, so call it in the transaction that saves the thread.
@@ -147,9 +170,9 @@ export function recordChildOutcome(
   }
   const db = options.db ?? getSqlite();
   const turnRequestIds = thread.turn?.originRequestIds ?? [];
-  const human = thread.turn?.origin === "human";
+  const human = !parentMayRead(thread, db);
   // A human-only turn says nothing about the parent's result that is already waiting.
-  if (thread.heldResult && human && !turnRequestIds.length) return;
+  if (thread.heldResult && thread.turn?.origin === "human" && !turnRequestIds.length) return;
   const child = chatChild(thread, spawn.sessionId);
   const requestIds = openRequests(db, child, turnRequestIds);
   const waiting = event.outcome === "question" || event.outcome === "approval";
@@ -232,7 +255,7 @@ function releaseHeldChat(threadId: string): boolean {
   const open = new Set(openRequests(db, child, held.requestIds));
   const requestIds = held.requestIds.filter((id) => open.has(id));
   const source = thread.messages.find((message) => message.id === held.messageId);
-  const reply = lastReply(source ? { ...thread, messages: [source] } : thread);
+  const reply = source ? lastReply({ ...thread, messages: [source] }) : "";
   db.transaction(() => {
     if (requestIds.length && thread.spawnedBy?.notify !== false) {
       try {
@@ -343,9 +366,7 @@ export function recordNativeOutcome(row: NativeChildRow, transition: NativeTrans
       ? []
       : mails.deliveredRequests({ sessionId: row.id, nativeId: child.nativeId, since: turnStart });
   // Text typed in a terminal is not recorded, so share a reply only when ORC started the turn.
-  const human =
-    !inputs.length ||
-    inputs.some((input) => input.sender_kind === "human" || input.sender_kind === "channel");
+  const human = !inputs.length || inputs.some((input) => !isFamilyInput(row.id, input));
   const event: ChildEvent = {
     id: `${outcome}:${turnStart ?? requestIds.at(-1)}`,
     outcome,

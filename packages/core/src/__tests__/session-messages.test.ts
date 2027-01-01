@@ -267,13 +267,22 @@ describe("notify policy and directional contract (#767)", () => {
       parentSessionId: "parent-1",
       parentTitle: "Architect",
       requestId: "spawn-7",
+      permissionMode: "bypassPermissions",
     });
-    expect(preamble).toContain("Session `parent-1` (Architect) started you");
+    expect(preamble).toContain('Session `parent-1` (titled "Architect") started you');
     expect(preamble).toContain("Messages typed in this chat are from a human");
     expect(preamble).toContain('session_send {"reply_to":"spawn-7","prompt":"<answer>"}');
-    expect(spawnDirectionalPreamble({ parentSessionId: "parent-1" })).toContain(
-      'session_send {"session_id":"parent-1","prompt":"<answer>"}',
-    );
+    expect(
+      spawnDirectionalPreamble({ parentSessionId: "parent-1", permissionMode: "auto" }),
+    ).toContain('session_send {"session_id":"parent-1","prompt":"<answer>"}');
+
+    const asking = spawnDirectionalPreamble({
+      parentSessionId: "parent-1",
+      requestId: "spawn-7",
+      permissionMode: "default",
+    });
+    expect(asking).not.toContain("session_send");
+    expect(asking).toContain("end your turn with the result as your final reply");
 
     const quiet = spawnDirectionalPreamble({
       parentSessionId: "parent-1",
@@ -281,6 +290,12 @@ describe("notify policy and directional contract (#767)", () => {
     });
     expect(quiet).not.toContain("session_send");
     expect(quiet).toContain("Do not report back to the session that started you");
+  });
+
+  test("an answer is delivered without inviting another reply", () => {
+    const context = sessionMessageContext([message({ reply_to: "question-1" })]);
+    expect(context).toContain("This answers your message. Continue here in your own chat");
+    expect(context).not.toContain("To answer, use session_send");
   });
 
   test("delivery context adds sender relationship, reply direction, wake and turn-start attribution", () => {

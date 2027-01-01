@@ -35,6 +35,10 @@ function buildChat(backend: string, extra: Record<string, unknown> = {}): ChatTh
   });
 }
 
+function finishedTurn(origin: Record<string, unknown>): Record<string, unknown> {
+  return { runId: crypto.randomUUID(), startedAt: 1_000, status: "completed", epoch: 1, ...origin };
+}
+
 function seedFamily(
   parentBackend: string,
   childBackend: string,
@@ -45,6 +49,7 @@ function seedFamily(
   const child = buildChat(childBackend, {
     spawnedBy: { sessionId: parent.id, label: parent.title, at: 1 },
     messages: [{ id: crypto.randomUUID(), role: "assistant", content: "the answer", timestamp: 1 }],
+    turn: finishedTurn({ origin: "spawn", originSessionId: parent.id }),
     ...extra,
   });
   chats.save(parent);
@@ -117,6 +122,40 @@ test("a restart tells the parent once and a later result still counts", async ()
   finish(resumed);
   expect(notesFor(parent.id)).toHaveLength(2);
   expect(notesFor(parent.id)[1]?.body).toContain("outcome=finished");
+});
+
+test.each([
+  ["a human turn", { origin: "human" }],
+  ["an unrelated session", { origin: "session", originSessionId: "stranger" }],
+  ["a follow-up of a human turn", { origin: "system", continuesPrivate: true }],
+  ["an unknown origin", {}],
+])("%s reaches the parent without its text", (_name, origin) => {
+  const { parent, child } = seedFamily("claude", "codex", { turn: finishedTurn(origin) });
+  finish(child);
+  const notes = notesFor(parent.id);
+  expect(notes).toHaveLength(1);
+  expect(notes[0]?.body).toContain("its text is not included");
+  expect(notes[0]?.body).not.toContain("the answer");
+});
+
+test("a mixed batch with an unrelated sender keeps its text private", () => {
+  const { parent, child, request } = seedFamily("claude", "codex");
+  const stranger = buildChat("claude");
+  new ChatStore(getSqlite()).save(stranger);
+  const sent = new SessionMessageStore(getSqlite()).enqueue(
+    { session_id: child.id, body: "unrelated question", mode: "queue" },
+    { kind: "session", session_id: stranger.id, backend: "claude", label: "stranger" },
+  );
+  child.turn = parseChatThread({
+    ...child,
+    turn: finishedTurn({
+      origin: "session",
+      originSessionId: parent.id,
+      originRequestIds: [request.id, sent.message.id],
+    }),
+  }).turn;
+  finish(child);
+  expect(notesFor(parent.id)[0]?.body).not.toContain("the answer");
 });
 
 test("a failed save leaves no note behind", () => {

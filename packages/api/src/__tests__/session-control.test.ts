@@ -1944,7 +1944,7 @@ describe("session notify policy (#767)", () => {
     expect(spawnTurn.prompt).toContain(`Session \`${parent.id}\` (`);
     expect(spawnTurn.prompt).toContain("Messages typed in this chat are from a human");
     expect(spawnTurn.prompt).toContain("never send that conversation to another session");
-    expect(spawnTurn.prompt).toContain("send the result once with session_send");
+    expect(spawnTurn.prompt).toContain("end your turn with the result as your final reply");
     expect(new ChatStore(getSqlite()).get(child.session_id)?.spawnedBy?.notify).toBe(true);
 
     // The spawn request ends unanswered, so the parent gets one note with the last reply.
@@ -2052,7 +2052,7 @@ describe("session notify policy (#767)", () => {
         ),
       "the open request is reported",
     );
-    expect(forwarded.body).toContain("A human may have taken part");
+    expect(forwarded.body).toContain("A human or an unrelated session may have taken part");
     expect(forwarded.body).not.toContain("Last reply:");
 
     parentTurn.release();
@@ -2336,9 +2336,11 @@ describe("session notify policy (#767)", () => {
       const after = await inbox(parent.id);
       // The parent's request still gets its one note, but none of the mixed turn's text.
       expect(after).toHaveLength(before + 1);
-      expect(after.some((message) => message.body.includes("A human may have taken part"))).toBe(
-        true,
-      );
+      expect(
+        after.some((message) =>
+          message.body.includes("A human or an unrelated session may have taken part"),
+        ),
+      ).toBe(true);
       expect(JSON.stringify(after)).not.toContain(marker);
       parentTurn.release();
       for (const turn of turns) turn.release();

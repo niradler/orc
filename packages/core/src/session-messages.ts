@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ChatPermissionModeSchema } from "./chat-options.js";
+import { type ChatPermissionMode, ChatPermissionModeSchema } from "./chat-options.js";
 import { GithubIssueUrlSchema, GithubPullUrlSchema } from "./github-sync.js";
 export const InventoryProfileSchema = z
   .string()
@@ -249,9 +249,10 @@ export function spawnDirectionalPreamble(input: {
   parentTitle?: string | undefined;
   reportToParent?: boolean | undefined;
   requestId?: string | undefined;
+  permissionMode?: ChatPermissionMode | undefined;
 }): string {
   const title = input.parentTitle?.trim();
-  const from = `Session \`${input.parentSessionId}\`${title ? ` (${title})` : ""} started you with the task below.`;
+  const from = `Session \`${input.parentSessionId}\`${title ? ` (titled ${JSON.stringify(title)})` : ""} started you with the task below.`;
   const human =
     "Messages typed in this chat are from a human: answer them here, and never send that conversation to another session.";
   if (input.reportToParent === false)
@@ -260,11 +261,21 @@ export function spawnDirectionalPreamble(input: {
     ...(input.requestId ? { reply_to: input.requestId } : { session_id: input.parentSessionId }),
     prompt: "<answer>",
   });
+  const later =
+    "Later messages from other sessions arrive in an ORC envelope with their own id: answer each one the same way, with its id as reply_to. Status notes need no answer.";
+  // Calling session_send would stop the child until a human approves it.
+  const asksFirst = input.permissionMode !== "bypassPermissions" && input.permissionMode !== "auto";
+  if (asksFirst)
+    return [
+      from,
+      human,
+      "When the task is done, end your turn with the result as your final reply: ORC passes it on, so do not send it with a tool. Status notes from other sessions need no answer.",
+    ].join("\n");
   return [
     from,
     human,
     `When the task is done, send the result once with session_send ${answer}. You may take several turns first.`,
-    "Later messages from other sessions arrive in an ORC envelope with their own id: answer each one the same way, with its id as reply_to. Status notes need no answer.",
+    later,
   ].join("\n");
 }
 
@@ -329,7 +340,9 @@ export function sessionMessageContext(
         ...(links.length ? ["Links:", ...links] : []),
         ...(message.sender_kind === "session" && message.sender_session_id
           ? [
-              `To answer, use session_send ${JSON.stringify({ reply_to: message.id, prompt: "<answer>" })}.`,
+              message.reply_to
+                ? `This answers your message. Continue here in your own chat; do not message the sender just to acknowledge it. To ask for more work, use session_send ${JSON.stringify({ reply_to: message.id, prompt: "<request>" })}.`
+                : `To answer, use session_send ${JSON.stringify({ reply_to: message.id, prompt: "<answer>" })}.`,
             ]
           : []),
       ].join("\n"),
@@ -429,7 +442,8 @@ export function childOutcomeBody(input: {
   const notes = [
     outcome === "finished" &&
       "It did not answer your request itself, so check that this is what you asked for.",
-    input.human && "A human may have taken part in this turn, so its text is not included.",
+    input.human &&
+      "A human or an unrelated session may have taken part in this turn, so its text is not included.",
   ].filter(Boolean);
   const head = [
     `[orc child-session id=${childId} outcome=${outcome}]`,

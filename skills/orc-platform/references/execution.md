@@ -30,7 +30,8 @@ may need `sync: true`, and are paged. Verify agent, cwd and task link before
 resuming. Do not paste private native transcripts into shared memory/KBs.
 
 Each prompt sent to a child is a request. The child takes the turns it needs, then
-answers once with `session_send` and `reply_to`. If it finishes without answering,
+answers once with `session_send` and `reply_to`; in modes that ask before using
+tools it ends with the result as its final reply. If it finishes without answering,
 or fails, stops or needs a person, ORC sends the parent one note. Results wait
 for the parent to be free, so do not poll. Conversations a person has with the
 child are not forwarded. `notify: false` turns the notes off.

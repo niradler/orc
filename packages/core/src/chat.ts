@@ -1078,6 +1078,8 @@ export const ChatTurnLeaseSchema = z.object({
   originSessionId: z.string().min(1).max(200).optional(),
   /** Request ids (spawn request or parent message id) that triggered this turn. */
   originRequestIds: z.array(z.string().min(1).max(128)).max(20).optional(),
+  /** A system turn that continues one its parent may not read. */
+  continuesPrivate: z.boolean().optional(),
   backgroundTasks: z.array(ChatLostBackgroundWorkItemSchema).max(20).optional(),
 });
 export type ChatTurnLease = z.infer<typeof ChatTurnLeaseSchema>;

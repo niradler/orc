@@ -1264,6 +1264,15 @@ export class SessionMessageStore {
       .all(input.sessionId, input.nativeId ?? null, input.nativeId ?? null, input.since);
   }
 
+  /** Who sent the given messages; ids that are no longer stored are left out. */
+  sendersOf(ids: readonly string[]): { sender_session_id: string | null; sender_kind: string }[] {
+    return this.db
+      .query<{ sender_session_id: string | null; sender_kind: string }, [string]>(
+        "SELECT sender_session_id, sender_kind FROM session_messages WHERE id IN (SELECT value FROM json_each(?))",
+      )
+      .all(JSON.stringify(ids));
+  }
+
   /** Destinations with queued messages, for idle or exited session delivery. */
   pendingTargets(): string[] {
     return this.db

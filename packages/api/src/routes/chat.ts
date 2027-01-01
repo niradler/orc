@@ -218,7 +218,7 @@ import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
 import { initialChatTitle } from "../sessions/chat-title.js";
 import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
-import { reportWaitingChild, saveChildOutcome } from "../sessions/child-results.js";
+import { parentMayRead, reportWaitingChild, saveChildOutcome } from "../sessions/child-results.js";
 import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
@@ -4326,6 +4326,7 @@ async function openChat(
           parentTitle: store().get(spawnedBy.sessionId)?.title,
           reportToParent: spawnedBy.reportToParent,
           requestId: spawnRequestId,
+          permissionMode: thread.config.permissionMode,
         })}\n\n${input}`
       : input;
   if (replaceGoal) thread.config.supervisor = true;
@@ -4773,6 +4774,9 @@ async function beginTurn(
         ...(setup.originSessionId ? { originSessionId: setup.originSessionId } : {}),
         ...(setup.originRequestIds?.length
           ? { originRequestIds: setup.originRequestIds.slice(0, 20) }
+          : {}),
+        ...(setup.origin === "system" && thread.spawnedBy && !parentMayRead(thread)
+          ? { continuesPrivate: true }
           : {}),
         ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
         pid: process.pid,
@@ -6490,6 +6494,7 @@ function startPendingChildren(): void {
       parentTitle: store().get(spawn.sessionId)?.title,
       reportToParent: spawn.reportToParent,
       requestId: spawnRequestId,
+      permissionMode: thread.config.permissionMode,
     })}\n\n${prompt}`;
     beginTurn(thread, wrapped, {
       title: prompt,
