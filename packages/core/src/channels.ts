@@ -277,11 +277,12 @@ export function targetAccepts(
   chat: string,
   thread: string | undefined,
   sender: string,
+  fromOrc = false,
 ): boolean {
   return (
     (target.chat_id === CHANNEL_ANY || target.chat_id === chat) &&
     (!target.thread_id || target.thread_id === thread) &&
-    (target.user_ids.includes(CHANNEL_ANY) || target.user_ids.includes(sender))
+    ((!fromOrc && target.user_ids.includes(CHANNEL_ANY)) || target.user_ids.includes(sender))
   );
 }
 
@@ -512,4 +513,6 @@ export type ChannelInbound = {
   is_direct: boolean;
   is_mention: boolean;
   is_followup?: boolean;
+  /** Another ORC wrote it: answered only when this ORC is named, never trusted like a person. */
+  from_orc?: boolean;
 };

@@ -1,5 +1,5 @@
 import { changes } from "@orcai/core/changes";
-import { loadConfig } from "@orcai/core/config";
+import { encryptSavedRemoteHosts, loadConfig } from "@orcai/core/config";
 import { installationIdentity } from "@orcai/core/installation";
 import { createLogger } from "@orcai/core/logger";
 import { RESTART_EXIT_CODE } from "@orcai/core/process-supervisor";
@@ -48,6 +48,11 @@ import {
 import { handleVoiceUpgrade, type VoiceSocketData, voiceWebsocket } from "./voice.js";
 
 const logger = createLogger("api");
+try {
+  encryptSavedRemoteHosts();
+} catch (error) {
+  logger.warn("Could not encrypt the saved server secrets", { error: String(error) });
+}
 const config = loadConfig();
 try {
   getSqlite();

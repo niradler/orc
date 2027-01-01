@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChannelConnection } from "@orcai/core/channels";
-import { NotFoundError, ValidationError } from "@orcai/core/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { FLOW_NAME_RE, parseFlowDefinition } from "@orcai/core/flow";
 import { createFlow, readFlow, reloadFlows } from "@orcai/core/flow-service";
 import { BUILTIN_FLOW_SOURCES } from "@orcai/core/flows/builtin";
@@ -21,7 +21,7 @@ import type { RulePolicy } from "@orcai/core/rule-types";
 import { RulePolicySchema } from "@orcai/core/rule-types";
 import { encryptSecret } from "@orcai/core/secrets";
 import { ChannelStore } from "./channels.js";
-import { MemoryStore } from "./memories.js";
+import { MemoryStore, validateName } from "./memories.js";
 import { ProjectSecretStore } from "./project-secrets.js";
 import { RuleStore } from "./rules.js";
 
@@ -551,14 +551,17 @@ function emptyResult(needs: NeedsReentry[]): ImportResult {
   };
 }
 
+type ImportOptions = { overwrite?: boolean; memoriesOnly?: boolean };
+
 export function importBundle(
   db: Database,
   raw: unknown,
-  hooks?: { onJob?: (job: Record<string, unknown>) => void },
+  options: ImportOptions & { onJob?: (job: Record<string, unknown>) => void } = {},
 ): ImportResult {
-  const bundle = ProjectBundleSchema.parse(raw);
+  const parsed = ProjectBundleSchema.parse(raw);
+  const bundle = options.memoriesOnly ? onlyMemories(parsed) : parsed;
   const touchedJobs: string[] = [];
-  const result = db.transaction(() => importRecords(db, bundle, touchedJobs)).immediate();
+  const result = db.transaction(() => importRecords(db, bundle, touchedJobs, options)).immediate();
   let wroteFlow = false;
   for (const flow of bundle.flows) {
     const parsed = parseFlowDefinition(flow.definition);
@@ -609,19 +612,64 @@ export function importBundle(
   }
   if (wroteFlow) reloadFlows();
 
-  if (hooks?.onJob) {
+  if (options.onJob) {
     for (const jobId of touchedJobs) {
       const job = db
         .query<Record<string, unknown>, [string]>("SELECT * FROM jobs WHERE id=?")
         .get(jobId);
-      if (job) hooks.onJob(job);
+      if (job) options.onJob(job);
     }
   }
   return result;
 }
 
-function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[]): ImportResult {
+function onlyMemories(bundle: ProjectBundle): ProjectBundle {
+  if (bundle.kind !== "project") throw new ValidationError("A task bundle has no memories");
+  return {
+    ...bundle,
+    tasks: [],
+    comments: bundle.comments.filter((comment) => comment.resource_type === "memory"),
+    links: [],
+    jobs: [],
+    webhooks: [],
+    flows: [],
+    channels: [],
+    rules: [],
+    needs_reentry: [],
+  };
+}
+
+function assertProjectReplaceable(db: Database, bundle: ProjectBundle, projectId: string): void {
+  let tasks = 0;
+  let newer = 0;
+  for (const task of bundle.tasks) {
+    const here = db
+      .query<{ updated_at: number }, [string, string]>(
+        "SELECT updated_at FROM tasks WHERE id=? AND project_id=?",
+      )
+      .get(task.id, projectId);
+    if (!here) continue;
+    tasks += 1;
+    if (here.updated_at > task.updated_at) newer += 1;
+  }
+  const jobs = bundle.jobs.filter((job) =>
+    db.query("SELECT 1 FROM jobs WHERE name=? AND project_id=?").get(job.name, projectId),
+  ).length;
+  throw new ConflictError(
+    `Project "${bundle.project?.name}" already exists here. Importing would replace its settings, ${tasks} task(s) (${newer} changed here more recently) and ${jobs} job(s). To replace them, import again with overwrite (orc import --overwrite).`,
+    "CONFLICT",
+    { tasks, tasks_newer_here: newer, jobs },
+  );
+}
+
+function importRecords(
+  db: Database,
+  bundle: ProjectBundle,
+  touchedJobs: string[],
+  options: ImportOptions,
+): ImportResult {
   if (!bundle.project) throw new ValidationError("Missing source project");
+  const memoriesStep = options.memoriesOnly === true;
   if (bundle.kind === "task") {
     const [task] = bundle.tasks;
     if (
@@ -647,7 +695,8 @@ function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[
       .get(project.name);
     if (existing) {
       projectId = existing.id;
-      if (bundle.kind === "project") {
+      if (bundle.kind === "project" && !memoriesStep) {
+        if (!options.overwrite) assertProjectReplaceable(db, bundle, projectId);
         db.query(
           `UPDATE projects SET description=?, status=?, scope=?, git_remote_url=?, tags=?, obsidian_path=?, max_workers=?, upload_directory=?, updated_at=unixepoch() WHERE id=?`,
         ).run(
@@ -662,6 +711,10 @@ function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[
           projectId,
         );
       }
+    } else if (memoriesStep) {
+      throw new ValidationError(
+        `Project "${project.name}" is not here yet. Import the bundle before its memories.`,
+      );
     } else {
       projectId = ulid();
       db.query(
@@ -819,8 +872,18 @@ function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[
     touchedJobs.push(id);
   }
 
-  if (projectId) {
+  if (!memoriesStep) {
+    for (const memory of bundle.memories) {
+      validateName(memory.name);
+      result.skipped.push({
+        kind: "memory",
+        name: memory.name,
+        reason: "Held for review. Read it in the bundle, then run orc import --memories",
+      });
+    }
+  } else if (projectId) {
     const memories = new MemoryStore(db);
+    const changed: string[] = [];
     for (const memory of bundle.memories) {
       const existing = db
         .query<{ description: string; content: string; priority: number | null }, [string, string]>(
@@ -842,6 +905,8 @@ function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[
         existing.content !== memory.content ||
         existing.priority !== memory.priority
       ) {
+        changed.push(memory.name);
+        if (!options.overwrite) continue;
         memories.update(
           projectId,
           memory.name,
@@ -855,13 +920,19 @@ function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[
         result.counts.memories += 1;
       }
     }
+    if (changed.length && !options.overwrite)
+      throw new ConflictError(
+        `These memories are different here: ${changed.join(", ")}. To replace them, import again with overwrite (orc import --memories --overwrite).`,
+        "CONFLICT",
+        { memories: changed },
+      );
   }
 
   const remap = (type: ProjectBundle["comments"][number]["resource_type"], resourceId: string) => {
     if (type === "project") return projectId;
     if (type === "task") return taskIds.get(resourceId) ?? null;
     if (type === "job") return jobIds.get(resourceId) ?? null;
-    if (type === "memory")
+    if (type === "memory" && memoriesStep)
       return bundle.memories.some((memory) => memory.name === resourceId) ? resourceId : null;
     return null;
   };
@@ -871,7 +942,10 @@ function importRecords(db: Database, bundle: ProjectBundle, touchedJobs: string[
       result.skipped.push({
         kind: "comment",
         name: comment.resource_id,
-        reason: "The comment's resource was not imported",
+        reason:
+          comment.resource_type === "memory"
+            ? "Comes with its memory in the memories step"
+            : "The comment's resource was not imported",
       });
       continue;
     }

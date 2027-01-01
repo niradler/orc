@@ -90,8 +90,8 @@ function resolveHeaders(
   saved: RemoteHost | undefined,
   url: string,
 ): { name: string; value: string }[] {
-  if (!draft) return saved?.headers ?? [];
   const addressUnchanged = saved !== undefined && saved.url === url;
+  if (!draft) return addressUnchanged ? saved.headers : [];
   const kept = addressUnchanged ? (saved?.headers ?? []) : [];
   const keptByName = new Map(kept.map((header) => [header.name.toLowerCase(), header]));
   const savedNames = new Set((saved?.headers ?? []).map((header) => header.name.toLowerCase()));

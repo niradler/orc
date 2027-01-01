@@ -38,6 +38,7 @@ import {
   desktopBridge,
 } from "@/lib/desktop-bridge";
 import { defaultServerAddress, orcServerAddress, THIS_SERVER } from "@/lib/host-labels";
+import { switchApiHost } from "@/lib/orc-servers";
 import { cn } from "@/lib/utils";
 
 const inputClass = "bg-surface-highest border-outline-variant text-on-surface font-body text-sm";
@@ -705,6 +706,7 @@ function DesktopHosts() {
                 <HeaderFields
                   headers={draft.headers}
                   onChange={(headers) => setDraft({ ...draft, headers })}
+                  savedNames={editing?.headers.map((header) => header.name)}
                 />
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -804,12 +806,9 @@ function BrowserHosts() {
     activeHost ? host.id === activeHost.id : sameApiUrl(host.url, activeUrl);
 
   function switchToHost(host: ApiHost): void {
-    rememberApiHostSwitch();
-    writeApiUrl(host.url);
-    writeActiveHostId(host.id);
     setActiveUrl(host.url);
     setActiveId(host.id);
-    window.dispatchEvent(new Event(API_ACCESS_CHANGED));
+    switchApiHost(host);
   }
 
   async function testHost(candidate: ApiHostDraft): Promise<void> {

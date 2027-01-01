@@ -3,12 +3,11 @@ import { extractFromDesktop } from "@niradler55/earshot/session";
 import type { ChannelInbound } from "@orcai/core/channels";
 import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
-import { slack, slackSection } from "./slack.js";
+import { ORC_PREFIX, slack, slackSection } from "./slack.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
 const USER_SUBTYPES = new Set(["file_share", "thread_broadcast", "reply_broadcast", "me_message"]);
-export const SLACK_USER_PREFIX = "ORC: ";
 
 /** Reads the user's Slack session from the local desktop app (macOS/Windows). */
 export function localSlackSession(): { token: string; cookie: string } {
@@ -79,9 +78,11 @@ export function slackUserInbound(
   // Slack names the subject of a notice in `user`, even when Slack authored the text.
   const system = !!message.subtype && !USER_SUBTYPES.has(message.subtype);
   const raw = message.text;
-  if (!system && message.user === selfId && raw.startsWith(SLACK_USER_PREFIX)) return null;
+  if (!system && raw.startsWith(ORC_PREFIX) && message.user === selfId) return null;
+  const fromOrc = !system && raw.startsWith(ORC_PREFIX);
+  const body = fromOrc ? raw.slice(ORC_PREFIX.length) : raw;
   const mention = !system && selfId ? `<@${selfId}>` : "";
-  const text = (mention ? raw.replaceAll(mention, "") : raw).replace(/\s+/g, " ").trim();
+  const text = (mention ? body.replaceAll(mention, "") : body).replace(/\s+/g, " ").trim();
   if (!text) return null;
   const direct =
     message.channel_type === "im" ||
@@ -91,6 +92,7 @@ export function slackUserInbound(
     connection,
     sender: system ? `slack:system:${message.subtype}` : message.user,
     ...(system ? { event: "system" } : {}),
+    ...(fromOrc ? { from_orc: true } : {}),
     slack: { channelType: message.channel_type },
     ...(!system && message.user === selfId && selfName ? { sender_name: selfName } : {}),
     chat: message.channel,
@@ -100,7 +102,9 @@ export function slackUserInbound(
     message_id: `${message.channel}:${message.ts}`,
     kind: "message",
     is_direct: direct,
-    is_mention: !system && (matchesTrigger(raw, triggers) || (!!mention && raw.includes(mention))),
+    is_mention:
+      !system &&
+      ((!fromOrc && matchesTrigger(raw, triggers)) || (!!mention && raw.includes(mention))),
   };
 }
 
@@ -132,15 +136,8 @@ export const slackUser: ChannelProvider = {
   },
   accountKey: "token",
   replyControls: false,
-  render(message) {
-    const rendered = slack.render(message);
-    for (const payload of rendered.payloads) {
-      payload.text = SLACK_USER_PREFIX + String(payload.text);
-      const section = (payload.blocks as Array<{ text?: { text: string } }> | undefined)?.[0];
-      if (section?.text) section.text.text = SLACK_USER_PREFIX + section.text.text;
-    }
-    return rendered;
-  },
+  render: (message) => slack.render(message),
+  sign: (payload) => slack.sign?.(payload) ?? payload,
   destination: (chat, thread) => slack.destination(chat, thread),
   controls(text, format, rows) {
     const rendered = slack.render({ text: text || " ", format, links: [] }).payloads[0];
@@ -152,7 +149,7 @@ export const slackUser: ChannelProvider = {
           ? `${button.label}: ${button.value}`
           : `${button.label}: \`${button.value}\``,
       );
-    const body = [SLACK_USER_PREFIX + String(rendered?.text ?? text), ...commands].join("\n");
+    const body = [String(rendered?.text ?? text), ...commands].join("\n");
     return { blocks: [slackSection(body, format === "plain")] };
   },
   pairing: (identity, token) => slack.pairing(identity, token),
@@ -189,7 +186,7 @@ export const slackUser: ChannelProvider = {
             ),
           message,
           workspaceId,
-          (entry) => entry.user === selfId && !!entry.text?.startsWith(SLACK_USER_PREFIX),
+          (entry) => entry.user === selfId && !!entry.text?.startsWith(ORC_PREFIX),
           options,
         ),
       async identity() {

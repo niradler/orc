@@ -13,6 +13,7 @@ import { resetConfig } from "@orcai/core/config";
 import { ChannelStore } from "@orcai/db/channels";
 import { type ChannelTransport, ProviderFailure } from "./providers/base.js";
 import { channelProvider } from "./providers/registry.js";
+import { slackInbound } from "./providers/slack.js";
 import { slackUserInbound } from "./providers/slack-user.js";
 import { routeMessage } from "./routing.js";
 import { ChannelService } from "./service.js";
@@ -262,7 +263,7 @@ test("Slack common rendering preserves quotation marks and task-list state", () 
   expect(
     (plain.payloads[0]?.blocks as { text: { text: string; type: string } }[] | undefined)?.[0]
       ?.text,
-  ).toEqual({ type: "plain_text", text: "*literal* <tag>" });
+  ).toEqual({ type: "plain_text", text: "ORC: *literal* <tag>" });
   const labels = channelProvider("slack").render(
     ChannelMessageSchema.parse({
       text: "Task",
@@ -545,6 +546,149 @@ test("pairing is expiring and single-use; leases isolate transport owners", () =
   time += 600000;
   expect(() => store.pairing(p.id)).toThrow();
   db.close();
+});
+
+test("ORCs answer each other only by name, and stop after five until a person writes", async () => {
+  const db = new Database(":memory:");
+  try {
+    const service = new ChannelService(new ChannelStore(db));
+    const current = ChannelConnectionSchema.parse({
+      id: "test",
+      name: "Slack",
+      provider: "slack",
+      enabled: true,
+      targets: [{ id: "team", name: "Team", chat_id: "C1", user_ids: ["*"], inbound: true }],
+      routes: [route("all", { always: true })],
+    });
+    service.connections = () => [current];
+    const handled: string[] = [];
+    service.handler = async (_route, message) => {
+      handled.push(message.message_id);
+    };
+    service.control = async () => {
+      throw new Error("An ORC reached chat controls");
+    };
+    service.followup = () => true;
+    const orc = (ts: string, text: string, extra = {}) => {
+      const inbound = slackInbound(
+        {
+          payload: { event: { type: "message", user: "U2", channel: "C1", ts, text, ...extra } },
+        },
+        "test",
+        "U1",
+      );
+      if (!inbound) throw new Error("The ORC message was discarded");
+      return inbound;
+    };
+    await service.receive(orc("1", "ORC: <@U1> hi"));
+    expect(handled).toEqual([]);
+
+    const target = current.targets[0];
+    if (!target) throw new Error("Missing recipient");
+    target.user_ids = ["*", "U2"];
+    await service.receive(orc("2", "ORC: nobody named", { thread_ts: "1" }));
+    await service.receive(orc("3", "<@U1> in a DM", { bot_id: "B2", channel_type: "im" }));
+    expect(handled).toEqual([]);
+
+    const routes = current.routes;
+    current.routes = [];
+    for (let i = 0; i < 6; i++)
+      await service.receive(orc(`0${i}`, "<@U1> no route", { bot_id: "B2" }));
+    current.routes = routes;
+    await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        service.receive(orc(`1${i}`, "<@U1> again", { bot_id: "B2", thread_ts: `${i}` })),
+      ),
+    );
+    expect(handled).toHaveLength(5);
+
+    service.control = async () => true;
+    await service.receive({ ...orc("19", "button"), kind: "action" });
+    await service.receive(orc("19b", "ORC: <@U1> after a button"));
+    expect(handled).toHaveLength(5);
+
+    service.control = async () => false;
+    current.routes = [route("mentions", { field: "is_mention", op: "is", value: true })];
+    await service.receive(orc("20", "a person talks"));
+    await service.receive(orc("21", "ORC: <@U1> one more"));
+    expect(handled).toHaveLength(6);
+  } finally {
+    db.close();
+  }
+});
+
+test("Slack messages keep the ORC mark when native content replaces the text", async () => {
+  const db = new Database(":memory:");
+  try {
+    const sent: unknown[] = [];
+    const service = new ChannelService(new ChannelStore(db), () => ({
+      identity: async () => ({ id: "B", username: "bot", name: "Bot" }),
+      send: async (payload) => `${sent.push(payload.text)}`,
+      edit: async (_id, payload) => void sent.push(payload.text),
+      start: async () => {},
+      stop: async () => {},
+    }));
+    const current = ChannelConnectionSchema.parse({
+      id: "test",
+      name: "Slack",
+      provider: "slack-user",
+      enabled: true,
+      credentials: { token: "fixture", cookie: "fixture" },
+      targets: [{ id: "room", name: "room", chat_id: "C1", outbound: true }],
+    });
+    service.connections = () => [current];
+    const base = { connection: "test", target: "room", idempotency_key: "one" };
+    const message = { text: "hello", format: "plain" as const, links: [] };
+    const receipt = await service.send({ ...base, message, overrides: { text: "native" } });
+    await service.edit(receipt.id, { message, overrides: { text: "edited" } });
+    await service.send({
+      ...base,
+      idempotency_key: "two",
+      message: { ...message, text: "long ".repeat(10_000) },
+      overrides: { blocks: [] },
+    });
+    expect(sent.slice(0, 2)).toEqual(["ORC: native", "ORC: edited"]);
+    expect(sent[2]).toStartWith("ORC: long");
+  } finally {
+    db.close();
+  }
+});
+
+test("a shared channel message for someone else gets no setup notice", async () => {
+  const db = new Database(":memory:");
+  try {
+    const service = new ChannelService(new ChannelStore(db));
+    const current = ChannelConnectionSchema.parse({
+      id: "test",
+      name: "Slack",
+      provider: "slack-user",
+      enabled: true,
+      targets: [{ id: "room", name: "room", chat_id: "C1", user_ids: ["U_SELF"], inbound: true }],
+      routes: [],
+    });
+    service.connections = () => [current];
+    const noticed: string[] = [];
+    service.unmatched = async (message) => {
+      noticed.push(message.text);
+    };
+    for (const [ts, text] of [
+      ["1", "<@U_OTHER> what is the status?"],
+      ["2", "@orc what is the status?"],
+    ] as const) {
+      const inbound = slackUserInbound(
+        { channel: "C1", channel_type: "channel", user: "U_SELF", ts, text },
+        "test",
+        "U_SELF",
+        "me",
+        ["@orc"],
+      );
+      if (!inbound) throw new Error("The message was discarded");
+      await service.receive(inbound);
+    }
+    expect(noticed).toEqual(["@orc what is the status?"]);
+  } finally {
+    db.close();
+  }
 });
 
 test("Slack joins respect recipient and sender rules without triggering a reply", async () => {

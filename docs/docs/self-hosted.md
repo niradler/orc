@@ -39,7 +39,15 @@ orc export -p my-app > bundle.json
 ORC_API_BASE=https://orc.example.com orc import bundle.json
 ```
 
-The bundle carries the project's settings (folder, Git remote, tags, worker limit), its tasks with status, comments and links, memories, jobs, webhooks, flows and agent rules, and the chat channels that target the project. Importing the same bundle again updates the matching project, tasks and jobs instead of duplicating them.
+The bundle carries the project's settings (folder, Git remote, tags, worker limit), its tasks with status, comments and links, memories, jobs, webhooks, flows and agent rules, and the chat channels that target the project. If the project is already on the server, the import stops and says what it would replace. Add `--overwrite` to update the matching project, tasks and jobs.
+
+Memories shape what agents do, so the first import holds them back. Read them in the bundle, then import them:
+
+```bash
+ORC_API_BASE=https://orc.example.com orc import bundle.json --memories
+```
+
+Comments on memories come with them.
 
 Only import bundles from trusted sources. Review commands, flows, paths and free text before sharing or importing them. These can contain sensitive data. Webhook signing secrets and tokens, channel credentials, secret job environment values and project secrets are not written to the bundle. `orc export` lists them, and `orc import` repeats the list under `Needs re-entry`:
 

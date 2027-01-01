@@ -49,6 +49,7 @@ export type ChannelProvider = {
   manifest?: Record<string, unknown>;
   transport: TransportFactory;
   render(message: ChannelMessage): RenderedMessage;
+  sign?(payload: NativePayload): NativePayload;
   destination(chat: string, thread?: string): NativePayload;
   controls(text: string, format: ChannelMessage["format"], rows: ChannelButton[][]): NativePayload;
   pairing(identity: ProviderIdentity, token: string): { url: string; message: string };

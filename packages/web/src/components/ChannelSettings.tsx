@@ -267,11 +267,15 @@ function TargetEditor({
       <Field label="Approved sender IDs (comma separated)">
         <Input
           data-testid="channel-target-users"
-          value={target.user_ids.includes(CHANNEL_ANY) ? "" : target.user_ids.join(", ")}
-          disabled={target.user_ids.includes(CHANNEL_ANY)}
-          placeholder={target.user_ids.includes(CHANNEL_ANY) ? "Anyone" : ""}
+          value={target.user_ids.filter((id) => id !== CHANNEL_ANY).join(", ")}
           onChange={(e) =>
-            setTarget({ ...target, user_ids: e.target.value.split(",").map((s) => s.trim()) })
+            setTarget({
+              ...target,
+              user_ids: [
+                ...(target.user_ids.includes(CHANNEL_ANY) ? [CHANNEL_ANY] : []),
+                ...e.target.value.split(",").map((s) => s.trim()),
+              ],
+            })
           }
         />
       </Field>
@@ -297,7 +301,10 @@ function TargetEditor({
           <Check
             label="Any sender"
             checked={target.user_ids.includes(CHANNEL_ANY)}
-            onChange={(v) => setTarget({ ...target, user_ids: v ? [CHANNEL_ANY] : [] })}
+            onChange={(v) => {
+              const named = target.user_ids.filter((id) => id !== CHANNEL_ANY);
+              setTarget({ ...target, user_ids: v ? [CHANNEL_ANY, ...named] : named });
+            }}
           />
           <HelpPopover label="Any chat and any sender" testId="channel-target-any-help">
             Lets people other than you reach the agent, for example every DM to the bot. They get

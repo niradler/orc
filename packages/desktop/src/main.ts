@@ -35,11 +35,11 @@ import {
   appMicrophoneAllowed,
   type ConnectionMode,
   type ConnectionSettings,
+  draftHeaders,
   draftToken,
   headerRecord,
   localConnection,
   mergeHeaders,
-  normalizeHeaders,
   normalizeServerUrl,
   parseServerDraft,
   publicConnection,
@@ -511,8 +511,8 @@ async function probeConnection(
   current: ConnectionSettings,
 ): Promise<{ status: "ready" | "sign_in_required"; version: string }> {
   const url = normalizeServerUrl(draft.url ?? "");
-  const headers = headerRecord(normalizeHeaders(draft.headers));
   const saved = draft.id ? current.servers.find((server) => server.id === draft.id) : undefined;
+  const headers = headerRecord(draftHeaders(draft, saved, url));
   const token = draftToken(draft, saved, url);
   if (token) headers.authorization = `Bearer ${token}`;
   const options = {
@@ -546,6 +546,51 @@ async function probeConnection(
   return { status: "ready", version: health.version };
 }
 
+/** Session states of a saved server. Its credentials stay in this process. */
+async function serverSessions(id: string) {
+  const server = connection.servers.find((item) => item.id === id);
+  if (!server) throw new Error("That server is no longer saved.");
+  const headers = headerRecord(server.headers);
+  if (server.token) headers.authorization = `Bearer ${server.token}`;
+  const response = await net.fetch(
+    `${server.url}/api/sessions/live?active=true&include_hidden=true&limit=5000`,
+    { headers, credentials: "include", redirect: "error", signal: AbortSignal.timeout(8000) },
+  );
+  if (response.status === 401) return { sessions: null };
+  if (!response.ok) throw new Error(`The server answered HTTP ${response.status}.`);
+  const { sessions } = (await response.json()) as { sessions: Record<string, unknown>[] };
+  return {
+    sessions: sessions.map(({ status, waiting_for_human, working_children, waiting_children }) => ({
+      status,
+      waiting_for_human,
+      working_children,
+      waiting_children,
+    })),
+  };
+}
+
+function showConnectionMenu(): void {
+  if (!win) return;
+  const shown = currentMode() === "remote" ? connection.active : null;
+  const item = (id: string | null, label: string) => ({
+    label,
+    type: "radio" as const,
+    checked: id === shown,
+    click: () => {
+      if (id === shown) return;
+      commit(selectServer(connection, id), true).catch((error) =>
+        console.warn(`[orc-desktop] ${error instanceof Error ? error.message : String(error)}`),
+      );
+    },
+  });
+  Menu.buildFromTemplate([
+    item(null, "This computer"),
+    ...connection.servers.map((server) => item(server.id, server.label)),
+    { type: "separator" },
+    { label: "Connect an ORC…", click: () => void showConnectionSettings() },
+  ]).popup({ window: win });
+}
+
 /** Saves the target list; a switch reloads the window onto the newly active server. */
 async function commit(next: ConnectionSettings, open: boolean) {
   if (open && !(await leaveCurrentPreview())) throw new Error("Connection change cancelled.");
@@ -565,9 +610,17 @@ function registerConnectionIpc(): void {
       await showConnectionSettings();
       return null;
     }
+    if (request.action === "menu") {
+      if (event.sender.id === win?.webContents.id) showConnectionMenu();
+      return null;
+    }
     if (!localSender(event)) throw new Error("Change the server from the local ORC dashboard.");
     if (request.action === "test") return probeConnection(parseServerDraft(payload), connection);
     const { id } = request as { id?: unknown };
+    if (request.action === "live") {
+      if (typeof id !== "string") throw new Error("Choose a saved server.");
+      return serverSessions(id);
+    }
     if (request.action === "save") {
       const { settings, server } = applyServerDraft(parseServerDraft(payload), connection);
       return commit(settings, settings.active === server.id && connection.active !== server.id);

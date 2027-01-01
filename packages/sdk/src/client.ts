@@ -1106,7 +1106,12 @@ export function createOrcClient(options?: OrcClientOptions) {
     transfer: {
       exportProject: (project: string) => c<ProjectBundle>("POST", "/export", { project }),
       exportTask: (task: string) => c<ProjectBundle>("POST", "/export", { task }),
-      importBundle: (bundle: ProjectBundle) => c<ImportResult>("POST", "/import", bundle),
+      importBundle: (bundle: ProjectBundle, overwrite = false) =>
+        c<ImportResult>("POST", "/import", bundle, { overwrite: overwrite ? "true" : undefined }),
+      importMemories: (bundle: ProjectBundle, overwrite = false) =>
+        c<ImportResult>("POST", "/import/memories", bundle, {
+          overwrite: overwrite ? "true" : undefined,
+        }),
     },
 
     usage: {

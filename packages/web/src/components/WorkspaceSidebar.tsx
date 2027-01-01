@@ -12,7 +12,7 @@ import {
 import type { ElementType, ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ActionHelp } from "@/components/ActionHelp";
-import { HelpPopover } from "@/components/HelpPopover";
+import { OrcMenu } from "@/components/OrcMenu";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { Button } from "@/components/ui/button";
 import { useHealth } from "@/hooks/useHealth";
@@ -134,41 +134,27 @@ export function WorkspaceSidebar({
       <nav aria-label="Workspace" className="mt-7 flex min-h-0 flex-1 flex-col gap-1 overflow-auto">
         {primary}
       </nav>
-      <div
-        className={cn(
-          "mt-3 flex items-center justify-between border-t border-border pt-2",
-          rail && "flex-col gap-1",
-        )}
-      >
-        <HelpPopover
-          testId="workspace-connection-status"
-          label={`connection status: ${connectionStatus}`}
-          side="top"
-          icon={
-            <span
-              className={cn(
-                "size-2 rounded-full",
-                isError ? "bg-error" : health ? "bg-secondary" : "bg-outline",
-              )}
+      <div className="mt-3 border-t border-border pt-2">
+        <OrcMenu
+          status={connectionStatus}
+          state={isError ? "offline" : health ? "online" : "connecting"}
+          compact={rail}
+          onNavigate={onNavigate}
+        />
+        <div className={cn("flex items-center justify-between", rail && "flex-col gap-1")}>
+          {utilities}
+          {!embedded && onToggle && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={rail ? "Expand sidebar" : "Collapse sidebar"}
+              className="size-8 shrink-0"
+              onClick={onToggle}
             >
-              <span className="sr-only">{connectionStatus}</span>
-            </span>
-          }
-        >
-          {connectionStatus}
-        </HelpPopover>
-        {utilities}
-        {!embedded && onToggle && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={rail ? "Expand sidebar" : "Collapse sidebar"}
-            className="size-8 shrink-0"
-            onClick={onToggle}
-          >
-            {rail ? <ChevronRight /> : <ChevronLeft />}
-          </Button>
-        )}
+              {rail ? <ChevronRight /> : <ChevronLeft />}
+            </Button>
+          )}
+        </div>
       </div>
     </aside>
   );
