@@ -535,6 +535,35 @@ test.each([
   expect(mails.heldResults().some((held) => held.childId === row.id)).toBe(false);
 });
 
+test("a terminal result that could not be stored is kept and sent later", () => {
+  const { parentId, row } = seedNative("unsent");
+  const enqueue = spyOn(SessionMessageStore.prototype, "enqueue").mockImplementationOnce(() => {
+    throw new Error("queue is full");
+  });
+  try {
+    observe(row, "running", "idle");
+    expect(notesFor(parentId)).toEqual([]);
+    releaseHeldResults();
+    expect(notesFor(parentId)).toHaveLength(1);
+  } finally {
+    enqueue.mockRestore();
+  }
+});
+
+test("a terminal held result is not sent once its request was answered", () => {
+  const { parentId, row, requestId } = seedNative("answered");
+  const mails = new SessionMessageStore(getSqlite());
+  mails.holdResult([requestId], { childId: row.id, eventId: "finished:1", reply: null });
+  loadHeldResults();
+  mails.enqueue(
+    { session_id: parentId, body: "explicit answer", reply_to: requestId },
+    mails.resolveSender(row.id),
+  );
+  releaseHeldResults();
+  expect(notesFor(parentId).map((note) => note.body)).toEqual(["explicit answer"]);
+  expect(mails.heldResults().some((held) => held.childId === row.id)).toBe(false);
+});
+
 test("a parent id that matches several sessions ends neither the watcher's pass nor a turn", () => {
   insertNative("twin-a", { runtimeId: "twin" });
   insertNative("twin-b", { runtimeId: "twin", backend: "codex" });

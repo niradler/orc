@@ -2863,16 +2863,14 @@ describe("session notify policy (#767)", () => {
       await until(() => !chatControl().running(child.session_id), "answered");
     };
     await ask("continue please");
-    const notes = () => childNotes(parent.id, child.session_id).map((note) => note.body);
-    expect(notes()).toHaveLength(sent + 1);
-    expect(notes().filter((body) => body.includes("continue please"))).toEqual([]);
-
-    await ask("and once more");
-    expect(notes()).toHaveLength(sent + 2);
+    const isPrivate = () =>
+      new ChatStore(getSqlite()).get(child.session_id)?.turn?.continuesPrivate ?? false;
+    expect(childNotes(parent.id, child.session_id)).toHaveLength(sent + 1);
+    expect(isPrivate()).toBe(true);
     parentTurn.release();
   });
 
-  test("a child that waits on a question or loses idle background work tells its parent", async () => {
+  test("a child that waits on a person or loses idle background work tells its parent", async () => {
     let answer = () => {};
     let exit: ((info: AgentUnexpectedExit) => void) | undefined;
     const parent = await startParent("waiting parent: dispatch", repo);
@@ -2892,6 +2890,10 @@ describe("session notify policy (#767)", () => {
             return () => {};
           },
           async *events(): AsyncIterable<AgentEvent> {
+            yield {
+              type: "permission_request",
+              data: { requestId: "approval-1", tool: "bash", command: "paint wall" },
+            };
             yield {
               type: "question_request",
               data: {
@@ -2916,8 +2918,10 @@ describe("session notify policy (#767)", () => {
     try {
       const child = await spawnChild(parent.id, "waiting child: paint");
       const notes = () => childNotes(parent.id, child.session_id).map((note) => note.body);
-      await until(() => notes().length === 1, "question reported");
-      expect(notes()[0]).not.toContain("Which color?");
+      await until(() => notes().length === 2, "approval and question reported");
+      expect(notes().join()).toContain("outcome=approval");
+      expect(notes().join()).toContain("outcome=question");
+      expect(notes().join()).not.toMatch(/Which color|paint wall/);
       answer();
       await until(() => notes().some((body) => body.includes("outcome=finished")), "finished");
       await until(() => !chatControl().running(child.session_id), "child idle");
