@@ -319,6 +319,25 @@ const privateError = () => new ValidationError("Your private assistant's project
 const findRule = (ref: Ref) =>
   new RuleStore(getSqlite()).active().find((revision) => revision.workspace === ref.scope);
 
+/** One task names its project, but not the folders and settings of this machine. */
+function keepPlacePrivate(bundle: ProjectBundle): void {
+  if (bundle.project)
+    bundle.project = {
+      ...bundle.project,
+      description: null,
+      status: "active",
+      settings: {
+        scope: null,
+        git_remote_url: null,
+        tags: null,
+        obsidian_path: null,
+        max_workers: null,
+        upload_directory: null,
+      },
+    };
+  for (const task of bundle.tasks) task.git_worktree = null;
+}
+
 /** The item as it is right now. The same content always gives the same text. */
 function pack(kind: Kind, ref: Ref, mode: Mode, kb: KnowledgeService | null): string {
   const db = getSqlite();
@@ -333,6 +352,7 @@ function pack(kind: Kind, ref: Ref, mode: Mode, kb: KnowledgeService | null): st
         "This task is linked to other tasks. Send a copy, or move the whole project.",
       );
     if (mode === "move") requireMovable(kind, ref.id);
+    if (kind === "task") keepPlacePrivate(bundle);
     return JSON.stringify({ ...withoutShared(bundle), exported_at: "" });
   }
   if (kind === "skill") {

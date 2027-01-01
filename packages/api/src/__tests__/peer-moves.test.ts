@@ -243,6 +243,16 @@ test("a task in review arrives paused, so no agent starts on it", async () => {
   });
 });
 
+test("one task carries no folder or settings of this machine", async () => {
+  getSqlite().run(
+    "UPDATE projects SET scope='C:/secret/place',description='private plan',obsidian_path='C:/secret/notes',git_remote_url='https://secret.example/r.git',upload_directory='C:/secret/up' WHERE id='shop'",
+  );
+  getSqlite().run("UPDATE tasks SET git_worktree='C:/secret/tree' WHERE id='t-shop'");
+  const parcel = await taskParcel();
+  expect(parcel.project.name).toBe("Shop");
+  expect(JSON.stringify(parcel)).not.toMatch(/secret|private plan/);
+});
+
 test("a document shows its description and file before it is accepted", async () => {
   const doc = { title: "Plan", path: "a/plan.md", description: "why", labels: ["x"], content: "c" };
   expect((await offer("document", doc)).status).toBe(200);
