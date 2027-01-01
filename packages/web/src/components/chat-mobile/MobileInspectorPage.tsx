@@ -38,7 +38,8 @@ export function MobileInspectorPage({
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.querySelector<HTMLElement>('[data-testid="session-inspector-toggle"]')?.focus();
+      for (const id of ["session-inspector-toggle", "chat-session-only-leave"])
+        document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.focus();
     };
   }, []);
   const { status } = useInspectorGit(git);

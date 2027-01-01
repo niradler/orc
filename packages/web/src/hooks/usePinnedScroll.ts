@@ -15,10 +15,13 @@ export function usePinnedScroll({
   resetKey,
   count,
   restoring,
+  expanded = false,
 }: {
   resetKey: string;
   count: number;
   restoring: boolean;
+  /** The viewport temporarily takes the whole screen. */
+  expanded?: boolean;
 }) {
   const viewport = useRef<HTMLElement | null>(null);
   const [element, setElement] = useState<HTMLElement | null>(null);
@@ -33,6 +36,8 @@ export function usePinnedScroll({
   const countRef = useRef(count);
   countRef.current = count;
   const lastTop = useRef(0);
+  const lastHeight = useRef(0);
+  const place = useRef<{ key: string; top: number; settled: number } | null>(null);
   const held = useRef<{ height: number; top: number; key: string } | null>(null);
 
   const setPinned = useCallback((value: boolean) => {
@@ -47,9 +52,11 @@ export function usePinnedScroll({
     if (!element) return;
     element.scrollTop = element.scrollHeight;
     lastTop.current = element.scrollTop;
+    lastHeight.current = element.clientHeight;
   }, []);
 
   const pinToBottom = useCallback(() => {
+    place.current = null;
     setPinned(true);
     toBottom();
   }, [setPinned, toBottom]);
@@ -58,6 +65,7 @@ export function usePinnedScroll({
     (element: HTMLElement) => {
       // ResizeObserver can fire before the scroll event from a history jump.
       // Release the bottom lock synchronously or it can undo the jump.
+      place.current = null;
       setPinned(false);
       element.scrollIntoView({ block: "center" });
     },
@@ -71,11 +79,38 @@ export function usePinnedScroll({
     toBottom();
   }, [resetKey, toBottom]);
 
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    if (expanded) {
+      if (!pinnedRef.current)
+        place.current = { key: resetKey, top: lastTop.current, settled: element.scrollTop };
+      return;
+    }
+    const before = place.current;
+    place.current = null;
+    if (before?.key !== resetKey || Math.abs(element.scrollTop - before.settled) > 1) return;
+    element.scrollTop = before.top;
+    lastTop.current = element.scrollTop;
+  }, [expanded, resetKey]);
+
   useEffect(() => {
     if (!element) return;
     const onScroll = () => {
       const top = element.scrollTop;
+      if (place.current) {
+        // A taller viewport can clamp the offset; that is not the reader reaching the end.
+        if (Math.abs(top - place.current.settled) <= 1) {
+          lastTop.current = top;
+          return;
+        }
+        place.current = null;
+      }
+      const resized = element.clientHeight !== lastHeight.current;
+      lastHeight.current = element.clientHeight;
       if (atBottom(element)) setPinned(true);
+      // A resize clamps the offset, and new text can land before this event reports it.
+      else if (resized && pinnedRef.current) return toBottom();
       else if (top < lastTop.current - 1) setPinned(false);
       lastTop.current = top;
     };

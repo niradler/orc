@@ -1,3 +1,4 @@
+import { MessageSquareText } from "lucide-react";
 import { useState } from "react";
 import { Markdown } from "@/components/Markdown";
 
@@ -5,6 +6,8 @@ const button =
   "min-h-8 rounded-md border border-control-border px-3 disabled:opacity-50 max-md:min-h-11 pointer-coarse:min-h-11";
 const primary =
   "min-h-8 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50 max-md:min-h-11 pointer-coarse:min-h-11";
+const promptRow =
+  "flex flex-wrap gap-2 max-md:gap-1 max-md:[&>button]:min-w-11 max-md:[&>button]:flex-auto max-md:[&>button]:px-1 max-md:[&>button]:whitespace-nowrap max-[22.5rem]:[&>button]:text-xs";
 
 function FeedbackForm({
   label,
@@ -164,7 +167,7 @@ export function ChatPermissionPrompt({
           onCancel={() => setDenying(false)}
         />
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={promptRow}>
           <button
             type="button"
             data-testid="chat-permission-allow"
@@ -179,11 +182,13 @@ export function ChatPermissionPrompt({
               type="button"
               data-testid="chat-permission-allow-session"
               disabled={busy}
+              aria-label="Allow for session"
               title="Do not ask again for this in this session"
               className={button}
               onClick={() => onRespond("session")}
             >
-              Allow for session
+              <span className="max-md:hidden">Allow for session</span>
+              <span className="md:hidden">Session</span>
             </button>
           )}
           {onAllowAll && (
@@ -211,11 +216,14 @@ export function ChatPermissionPrompt({
             <button
               type="button"
               data-testid="chat-permission-deny-reason"
+              aria-label="Deny with reason"
+              title="Deny with reason"
               disabled={busy}
               className={button}
               onClick={() => setDenying(true)}
             >
-              Deny with reason
+              <span className="max-md:hidden">Deny with reason</span>
+              <MessageSquareText aria-hidden="true" size={17} className="mx-auto md:hidden" />
             </button>
           )}
         </div>
