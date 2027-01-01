@@ -58,6 +58,28 @@ describe("database change notifications", () => {
       sqlite.close();
     }
   });
+  test("should publish a move that arrives or is answered but ignore unchanged retries", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.exec("CREATE TABLE orc_moves(id TEXT, state TEXT, note TEXT, updated INTEGER)");
+    installChangeTracking(sqlite, ":memory:");
+    const events: ResourceChange[] = [];
+    const unsubscribe = changes.subscribe((event) => events.push(event));
+    try {
+      sqlite.query("INSERT INTO orc_moves VALUES ('m', 'waiting', NULL, 1)").run();
+      await Bun.sleep(50);
+      expect(events).toEqual([{ resources: ["moves"] }]);
+      events.length = 0;
+      sqlite.query("UPDATE orc_moves SET state = 'waiting', note = NULL, updated = 2").run();
+      await Bun.sleep(50);
+      expect(events).toEqual([]);
+      sqlite.query("UPDATE orc_moves SET state = 'accepted', updated = 3").run();
+      await Bun.sleep(50);
+      expect(events).toEqual([{ resources: ["moves"] }]);
+    } finally {
+      unsubscribe();
+      sqlite.close();
+    }
+  });
   test("should notify a column added after the triggers were first installed", async () => {
     const sqlite = new Database(":memory:");
     sqlite.exec("CREATE TABLE skill_usage(skill_name TEXT)");

@@ -58,6 +58,7 @@ const TABLE_RESOURCES: Record<string, ChangeResource> = {
   scratchpads: "scratchpads",
   workspace_environments: "workspaces",
   project_secrets: "project-secrets",
+  orc_moves: "moves",
 };
 const observers = new WeakMap<Database, () => void>();
 
@@ -103,6 +104,7 @@ export function installChangeTracking(sqlite: Database, path: string): void {
       .all()
       .map((column) => column.name)
       .filter((name) => table !== "chat_threads" || name === "title")
+      .filter((name) => table !== "orc_moves" || name !== "updated")
       .filter(
         (name) =>
           ![

@@ -106,11 +106,11 @@ export function usePinnedScroll({
         }
         place.current = null;
       }
-      const resized = element.clientHeight !== lastHeight.current;
+      const grown = Math.max(0, element.clientHeight - lastHeight.current);
       lastHeight.current = element.clientHeight;
       if (atBottom(element)) setPinned(true);
-      // A resize clamps the offset, and new text can land before this event reports it.
-      else if (resized && pinnedRef.current) return toBottom();
+      // A taller viewport clamps the offset by at most its growth; anything further is the reader.
+      else if (grown && pinnedRef.current && top >= lastTop.current - grown - 1) return toBottom();
       else if (top < lastTop.current - 1) setPinned(false);
       lastTop.current = top;
     };

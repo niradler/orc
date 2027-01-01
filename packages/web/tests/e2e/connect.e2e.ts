@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -62,8 +62,15 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (other.exitCode === null) {
-    other.kill();
-    await once(other, "exit");
+    const exited = once(other, "exit");
+    // Bun's launcher on Windows runs the server as a child that outlives a plain kill.
+    if (process.platform === "win32")
+      spawnSync("taskkill", ["/F", "/T", "/PID", String(other.pid)], {
+        timeout: 10_000,
+        windowsHide: true,
+      });
+    else other.kill();
+    await exited;
   }
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });

@@ -32,6 +32,7 @@ export const CHANGE_RESOURCES = [
   "desktop-preview",
   "session-activity",
   "project-secrets",
+  "moves",
 ] as const;
 
 export type ChangeResource = (typeof CHANGE_RESOURCES)[number];
