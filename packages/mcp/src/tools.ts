@@ -142,6 +142,7 @@ import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
+import { callerActiveProject, callerEnv } from "./caller.js";
 import type { ElicitFn } from "./code-mode.js";
 import { approveAssistantFlow, callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
@@ -1785,7 +1786,7 @@ export function agentSessionFromEnv(env: NodeJS.ProcessEnv = process.env): strin
 
 function memoryWriter(options: ToolOptions): { author: string; session_id: string | null } {
   return {
-    author: [process.env.ORC_AGENT, process.env.CLAUDE_MODEL].filter(Boolean).join("/") || "agent",
+    author: [callerEnv().ORC_AGENT, callerEnv().CLAUDE_MODEL].filter(Boolean).join("/") || "agent",
     session_id: options.agentSessionId ?? null,
   };
 }
@@ -2083,7 +2084,7 @@ function jobResult(job: unknown, setData?: (data: Record<string, unknown>) => vo
 }
 
 function resolveProjectId(projectName?: string): { id: string; name: string } | null {
-  const name = projectName || loadConfig().activeProject;
+  const name = projectName || callerActiveProject();
   if (!name) return null;
   const sqlite = getSqlite();
   const [row, duplicate] = sqlite
@@ -3063,8 +3064,8 @@ async function runTool(
         new SkillHistory(getSqlite(db)).update({
           ...input,
           project_id: resolveScope({ project, scope }),
-          author: input.author ?? process.env.ORC_AGENT ?? "agent",
-          session_id: input.session_id ?? process.env.ORC_SESSION_ID,
+          author: input.author ?? callerEnv().ORC_AGENT ?? "agent",
+          session_id: input.session_id ?? callerEnv().ORC_SESSION_ID,
         }),
       );
     }
@@ -3081,8 +3082,8 @@ async function runTool(
         content: input.content,
         expectedContent: input.expected_content,
         reason: input.reason,
-        author: process.env.ORC_AGENT ?? "agent",
-        sessionId: input.session_id ?? process.env.ORC_SESSION_ID,
+        author: callerEnv().ORC_AGENT ?? "agent",
+        sessionId: input.session_id ?? callerEnv().ORC_SESSION_ID,
       });
       return `${input.expected_content === null ? "Added" : "Updated"} ${input.path} in ${skill.name}`;
     }
@@ -3110,7 +3111,7 @@ async function runTool(
     case "digest_complete": {
       const input = digestCompleteParams.parse(args);
       const actor =
-        [process.env.ORC_AGENT, process.env.CLAUDE_MODEL].filter(Boolean).join("/") || "agent";
+        [callerEnv().ORC_AGENT, callerEnv().CLAUDE_MODEL].filter(Boolean).join("/") || "agent";
       new KbDigestStore(getSqlite(db)).complete(input.token, input.outcome, input.note, actor);
       return "Digest completed";
     }

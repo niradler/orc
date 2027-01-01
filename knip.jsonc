@@ -35,7 +35,7 @@
         // src/index.ts, build.ts, copy-web.ts and copy-skills.ts are already
         // discovered from package.json scripts; only the compiled-binary entry
         // and the build-time scripts need explicit entries.
-        "src/bin-entry.ts",
+        "src/bin.ts",
         "scripts/*.ts"
       ],
       "ignoreDependencies": [
