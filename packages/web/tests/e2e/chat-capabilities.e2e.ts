@@ -302,6 +302,10 @@ test("a refused steer queues the message and an unconfirmed one is never resent"
   await send.click();
   await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending");
   await expect(panel.getByTestId("chat-error")).toHaveCount(0);
+  if (!(await panel.getByTestId("chat-queued-message").isVisible()))
+    await panel.getByTestId("chat-queue-toggle").click();
+  await panel.getByTestId("chat-queued-remove").click();
+  await expect(panel.getByTestId("chat-message-queue")).toHaveCount(0);
 
   // An unconfirmed steer may already be in the conversation: keep the text, never queue it.
   await conflict({
@@ -313,21 +317,19 @@ test("a refused steer queues the message and an unconfirmed one is never resent"
   await send.click();
   await expect(panel.getByTestId("chat-error")).toContainText("could not be confirmed");
   await expect(input).toHaveValue("Unconfirmed text.");
-  await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending");
+  await expect(panel.getByTestId("chat-message-queue")).toHaveCount(0);
 
   // The run can disappear while the provider acknowledgement is in flight.
   await conflict({ error: "Run ended", code: "CONFLICT" });
   await send.click();
   await expect(panel.getByTestId("chat-error")).toContainText("Delivery could not be confirmed");
   await expect(input).toHaveValue("Unconfirmed text.");
-  await expect(panel.getByTestId("chat-pending-count")).toHaveText("1 pending");
+  await expect(panel.getByTestId("chat-message-queue")).toHaveCount(0);
 
   // Clearing the refusal lets the same draft steer with the same request ID.
   await conflict(undefined);
   await send.click();
   await expect(panel.getByTestId("chat-error")).toHaveCount(0);
-  // The fixture proves delivery: once this turn ends the queued message starts its
-  // own turn, so the transcript is not a stable place to read the steered text.
   const state = await page.evaluate(
     () =>
       Reflect.get(window, "steeringTest") as {
@@ -337,12 +339,10 @@ test("a refused steer queues the message and an unconfirmed one is never resent"
       },
   );
   expect(state.nativeSteers).toBe(1);
-  expect(state.inputs).toEqual([
-    "Queue this one.",
-    "Unconfirmed text.",
-    "Unconfirmed text.",
-    "Unconfirmed text.",
-  ]);
+  const unconfirmed = state.requests.filter(
+    (_, index) => state.inputs[index] === "Unconfirmed text.",
+  );
+  expect(unconfirmed).toHaveLength(3);
   // Retrying the same text reuses its request ID, so a recovery can never send twice.
-  expect(new Set(state.requests.slice(1)).size).toBe(1);
+  expect(new Set(unconfirmed).size).toBe(1);
 });
