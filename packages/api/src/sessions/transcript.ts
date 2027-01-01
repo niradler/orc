@@ -107,14 +107,14 @@ type RawBlock = {
   is_error?: boolean;
 };
 
-function anthropicBlocks(content: unknown): TranscriptBlock[] {
-  if (typeof content === "string") return [{ type: "text", text: cut(content, TEXT_MAX) }];
+function anthropicBlocks(content: unknown, textMax: number): TranscriptBlock[] {
+  if (typeof content === "string") return [{ type: "text", text: cut(content, textMax) }];
   if (!Array.isArray(content)) return [];
   const out: TranscriptBlock[] = [];
   for (const raw of content as RawBlock[]) {
-    if (raw.type === "text" && raw.text) out.push({ type: "text", text: cut(raw.text, TEXT_MAX) });
+    if (raw.type === "text" && raw.text) out.push({ type: "text", text: cut(raw.text, textMax) });
     else if (raw.type === "thinking" && raw.thinking)
-      out.push({ type: "thinking", text: cut(raw.thinking, TEXT_MAX) });
+      out.push({ type: "thinking", text: cut(raw.thinking, textMax) });
     else if (raw.type === "tool_use")
       out.push({
         type: "tool_use",
@@ -141,12 +141,12 @@ type Draft =
   | { terminal: NonNullable<TranscriptTurn["outcome"]> }
   | (Omit<TranscriptTurn, "index" | "outcome"> & { key?: string });
 
-async function* claudeTurns(content: string): AsyncGenerator<Draft> {
+async function* claudeTurns(content: string, textMax: number): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
     const type = line.type;
     if ((type !== "user" && type !== "assistant") || line.isMeta) continue;
     const message = line.message as { id?: string; model?: unknown; content?: unknown } | undefined;
-    const blocks = anthropicBlocks(message?.content);
+    const blocks = anthropicBlocks(message?.content, textMax);
     if (blocks.length === 0) continue;
     const time = (line.timestamp as string | undefined) ?? null;
     if (type === "user" && line.isCompactSummary === true) {
@@ -175,7 +175,7 @@ async function* claudeTurns(content: string): AsyncGenerator<Draft> {
   }
 }
 
-async function* codexTurns(content: string): AsyncGenerator<Draft> {
+async function* codexTurns(content: string, textMax: number): AsyncGenerator<Draft> {
   let index = 0;
   let start = 0;
   let codeMode = false;
@@ -263,7 +263,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
       yield {
         role: role === "user" && isSystemText(text) ? "system" : role,
         time,
-        blocks: [{ type: "text", text: cut(text, TEXT_MAX) }],
+        blocks: [{ type: "text", text: cut(text, textMax) }],
       };
     } else if (kind === "reasoning") {
       const summary = ((p.summary as { text?: string }[] | undefined) ?? [])
@@ -274,7 +274,7 @@ async function* codexTurns(content: string): AsyncGenerator<Draft> {
         yield {
           role: "assistant",
           time,
-          blocks: [{ type: "thinking", text: cut(summary, TEXT_MAX) }],
+          blocks: [{ type: "thinking", text: cut(summary, textMax) }],
         };
     } else if (kind.endsWith("_call_output")) {
       const out = (p.output as { output?: unknown } | string | undefined) ?? "";
@@ -312,11 +312,11 @@ function stripCursorWrappers(text: string): string {
   return (query?.[1] ?? text).replace(/<timestamp>[\s\S]*?<\/timestamp>\s*/g, "").trim();
 }
 
-async function* cursorTurns(content: string): AsyncGenerator<Draft> {
+async function* cursorTurns(content: string, textMax: number): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
     if (line.role !== "user" && line.role !== "assistant") continue;
     const message = line.message as { content?: unknown } | undefined;
-    const blocks = anthropicBlocks(message?.content).map((b) =>
+    const blocks = anthropicBlocks(message?.content, textMax).map((b) =>
       b.type === "text" && line.role === "user" ? { ...b, text: stripCursorWrappers(b.text) } : b,
     );
     if (blocks.length === 0) continue;
@@ -329,24 +329,24 @@ async function* cursorTurns(content: string): AsyncGenerator<Draft> {
   }
 }
 
-async function* geminiTurns(content: string): AsyncGenerator<Draft> {
+async function* geminiTurns(content: string, textMax: number): AsyncGenerator<Draft> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch {
-    yield* cursorTurns(content);
+    yield* cursorTurns(content, textMax);
     return;
   }
   const result = GeminiSession.safeParse(parsed);
   if (!result.success) {
-    yield* cursorTurns(content);
+    yield* cursorTurns(content, textMax);
     return;
   }
   const data = result.data;
   for (const message of data.messages) {
     const blocks: TranscriptBlock[] = [];
     const text = geminiText(message.content);
-    if (text) blocks.push({ type: "text", text: cut(text, TEXT_MAX) });
+    if (text) blocks.push({ type: "text", text: cut(text, textMax) });
     for (const tool of message.toolCalls ?? []) {
       blocks.push({
         type: "tool_use",
@@ -398,7 +398,7 @@ function openCodeError(error: unknown): string {
   return "";
 }
 
-async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
+async function* opencodeTurns(content: string, textMax: number): AsyncGenerator<Draft> {
   for await (const line of jsonLines(content)) {
     const message = (line.message ?? {}) as {
       role?: string;
@@ -425,11 +425,11 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
           });
         } else if (part.status === "running")
           blocks.push({ type: "text", text: "Compacting context…" });
-        else if (summary) blocks.push({ type: "text", text: cut(summary, TEXT_MAX) });
+        else if (summary) blocks.push({ type: "text", text: cut(summary, textMax) });
       } else if (part.type === "text" && part.text && !part.synthetic)
-        blocks.push({ type: "text", text: cut(part.text, TEXT_MAX) });
+        blocks.push({ type: "text", text: cut(part.text, textMax) });
       else if (part.type === "reasoning" && part.text)
-        blocks.push({ type: "thinking", text: cut(part.text, TEXT_MAX) });
+        blocks.push({ type: "thinking", text: cut(part.text, textMax) });
       else if (part.type === "tool") {
         const { output, content, error, status } = part.state ?? {};
         const failed = status === "error" || (status == null && error != null);
@@ -471,7 +471,7 @@ async function* opencodeTurns(content: string): AsyncGenerator<Draft> {
   }
 }
 
-async function* piTurns(content: string): AsyncGenerator<Draft> {
+async function* piTurns(content: string, textMax: number): AsyncGenerator<Draft> {
   const session = parsePiSession(content);
   if (!session) return;
   const blockSchema = z.object({
@@ -494,16 +494,16 @@ async function* piTurns(content: string): AsyncGenerator<Draft> {
         ...(message.toolCallId ? { forId: message.toolCallId } : {}),
       });
     } else if (typeof message.content === "string") {
-      blocks.push({ type: "text", text: cut(message.content, TEXT_MAX) });
+      blocks.push({ type: "text", text: cut(message.content, textMax) });
     } else if (Array.isArray(message.content)) {
       for (const raw of message.content) {
         const parsed = blockSchema.safeParse(raw);
         if (!parsed.success) continue;
         const block = parsed.data;
         if (block.type === "text" && block.text)
-          blocks.push({ type: "text", text: cut(block.text, TEXT_MAX) });
+          blocks.push({ type: "text", text: cut(block.text, textMax) });
         else if (block.type === "thinking" && block.thinking)
-          blocks.push({ type: "thinking", text: cut(block.thinking, TEXT_MAX) });
+          blocks.push({ type: "thinking", text: cut(block.thinking, textMax) });
         else if (block.type === "toolCall" && block.id && block.name)
           blocks.push({
             type: "tool_use",
@@ -524,7 +524,7 @@ async function* piTurns(content: string): AsyncGenerator<Draft> {
   }
 }
 
-const readers: Record<string, (content: string) => AsyncGenerator<Draft>> = {
+const readers: Record<string, (content: string, textMax: number) => AsyncGenerator<Draft>> = {
   pi: piTurns,
   claude: claudeTurns,
   codex: codexTurns,
@@ -569,6 +569,7 @@ export async function parseTranscriptContent(
   backend: string,
   cacheKey: string,
   stamp: string,
+  textMax = TEXT_MAX,
 ): Promise<TranscriptTurn[]> {
   const reader = readers[backend];
   if (!reader) throw new Error(`No transcript reader for ${backend}`);
@@ -578,7 +579,7 @@ export async function parseTranscriptContent(
   const turns: TranscriptTurn[] = [];
   let lastKey: string | undefined;
   let answer: TranscriptTurn | undefined;
-  for await (const draft of reader(content)) {
+  for await (const draft of reader(content, textMax)) {
     // Terminal events can follow paired tool output and system notices.
     if ("terminal" in draft) {
       if (answer) answer.outcome = draft.terminal;
@@ -702,14 +703,23 @@ export async function parseTranscriptBytes(
   bytes: Uint8Array,
   backend: string,
   cacheKey: string,
+  { fullText = false }: { fullText?: boolean } = {},
 ): Promise<TranscriptTurn[]> {
-  return parseBytes(bytes, backend, cacheKey, transcriptStamp(bytes, backend));
+  const stamp = transcriptStamp(bytes, backend);
+  if (!fullText) return parseBytes(bytes, backend, cacheKey, stamp);
+  return parseBytes(bytes, backend, `${cacheKey}:full`, stamp, Number.POSITIVE_INFINITY);
 }
 
-async function parseBytes(bytes: Uint8Array, backend: string, cacheKey: string, stamp: string) {
+async function parseBytes(
+  bytes: Uint8Array,
+  backend: string,
+  cacheKey: string,
+  stamp: string,
+  textMax?: number,
+): Promise<TranscriptTurn[]> {
   const cached = parseCache.get(cacheKey);
   if (cached?.stamp === stamp) return cached.turns;
-  return parseTranscriptContent(new TextDecoder().decode(bytes), backend, cacheKey, stamp);
+  return parseTranscriptContent(new TextDecoder().decode(bytes), backend, cacheKey, stamp, textMax);
 }
 
 export async function readTranscript(
