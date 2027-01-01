@@ -275,7 +275,7 @@ try {
   for (const shard of shards) {
     await shard.reservation.release();
     shard.api = Bun.spawn({
-      cmd: ["bun", "packages/api/src/index.ts"],
+      cmd: [process.execPath, "packages/api/src/index.ts"],
       cwd: repoRoot,
       env: shard.env,
       stdout: "inherit",
