@@ -34,7 +34,7 @@ export function SendToOrc({ item, onClose }: { item: Sendable; onClose: () => vo
   const peer = data?.peers.find((one) => one.id === picked) ?? data?.peers[0];
   const [mode, setMode] = useState<"copy" | "move">("copy");
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<"sent" | "trying" | null>(null);
   const [error, setError] = useState("");
   const status = useQuery({
     queryKey: ["peer-status", getApiUrl(), peer?.id],
@@ -44,7 +44,7 @@ export function SendToOrc({ item, onClose }: { item: Sendable; onClose: () => vo
   const hint = !status.data
     ? ""
     : !status.data.reachable
-      ? `This ORC has no address for ${peer?.name}. Add one in Settings → Connect.`
+      ? `This ORC has no address for ${peer?.name}. Add one in Settings → Connect, under View activity.`
       : !status.data.online
         ? `${peer?.name} does not answer now. It is sent when it is back.`
         : status.data.access === "off"
@@ -56,14 +56,15 @@ export function SendToOrc({ item, onClose }: { item: Sendable; onClose: () => vo
     setBusy(true);
     setError("");
     try {
-      await api.peers.send(peer.id, {
+      const move = await api.peers.send(peer.id, {
         kind: item.kind,
         ref: item.ref,
         ...(item.scope ? { scope: item.scope } : {}),
         mode,
       });
-      setSent(true);
       void refresh();
+      if (move.state === "failed") setError(move.note ?? `${peer.name} did not take it.`);
+      else setSent(move.state === "queued" ? "trying" : "sent");
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -82,7 +83,10 @@ export function SendToOrc({ item, onClose }: { item: Sendable; onClose: () => vo
         </DialogHeader>
         {sent ? (
           <p role="status" data-testid="send-orc-sent" className="text-sm">
-            Sent to {peer?.name}. See its answer in{" "}
+            {sent === "sent"
+              ? `Sent to ${peer?.name}.`
+              : `${peer?.name} did not take it yet. ORC keeps trying.`}{" "}
+            See its answer in{" "}
             <Link className="underline" to="/settings?settingsSection=connect" onClick={onClose}>
               Settings → Connect
             </Link>

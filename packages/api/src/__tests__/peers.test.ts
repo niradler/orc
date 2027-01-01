@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
 import { resetConfig } from "@orcai/core/config";
 import { getSqlite } from "@orcai/db/client";
@@ -171,6 +171,14 @@ test("a way back is believed only from a port that proves itself, and the impost
     expect(seen.join()).not.toContain("orc_peer_");
     honest = true;
     expect(await acceptWayBack(header, spy.port ?? 0)).toBe(true);
+    setSystemTime(new Date(Date.now() + 6000));
+    honest = false;
+    const before = seen.length;
+    expect((await (await req(app, "GET", `/peers/${other}/status`)).json()).online).toBe(false);
+    expect(seen.length).toBe(before + 1);
+    expect(seen.join()).not.toContain("orc_peer_");
+    honest = true;
+    expect(await acceptWayBack(header, spy.port ?? 0)).toBe(true);
     const asked = seen.length;
     await req(app, "DELETE", `/peers/${other}`);
     await connect({ access: "chosen" });
@@ -178,6 +186,7 @@ test("a way back is believed only from a port that proves itself, and the impost
     expect(seen.slice(asked).join()).not.toContain("/peer/me");
     expect((await (await req(app, "GET", `/peers/${other}/status`)).json()).online).toBe(false);
   } finally {
+    setSystemTime();
     spy.stop(true);
   }
 });

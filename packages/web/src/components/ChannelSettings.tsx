@@ -40,6 +40,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useEnabledAgents } from "@/hooks/useAgents";
 import { useBackends } from "@/hooks/useBackends";
 import { useJobs } from "@/hooks/useJobs";
+import { viewingPeer } from "@/lib/orc-servers";
 
 const conditionDefault: ChannelCondition = { field: "is_direct", op: "is", value: true };
 const defaultRouteCondition: ChannelCondition = {
@@ -703,7 +704,7 @@ function ConnectionEditor({
   const agentReading = provider.reading;
   const github = draft.provider === "github";
   const signedWebhook = github && draft.config.transport === "webhook";
-  const webhookUrl = `${window.location.origin}/webhooks/github-channels/${encodeURIComponent(draft.id)}`;
+  const webhookUrl = `${viewingPeer() ? "https://<this ORC's own address>" : window.location.origin}/webhooks/github-channels/${encodeURIComponent(draft.id)}`;
   const [probe, setProbe] = useState({
     sender: "",
     chat: "",

@@ -167,7 +167,7 @@ function ConnectForm({ onClose }: { onClose: () => void }) {
     setPending(true);
     setError("");
     try {
-      const origin = window.location.origin;
+      const origin = new URL(getApiUrl(), window.location.href).origin;
       const reachable = !/^https?:\/\/(localhost|127\.|\[::1\])/i.test(origin);
       await api.peers.connect({
         code,

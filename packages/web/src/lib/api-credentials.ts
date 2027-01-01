@@ -45,13 +45,16 @@ export type WorkspacePreferences = {
 };
 
 const endpoint = (apiUrl: string, path: string) => `${apiUrl.replace(/\/$/, "")}${path}`;
+/** While a connected ORC is open, this browser is still signed in to the ORC that opened it. */
+const sessionEndpoint = (apiUrl: string) =>
+  endpoint(apiUrl.replace(/\/peers\/[^/]+\/open\/?$/, ""), "/auth/session");
 
 /** The session cookie is HttpOnly; `include` also sends it to an API on another allowed origin. */
 export async function readBrowserSession(
   apiUrl: string,
   signal?: AbortSignal,
 ): Promise<BrowserSession> {
-  const response = await fetch(endpoint(apiUrl, "/auth/session"), {
+  const response = await fetch(sessionEndpoint(apiUrl), {
     credentials: "include",
     cache: "no-store",
     headers: activeApiHeaders(),
@@ -63,7 +66,7 @@ export async function readBrowserSession(
 
 /** Returns false for a wrong secret; the secret itself is never stored. */
 export async function signIn(apiUrl: string, secret: string, expiresAt?: number): Promise<boolean> {
-  const response = await fetch(endpoint(apiUrl, "/auth/session"), {
+  const response = await fetch(sessionEndpoint(apiUrl), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json", ...activeApiHeaders() },
@@ -78,11 +81,12 @@ export async function signIn(apiUrl: string, secret: string, expiresAt?: number)
 }
 
 export async function signOut(apiUrl: string): Promise<void> {
-  await fetch(endpoint(apiUrl, "/auth/session"), {
+  const response = await fetch(sessionEndpoint(apiUrl), {
     method: "DELETE",
     credentials: "include",
     headers: activeApiHeaders(),
   });
+  if (!response.ok) throw new Error("Could not sign out. Try again.");
   window.dispatchEvent(new Event(API_ACCESS_CHANGED));
 }
 

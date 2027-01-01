@@ -31,12 +31,11 @@ export const isWaiting = (move: { direction: string; state: string }): boolean =
 
 export function useRefreshPeers() {
   const client = useQueryClient();
-  return () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: ["peers"] }),
-      client.invalidateQueries({ queryKey: ["peer-status"] }),
-      client.invalidateQueries({ queryKey: ["peer-moves"] }),
-    ]);
+  return () => {
+    void client.invalidateQueries({ queryKey: ["peer-status"] });
+    void client.invalidateQueries({ queryKey: ["peer-moves"] });
+    return client.invalidateQueries({ queryKey: ["peers"] });
+  };
 }
 
 export const errorText = (cause: unknown): string =>

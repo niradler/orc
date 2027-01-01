@@ -15,6 +15,7 @@ import {
   useWebhookDeliveries,
   useWebhooks,
 } from "@/hooks/useWebhooks";
+import { viewingPeer } from "@/lib/orc-servers";
 import { isLocalWebhookUrl, webhookFilters, webhookUrl } from "@/lib/webhook-setup";
 
 function FilterInput({
@@ -363,8 +364,14 @@ export function WebhookSetup({
   const url = webhookUrl(hook.token, getApiUrl(), window.location.origin);
   return (
     <div className="space-y-3" data-testid="webhook-setup">
-      <CopyValue label="Payload URL" value={url} />
-      {isLocalWebhookUrl(url) && (
+      {viewingPeer() ? (
+        <p className="text-sm text-muted-foreground" data-testid="webhook-url-elsewhere">
+          The payload URL is this ORC's own address followed by /webhooks/{hook.token}
+        </p>
+      ) : (
+        <CopyValue label="Payload URL" value={url} />
+      )}
+      {!viewingPeer() && isLocalWebhookUrl(url) && (
         <p className="text-sm text-warning">
           This address is local. For external providers, use your publicly reachable ORC address
           with the same /webhooks/ path.

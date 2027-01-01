@@ -139,6 +139,15 @@ export function peerAddress(input: string): string {
   throw new ValidationError("Use https for an ORC outside your home network.");
 }
 
+/** The address this ORC offers for calls back; one the other side would refuse is left out. */
+export function returnAddress(input: string | null | undefined): string | null {
+  try {
+    return input ? peerAddress(input) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const MoveKindSchema = z.enum(["task", "project", "skill", "rule", "memory", "document"]);
 export type MoveKind = z.infer<typeof MoveKindSchema>;
 const MoveModeSchema = z.enum(["copy", "move"]);

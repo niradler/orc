@@ -33,7 +33,7 @@ type Link = {
 };
 const PROOF_MS = 5000;
 const links = new Map<string, Link>();
-const waysBack = new Map<string, { base: string; until: number }>();
+const waysBack = new Map<string, { base: string; until: number; proven: number }>();
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -183,7 +183,18 @@ export function closeLink(id: string) {
 async function baseFor(peer: Peer): Promise<string> {
   if (peer.ssh) return linkFor(peer, peer.ssh);
   const back = waysBack.get(peer.id);
-  if (back && back.until > Date.now()) return back.base;
+  if (back && back.until > Date.now()) {
+    if (Date.now() - back.proven <= PROOF_MS) return back.base;
+    const asked = Date.now();
+    const same = await knows(peer.id, back.base);
+    if (waysBack.get(peer.id) === back) {
+      if (same) {
+        back.proven = asked;
+        return back.base;
+      }
+      waysBack.delete(peer.id);
+    }
+  }
   if (peer.url) return peer.url;
   throw new ValidationError(
     `${peer.name} cannot be reached right now. Add its web address, or wait until it connects.`,
@@ -256,9 +267,10 @@ async function knows(peer: string, base: string): Promise<boolean> {
 export async function acceptWayBack(header: string | undefined, port: number): Promise<boolean> {
   const peer = authenticatePeer(header);
   const base = `http://127.0.0.1:${port}`;
+  const asked = Date.now();
   if (!(await knows(peer.id, base))) return false;
   findPeer(peer.id);
-  waysBack.set(peer.id, { base, until: Date.now() + WAY_BACK_MS });
+  waysBack.set(peer.id, { base, until: Date.now() + WAY_BACK_MS, proven: asked });
   return true;
 }
 

@@ -21,6 +21,7 @@ import {
   PeerTaskSchema,
   PeerUpdateSchema,
   peerAddress,
+  returnAddress,
   SendItemSchema,
 } from "@orcai/core/peers";
 import { getSqlite } from "@orcai/db/client";
@@ -315,7 +316,7 @@ peersRouter.openapi(
           ...self(),
           code: input.code,
           token: accept,
-          url: input.my_url ? peerAddress(input.my_url) : null,
+          url: returnAddress(input.my_url),
         }),
         signal: AbortSignal.timeout(15_000),
       }).catch(() => null);
