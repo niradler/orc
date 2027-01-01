@@ -6,6 +6,7 @@ import { jobs } from "@orcai/db/schema";
 import { syncJob } from "@orcai/runner/scheduler";
 import { eq } from "drizzle-orm";
 import { createRouter } from "../lib/router.js";
+import { refuseLasting } from "../peers/access.js";
 
 const app = createRouter();
 
@@ -75,7 +76,9 @@ app.openapi(
   }),
   (c) => {
     const { overwrite } = c.req.valid("query");
-    const result = importBundle(getSqlite(), c.req.valid("json"), {
+    const bundle = c.req.valid("json");
+    if (bundle.webhooks.length) refuseLasting();
+    const result = importBundle(getSqlite(), bundle, {
       overwrite: overwrite === "true",
       onJob: (row) => {
         const id = typeof row.id === "string" ? row.id : "";

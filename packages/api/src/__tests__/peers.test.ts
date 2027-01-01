@@ -116,6 +116,23 @@ test("connections are the owner's: no agent session, no missing API secret", asy
   expect((await call("/peer/me", token)).status).not.toBe(200);
 });
 
+test("everything cannot walk off with a webhook secret or open the agent door", async () => {
+  const token = await connect({ access: "everything" });
+  const { needs_reentry: _, ...bundle } = (await (
+    await req(app, "POST", "/export", { project: "shop" })
+  ).json()) as Record<string, unknown>;
+  const hook = { name: "h", provider: "generic", events: [], actions: [], enabled: false };
+  const post = (path: string, body: unknown) =>
+    call(path, token, { method: "POST", body: JSON.stringify(body) });
+  const withHook = { ...bundle, needs_reentry: [], webhooks: [{ ...hook, subscriptions: [] }] };
+  expect((await post("/api/import", withHook)).status).toBe(403);
+  expect(getSqlite().query("SELECT 1 FROM webhooks").all()).toEqual([]);
+  expect((await req(app, "POST", "/import?overwrite=true", withHook)).status).toBe(200);
+  const made = { name: "x", provider: "generic", project_id: "shop", events: ["a"] };
+  expect((await post("/api/webhooks", made)).status).toBe(403);
+  expect((await post("/api/mcp", {})).status).toBe(403);
+});
+
 test("disconnect ends access at once and a credential is never readable", async () => {
   const token = await connect({ access: "everything" });
   const stored = JSON.stringify(getSqlite().query("SELECT * FROM team_config").all());
@@ -149,6 +166,12 @@ test("a way back is believed only from a port that proves itself, and the impost
     expect(seen.join()).not.toContain("orc_peer_");
     honest = true;
     expect(await acceptWayBack(header, spy.port ?? 0)).toBe(true);
+    const asked = seen.length;
+    await req(app, "DELETE", `/peers/${other}`);
+    await connect({ access: "chosen" });
+    await req(app, "GET", `/peers/${other}/status`);
+    expect(seen.slice(asked).join()).not.toContain("/peer/me");
+    expect((await (await req(app, "GET", `/peers/${other}/status`)).json()).online).toBe(false);
   } finally {
     spy.stop(true);
   }

@@ -209,7 +209,10 @@ app.openapi(
       },
     },
   }),
-  (c) => c.json(skillVisibility()),
+  (c) => {
+    const { hidden_builtins, hidden_skills } = skillVisibility();
+    return c.json({ hidden_builtins, hidden_skills });
+  },
 );
 
 app.openapi(
@@ -250,6 +253,7 @@ app.openapi(
       raw.skills = {
         ...(raw.skills as Record<string, unknown> | undefined),
         ...policy,
+        off_skills: current.off_skills.filter((name) => policy.hidden_skills.includes(name)),
       };
     });
     return c.json(policy);

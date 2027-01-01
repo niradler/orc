@@ -181,6 +181,7 @@ export type Move = z.infer<typeof MoveSchema>;
 export const MovePreviewSchema = z.object({
   facts: z.array(z.string()),
   text: z.string(),
+  truncated: z.boolean(),
   project: z.string().nullable(),
 });
 export const MoveAcceptSchema = z

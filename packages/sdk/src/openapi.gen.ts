@@ -13157,6 +13157,7 @@ export interface paths {
                         "application/json": {
                             facts: string[];
                             text: string;
+                            truncated: boolean;
                             project: string | null;
                         };
                     };

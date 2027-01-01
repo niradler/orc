@@ -159,8 +159,10 @@ export const OrcConfigSchema = z.object({
     .object({
       hidden_builtins: z.array(z.string().min(1).max(64)).max(512).default([]),
       hidden_skills: z.array(z.string().min(1).max(64)).max(512).default([]),
+      /** Received from another ORC: nobody can read these until the owner turns them on. */
+      off_skills: z.array(z.string().min(1).max(64)).default([]),
     })
-    .default({ hidden_builtins: [], hidden_skills: [] }),
+    .default({ hidden_builtins: [], hidden_skills: [], off_skills: [] }),
   github: z.object({ token: z.string().optional() }).default({}),
   db: z
     .object({

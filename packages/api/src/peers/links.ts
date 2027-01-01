@@ -155,11 +155,14 @@ async function linkFor(peer: Peer, ssh: NonNullable<Peer["ssh"]>): Promise<strin
     if (links.get(peer.id) === link) closeLink(peer.id);
     throw error;
   }
-  if (Date.now() - link.proven > PROOF_MS && !(await knows(peer.id, link.base))) {
-    if (links.get(peer.id) === link) closeLink(peer.id);
-    throw new ValidationError(`What answered is not ${peer.name}, or it ended the connection.`);
+  if (Date.now() - link.proven > PROOF_MS) {
+    const asked = Date.now();
+    if (!(await knows(peer.id, link.base))) {
+      if (links.get(peer.id) === link) closeLink(peer.id);
+      throw new ValidationError(`What answered is not ${peer.name}, or it ended the connection.`);
+    }
+    link.proven = asked;
   }
-  link.proven = Date.now();
   // The setting may have changed while ssh was connecting.
   if (link.shape !== currentShape(peer.id)) {
     closeLink(peer.id);

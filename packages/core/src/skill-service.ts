@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { skillVisibility, updateGlobalConfig } from "./config.js";
-import { NotFoundError, ValidationError } from "./errors.js";
+import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import { orcHome } from "./home.js";
 import { parseMarkdownFrontmatter } from "./markdown-frontmatter.js";
 import { getPackagesDir } from "./package-paths.js";
@@ -45,6 +45,8 @@ export type SkillMeta = {
   path: string;
   metadata: Record<string, unknown>;
   discovery_hidden?: boolean;
+  /** Received from another ORC and not turned on yet. */
+  off?: boolean;
 };
 
 export type SkillFull = SkillMeta & {
@@ -459,10 +461,14 @@ export function listSkills(opts?: ListSkillsOpts): SkillMeta[] {
   const policy = skillVisibility();
   const hidden = new Set(policy.hidden_skills);
   const hiddenBuiltins = new Set(policy.hidden_builtins);
+  const off = new Set(policy.off_skills);
   skills = skills.map((skill) => ({
     ...skill,
+    ...(off.has(skill.name) ? { off: true } : {}),
     discovery_hidden:
-      hidden.has(skill.name) || (skill.source === "builtin" && hiddenBuiltins.has(skill.name)),
+      off.has(skill.name) ||
+      hidden.has(skill.name) ||
+      (skill.source === "builtin" && hiddenBuiltins.has(skill.name)),
   }));
   if (!opts?.include_hidden) skills = skills.filter((skill) => !skill.discovery_hidden);
 
@@ -524,6 +530,8 @@ const LEGACY_SKILLS: Record<string, { skill: string; ref: string; mode: string }
   "orc-gateway": { skill: "orc-platform", ref: "work.md", mode: "Operate the gateway" },
 };
 
+export const isRetiredSkillName = (name: string) => Object.hasOwn(LEGACY_SKILLS, name);
+
 /** Canonical readers can discover scoped authored operation-specific supplements lazily. */
 export function legacySkillNames(name: string): string[] {
   return Object.entries(LEGACY_SKILLS)
@@ -559,6 +567,8 @@ export function readSkill(name: string, ref?: string): SkillFull | SkillRefConte
   const cache = ensureCache();
   const meta = cache.skills.find((s) => s.name === name);
   if (!meta) return readLegacySkill(name, ref);
+  if (skillVisibility().off_skills.includes(name))
+    throw new ForbiddenError(`${name} is switched off. Turn it on in Skills first.`);
 
   const skillDir = dirname(meta.path);
 
@@ -647,12 +657,14 @@ export function deleteSkill(name: string): void {
   const staged = join(stagingDir(), name);
   renameSync(skillDir, staged);
   rmSync(dirname(staged), { recursive: true, force: true });
-  if (skillVisibility().hidden_skills.includes(name)) {
+  const policy = skillVisibility();
+  if (policy.hidden_skills.includes(name) || policy.off_skills.includes(name)) {
+    const keep = (names: string[]) => names.filter((one) => one !== name);
     updateGlobalConfig((raw) => {
-      const skills = (raw.skills ?? {}) as { hidden_skills?: string[] };
       raw.skills = {
-        ...skills,
-        hidden_skills: (skills.hidden_skills ?? []).filter((hidden) => hidden !== name),
+        ...policy,
+        hidden_skills: keep(policy.hidden_skills),
+        off_skills: keep(policy.off_skills),
       };
     });
   }

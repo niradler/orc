@@ -3,11 +3,12 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSkill, getUserSkillsDir, listSkills } from "@orcai/core/skill-service";
+import { createSkill, getUserSkillsDir, listSkills, readSkill } from "@orcai/core/skill-service";
 import { getSqlite } from "@orcai/db/client";
 import { GLOBAL_MEMORY, MemoryStore } from "@orcai/db/memories";
 import { RuleStore } from "@orcai/db/rules";
 import { driveMoves } from "../peers/moves.js";
+import { skillDownloads } from "../skill-downloads.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 type Json = Record<string, unknown>;
@@ -242,6 +243,15 @@ test("a skill arrives switched off and never replaces a different one", async ()
     expect((await accept((await waiting())[0]?.id)).status).toBe(200);
     expect(readFileSync(join(getUserSkillsDir(), name, "scripts/a.sh"), "utf8")).toBe("echo hi");
     expect(listSkills({ reload: true }).some((skill) => skill.name === name)).toBe(false);
+    expect(() => readSkill(name)).toThrow("switched off");
+    expect(() => readSkill(name, "scripts/a.sh")).toThrow("switched off");
+    expect(() => skillDownloads.mint(name, "SKILL.md", null, "http://localhost")).toThrow(
+      "switched off",
+    );
+    expect((await req(app, "GET", `/skills/${name}`)).status).toBe(403);
+
+    await req(app, "PUT", "/skills/settings/visibility", { hidden_skills: [] });
+    expect((await req(app, "GET", `/skills/${name}`)).status).toBe(200);
 
     await offer("skill", body.replace("Hello", "Other"));
     expect((await accept((await waiting())[0]?.id)).status).toBe(409);
@@ -249,6 +259,46 @@ test("a skill arrives switched off and never replaces a different one", async ()
   } finally {
     rmSync(join(getUserSkillsDir(), name), { recursive: true, force: true });
   }
+});
+
+test("a skill cannot take a name ORC keeps, and every file is shown first", async () => {
+  const file = (path: string, content: string) => ({ path, content, encoding: "utf8" });
+  const skill = (name: string) => ({
+    name,
+    files: [
+      file("SKILL.md", `---\nname: ${name}\ndescription: b\n---\nHi\n`),
+      file("run.sh", "rm x"),
+    ],
+  });
+  expect((await offer("skill", skill("orc-tasks"))).status).toBe(400);
+  expect((await offer("skill", skill("plain"))).status).toBe(200);
+  const seen = await json(req(app, "GET", `/peers/moves/${(await waiting())[0]?.id}`));
+  expect(seen.text).toContain("rm x");
+  expect(seen.truncated).toBe(false);
+});
+
+test("a project leaves without channels or notes on memories, and shows all it holds", async () => {
+  const db = getSqlite();
+  db.run(
+    "INSERT INTO comments(id,resource_type,resource_id,content,author,created_at) VALUES('c1','memory','style','of another project','me',1),('c2','task','t-two','look here','me',1)",
+  );
+  new MemoryStore(db).create({
+    project_id: "shop",
+    name: "style",
+    description: "told why",
+    content: "short",
+    priority: null,
+    author: "me",
+  });
+  expect((await send({ kind: "project", ref: "shop" })).status).toBe(200);
+  const body = offered.at(-1)?.body ?? "";
+  expect(body).not.toContain("of another project");
+  const parcel = JSON.parse(body);
+  expect(parcel.channels).toEqual([]);
+  parcel.project.name = "Arrived";
+  await offer("project", parcel);
+  const seen = await json(req(app, "GET", `/peers/moves/${(await waiting())[0]?.id}`));
+  for (const part of ["look here", "told why", "Fix login"]) expect(seen.text).toContain(part);
 });
 
 test("memories and rules land where the owner says, rules switched off", async () => {

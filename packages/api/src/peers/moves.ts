@@ -24,7 +24,13 @@ import { type ProjectBundle, ProjectBundleSchema } from "@orcai/core/project-bun
 import { EventRuleSchema, type RulePolicy } from "@orcai/core/rule-types";
 import { encodeSkillFile, prepareSkillFiles } from "@orcai/core/skill-files";
 import { readOrcSkillBundle } from "@orcai/core/skill-local-import";
-import { createSkill, deleteSkill, listSkills, validateSkillName } from "@orcai/core/skill-service";
+import {
+  createSkill,
+  deleteSkill,
+  isRetiredSkillName,
+  listSkills,
+  validateSkillName,
+} from "@orcai/core/skill-service";
 import { getDb, getSqlite } from "@orcai/db/client";
 import { GLOBAL_MEMORY, MemoryStore } from "@orcai/db/memories";
 import { exportProject, exportTask, importBundle } from "@orcai/db/project-transfer";
@@ -170,8 +176,26 @@ export function listMoves(): Move[] {
 
 type Parcel = { kind: Kind; title: string; facts: string[]; text: string; project: string | null };
 
-const bundleText = (bundle: ProjectBundle) =>
-  bundle.tasks.map((task) => `${task.title}${task.body ? `\n${task.body}` : ""}`).join("\n\n");
+/** Everything a person should read before accepting, in full. */
+const bundleText = ({ project, tasks, comments, memories, ...rest }: ProjectBundle) => {
+  const more = { jobs: rest.jobs, webhooks: rest.webhooks, flows: rest.flows, rules: rest.rules };
+  return [
+    JSON.stringify(project, null, 2),
+    ...tasks.map((task) => `${task.title}\n${task.body ?? ""}`),
+    ...comments.map((comment) => `Comment by ${comment.author}\n${comment.content}`),
+    ...memories.map((one) => `${one.name}\n${one.description}\n${one.content}`),
+    ...Object.entries(more)
+      .filter(([, list]) => list.length)
+      .map(([name, list]) => `${name}\n${JSON.stringify(list, null, 2)}`),
+  ].join("\n\n");
+};
+/** Channels are this ORC's own, and notes on memories are not tied to one project. */
+const withoutShared = (bundle: ProjectBundle): ProjectBundle => ({
+  ...bundle,
+  channels: [],
+  comments: bundle.comments.filter((comment) => comment.resource_type !== "memory"),
+  needs_reentry: bundle.needs_reentry.filter((need) => need.kind !== "channel"),
+});
 
 /** Checks a body against its kind and describes it for a person. */
 function inspect(kind: Kind, body: string): Parcel {
@@ -196,7 +220,7 @@ function describe(kind: Kind, body: string): Parcel {
       .slice(0, 200) || "Untitled";
   const plain = { project: null, kind };
   if (kind === "task" || kind === "project" || kind === "memories") {
-    const bundle = ProjectBundleSchema.parse(raw);
+    const bundle = withoutShared(ProjectBundleSchema.parse(raw));
     if (!bundle.project || (bundle.kind === "task") !== (kind === "task"))
       throw new ValidationError("This item is not what it says it is.");
     const count = (n: number, one: string, many = `${one}s`) =>
@@ -217,15 +241,14 @@ function describe(kind: Kind, body: string): Parcel {
           ? [`Folder: ${bundle.project.settings.scope}`]
           : []),
       ],
-      text:
-        kind === "memories"
-          ? bundle.memories.map((memory) => `${memory.name}\n${memory.content}`).join("\n\n")
-          : bundleText(bundle),
+      text: bundleText(bundle),
     };
   }
   if (kind === "skill") {
     const skill = SkillParcel.parse(raw);
     validateSkillName(skill.name);
+    if (isRetiredSkillName(skill.name))
+      throw new ValidationError("ORC keeps this skill name for itself.");
     const entry = skill.files.find((file) => file.path === "SKILL.md");
     if (entry?.encoding !== "utf8") throw new ValidationError("The skill has no SKILL.md.");
     const rest = skill.files.filter((file) => file !== entry);
@@ -234,7 +257,14 @@ function describe(kind: Kind, body: string): Parcel {
       ...plain,
       title: skill.name,
       facts: ["Arrives switched off", ...rest.map((file) => file.path)],
-      text: entry.content,
+      text: [
+        entry.content,
+        ...rest.map((file) =>
+          file.encoding === "utf8"
+            ? `${file.path}\n${file.content}`
+            : `${file.path}\n(not text, cannot be shown)`,
+        ),
+      ].join("\n\n"),
     };
   }
   if (kind === "rule") {
@@ -278,7 +308,7 @@ function pack(kind: Kind, ref: Ref, mode: Mode, kb: KnowledgeService | null): st
       );
     if (mode === "move" && runningFlow(kind, ref.id))
       throw new ConflictError("Its workflow is running. Wait for it to finish, or send a copy.");
-    return JSON.stringify({ ...bundle, exported_at: "" });
+    return JSON.stringify({ ...withoutShared(bundle), exported_at: "" });
   }
   if (kind === "skill") {
     const skill = listSkills({ reload: true, include_hidden: true }).find(
@@ -574,11 +604,17 @@ export function offerState(peer: Peer, id: string): z.infer<typeof OfferStateSch
   return OfferStateSchema.parse(row);
 }
 
+const PREVIEW_CHARS = 2_000_000;
 export function previewMove(id: string) {
   const row = readRow("in", id);
   if (!waitingInside(row) || !row.body) throw new ConflictError("This was already answered.");
   const { facts, text, project } = inspect(row.kind, row.body);
-  return { facts, text: text.slice(0, 200_000), project };
+  return {
+    facts,
+    text: text.slice(0, PREVIEW_CHARS),
+    truncated: text.length > PREVIEW_CHARS,
+    project,
+  };
 }
 
 export function declineMove(id: string): Move {
@@ -643,7 +679,7 @@ function save(
   const from = `From ${row.peer_name}`;
   const raw: unknown = JSON.parse(body);
   if (row.kind === "task" || row.kind === "project" || row.kind === "memories")
-    return saveBundle(db, row, ProjectBundleSchema.parse(raw), target, from);
+    return saveBundle(db, row, withoutShared(ProjectBundleSchema.parse(raw)), target, from);
   if (row.kind === "skill") return saveSkill(SkillParcel.parse(raw));
   if (row.kind === "memory") {
     const memory = MemoryParcel.parse(raw);
@@ -762,11 +798,18 @@ function saveBundle(
   };
 }
 
-function setHidden(name: string, hidden: boolean) {
+function setOff(name: string, off: boolean) {
   updateGlobalConfig((raw) => {
-    const skills = (raw.skills ?? {}) as { hidden_skills?: string[] };
-    const others = (skills.hidden_skills ?? []).filter((one) => one !== name);
-    raw.skills = { ...skills, hidden_skills: hidden ? [...others, name] : others };
+    const skills = skillVisibility();
+    const change = (names: string[]) => [
+      ...names.filter((one) => one !== name),
+      ...(off ? [name] : []),
+    ];
+    raw.skills = {
+      ...skills,
+      hidden_skills: change(skills.hidden_skills),
+      off_skills: change(skills.off_skills),
+    };
   });
 }
 
@@ -786,8 +829,7 @@ function saveSkill(skill: z.infer<typeof SkillParcel>): Saved {
       throw new ConflictError(`You already have a different skill called ${skill.name}.`);
     return { lost: [], jobs: [] };
   }
-  const hidden = skillVisibility().hidden_skills.includes(skill.name);
-  if (!hidden) setHidden(skill.name, true);
+  setOff(skill.name, true);
   try {
     createSkill(
       skill.name,
@@ -795,7 +837,7 @@ function saveSkill(skill: z.infer<typeof SkillParcel>): Saved {
       skill.files.filter((file) => file !== entry),
     );
   } catch (error) {
-    if (!hidden) setHidden(skill.name, false);
+    setOff(skill.name, false);
     throw error;
   }
   return { lost: [], jobs: [] };
