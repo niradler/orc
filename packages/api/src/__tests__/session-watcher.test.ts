@@ -180,6 +180,144 @@ describe("claude adapter: live registry", () => {
     expect(rows[0]?.pid).toBeUndefined();
   });
 
+  describe("sessions started from another session's shell", () => {
+    const STARTER = "11111111-1111-4111-8111-111111111111";
+    const startedAt = Date.parse("2026-09-01T10:00:00Z");
+    const storedStarter = (sessionId: string) =>
+      getSqlite()
+        .query<{ native_starter_id: string | null }, [string]>(
+          "SELECT native_starter_id FROM gateway_sessions WHERE runtime_session_id = ?",
+        )
+        .get(sessionId)?.native_starter_id;
+
+    function createFixture(name: string, starter: string | undefined = STARTER) {
+      const dir = join(root, `${name}-registry`);
+      const projects = join(root, `${name}-projects`);
+      mkdirSync(dir);
+      mkdirSync(projects);
+      const probes: [number, string][] = [];
+      const runtime = {
+        ...hostRuntime(LOCAL_HOST),
+        claudeStarter: async (pid: number, procStart: string) => {
+          probes.push([pid, procStart]);
+          return starter;
+        },
+      };
+      const createAdapter = () =>
+        claudeAdapter({ registry: dir, desktop: null, projects }, runtime);
+      const registryPath = join(dir, `${process.pid}.json`);
+      const register = (sessionId: string, extra: Record<string, unknown> = {}) =>
+        writeFileSync(
+          registryPath,
+          JSON.stringify({
+            sessionId,
+            cwd: root,
+            pid: process.pid,
+            procStart: "42",
+            entrypoint: "sdk-cli",
+            status: "busy",
+            startedAt,
+            ...extra,
+          }),
+        );
+      const save = (sessionId: string, timestamp = "2026-09-01T10:00:01Z") =>
+        writeFileSync(
+          join(projects, `${sessionId}.jsonl`),
+          `${JSON.stringify({ type: "user", timestamp, message: { content: "Hello" } })}\n`,
+        );
+      return { createAdapter, register, save, probes, registryPath };
+    }
+
+    test("should keep the starter after the run exits and ORC restarts", async () => {
+      const fixture = createFixture("starter-live");
+      fixture.register("starter-live");
+      fixture.save("starter-live");
+      const adapter = fixture.createAdapter();
+      await runSync([adapter], { force: true });
+      expect(storedStarter("starter-live")).toBe(STARTER);
+      fixture.register("starter-live", { status: "idle", updatedAt: startedAt + 5_000 });
+      await runSync([adapter], { force: true });
+      expect(fixture.probes).toEqual([[process.pid, "42"]]);
+      unlinkSync(fixture.registryPath);
+      await runSync([adapter], { force: true });
+      await runSync([fixture.createAdapter()], { force: true });
+      expect(storedStatus("starter-live")).toBe("stopped");
+      expect(storedStarter("starter-live")).toBe(STARTER);
+    });
+
+    test("should link a short run whose transcript appears after it exits", async () => {
+      const fixture = createFixture("starter-short");
+      fixture.register("starter-short");
+      const adapter = fixture.createAdapter();
+      await runSync([adapter], { force: true });
+      expect(storedStatus("starter-short")).toBeUndefined();
+      unlinkSync(fixture.registryPath);
+      fixture.save("starter-short");
+      await runSync([adapter], { force: true });
+      expect(storedStarter("starter-short")).toBe(STARTER);
+    });
+
+    test("should leave a run from a plain terminal top-level", async () => {
+      const fixture = createFixture("starter-none");
+      const plain = claudeAdapter(
+        {
+          registry: join(root, "starter-none-registry"),
+          desktop: null,
+          projects: join(root, "starter-none-projects"),
+        },
+        { ...hostRuntime(LOCAL_HOST), claudeStarter: async () => undefined },
+      );
+      fixture.register("starter-none");
+      fixture.save("starter-none");
+      await runSync([plain], { force: true });
+      expect(storedStarter("starter-none")).toBeNull();
+    });
+
+    test("should not claim an older conversation that a session resumes", async () => {
+      const fixture = createFixture("starter-resumed");
+      fixture.register("starter-resumed");
+      fixture.save("starter-resumed", "2026-08-30T10:00:00Z");
+      await runSync([fixture.createAdapter()], { force: true });
+      expect(storedStarter("starter-resumed")).toBeNull();
+    });
+
+    test("should retry after the host could not be reached", async () => {
+      const fixture = createFixture("starter-retry");
+      let attempts = 0;
+      const adapter = claudeAdapter(
+        {
+          registry: join(root, "starter-retry-registry"),
+          desktop: null,
+          projects: join(root, "starter-retry-projects"),
+        },
+        {
+          ...hostRuntime(LOCAL_HOST),
+          claudeStarter: async () => {
+            if (attempts++ === 0) throw new Error("connection lost");
+            return STARTER;
+          },
+        },
+      );
+      fixture.register("starter-retry");
+      fixture.save("starter-retry");
+      await runSync([adapter], { force: true });
+      expect(storedStarter("starter-retry")).toBeNull();
+      await runSync([adapter], { force: true });
+      await runSync([adapter], { force: true });
+      expect(storedStarter("starter-retry")).toBe(STARTER);
+      expect(attempts).toBe(2);
+    });
+
+    test("should not probe a process without a registered start time", async () => {
+      const fixture = createFixture("starter-unverified");
+      fixture.register("starter-unverified", { procStart: undefined });
+      fixture.save("starter-unverified");
+      await runSync([fixture.createAdapter()], { force: true });
+      expect(fixture.probes).toEqual([]);
+      expect(storedStarter("starter-unverified")).toBeNull();
+    });
+  });
+
   test("a busy registry file becomes a running session", async () => {
     writeEntry(process.pid, SESSION_ID, "busy");
     await runSync([claude()], { force: true });

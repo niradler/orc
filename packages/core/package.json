@@ -47,6 +47,7 @@
     "./changes": "./src/changes.ts",
     ".": "./src/index.ts",
     "./config": "./src/config.ts",
+    "./claude-starter": "./src/claude-starter.ts",
     "./exec-host": "./src/exec-host.ts",
     "./session-dir": "./src/session-dir.ts",
     "./types": "./src/types.ts",

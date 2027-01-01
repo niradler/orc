@@ -251,7 +251,8 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
   // A provider launch is display evidence, never ORC control authority. Repair
   // legacy subagent classification only when discovery reports the relationship.
-  const starter = r.spawnedFromId && r.spawnedFromId !== r.externalId ? r.spawnedFromId : null;
+  const reported = r.spawnedFromId && r.spawnedFromId !== r.externalId ? r.spawnedFromId : null;
+  const starter = reported ?? (r.parentId ? null : (existing?.native_starter_id ?? null));
   const fields = {
     title: oneLine(r.title, 120),
     status: r.status,

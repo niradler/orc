@@ -42,6 +42,11 @@ const RegistryEntry = z.object({
   waitingFor: z.string().nullish(),
   startedAt: z.number().optional(),
   updatedAt: z.number().optional(),
+  procStart: z
+    .string()
+    .regex(/^\d{1,20}$/)
+    .optional()
+    .catch(undefined),
 });
 export type RegistryEntry = z.infer<typeof RegistryEntry>;
 
@@ -264,6 +269,8 @@ export function storedTitle(
   return title && title !== "New session" && !isClaudeProcessName(title, cwd) ? title : null;
 }
 
+const LAUNCH_TOLERANCE_MS = 5_000;
+
 const SubagentMeta = z.object({
   agentType: z.string().optional(),
   description: z.string().optional(),
@@ -302,10 +309,16 @@ export function claudeAdapter(
   );
   const subagentScans = new TranscriptScans(metaScan, metaLine, metaFinish);
   const files = new FileIndex();
-  const registryCache = new Map<string, { mtime: number; entry: RegistryEntry | null }>();
+  const registryCache = new Map<
+    string,
+    { mtime: number; entry: RegistryEntry | null; starter: string | null | undefined }
+  >();
   // A short SDK run can exit between registry and transcript notifications.
   // Retain only recent candidates in this adapter, never in the session store.
-  const deferredSdk = new Map<string, { entry: RegistryEntry; seenAt: number }>();
+  const deferredSdk = new Map<
+    string,
+    { entry: RegistryEntry; seenAt: number; starter: string | null | undefined }
+  >();
   const subagentCache = new Map<
     string,
     { mtime: number; title: string | null; parentAgentId?: string }
@@ -418,6 +431,7 @@ export function claudeAdapter(
       }
 
       const registrySeen = new Set<string>();
+      const launches = new Map<string, { starter: string; at: number }>();
       const chosenNames = new Map<string, string>();
       const desktopTitles = new Map(
         [...records.values()].flatMap((record) =>
@@ -443,13 +457,26 @@ export function claudeAdapter(
                 ),
               );
             } catch {}
-            cached = { mtime: file.mtimeMs, entry: parsed };
+            const sameProcess =
+              parsed !== null &&
+              cached?.entry?.pid === parsed.pid &&
+              cached.entry.procStart === parsed.procStart;
+            cached = {
+              mtime: file.mtimeMs,
+              entry: parsed,
+              starter: sameProcess ? cached?.starter : undefined,
+            };
             registryCache.set(file.path, cached);
           }
           const entry = cached.entry;
           if (!entry) continue;
           // Claude registers even --no-session-persistence processes while they run.
           if (runtime.host.kind === "local" && entry.cwd.startsWith(sessionTitlePrefix())) continue;
+          if (entry.procStart && cached.starter === undefined)
+            cached.starter = await runtime.claudeStarter(entry.pid, entry.procStart).then(
+              (starter) => starter ?? null,
+              () => undefined,
+            );
           // A one-shot SDK call can register without ever writing a transcript.
           // Keep live updates for sessions already tracked by ORC or Claude Desktop.
           if (
@@ -458,7 +485,11 @@ export function claudeAdapter(
             !records.has(entry.sessionId) &&
             !known.has(entry.sessionId)
           ) {
-            deferredSdk.set(entry.sessionId, { entry, seenAt: Date.now() });
+            deferredSdk.set(entry.sessionId, {
+              entry,
+              seenAt: Date.now(),
+              starter: cached.starter,
+            });
             continue;
           }
           if (registrySeen.has(entry.sessionId)) continue;
@@ -476,6 +507,8 @@ export function claudeAdapter(
             createdAt: new Date(entry.startedAt ?? now),
             lastActivityAt: new Date(entry.updatedAt ?? now),
           };
+          if (cached.starter)
+            launches.set(entry.sessionId, { starter: cached.starter, at: entry.startedAt ?? now });
           const base = records.get(entry.sessionId);
           records.set(entry.sessionId, {
             ...base,
@@ -487,7 +520,7 @@ export function claudeAdapter(
       }
 
       const now = Date.now();
-      for (const [id, { entry, seenAt }] of deferredSdk) {
+      for (const [id, { entry, seenAt, starter }] of deferredSdk) {
         const transcript = transcripts.get(id);
         if (records.has(id) || known.has(id)) {
           deferredSdk.delete(id);
@@ -495,6 +528,7 @@ export function claudeAdapter(
           deferredSdk.delete(id);
           const named = registryName(entry);
           if (named) chosenNames.set(id, named);
+          if (starter) launches.set(id, { starter, at: entry.startedAt ?? seenAt });
           records.set(id, {
             backend: "claude",
             externalId: id,
@@ -616,6 +650,16 @@ export function claudeAdapter(
             (await transcriptScans.scan(runtime, transcript.path, transcript)).usage.result();
           record.usageVersion = USAGE_EVENT_VERSION;
         }
+      }
+      for (const [id, launch] of launches) {
+        const record = records.get(id);
+        if (!record || record.spawnedFromId || launch.starter === id) continue;
+        const createdAt = Math.min(
+          record.createdAt.getTime(),
+          known.get(id)?.session?.createdAt.getTime() ?? Number.POSITIVE_INFINITY,
+        );
+        // Resuming an older conversation does not make the resumer its starter.
+        if (createdAt >= launch.at - LAUNCH_TOLERANCE_MS) record.spawnedFromId = launch.starter;
       }
       // A registry or desktop entry without a transcript has nothing left to index.
       // Settle it once so Coverage stops reporting it as pending; if a transcript
