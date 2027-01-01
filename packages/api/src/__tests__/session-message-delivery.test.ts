@@ -30,7 +30,8 @@ function fixture(sessionBackend = "claude", runtimeBackend = sessionBackend) {
     runtime_session_id TEXT,
     status TEXT NOT NULL DEFAULT 'idle',
     title TEXT,
-    last_activity_at INTEGER
+    last_activity_at INTEGER,
+    spawned_from_session_id TEXT
   )`);
   db.query(
     "INSERT INTO gateway_sessions (id, backend, runtime_session_id, status) VALUES ('session-a',?,'native-a','stopped')",
@@ -254,6 +255,36 @@ test("a child result that could not be delivered is tried again later", async ()
     await deliverIdleSessionMessages(deps, new Map(), retries);
     expect(prompts).toHaveLength(1);
     expect(store.get(id).state).toBe("delivered");
+    expect(retries.size).toBe(0);
+  } finally {
+    db.close();
+  }
+});
+
+test("a terminal parent's child result fails for good after five attempts", async () => {
+  const { db, store, deps } = fixture();
+  try {
+    const { message } = store.enqueue(
+      { session_id: "session-a", body: "child finished", mode: "queue", request_id: "child:1" },
+      { kind: "system", session_id: "child-a", label: "child" },
+      {
+        kind: "child_outcome",
+        session_id: "child-a",
+        title: "child",
+        outcome: "finished",
+        summary: "done",
+      },
+    );
+    const failing = { ...deps, chatTurn: () => Promise.reject(new Error("backend unavailable")) };
+    const retries = new Map<string, { attempts: number; at: number }>();
+    const states: string[] = [];
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await deliverIdleSessionMessages(failing, new Map(), retries);
+      states.push(store.get(message.id).state);
+      const retry = retries.get("session-a");
+      if (retry) retries.set("session-a", { ...retry, at: 0 });
+    }
+    expect(states).toEqual(["queued", "queued", "queued", "queued", "failed"]);
     expect(retries.size).toBe(0);
   } finally {
     db.close();

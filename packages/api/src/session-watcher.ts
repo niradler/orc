@@ -281,8 +281,28 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
         ? previous.getTime() !== value.getTime()
         : previous !== value;
     });
+    const wasWaiting = sessionWaitingForHuman(r.backend, executionHost, r.externalId);
+    const reportOutcome = () =>
+      recordNativeOutcome(
+        { ...existing, ...fields },
+        {
+          previous: existing.status,
+          status: r.status,
+          waiting: r.pendingHuman === true && r.status !== "stopped",
+          wasWaiting,
+          waitingReason: r.waitingFor?.reason ?? null,
+        },
+      );
+    // One transaction, so a crash cannot keep the new status and lose the parent's notice.
+    if (changed)
+      getSqlite()
+        .transaction(() => {
+          db.update(gateway_sessions).set(fields).where(eq(gateway_sessions.id, existing.id)).run();
+          reportOutcome();
+        })
+        .immediate();
+    else reportOutcome();
     if (changed) {
-      await db.update(gateway_sessions).set(fields).where(eq(gateway_sessions.id, existing.id));
       // Only reflect the mapping after the session row holds it, so notifications
       // never point at a project the session does not.
       if (fields.project_id)
@@ -305,7 +325,7 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
           previous: existing.status,
           status: r.status,
           waiting: r.pendingHuman === true && r.status !== "stopped",
-          wasWaiting: sessionWaitingForHuman(r.backend, executionHost, r.externalId),
+          wasWaiting,
           activity: r.lastActivityAt.getTime(),
         },
         () =>
@@ -315,16 +335,6 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
           sessionWaitingForHuman(r.backend, executionHost, r.externalId) ===
             (r.pendingHuman === true && r.status !== "stopped"),
       );
-    recordNativeOutcome(
-      { ...existing, ...fields },
-      {
-        previous: existing.status,
-        status: r.status,
-        waiting: r.pendingHuman === true && r.status !== "stopped",
-        wasWaiting: sessionWaitingForHuman(r.backend, executionHost, r.externalId),
-        waitingReason: r.waitingFor?.reason ?? null,
-      },
-    );
     return existing.id;
   }
   const id = ulid();
@@ -385,6 +395,15 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
     },
   );
   return id;
+}
+
+function recordNativeStop(row: typeof gateway_sessions.$inferSelect): void {
+  recordNativeOutcome(row, {
+    previous: row.status,
+    status: "stopped",
+    waiting: false,
+    wasWaiting: false,
+  });
 }
 
 async function loadKnown(
@@ -559,18 +578,17 @@ async function syncAdapter(
       seen.length > 0 ? notInArray(gateway_sessions.runtime_session_id, seen) : undefined,
     );
     const stopping = await getDb().select().from(gateway_sessions).where(unseenCondition);
-    await getDb()
-      .update(gateway_sessions)
-      .set({ status: "stopped", updated_at: new Date() })
-      .where(unseenCondition);
+    getSqlite()
+      .transaction(() => {
+        getDb()
+          .update(gateway_sessions)
+          .set({ status: "stopped", updated_at: new Date() })
+          .where(unseenCondition)
+          .run();
+        for (const row of stopping) recordNativeStop(row);
+      })
+      .immediate();
     for (const row of stopping) written.delete(writtenPrefix + row.runtime_session_id);
-    for (const row of stopping)
-      recordNativeOutcome(row, {
-        previous: row.status,
-        status: "stopped",
-        waiting: false,
-        wasWaiting: false,
-      });
     runStates.set(pendingKey(adapter.backend, executionHost), pending);
     if (pendingChanged) changes.publish("sessions");
     return { backend: adapter.backend, seen: records.length, ms: Date.now() - started };
@@ -807,17 +825,16 @@ export function startSessionWatcher(
     let reapedDeadPids = false;
     for (const row of rows) {
       if (row.pid && !row.execution_host && row.pid !== process.pid && !isAlive(row.pid)) {
-        await getDb()
-          .update(gateway_sessions)
-          .set({ status: "stopped", updated_at: new Date() })
-          .where(and(eq(gateway_sessions.id, row.id), eq(gateway_sessions.status, "running")));
-        if (row.status === "running")
-          recordNativeOutcome(row, {
-            previous: row.status,
-            status: "stopped",
-            waiting: false,
-            wasWaiting: false,
-          });
+        getSqlite()
+          .transaction(() => {
+            getDb()
+              .update(gateway_sessions)
+              .set({ status: "stopped", updated_at: new Date() })
+              .where(and(eq(gateway_sessions.id, row.id), eq(gateway_sessions.status, "running")))
+              .run();
+            if (row.status === "running") recordNativeStop(row);
+          })
+          .immediate();
         written.delete(
           `${JSON.stringify([row.backend, row.execution_host])}:${row.runtime_session_id}`,
         );
