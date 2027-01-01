@@ -19,6 +19,7 @@ import {
   pushTargetForSession,
   sessionIdle,
 } from "./human-request-delivery.js";
+import { loadHeldResults, releaseHeldResults } from "./sessions/child-results.js";
 import { registryIdle } from "./sessions/claude.js";
 import { requireAgentWake, sessionRelationship } from "./sessions/control.js";
 import {
@@ -35,6 +36,14 @@ const logger = createLogger("session-message-delivery");
 const SWEEP_MS = 5 * 60 * 1000;
 /** Pending targets are retried this often so an idle parent wakes without waiting for the sweep. */
 const RETRY_MS = 3000;
+
+/** A result that could not be delivered is tried again after 5 s, 15 s, 45 s, up to 5 min. */
+const RESULT_RETRY_MS = 5000;
+const RESULT_RETRY_MAX_MS = 5 * 60 * 1000;
+/** Resuming a terminal session starts a process, so an exited one is not tried forever. */
+const TERMINAL_RESULT_ATTEMPTS = 5;
+
+type ResultRetry = { attempts: number; at: number };
 
 type DeliveryTarget = PushTarget & { managedNative?: boolean; nativeSourceId?: string };
 
@@ -135,9 +144,11 @@ function defaultDeps(): DeliveryDeps {
 export async function deliverIdleSessionMessages(
   deps: DeliveryDeps = defaultDeps(),
   busy = new Map<string, string>(),
+  retries = new Map<string, ResultRetry>(),
 ): Promise<void> {
   const targets = new Map<string, DeliveryTarget>();
   for (const sessionId of deps.store.pendingTargets()) {
+    if ((retries.get(sessionId)?.at ?? 0) > Date.now()) continue;
     const target = await deps.target(sessionId).catch(() => null);
     if (!target) continue;
     targets.set(deliveryKey(target), target);
@@ -149,7 +160,7 @@ export async function deliverIdleSessionMessages(
         ([key, target]) =>
           !activeTurns.has(key) && (target.managedNative || busy.get(key) !== target.fingerprint),
       )
-      .map(([key, target]) => deliver(deps, key, target, busy)),
+      .map(([key, target]) => deliver(deps, key, target, busy, retries)),
   );
 }
 
@@ -158,6 +169,7 @@ function deliver(
   key: string,
   target: PushTarget,
   busy: Map<string, string>,
+  retries: Map<string, ResultRetry>,
 ): Promise<void> {
   return deliverWhenIdle(deps, key, target, busy, {
     label: "session messages into an exited session",
@@ -219,16 +231,29 @@ function deliver(
           }
         : { origin: "human" };
     },
-    delivered: (claimed, via) =>
+    delivered: (claimed, via) => {
+      retries.delete(target.sourceId);
       deps.store.deliver(
         claimed.map((message) => message.id),
         via,
-      ),
-    failed: (claimed, message) =>
-      deps.store.failed(
-        claimed.map((entry) => entry.id),
-        message,
-      ),
+      );
+    },
+    failed: (claimed, message) => {
+      const ids = claimed.map((entry) => entry.id);
+      const attempts = (retries.get(target.sourceId)?.attempts ?? 0) + 1;
+      if (!target.threadId && attempts >= TERMINAL_RESULT_ATTEMPTS) {
+        retries.delete(target.sourceId);
+        deps.store.failed(ids, message);
+        return;
+      }
+      const others = deps.store.requeueResults(ids);
+      if (others.length) deps.store.failed(others, message);
+      if (others.length < ids.length)
+        retries.set(target.sourceId, {
+          attempts,
+          at: Date.now() + Math.min(RESULT_RETRY_MS * 3 ** (attempts - 1), RESULT_RETRY_MAX_MS),
+        });
+    },
     changed: () => changes.publish("session-messages"),
   });
 }
@@ -236,13 +261,16 @@ function deliver(
 export function startSessionMessageDelivery(): () => void {
   const deps = defaultDeps();
   const busy = new Map<string, string>();
+  const retries = new Map<string, ResultRetry>();
   if (deps.store.interruptInFlight()) changes.publish("session-messages", "sessions");
+  loadHeldResults();
   let check: ReturnType<typeof setTimeout> | undefined;
   let sweep: ReturnType<typeof setInterval> | undefined;
   let retry: ReturnType<typeof setInterval> | undefined;
   const run = () => {
     chatControl().startPending();
-    deliverIdleSessionMessages(deps, busy).catch((err) =>
+    releaseHeldResults();
+    deliverIdleSessionMessages(deps, busy, retries).catch((err) =>
       logger.error("Session message delivery failed", err),
     );
   };

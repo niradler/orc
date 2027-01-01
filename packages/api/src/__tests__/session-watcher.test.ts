@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { hostRuntime, LOCAL_HOST, SshError } from "@orcai/core/exec-host";
 import { sessionTitlePrefix } from "@orcai/core/home";
 import { CLAUDE_TOKENS_VERSION, USAGE_EVENT_VERSION } from "@orcai/core/usage";
 import { getSqlite } from "@orcai/db/client";
+import { SessionMessageStore } from "@orcai/db/session-messages";
 import type { createApp } from "../server.js";
 import { runSync, startSessionWatcher, tokensSettled } from "../session-watcher.js";
 import { claudeAdapter, registryRecord } from "../sessions/claude.js";
@@ -1687,4 +1688,53 @@ describe("incremental discovery", () => {
     expect(new Set(seen.flatMap((entry) => entry.changed ?? []))).toEqual(new Set(files));
     expect(seen.length).toBeLessThanOrEqual(2);
   });
+});
+
+test("a terminal child's new status and its parent's notice are saved together", async () => {
+  const db = getSqlite();
+  const childId = crypto.randomUUID();
+  writeEntry(process.pid, childId, "busy");
+  await runSync([claude()], { force: true });
+  db.query(
+    `INSERT INTO gateway_sessions (id, chat_id, backend, mode, runtime_session_id, status, title)
+     VALUES ('atomic-parent', '__live-sessions__', 'codex', 'direct', 'atomic-parent', 'idle', 'parent')`,
+  ).run();
+  db.query(
+    "UPDATE gateway_sessions SET spawned_from_session_id = 'atomic-parent' WHERE runtime_session_id = ?",
+  ).run(childId);
+  const mails = new SessionMessageStore(db);
+  const ask = (body: string) => {
+    mails.enqueue(
+      { session_id: childId, body, mode: "queue" },
+      { kind: "session", session_id: "atomic-parent", backend: "codex", label: "parent" },
+    );
+    mails.deliver(
+      mails.claim("claude", childId).map((entry) => entry.id),
+      "hook",
+    );
+  };
+  const enqueue = SessionMessageStore.prototype.enqueue;
+  const saved: unknown[] = [];
+  const spy = spyOn(SessionMessageStore.prototype, "enqueue").mockImplementation(function (
+    this: SessionMessageStore,
+    ...args
+  ) {
+    saved.push([db.inTransaction, storedStatus(childId)]);
+    return enqueue.apply(this, args);
+  });
+  try {
+    ask("first");
+    saved.length = 0;
+    writeEntry(process.pid, childId, "idle");
+    await runSync([claude()], { force: true });
+    expect(saved).toEqual([[true, "idle"]]);
+
+    ask("second");
+    saved.length = 0;
+    unlinkSync(join(registry, `${process.pid}.json`));
+    await runSync([claude()], { force: true });
+    expect(saved).toEqual([[true, "stopped"]]);
+  } finally {
+    spy.mockRestore();
+  }
 });

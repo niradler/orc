@@ -472,7 +472,7 @@ Verified GitHub webhooks in the same project can bring a check forward. Otherwis
 | `session_wait` | Block until one or several sessions stop running, wait for a human, or reply |
 | `session_answer` | Answer the question a session waits on (`pending_question` from `session_wait`) |
 | `session_list` | List chats and native sessions. Filter by project, parent, status or host. |
-| `session_update` | Update title, visibility, project, chat settings, or `notify` (effective at the next turn end). An agent can set `permission_mode` only for a child it started directly and only up to its own current permission level. |
+| `session_update` | Update title, visibility, project, chat settings, or `notify` (`true` or `false`, effective at the next turn end). An agent can set `permission_mode` only for a child it started directly and only up to its own current permission level. |
 | `session_associate` | Link or unlink a task, GitHub issue or pull request. |
 | `session_attach` | Pass `path` in the calling session’s workspace (up to 800 KB). Images appear inline. For a UTF-8 file, include the returned Markdown link in your reply. The link opens the current file. |
 | `session_delete` | Hide a stopped, failed or finished session you started. |
@@ -483,6 +483,25 @@ Verified GitHub webhooks in the same project can bring a check forward. Otherwis
 | `session_sync` | Request a one-hour upload capability for local session sync |
 
 Reuse `request_id` only when retrying the same message. Use `reply_to` for a response to an incoming request. A new assignment needs a new request ID.
+
+#### How a child session answers its parent
+
+Each prompt a parent sends to a child, including the one that starts it, is a saved request. The child can take as many turns as it needs.
+
+| What happens while the request is open | What the parent gets |
+| --- | --- |
+| The child answers with `session_send` and `reply_to` | The answer. The request closes. |
+| The child finishes without answering | One note with its last reply, marked as not an explicit answer. ORC waits until the child's own children finish. |
+| The child fails, stops, is interrupted or needs a person | One note with the reason. The request stays open. |
+| A person chats with the child and no request is open | Nothing |
+
+Results are saved before delivery, work between different agents and survive a daemon restart. The parent receives them when it is free. Text from a turn that a person or an unrelated session took part in is never copied to the parent. Answering a question that the child asked does not count as taking part: the child uses your answer to finish the result its parent asked for.
+
+In the `auto` and `bypassPermissions` modes a child is told to answer with `session_send`. In modes that ask before using tools, it is told to end with the result as its final reply, so the answer does not wait for your approval.
+
+Use `session_status` to check on a child at any time.
+
+Set `notify` to `false` on `session_start` or `session_update` to turn these notes off. Explicit answers still arrive. The default is on, except for children that a coordinator starts. Change it in **Settings → Agents → Chat**.
 
 ### Scratchpads
 

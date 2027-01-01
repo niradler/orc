@@ -277,7 +277,7 @@ describe("MCP coordinator identity", () => {
       provider_id: "claude",
     });
     // Coordinators have no live turn; notifications default off so notes do not pile up.
-    expect(thread(childId)?.spawnedBy?.notify).toBe("none");
+    expect(thread(childId)?.spawnedBy?.notify).toBe(false);
     expect(thread(coordinatorId)?.title).toBe("MCP coordinator (grok-bot)");
 
     const wait = await call(client, "session_wait", {
@@ -444,33 +444,33 @@ describe("MCP coordinator identity", () => {
   });
 
   test("bound starts inherit the chat policy, explicit overrides win and coordinators stay quiet", async () => {
-    const setPolicy = (spawnNotify: "auto" | "final") =>
+    const setPolicy = (spawnNotify: boolean) =>
       updateGlobalConfig((raw) => {
         raw.preferences = {
           chat: { agent: "claude", model: "fixture", autoApprove: false, spawnNotify },
         };
       });
-    setPolicy("final");
+    setPolicy(false);
     try {
       const coordinator = await connect({ client: "custom-policy" });
       const parent = await call(coordinator, "session_start", {
         prompt: "Reply with exactly: ready",
       });
       const id = parent.data.session_id as string;
-      expect(thread(id)?.spawnedBy?.notify).toBe("none");
+      expect(thread(id)?.spawnedBy?.notify).toBe(false);
       await call(coordinator, "session_wait", { session_id: id, timeout_s: 15 });
       const bound = await connect({ session: id });
       const inherited = await call(bound, "session_start", {
         prompt: "Reply with exactly: inherited",
       });
-      expect(thread(inherited.data.session_id as string)?.spawnedBy?.notify).toBe("final");
+      expect(thread(inherited.data.session_id as string)?.spawnedBy?.notify).toBe(false);
       const override = await call(bound, "session_start", {
         prompt: "Reply with exactly: override",
-        notify: "none",
+        notify: true,
       });
-      expect(thread(override.data.session_id as string)?.spawnedBy?.notify).toBe("none");
+      expect(thread(override.data.session_id as string)?.spawnedBy?.notify).toBe(true);
     } finally {
-      setPolicy("auto");
+      setPolicy(true);
     }
   });
 
@@ -488,7 +488,7 @@ describe("MCP coordinator identity", () => {
     expect(child.data.parent_session_id).toBe(parentId);
     expect(child.data.coordinator_session_id).toBeUndefined();
     expect(child.data.defaults).toBeUndefined();
-    expect(thread(child.data.session_id as string)?.spawnedBy?.notify).toBe("auto");
+    expect(thread(child.data.session_id as string)?.spawnedBy?.notify).toBe(true);
     const boundList = await call(bound, "session_list");
     expect(boundList.data.coordinator_session_id).toBeUndefined();
     expect((boundList.data.sessions as SessionStatus[]).map((s) => s.session_id)).toContain(

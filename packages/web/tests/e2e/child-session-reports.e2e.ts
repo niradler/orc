@@ -96,7 +96,7 @@ test("@sanity a child reports to its parent only for parent-started turns and wa
 
   const spawned = await request.post(`${API_BASE}/sessions/live/spawn`, {
     headers: asSession(parent.id),
-    data: { prompt: "Draft the notes", notify: "auto" },
+    data: { prompt: "Draft the notes", notify: true },
     timeout: 30_000,
   });
   expect(spawned.ok()).toBeTruthy();
@@ -114,15 +114,14 @@ test("@sanity a child reports to its parent only for parent-started turns and wa
   expect(first?.body).toContain("outcome=finished");
   expect(first?.body).toContain("Last reply:");
 
-  // AC2: the child was told who spawned it and how to report back, with reply_to.
+  // AC2: the child was told who spawned it and that ORC passes its final reply on.
   const childThread = await readThread(request, child.session_id);
   const wrapper = childThread.messages.find((message) =>
-    message.content.includes("You were spawned by session"),
+    message.content.includes("started you with the task below"),
   );
-  expect(wrapper?.content).toContain(`You were spawned by session \`${parent.id}\``);
+  expect(wrapper?.content).toContain(`Session \`${parent.id}\``);
   expect(wrapper?.content).toContain("Messages typed in this chat are from a human");
-  expect(wrapper?.content).toContain("ORC forwards this turn's final answer");
-  expect(wrapper?.content).toContain(`"reply_to"`);
+  expect(wrapper?.content).toContain("end your turn with the result as your final reply");
 
   // AC1: a human turn in the child's own chat is never forwarded.
   await chatTurn(request, "Just answer me here", child.session_id);

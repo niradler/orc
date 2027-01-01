@@ -158,6 +158,8 @@ if (agentPathReady) {
   initializeAgentPreferences();
 }
 
+// Held child results must be loaded before the watcher reports any change.
+const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopSessionWatcher = startSessionWatcher();
 const proxyMaintenance = setInterval(() => portProxy.config(), 1000);
 proxyMaintenance.unref();
@@ -168,7 +170,6 @@ const stopAttentionPush = startAttentionPush();
 const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
 const stopMonitorScheduler = await startMonitorScheduler();
-const stopSessionMessageDelivery = startSessionMessageDelivery();
 const stopGithubIssueSync = startGithubIssueSync();
 
 const stopNotificationMaintenance = startNotificationMaintenance();
