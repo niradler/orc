@@ -72,7 +72,7 @@ export function failQueuedAgentRuns(): void {
   const sqlite = getSqlite();
   const runs = sqlite
     .query<{ id: string }, [number, string, string]>(
-      "SELECT r.id FROM job_runs r JOIN jobs j ON j.id=r.job_id WHERE r.status='pending' AND r.session_id IS NULL AND r.created_at<? AND ((json_valid(j.action) AND json_extract(j.action,'$.type')='agent') OR substr(j.command,1,length(?))=?)",
+      "SELECT r.id FROM job_runs r JOIN jobs j ON j.id=r.job_id WHERE r.status='pending' AND r.session_id IS NULL AND r.retry_at IS NULL AND r.created_at<? AND ((json_valid(j.action) AND json_extract(j.action,'$.type')='agent') OR substr(j.command,1,length(?))=?)",
     )
     .all(
       Math.floor(performance.timeOrigin / 1000),

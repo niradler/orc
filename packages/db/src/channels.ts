@@ -29,6 +29,8 @@ type RetryRow = {
   message: ChannelInbound;
   created_at: number;
 };
+export const LEASES_TABLE_SQL =
+  "CREATE TABLE IF NOT EXISTS channel_leases (resource TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL);";
 const retryRetentionMs = 7 * 86_400_000;
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -45,7 +47,7 @@ export class ChannelStore {
       id TEXT PRIMARY KEY, connection TEXT NOT NULL, idem TEXT, request_hash TEXT NOT NULL, payload TEXT NOT NULL, updated_at INTEGER NOT NULL,
       UNIQUE(connection,idem));
       CREATE TABLE IF NOT EXISTS channel_pairings (id TEXT PRIMARY KEY, connection TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, expires_at INTEGER NOT NULL, candidate TEXT, confirmed INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS channel_leases (resource TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL);
+      ${LEASES_TABLE_SQL}
       CREATE TABLE IF NOT EXISTS channel_inbound (connection TEXT NOT NULL, event_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(connection,event_id));`);
     db.exec(
       `CREATE TABLE IF NOT EXISTS channel_cursors (connection TEXT NOT NULL, account TEXT NOT NULL, cursor TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(connection,account))`,
