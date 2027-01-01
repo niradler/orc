@@ -109,9 +109,11 @@ test("workspace footer keeps connection details and utility shortcuts accessible
   const details = page.getByTestId("workspace-connection-status-content");
   await expect(status).toContainText("Connected");
   await status.focus();
+  await page.keyboard.press("Enter");
   await expect(details).toContainText("Connected");
   await page.keyboard.press("Escape");
   await expect(details).toBeHidden();
+  await expect(status).toBeFocused();
   for (const id of ["settings", "terminals"]) {
     await expect(sidebar.getByTestId(`nav-${id}`)).toBeVisible();
     await expect(sidebar.locator("nav").getByTestId(`nav-${id}`)).toHaveCount(0);

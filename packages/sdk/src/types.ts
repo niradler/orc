@@ -561,11 +561,15 @@ export type {
 } from "@orcai/core/primitive-types";
 
 export type SkillVisibility = { hidden_builtins: string[]; hidden_skills: string[] };
+/** `turn_on` names skills received switched off that may be used from now on. */
+export type SkillVisibilityUpdate = Partial<SkillVisibility> & { turn_on?: string[] };
 
 export type SkillMeta = {
   project_ids?: string[];
   score?: number;
   discovery_hidden?: boolean;
+  /** Received from another ORC and not turned on yet. */
+  off?: boolean;
   mutation?: { id: string; project_id: string | null; updated_at: number; author: string };
   name: string;
   description: string;

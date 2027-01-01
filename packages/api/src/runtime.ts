@@ -1,6 +1,6 @@
 import { changes } from "@orcai/core/changes";
 import { dropInheritedClaudeSession } from "@orcai/core/claude-starter";
-import { loadConfig } from "@orcai/core/config";
+import { encryptSavedRemoteHosts, loadConfig } from "@orcai/core/config";
 import { installationIdentity } from "@orcai/core/installation";
 import { createLogger } from "@orcai/core/logger";
 import { RESTART_EXIT_CODE } from "@orcai/core/process-supervisor";
@@ -35,6 +35,8 @@ import {
 } from "./mcp-bridge.js";
 import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
+import { startPeerLinks } from "./peers/links.js";
+import { startMoves } from "./peers/moves.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
@@ -59,6 +61,11 @@ import {
 import { handleVoiceUpgrade, type VoiceSocketData, voiceWebsocket } from "./voice.js";
 
 const logger = createLogger("api");
+try {
+  encryptSavedRemoteHosts();
+} catch (error) {
+  logger.warn("Could not encrypt the saved server secrets", { error: String(error) });
+}
 const config = loadConfig();
 try {
   getSqlite();
@@ -188,6 +195,8 @@ const stopJobPush = startJobPush();
 const stopHumanRequestDelivery = startHumanRequestDelivery();
 const stopMonitorScheduler = await startMonitorScheduler();
 const stopGithubIssueSync = startGithubIssueSync();
+const stopPeerLinks = startPeerLinks();
+const stopMoves = startMoves();
 
 const stopNotificationMaintenance = startNotificationMaintenance();
 const stopFlowSupervisor = startFlowSupervisor();
@@ -267,6 +276,8 @@ async function shutdown(signal: string, exitCode = 0) {
 
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
+  stopPeerLinks();
+  stopMoves();
   await stopGithubIssueSync();
   await (await channels)();
   shutdownTerminals();

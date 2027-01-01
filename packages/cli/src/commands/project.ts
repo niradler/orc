@@ -1,5 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { globalConfigPath, loadConfig } from "@orcai/core/config";
+import { loadConfig, updateGlobalConfig } from "@orcai/core/config";
 import { DEFAULT_GITHUB_STATUS_LABELS, GithubSyncConfigSchema } from "@orcai/core/github-sync";
 import { shortId } from "@orcai/core/ids";
 import { TaskStatusSchema } from "@orcai/core/types";
@@ -59,18 +58,11 @@ function priorityIcon(priority: string): string {
   return icons[priority] ?? " ";
 }
 
-function configPath(): string {
-  return globalConfigPath();
-}
-
-function readConfigFile(): Record<string, unknown> {
-  const p = configPath();
-  if (!existsSync(p)) return {};
-  return JSON.parse(readFileSync(p, "utf-8"));
-}
-
-function writeConfigFile(cfg: Record<string, unknown>): void {
-  writeFileSync(configPath(), `${JSON.stringify(cfg, null, 2)}\n`);
+function setActiveProject(name: string | undefined): void {
+  updateGlobalConfig((raw) => {
+    if (name) raw.activeProject = name;
+    else delete raw.activeProject;
+  });
 }
 
 export function projectCommand() {
@@ -215,9 +207,7 @@ export function projectCommand() {
 
       const config = loadConfig();
       if (!config.activeProject) {
-        const cfg = readConfigFile();
-        cfg.activeProject = name;
-        writeConfigFile(cfg);
+        setActiveProject(name);
       }
 
       console.log(`Created: ${data?.name} [${shortId(data?.id)}]`);
@@ -300,11 +290,8 @@ export function projectCommand() {
     .description("Set active project")
     .option("--clear", "Unset active project")
     .action(async (name: string, opts) => {
-      const cfg = readConfigFile();
-
       if (opts.clear) {
-        delete cfg.activeProject;
-        writeConfigFile(cfg);
+        setActiveProject(undefined);
         return console.log("Active project cleared");
       }
 
@@ -312,8 +299,7 @@ export function projectCommand() {
       const { data, error } = await client.projects.getByName(name);
       if (error || !data) return commandError(`Project not found: ${name}`);
 
-      cfg.activeProject = name;
-      writeConfigFile(cfg);
+      setActiveProject(name);
       if (isJson()) return jsonOut({ activeProject: name });
       console.log(`Active project: ${name}`);
     });

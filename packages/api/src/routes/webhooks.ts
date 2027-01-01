@@ -23,6 +23,7 @@ import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
 import { constraintFailure } from "../lib/sqlite-errors.js";
+import { refuseLasting } from "../peers/access.js";
 
 const logger = createLogger("api:webhooks");
 const MAX_BYTES = 1_000_000;
@@ -221,6 +222,7 @@ export function createWebhooksRouter() {
         throw new ValidationError("Project does not exist");
       if (legacyJob && projectId && legacyJob.project_id !== projectId)
         throw new ValidationError("Job belongs to another project");
+      refuseLasting();
       const secret = secretValue();
       const now = new Date();
       const row = {
@@ -307,6 +309,7 @@ export function createWebhooksRouter() {
       const id = c.req.valid("param").id;
       if (!(await getDb().query.webhooks.findFirst({ where: eq(webhooks.id, id) })))
         throw new NotFoundError("Webhook", id);
+      refuseLasting();
       const secret = secretValue();
       await getDb()
         .update(webhooks)

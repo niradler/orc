@@ -893,6 +893,13 @@ export function createDb(dbPath?: string): ReturnType<typeof drizzle<typeof sche
       PRIMARY KEY(direction,peer,request_id)
     );
     CREATE INDEX IF NOT EXISTS team_tasks_updated ON team_tasks(updated);
+    CREATE TABLE IF NOT EXISTS orc_moves (
+      dir TEXT NOT NULL, id TEXT NOT NULL, peer TEXT NOT NULL, peer_name TEXT NOT NULL,
+      kind TEXT NOT NULL, ref TEXT, title TEXT NOT NULL, mode TEXT NOT NULL,
+      digest TEXT NOT NULL, body TEXT, state TEXT NOT NULL, receipt TEXT, note TEXT,
+      created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      PRIMARY KEY(dir,id)
+    );
   `);
   installChat(sqlite);
   installFactoryEffects(sqlite);

@@ -44,6 +44,7 @@ import {
   ensureChannelSession,
 } from "./channel-commands.js";
 import { deliverChannelReply, recoverChannelReplies } from "./channel-delivery.js";
+import { SlackTags } from "./channel-tags.js";
 import { HumanRequestChannels } from "./human-requests.js";
 import {
   appendMessage,
@@ -57,8 +58,12 @@ import type { GatewayAdapter, IncomingMessage, SendOpts, SupportsInlineButtons }
 
 const logger = createLogger("gateway:channel-runtime");
 
+const isSlack = (provider: string) => provider === "slack" || provider === "slack-user";
+
 function isNamedSender(target: ChannelTarget, message: ChannelInbound): boolean {
-  return message.event !== "system" && target.user_ids.includes(message.sender);
+  return (
+    message.event !== "system" && !message.from_orc && target.user_ids.includes(message.sender)
+  );
 }
 
 function channelChatKey(route: ChannelRoute, message: ChannelInbound, named: boolean) {
@@ -75,6 +80,7 @@ function channelChatKey(route: ChannelRoute, message: ChannelInbound, named: boo
     shared ? null : message.sender,
     route.id,
     route.action,
+    ...(message.from_orc ? ["orc"] : []),
   ]);
 }
 
@@ -224,13 +230,20 @@ export async function startChannelRuntime(
   const human = new HumanRequestChannels(new HumanRequestStore(getSqlite()));
   const sessions = new Set<AgentSession>();
   const sideSessions = new Set<string>();
+  const tags = new SlackTags();
   let turnsStarted: Set<string> | undefined = new Set<string>();
   const activeTurns = new Map<
     string,
     { session: AgentSession; recordId: string; messageId: string; cancelled: boolean }
   >();
   const conversationKey = (message: ChannelInbound) =>
-    JSON.stringify([message.connection, message.chat, message.thread ?? null, message.sender]);
+    JSON.stringify([
+      message.connection,
+      message.chat,
+      message.thread ?? null,
+      message.sender,
+      ...(message.from_orc ? ["orc"] : []),
+    ]);
   let stopping = false;
   let notifying = false;
   const reply = async (
@@ -244,7 +257,9 @@ export async function startChannelRuntime(
     if (stopping) return;
     const current = service.connection(message.connection);
     const recipient = current.targets.find(
-      (t) => t.id === target.id && targetAccepts(t, message.chat, message.thread, message.sender),
+      (t) =>
+        t.id === target.id &&
+        targetAccepts(t, message.chat, message.thread, message.sender, message.from_orc),
     );
     if (
       !current.enabled ||
@@ -313,12 +328,16 @@ export async function startChannelRuntime(
       )
       .get(runId);
     const output = run?.stdout?.trim();
+    const text =
+      run?.status === "success" && output
+        ? output.slice(-30000)
+        : `${jobName}: ${run?.status ?? "unknown"}${run?.error_msg ? ` — ${run.error_msg.slice(0, 500)}` : ""} (run ${runId})`;
     await reply(
       message,
       target,
-      run?.status === "success" && output
-        ? output.slice(-30000)
-        : `${jobName}: ${run?.status ?? "unknown"}${run?.error_msg ? ` — ${run.error_msg.slice(0, 500)}` : ""} (run ${runId})`,
+      isSlack(service.connection(message.connection).provider)
+        ? tags.tag(text, tags.asker(message).asker)
+        : text,
       run?.status === "success" && output ? "markdown" : "plain",
     );
   };
@@ -379,8 +398,10 @@ export async function startChannelRuntime(
   };
   const dispatch: NonNullable<ChannelService["handler"]> = async (route, inbound, target) => {
     if (stopping || route.action.type === "ignore") return;
-    if (route.action.type === "job")
+    if (route.action.type === "job") {
+      if (inbound.from_orc) return;
       return runJob(route as ChannelRoute & { action: { type: "job" } }, inbound, target);
+    }
     const instanceId = route.action.instance_id;
     if (instanceId && !agentLaunch)
       throw new ValidationError("Persistent agent routes are unavailable");
@@ -397,6 +418,9 @@ export async function startChannelRuntime(
     const thread = inbound.thread ?? (action.session === "thread" ? inbound.root : undefined);
     const message = thread === inbound.thread ? inbound : { ...inbound, thread };
     const named = isNamedSender(target, message);
+    const { asker, answered } = isSlack(provider)
+      ? tags.asker(message)
+      : { asker: undefined, answered: false };
     const defaults = ChatSettingsSchema.parse(loadConfig().preferences.chat ?? {});
     const defaultAgent = action.agent === "default" ? defaults.agent : action.agent;
     const defaultModel =
@@ -557,7 +581,13 @@ export async function startChannelRuntime(
               recipient.id === target.id &&
               recipient.inbound &&
               recipient.outbound &&
-              targetAccepts(recipient, message.chat, message.thread, message.sender) &&
+              targetAccepts(
+                recipient,
+                message.chat,
+                message.thread,
+                message.sender,
+                message.from_orc,
+              ) &&
               (!!launch ||
                 !recipient.project_ids.length ||
                 recipient.project_ids.includes(projectId)),
@@ -612,7 +642,7 @@ export async function startChannelRuntime(
       ),
     );
     const readSlack = (bootstrap: boolean, parentOnly = false) =>
-      provider === "slack" || provider === "slack-user"
+      isSlack(provider)
         ? service.readSlackContext(
             message,
             target,
@@ -676,7 +706,13 @@ export async function startChannelRuntime(
               recipient.id === target.id &&
               recipient.inbound &&
               recipient.outbound &&
-              targetAccepts(recipient, message.chat, message.thread, message.sender),
+              targetAccepts(
+                recipient,
+                message.chat,
+                message.thread,
+                message.sender,
+                message.from_orc,
+              ),
           )
         )
           return;
@@ -702,7 +738,13 @@ export async function startChannelRuntime(
               recipient.id === target.id &&
               recipient.inbound &&
               recipient.outbound &&
-              targetAccepts(recipient, message.chat, message.thread, message.sender),
+              targetAccepts(
+                recipient,
+                message.chat,
+                message.thread,
+                message.sender,
+                message.from_orc,
+              ),
           )
         ) {
           progressId = undefined;
@@ -897,7 +939,15 @@ export async function startChannelRuntime(
         const replayText = replayBudget ? replay().slice(-replayBudget) : "";
         return withOrcContext(
           [
-            channelPrompt(connection, input),
+            message.from_orc ? input : channelPrompt(connection, input),
+            message.from_orc &&
+              (answered
+                ? `Another ORC (<@${message.sender}>) wrote this answer to your question, not a person. Share only what this channel may see. Your reply goes to whoever asked you first. Write <@${message.sender}> only to ask that ORC something more.`
+                : `Another ORC (<@${message.sender}>) wrote this, not a person. Share only what this channel may see. Your reply is sent back to it.`),
+            !resumeId &&
+              asker &&
+              !message.from_orc &&
+              `ORC tags <@${asker.id}> on your reply. Write a Slack mention such as <@USER_ID> only to ask that person's ORC something.`,
             watching &&
               "Ambient watch turn. If no reply is useful, return exactly ORC_QUIET and nothing else.",
             !resumeId &&
@@ -990,9 +1040,12 @@ export async function startChannelRuntime(
       const quiet = watching && output.trim() === "ORC_QUIET";
       if (output && !quiet) {
         const controls = named && adapter.replyControls;
-        const replyText = channelReplyText(message, output);
+        const replyText = tags.tag(channelReplyText(message, output), asker);
+        if (isSlack(provider)) tags.asked(message, output, asker);
         const chunked =
           adapter.render({ text: replyText, format: "markdown", links: [] }).payloads.length > 1;
+        // Slack tells a mentioned person or ORC about a new message, never about an edit.
+        const posted = chunked || (provider === "slack" && /<@[UW][A-Z0-9]+>/.test(replyText));
         const rows =
           controls && !chunked
             ? channelControls().map((row) =>
@@ -1029,7 +1082,7 @@ export async function startChannelRuntime(
             ...(replyText !== output ? { rendered: replyText } : {}),
           },
           rows.length ? adapter.controls(replyText, "markdown", rows) : undefined,
-          chunked ? undefined : progressId,
+          posted ? undefined : progressId,
         );
         if (!delivered) {
           await updateGatewaySession(record.id, {
@@ -1040,7 +1093,7 @@ export async function startChannelRuntime(
           });
           return;
         }
-        finalized = !chunked;
+        finalized = !posted;
         if (controls && chunked)
           await reply(message, target, "Chat controls", "plain", replyProject, channelControls());
       }

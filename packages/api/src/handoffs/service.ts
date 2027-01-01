@@ -28,6 +28,7 @@ import {
 import { getDb } from "@orcai/db/client";
 import { bridge_chats, gateway_sessions, projects, session_handoffs } from "@orcai/db/schema";
 import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { refuseLasting } from "../peers/access.js";
 import { LIVE_CHAT_ID } from "../sessions/common.js";
 import { opencodeDbPath } from "../sessions/opencode.js";
 import { handoffAdapters } from "./adapters.js";
@@ -211,6 +212,7 @@ export class HandoffService {
     const runtime = this.runtimeFor(host);
     if (!(await runtime.binary(request.agent)))
       throw new ValidationError("The requested agent CLI is unavailable on the execution host");
+    refuseLasting();
     const id = ulid();
     const token = randomBytes(32).toString("base64url");
     await getDb()

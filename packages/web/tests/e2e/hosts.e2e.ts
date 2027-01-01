@@ -7,7 +7,6 @@ test("saved ORC servers keep credentials in the tab until the user opts in to re
   await gotoView(page, "settings");
   await page.goto("/settings?settingsSection=servers");
   await expect(page.getByTestId("servers-settings")).toBeVisible();
-  await expect(page.getByTestId("host-row-ssh")).toHaveCount(0);
 
   let authorization: string | undefined;
   let proxyHeader: string | undefined;
@@ -159,8 +158,10 @@ test("phone settings opens a list, then a section with back to the list", async 
   await gotoView(page, "settings");
   await expect(page.getByTestId("settings-list")).toBeVisible();
   await expect(page.getByTestId("settings-back")).toBeHidden();
-  await page.getByTestId("settings-list-hosts").click();
+  await page.getByTestId("settings-list-connect").click();
   await expect(page.getByTestId("settings-back")).toBeVisible();
+  await expect(page.getByTestId("connect-settings")).toBeVisible();
+  await page.getByTestId("connect-older").click();
   await expect(page.getByTestId("hosts-settings")).toBeVisible();
   await expect(page.getByTestId("host-row-ssh")).toBeVisible();
   await expect(page.getByTestId("settings-list")).toBeHidden();
@@ -178,14 +179,95 @@ test("desktop keeps the grouped sidebar and opens each panel", async ({ page }) 
   await page.setViewportSize({ width: 1280, height: 900 });
   await gotoView(page, "settings");
   await expect(page.getByTestId("settings-list")).toBeHidden();
-  await page.getByTestId("settings-section-hosts").click();
-  await expect(page.getByTestId("settings-section-hosts")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("settings-section-connect").click();
+  await expect(page.getByTestId("settings-section-connect")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.getByTestId("connect-older").click();
   await expect(page.getByTestId("hosts-settings")).toBeVisible();
-  await expect(page.getByTestId("api-host-add")).toHaveCount(0);
   await page.getByTestId("ssh-host-change").click();
   await expect(page.getByTestId("ssh-settings")).toBeVisible();
   await page.getByTestId("settings-section-agents").click();
   await expect(page.getByTestId("agents-tab-providers")).toBeVisible();
   await page.getByTestId("agents-tab-chat").click();
   await expect(page.getByTestId("chat-settings")).toBeVisible();
+});
+
+test("the bottom-left menu shows every saved ORC and switches the whole app", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/off-api/**", (route) => route.abort());
+  await page.route("**/lab-api/**", (route) => {
+    const url = route.request().url().replace("/lab-api/", "/api/");
+    if (!url.includes("/sessions/live?")) return route.continue({ url });
+    return route.fulfill({
+      json: {
+        sessions: [
+          { id: "a", status: "waiting", waiting_for_human: true, working_children: 0 },
+          { id: "b", status: "working", waiting_for_human: false, working_children: 0 },
+        ],
+        total: 2,
+      },
+    });
+  });
+  await gotoView(page, "tasks");
+  await page.evaluate((secret) => {
+    const host = (id: string, label: string) => ({
+      id,
+      label,
+      url: `/${id}-api`,
+      token: secret,
+      headers: [],
+      rememberCredentials: true,
+    });
+    localStorage.setItem(
+      "orc_api_hosts",
+      JSON.stringify([host("lab", "Home lab"), host("off", "Devbox")]),
+    );
+    localStorage.setItem(
+      "orc_servers_seen",
+      JSON.stringify({ off: new Date(Date.now() - 2 * 3_600_000).toISOString() }),
+    );
+  }, API_SECRET);
+  await page.reload();
+  const otherTab = await page.context().newPage();
+  await otherTab.route("**/lab-api/**", (route) =>
+    route.continue({ url: route.request().url().replace("/lab-api/", "/api/") }),
+  );
+  await otherTab.setViewportSize({ width: 1440, height: 900 });
+  await gotoView(otherTab, "tasks");
+
+  const sidebar = page.getByTestId("workspace-sidebar").filter({ visible: true });
+  const trigger = sidebar.getByTestId("workspace-connection-status");
+  await trigger.click();
+  const lab = page.getByTestId("orc-menu-lab");
+  await expect(page.getByTestId("orc-menu-__current__")).toHaveAttribute("aria-current", "true");
+  await expect(lab).toContainText("1 need you");
+  await expect(page.getByTestId("orc-menu-off")).toContainText("No answer, seen 2h ago");
+  const screenshots = process.env.ORC_SCREENSHOT_DIR;
+  if (screenshots) await page.screenshot({ path: `${screenshots}/orc-menu-desktop.png` });
+
+  await lab.click();
+  await expect(trigger).toContainText("Home lab");
+  expect(await page.evaluate(() => localStorage.getItem("orc_api_url"))).toBe("/lab-api");
+  await expect(
+    otherTab
+      .getByTestId("workspace-sidebar")
+      .filter({ visible: true })
+      .getByTestId("workspace-connection-status"),
+  ).toContainText("Home lab");
+  await otherTab.close();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("mobile-nav-open").click();
+  await trigger.click();
+  await expect(lab).toHaveAttribute("aria-current", "true");
+  if (screenshots) await page.screenshot({ path: `${screenshots}/orc-menu-phone.png` });
+  await page.getByTestId("orc-menu-__current__").click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("orc_api_url"))).toBe("/api");
+
+  await page.getByTestId("mobile-nav-open").click();
+  await trigger.click();
+  await page.getByTestId("orc-menu-connect").click();
+  await expect(page.getByTestId("connect-settings")).toBeVisible();
 });

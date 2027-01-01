@@ -345,6 +345,16 @@ export class RuleStore {
     return this.write(policy.workspace, policy.project_id, policy, expected, reason);
   }
 
+  /** Takes one rule out of its folder's policy; the last one clears the policy. */
+  removeRule(folder: string, ruleId: string, reason: string): void {
+    const current = this.active().find((revision) => revision.workspace === folder);
+    const rules = current?.policy?.rules.filter((rule) => rule.id !== ruleId);
+    if (!current?.policy || !rules || rules.length === current.policy.rules.length)
+      throw new ValidationError("Unknown rule");
+    const policy = rules.length ? { ...current.policy, rules } : null;
+    this.write(folder, current.project_id, policy, current.id, reason);
+  }
+
   private write(
     workspace: string,
     project: string | null,

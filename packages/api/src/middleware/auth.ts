@@ -11,6 +11,7 @@ import {
   cookieWriteAllowed,
   secretMatches,
 } from "../lib/access-tokens.js";
+import { actAsPeer, endWithPeer, peerMayUseApi } from "../peers/access.js";
 
 // Health checks must work without credentials so container/orchestrator probes
 // (e.g. the Docker HEALTHCHECK) don't break when a secret is configured.
@@ -47,6 +48,12 @@ export function bearerAuth(secret: string | undefined): MiddlewareHandler {
       (secretMatches(bearer, required) || (await accessTokenExpiry(bearer, required)) !== null)
     )
       return next();
+    const peer = peerMayUseApi(auth ?? "", c.req.method, c.req.path);
+    if (peer) {
+      await actAsPeer(peer.id, next);
+      c.res = endWithPeer(peer.id, c.res);
+      return;
+    }
     if ((await browserSessionExpiry(c, required)) !== null) {
       if (!cookieWriteAllowed(c)) throw new ForbiddenError("Cross-site request refused");
       return next();

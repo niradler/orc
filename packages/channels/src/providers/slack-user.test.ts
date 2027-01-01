@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { ChannelConnectionSchema, type ChannelInbound } from "@orcai/core/channels";
 import { createChannelTransport } from "./registry.js";
-import { SLACK_USER_PREFIX, slackUser, slackUserInbound, slackUserTriggers } from "./slack-user.js";
+import { ORC_PREFIX } from "./slack.js";
+import { slackUser, slackUserInbound, slackUserTriggers } from "./slack-user.js";
 
 const originalFetch = globalThis.fetch;
 const OriginalSocket = globalThis.WebSocket;
@@ -242,14 +243,14 @@ test("every post is labeled ORC so it stands apart from the user's own messages,
   const payload = slackUser.render({ text: "PONG", format: "plain", links: [] }).payloads[0] as {
     text: string;
   };
-  expect(payload.text.startsWith(SLACK_USER_PREFIX)).toBe(true);
+  expect(payload.text.startsWith(ORC_PREFIX)).toBe(true);
   const own = {
     type: "message",
     channel: "D1",
     channel_type: "im",
     user: "U_SELF",
     ts: "1.1",
-    text: `${SLACK_USER_PREFIX}PONG`,
+    text: `${ORC_PREFIX}PONG`,
   };
   expect(slackUserInbound(own as never, "su", "U_SELF", "nir", ["@orc"])).toBeNull();
   expect(
@@ -266,7 +267,7 @@ test("the ORC label is added after markdown rendering, so headings, lists and co
     format: "markdown",
     links: [],
   }).payloads as Array<{ text: string }>;
-  expect(payload?.text.startsWith(`${SLACK_USER_PREFIX}*Summary*`)).toBe(true);
+  expect(payload?.text.startsWith(`${ORC_PREFIX}*Summary*`)).toBe(true);
   expect(payload?.text).toContain("• first");
   expect(payload?.text).toMatch(/```\nls\n```\s*Done\./);
   const linked = slackUser.render({
@@ -274,7 +275,7 @@ test("the ORC label is added after markdown rendering, so headings, lists and co
     format: "markdown",
     links: [{ label: "PR", url: "https://example.com/pr" }],
   }).payloads[0] as { blocks: Array<{ text?: { text: string } }> };
-  expect(linked.blocks[0]?.text?.text.startsWith(SLACK_USER_PREFIX)).toBe(true);
+  expect(linked.blocks[0]?.text?.text.startsWith(ORC_PREFIX)).toBe(true);
 });
 
 test("identity verifies the session and reports the workspace", async () => {
@@ -455,4 +456,25 @@ test("only user-authored Slack messages can trigger mentions and configured keyw
     expect(
       slackUserInbound({ ...base, subtype, text: "@orc help" }, "su", "U_SELF", "nir", triggers),
     ).toMatchObject({ sender: "U_SELF", text: "@orc help", is_mention: true });
+});
+
+test("another person's ORC is recognised, and only naming this user counts as a mention", () => {
+  const from = (text: string) =>
+    slackUserInbound({ channel: "C1", user: "U2", ts: "1", text }, "c", "U1", "me", ["@orc"]);
+  expect(from("ORC: <@U1> status?")).toMatchObject({
+    from_orc: true,
+    is_mention: true,
+    text: "status?",
+  });
+  expect(from("ORC: @orc status?")).toMatchObject({ from_orc: true, is_mention: false });
+  expect(from("@orc status?")?.from_orc).toBeUndefined();
+});
+
+test("a reply can name a person or ORC but never the whole channel", () => {
+  const { payloads } = slackUser.render({
+    text: "<@U2> ready <!channel> & <b>",
+    format: "markdown",
+    links: [],
+  });
+  expect(payloads[0]?.text).toBe("ORC: <@U2> ready &lt;!channel&gt; &amp; &lt;b&gt;");
 });

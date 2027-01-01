@@ -217,14 +217,14 @@ export function SendToHost({
               <div className="flex items-center gap-1">
                 <span className="text-sm">Host</span>
                 <HelpPopover label="Send to host" testId="send-to-host-help">
-                  Remote ORC hosts from Settings → Hosts. The destination needs a project whose
+                  Remote ORC hosts from Settings → Connect. The destination needs a project whose
                   folder is a checkout of the same repository, and both machines must reach its Git
                   remote.
                 </HelpPopover>
               </div>
               {hosts.length === 0 ? (
                 <p data-testid="send-to-no-hosts" className="text-xs text-outline">
-                  No remote ORC hosts. Add one under Settings → Hosts first.
+                  No remote ORC hosts. Add one under Settings → Connect first.
                 </p>
               ) : (
                 <div className="max-h-40 space-y-1 overflow-y-auto" data-testid="send-to-host-list">

@@ -1,4 +1,4 @@
-import type { ScopeQuery, SkillVisibility } from "@orcai/sdk/types";
+import type { ScopeQuery, SkillVisibilityUpdate } from "@orcai/sdk/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type CreateSkillInput } from "@/api/client";
 
@@ -25,7 +25,7 @@ export function useSkillVisibility() {
 export function useSetSkillVisibility() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (policy: Partial<SkillVisibility>) => api.skills.setVisibility(policy),
+    mutationFn: (policy: SkillVisibilityUpdate) => api.skills.setVisibility(policy),
     onSuccess: (policy) => {
       qc.setQueryData(["skill-visibility"], policy);
       qc.invalidateQueries({ queryKey: ["skills"] });

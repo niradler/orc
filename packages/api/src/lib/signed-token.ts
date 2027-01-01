@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { UnauthorizedError } from "@orcai/core/errors";
 import type { z } from "zod";
+import { refuseLasting } from "../peers/access.js";
 
 /**
  * Signs a JSON claim into `payload.signature` URL tokens. The process-local key deliberately
@@ -17,6 +18,7 @@ export class TokenSigner<Claim extends { expires: number }> {
 
   /** Returns null when the token would exceed the URL limit. */
   sign(claim: Claim): string | null {
+    refuseLasting();
     const payload = Buffer.from(JSON.stringify(this.schema.parse(claim))).toString("base64url");
     const token = `${payload}.${this.signature(payload)}`;
     return token.length > this.maxChars ? null : token;

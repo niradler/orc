@@ -1391,10 +1391,10 @@ test("long Telegram replies have one final control panel and Slack keeps its exi
       thread: "slack",
     });
     const [progress, ...slackReply] = sent.slice(slackOffset);
-    expect(progress?.text).toBe("Working…");
+    expect(progress?.text).toBe("ORC: Working…");
     expect(JSON.stringify(progress?.blocks)).toContain('"text":"Stop"');
     expect(slackReply).toHaveLength(0);
-    expect(edited.at(-1)?.body.text).toBe(output.trim());
+    expect(edited.at(-1)?.body.text).toBe(`ORC: ${output.trim()}`);
     expect(edited.at(-1)?.body.blocks).toBeUndefined();
   } finally {
     fixtureOutput = "**Reply received**";
@@ -2003,14 +2003,94 @@ test("strangers reach the agent through an any-DM destination but get no control
   expect(calls[offset]?.opts.humanRequestContext).toEqual({ projectId: "p1", notify: [] });
   expect(calls[offset]?.opts).toMatchObject({ autoApprove: false, permissionMode: "default" });
   expect(calls[offset]?.opts.toolAllowlist).toContain("Read");
-  expect(edited.at(-1)?.body).toMatchObject({ channel: "D9", text: "*Reply received*" });
+  expect(edited.at(-1)?.body).toMatchObject({ channel: "D9", text: "ORC: *Reply received*" });
   expect(edited.at(-1)?.body.blocks).toBeUndefined();
   await service.receive({ ...stranger, message_id: "D9:2", text: "/help" });
   expect(sent.at(-1)).toMatchObject({
     channel: "D9",
-    text: "Send a message and the assistant will reply.",
+    text: "ORC: Send a message and the assistant will reply.",
   });
   expect(sent.at(-1)?.blocks).toBeUndefined();
+});
+
+test("another ORC gets a read-only answer, even as a named sender, and runs no commands", async () => {
+  await service.save({
+    id: "team",
+    name: "Team",
+    provider: "slack",
+    enabled: true,
+    credentials: { bot_token: "fixture", app_token: "fixture" },
+    targets: [{ id: "team", name: "Team", chat_id: "C9", user_ids: ["*", "U9"], inbound: true }],
+    routes: [
+      {
+        id: "assistant",
+        name: "Assistant",
+        condition: { field: "is_mention", op: "is", value: true },
+        action: {
+          type: "agent",
+          agent: "channels-fixture",
+          project_id: "p1",
+          permissions: "auto",
+        },
+      },
+    ],
+  });
+  const orc = {
+    ...message,
+    connection: "team",
+    sender: "U9",
+    chat: "C9",
+    is_direct: false,
+    is_mention: true,
+    from_orc: true,
+  };
+  const offset = calls.length;
+  await service.receive({ ...orc, message_id: "C9:1", text: "/project p2" });
+  await service.receive({ ...orc, sender: "U8", message_id: "C9:2", text: "hello" });
+  expect(calls).toHaveLength(offset + 1);
+  expect(calls[offset]?.opts.humanRequestContext).toEqual({ projectId: "p1", notify: [] });
+  expect(calls[offset]?.opts).toMatchObject({ autoApprove: false, orcMcp: false });
+  expect(calls[offset]?.sent).toContain("Another ORC (<@U9>) wrote this");
+  expect(sent.at(-1)?.text).toBe("ORC: <@U9> *Reply received*");
+  await service.receive({ ...orc, from_orc: false, message_id: "C9:3", text: "person" });
+  expect(calls.at(-1)?.opts).toMatchObject({ autoApprove: true });
+  expect(sent.at(-1)?.text).toBe("ORC: For <@U9>: *Reply received*");
+  const chats = getSqlite()
+    .query<{ n: number }, []>(
+      `SELECT COUNT(*) AS n FROM bridge_chats WHERE substr(id,1,17)='["channel","team"'`,
+    )
+    .get();
+  expect(chats?.n).toBe(2);
+
+  fixtureOutput = "<@U8> can you check this?";
+  const offsetSent = sent.length;
+  try {
+    await service.receive({ ...orc, from_orc: false, message_id: "C9:4", text: "ask them" });
+  } finally {
+    fixtureOutput = "**Reply received**";
+  }
+  expect(sent.slice(offsetSent).map((p) => p.text)).toEqual([
+    "ORC: Working…",
+    "ORC: <@U8> can you check this?",
+  ]);
+
+  getSqlite()
+    .query("INSERT INTO jobs (id,name,trigger_type,command) VALUES ('orcjob','orc-job','manual',?)")
+    .run("echo ran");
+  const team = service.connection("team");
+  await service.save({
+    ...team,
+    routes: [
+      {
+        id: "run",
+        name: "Run",
+        condition: { always: true },
+        action: { type: "job", job_id: "orcjob" },
+      },
+    ],
+  });
+  await service.receive({ ...orc, message_id: "C9:5", text: "run it" });
+  expect(getSqlite().query("SELECT 1 FROM job_runs WHERE job_id='orcjob'").get()).toBeNull();
 });
 
 test("a job route runs the job with the message and replies with its output", async () => {

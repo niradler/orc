@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { settingsSection } from "./_chat-ui";
+import { olderConnections } from "./_chat-ui";
 import { gotoView } from "./_helpers";
 
 /** The execution host editor sits in a collapsed Hosts row until changed. */
@@ -27,7 +27,7 @@ test("SSH uses automatic port by default and permits a persistent override", asy
     await route.fulfill({ json: state });
   });
   await gotoView(page, "settings");
-  await settingsSection(page, "hosts");
+  await olderConnections(page);
   await openExecutionHost(page);
   const port = page.getByTestId("ssh-remote-port");
   await expect(port).toHaveValue("");
@@ -38,12 +38,14 @@ test("SSH uses automatic port by default and permits a persistent override", asy
   await page.getByTestId("ssh-save").click();
   await expect.poll(() => state.remote_port).toBe(45871);
   await page.reload();
+  await olderConnections(page);
   await openExecutionHost(page);
   await expect(port).toHaveValue("45871");
   await port.fill("");
   await page.getByTestId("ssh-save").click();
   await expect.poll(() => state.remote_port).toBeNull();
   await page.reload();
+  await olderConnections(page);
   await openExecutionHost(page);
   await expect(port).toHaveValue("");
 });

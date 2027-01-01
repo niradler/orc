@@ -8,6 +8,7 @@ import {
 } from "@orcai/core/session-send";
 import { listSends, sendDto, sendPreview, sendSession } from "../handoffs/send.js";
 import { createRouter } from "../lib/router.js";
+import { refusePassOn } from "../peers/access.js";
 import { findRemoteHost } from "../remote-hosts.js";
 
 const app = createRouter();
@@ -60,6 +61,7 @@ app.openapi(
     },
   }),
   async (c) => {
+    refusePassOn();
     c.header("Cache-Control", "no-store");
     const body = c.req.valid("json");
     const input: SessionSendRequest =

@@ -17,6 +17,7 @@ import {
   mcpSnippet,
   SERVER_NAME,
 } from "@/lib/mcp-connection";
+import { viewingPeer } from "@/lib/orc-servers";
 
 const row = "grid gap-4 border-b border-border py-5 lg:grid-cols-[minmax(160px,1fr)_minmax(0,2fr)]";
 const toolSurfaces = { meta: "Meta tools", full: "All tools" } as const;
@@ -74,6 +75,16 @@ export function McpServerSettings() {
       setStatus("");
     };
   }
+
+  if (viewingPeer())
+    return (
+      <section aria-label="MCP server" data-testid="settings-mcp">
+        <p className="text-sm text-muted-foreground">
+          To connect an agent to this ORC, open it at its own address. An agent cannot use it
+          through another ORC.
+        </p>
+      </section>
+    );
 
   return (
     <section aria-labelledby="mcp-server-title" data-testid="settings-mcp">

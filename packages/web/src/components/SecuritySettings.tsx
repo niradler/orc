@@ -48,6 +48,7 @@ export function SecuritySettings({ active }: { active: boolean }) {
       await client.invalidateQueries({ queryKey: ["browser-session"] });
     },
   });
+  const leave = useMutation({ mutationFn: () => signOut(getApiUrl()) });
   const [secret, setSecret] = useState("");
   const [validUntil, setValidUntil] = useState(() => toDateInput(today() + 30 * DAY));
   const [copied, setCopied] = useState(false);
@@ -81,10 +82,16 @@ export function SecuritySettings({ active }: { active: boolean }) {
               <Button
                 variant="outline"
                 data-testid="security-sign-out"
-                onClick={() => void signOut(getApiUrl())}
+                disabled={leave.isPending}
+                onClick={() => leave.mutate()}
               >
                 Sign out
               </Button>
+            )}
+            {leave.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {leave.error.message}
+              </p>
             )}
           </div>
         )}

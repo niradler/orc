@@ -4,7 +4,7 @@ Use **Send to host…** to move a Claude Code, Codex, OpenCode or Pi session to 
 
 ## Send from the dashboard
 
-1. Save the destination in **Settings → Hosts**.
+1. Save the destination in **Settings → Connect → Servers, hosts and team**.
 2. Review the transcript and working tree before sending. ORC pushes a snapshot to an `orc/send/<send-id>` branch on `origin`. The snapshot includes uncommitted and untracked files. ORC filters some sensitive filenames. Check for private content yourself.
 3. Open the session actions, choose **Send to host…**, select the host and project, and add a note about what remains.
 4. Follow the destination link and open **Ready to resume**. Check dependencies and the working folder before continuing. Running processes stay on the source machine.

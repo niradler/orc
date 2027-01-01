@@ -51,6 +51,7 @@ import { checkReadChats, type ReadingTime, readingTime, searchChosen } from "./r
 import { routeMessage } from "./routing.js";
 
 const logger = createLogger("channels");
+const ORC_STREAK_MAX = 5;
 
 export type ChannelHandler = (
   route: ChannelRoute,
@@ -87,8 +88,17 @@ function destinationChat(target: ChannelTarget, chat: string | undefined): strin
 }
 
 function inboundSenderKey(message: ChannelInbound) {
-  return JSON.stringify([message.connection, message.chat, message.thread, message.sender]);
+  return JSON.stringify([
+    message.connection,
+    message.chat,
+    message.thread,
+    message.sender,
+    message.from_orc === true,
+  ]);
 }
+
+const orcStreakKey = (message: ChannelInbound) =>
+  JSON.stringify([message.connection, message.chat]);
 
 export class ChannelService {
   async readSlackContext(
@@ -110,7 +120,13 @@ export class ChannelService {
       const recipient = connection.targets.find(
         (candidate) =>
           candidate.inbound &&
-          targetAccepts(candidate, routedMessage.chat, routedMessage.thread, routedMessage.sender),
+          targetAccepts(
+            candidate,
+            routedMessage.chat,
+            routedMessage.thread,
+            routedMessage.sender,
+            routedMessage.from_orc,
+          ),
       );
       if (
         !connection.enabled ||
@@ -121,7 +137,7 @@ export class ChannelService {
         (projectId !== undefined &&
           recipient.project_ids.length &&
           !recipient.project_ids.includes(projectId)) ||
-        !targetAccepts(recipient, message.chat, message.thread, message.sender)
+        !targetAccepts(recipient, message.chat, message.thread, message.sender, message.from_orc)
       )
         return false;
       const selected = routeMessage(connection.routes, routedMessage, new Date(), (candidate) =>
@@ -151,7 +167,13 @@ export class ChannelService {
           (recipient) =>
             recipient.id === target.id &&
             recipient.inbound &&
-            targetAccepts(recipient, message.chat, message.thread, message.sender),
+            targetAccepts(
+              recipient,
+              message.chat,
+              message.thread,
+              message.sender,
+              message.from_orc,
+            ),
         )
       )
         throw new ForbiddenError("Upload sender is no longer authorized");
@@ -186,6 +208,7 @@ export class ChannelService {
   private readonly forced = new Set<string>();
   private readonly webhookDrains = new Set<string>();
   private readonly turns = new Map<string, Promise<void>>();
+  private readonly orcStreak = new Map<string, number>();
   private readonly turnEpoch = new Map<string, number>();
   private readonly pending = new Map<string, number>();
   private readonly pendingThreadRoutes = new Map<string, { count: number; text: string }>();
@@ -675,7 +698,10 @@ export class ChannelService {
       payloads: (nativeContent
         ? [rendered.payloads.length === 1 ? rendered.payloads[0] : { text: input.message.text }]
         : rendered.payloads
-      ).map((p) => ({ ...p, ...overrides, ...routing })),
+      ).map((p) => {
+        const payload = { ...p, ...overrides, ...routing };
+        return provider.sign?.(payload) ?? payload;
+      }),
       warnings: nativeContent ? [] : rendered.warnings,
     };
   }
@@ -1150,12 +1176,31 @@ export class ChannelService {
     }
   }
 
+  /** ORCs answer each other only by name, and only a few times until a person writes again. */
+  private admitsTurn(message: ChannelInbound): boolean {
+    const key = orcStreakKey(message);
+    if (!message.from_orc) {
+      if (message.kind === "message") this.orcStreak.delete(key);
+      return true;
+    }
+    if (message.is_direct || !message.is_mention) return false;
+    if ((this.orcStreak.get(key) ?? 0) >= ORC_STREAK_MAX) {
+      logger.info("Stopped answering other ORCs until a person writes", {
+        connection: message.connection,
+        chat: message.chat,
+      });
+      return false;
+    }
+    return true;
+  }
+
   async receive(message: ChannelInbound, durable = false): Promise<undefined | "busy"> {
     const c = this.connection(message.connection);
     if (!c.enabled || !this.acceptsGitHubIdentity(c, message)) return;
     const system = message.event === "system";
     const pairing =
       !system &&
+      !message.from_orc &&
       message.kind === "message" &&
       message.is_direct &&
       message.text.match(/^(?:\/start(?:@\w+)? orc_|orc-pair )([A-Za-z0-9_-]{32})$/);
@@ -1168,16 +1213,20 @@ export class ChannelService {
       return;
     }
     const target = c.targets.find(
-      (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
+      (t) =>
+        t.inbound &&
+        targetAccepts(t, message.chat, message.thread, message.sender, message.from_orc),
     );
     if (!target || !message.message_id) return;
     const claim = () => this.store.claim(c.id, message.message_id);
     if (durable ? this.store.claimed(c.id, message.message_id) : !claim()) return;
-    message.is_followup = !system && !!this.followup?.(message);
+    if (!system && !this.admitsTurn(message)) return;
+    message.is_followup = !system && !message.from_orc && !!this.followup?.(message);
     const conversation = inboundSenderKey(message);
     const epoch = this.turnEpoch.get(conversation) ?? 0;
     if (
       !system &&
+      !message.from_orc &&
       !message.retry &&
       (await this.control?.(message, target, durable ? claim : undefined))
     )
@@ -1190,7 +1239,7 @@ export class ChannelService {
       JSON.stringify([
         threadKey,
         fingerprint(candidate),
-        recipient.user_ids.includes(message.sender) ? null : message.sender,
+        !message.from_orc && recipient.user_ids.includes(message.sender) ? null : message.sender,
       ]);
     const selectRoute = (connection: ChannelConnection, recipient: ChannelTarget, queued = false) =>
       routeMessage(
@@ -1207,12 +1256,14 @@ export class ChannelService {
             ? this.pendingThreadRoutes.get(pendingRouteKey(candidate, recipient))?.text
             : undefined),
       );
-    if (!system && message.thread && threadKey && this.turns.has(threadKey))
+    if (!system && !message.from_orc && message.thread && threadKey && this.turns.has(threadKey))
       message.is_followup = true;
     const route = selectRoute(c, target, true);
     if (message.retry && !this.validRetry(message, target, route)) return;
     if (!route) {
-      if (!system && message.kind === "message") await this.unmatched?.(message, target);
+      const called = message.is_direct || message.is_mention || message.is_followup;
+      if (called && !system && !message.from_orc && message.kind === "message")
+        await this.unmatched?.(message, target);
       return;
     }
     const project = this.routeProject(route);
@@ -1248,6 +1299,10 @@ export class ChannelService {
       return;
     }
     quota.count++;
+    if (message.from_orc) {
+      const streakKey = orcStreakKey(message);
+      this.orcStreak.set(streakKey, (this.orcStreak.get(streakKey) ?? 0) + 1);
+    }
     this.pending.set(key, (this.pending.get(key) ?? 0) + 1);
     const affinity = threadTurn && pendingRouteKey(route, target);
     if (affinity) {
@@ -1270,9 +1325,11 @@ export class ChannelService {
         const current = this.connections().find((channel) => channel.id === c.id);
         if (!current) return;
         const recipient = current.targets.find(
-          (t) => t.inbound && targetAccepts(t, message.chat, message.thread, message.sender),
+          (t) =>
+            t.inbound &&
+            targetAccepts(t, message.chat, message.thread, message.sender, message.from_orc),
         );
-        message.is_followup = !system && !!this.followup?.(message);
+        message.is_followup = !system && !message.from_orc && !!this.followup?.(message);
         const selected = recipient && selectRoute(current, recipient);
         const selectedProject = selected && this.routeProject(selected);
         if (

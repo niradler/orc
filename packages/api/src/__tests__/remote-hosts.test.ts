@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { globalConfigPath } from "@orcai/core/config";
+import { globalConfigPath, loadConfig } from "@orcai/core/config";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -103,7 +103,13 @@ describe("remote ORC hosts", () => {
     expect(hosts[0]?.has_token).toBe(true);
     expect(JSON.stringify(hosts)).not.toContain("dest-secret");
     id = hosts[0]?.id ?? "";
-    expect(readFileSync(globalConfigPath(), "utf8")).toContain('"token": "dest-secret"');
+    const stored = readFileSync(globalConfigPath(), "utf8");
+    expect(stored).not.toContain("dest-secret");
+    expect(stored).not.toContain('"client"');
+    expect(loadConfig().remote_hosts[0]).toMatchObject({
+      token: "dest-secret",
+      headers: [{ name: "CF-Access-Client-Id", value: "client" }],
+    });
 
     const blocked = await req(app, "POST", "/remote-hosts", {
       label: "Bad",
@@ -128,6 +134,27 @@ describe("remote ORC hosts", () => {
     expect(invalid.status).toBe(400);
   });
 
+  test("changing the address without sending headers drops the saved ones", async () => {
+    const label = "Moved host";
+    await req(app, "POST", "/remote-hosts", {
+      label,
+      url: "http://127.0.0.1:1/",
+      token: "first-token",
+      headers: [{ name: "X-Gate", value: "gate-value" }],
+    });
+    const find = () => loadConfig().remote_hosts.find((host) => host.label === label);
+    const moved = find()?.id;
+    expect(find()?.headers).toHaveLength(1);
+    const res = await req(app, "POST", "/remote-hosts", {
+      id: moved,
+      label,
+      url: "http://127.0.0.1:2/",
+    });
+    expect(res.status).toBe(200);
+    expect(find()).toMatchObject({ token: "", headers: [] });
+    await req(app, "DELETE", `/remote-hosts/${moved}`);
+  });
+
   test("editing headers keeps a blank stored value, adds new ones, and never returns values", async () => {
     const kept = await req(app, "POST", "/remote-hosts", {
       id,
@@ -142,9 +169,11 @@ describe("remote ORC hosts", () => {
     const { hosts } = await kept.json<{ hosts: { header_names: string[] }[] }>();
     expect(hosts[0]?.header_names).toEqual(["CF-Access-Client-Id", "CF-Access-Client-Secret"]);
     expect(JSON.stringify(hosts)).not.toContain("cfast_secret");
-    const config = readFileSync(globalConfigPath(), "utf8");
-    expect(config).toContain('"value": "client"');
-    expect(config).toContain('"value": "cfast_secret"');
+    expect(readFileSync(globalConfigPath(), "utf8")).not.toContain("cfast_secret");
+    expect(loadConfig().remote_hosts[0]?.headers).toEqual([
+      { name: "CF-Access-Client-Id", value: "client" },
+      { name: "CF-Access-Client-Secret", value: "cfast_secret" },
+    ]);
 
     const missingValue = await req(app, "POST", "/remote-hosts", {
       id,
@@ -166,7 +195,9 @@ describe("remote ORC hosts", () => {
     expect(removed.status).toBe(200);
     const after = await removed.json<{ hosts: { header_names: string[] }[] }>();
     expect(after.hosts[0]?.header_names).toEqual(["CF-Access-Client-Id"]);
-    expect(readFileSync(globalConfigPath(), "utf8")).not.toContain("cfast_secret");
+    expect(loadConfig().remote_hosts[0]?.headers.map((header) => header.name)).toEqual([
+      "CF-Access-Client-Id",
+    ]);
   });
 
   test("tests the connection and lists the remote's hosts and projects", async () => {

@@ -43,6 +43,10 @@ for (const width of [1440, 390]) {
       await page.getByTestId("channel-target-name").fill("Nir");
       await page.getByTestId("channel-target-chat").fill("123");
       await page.getByTestId("channel-target-users").fill("456");
+      await editor.getByLabel("Any sender", { exact: true }).check();
+      await expect(page.getByTestId("channel-target-users")).toHaveValue("456");
+      await editor.getByLabel("Any sender", { exact: true }).uncheck();
+      await expect(page.getByTestId("channel-target-users")).toHaveValue("456");
       await editor.getByLabel("Allow inbound", { exact: true }).check();
       await editor.getByRole("button", { name: "Close", exact: true }).click();
       await page.getByRole("button", { name: `Edit Telegram ${width}`, exact: true }).click();

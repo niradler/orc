@@ -16,6 +16,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api, type SkillFull, type SkillRefContent, type SkillSource } from "@/api/client";
 import { CodeEditor } from "@/components/CodeEditor";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SendToOrcButton } from "@/components/connect/SendToOrc";
 import { DetailField } from "@/components/DetailField";
 import { DocumentTabs } from "@/components/DocumentTabs";
 import { confirmDocumentClose, DocumentWorkspace } from "@/components/DocumentWorkspace";
@@ -227,6 +228,7 @@ export default function Skills({ projectId }: { projectId: string }) {
         await setVisibility.mutateAsync({
           hidden_skills: [...hidden],
           hidden_builtins: [...builtins],
+          ...(action === "show" ? { turn_on: names } : {}),
         });
         return { action, scope, succeeded: names, failed: [] };
       }
@@ -274,9 +276,11 @@ export default function Skills({ projectId }: { projectId: string }) {
           : "inline-flex min-h-11 items-center gap-2 text-xs text-primary disabled:opacity-50"
       }
       title={
-        skill.discovery_hidden
-          ? "Hidden from agent discovery. Still loadable by name and in flows."
-          : "Hide from agent discovery"
+        skill.off
+          ? "Received from another ORC and switched off. Read it, then turn it on."
+          : skill.discovery_hidden
+            ? "Hidden from agent discovery. Still loadable by name and in flows."
+            : "Hide from agent discovery"
       }
       onClick={() => {
         const hidden = new Set(visibility.data?.hidden_skills ?? []);
@@ -288,6 +292,7 @@ export default function Skills({ projectId }: { projectId: string }) {
         setVisibility.mutate({
           hidden_skills: [...hidden],
           hidden_builtins: [...builtins],
+          ...(skill.off ? { turn_on: [skill.name] } : {}),
         });
       }}
     >
@@ -296,7 +301,7 @@ export default function Skills({ projectId }: { projectId: string }) {
       ) : (
         <ToggleRight size={22} aria-hidden="true" />
       )}
-      {!compact && (skill.discovery_hidden ? "Hidden" : "Visible")}
+      {!compact && (skill.off ? "Off" : skill.discovery_hidden ? "Hidden" : "Visible")}
       {!compact && skill.mutation && " (Modified)"}
     </button>
   );
@@ -950,6 +955,11 @@ function SkillDetailSheet({
           <SheetTitle>{skill?.name ?? "Skill Details"}</SheetTitle>
           {skill?.description && (
             <p className="font-body text-sm text-muted-foreground mt-1">{skill.description}</p>
+          )}
+          {skill?.source === "user" && (
+            <div className="mt-2">
+              <SendToOrcButton item={{ kind: "skill", ref: skill.name, title: skill.name }} />
+            </div>
           )}
           {scopeReady && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

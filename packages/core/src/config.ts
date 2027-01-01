@@ -15,7 +15,7 @@ import { McpSettingsSchema } from "./mcp-settings.js";
 import { monitorPreferenceFields } from "./monitors.js";
 import { PortProxyConfigSchema } from "./port-proxy.js";
 import { StoredProvidersSchema } from "./providers.js";
-import { decryptSecret } from "./secrets.js";
+import { decryptSecret, encryptSecret, isEncryptedSecret } from "./secrets.js";
 import { ModelPricingMapSchema } from "./usage.js";
 
 export function localAgentBinary(name: string): string | null {
@@ -92,6 +92,9 @@ const defaultDbPath = () => join(orcHome(), "orc.db");
 
 export const REMOTE_HOST_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+/** Stored length: an encrypted 8192-character value at up to three bytes per character. */
+const STORED_SECRET_MAX = 33_000;
+
 export const RemoteHostSchema = z.object({
   id: z.string().regex(REMOTE_HOST_ID),
   label: z.string().trim().min(1).max(200),
@@ -100,9 +103,9 @@ export const RemoteHostSchema = z.object({
     .url()
     .max(2048)
     .refine((value) => /^https?:\/\//.test(value), "remote host url must be http(s)"),
-  token: z.string().max(8192).default(""),
+  token: z.string().max(STORED_SECRET_MAX).default(""),
   headers: z
-    .array(z.object({ name: z.string().min(1).max(256), value: z.string().max(8192) }))
+    .array(z.object({ name: z.string().min(1).max(256), value: z.string().max(STORED_SECRET_MAX) }))
     .max(32)
     .default([]),
 });
@@ -156,8 +159,10 @@ export const OrcConfigSchema = z.object({
     .object({
       hidden_builtins: z.array(z.string().min(1).max(64)).max(512).default([]),
       hidden_skills: z.array(z.string().min(1).max(64)).max(512).default([]),
+      /** Received from another ORC: nobody can read these until the owner turns them on. */
+      off_skills: z.array(z.string().min(1).max(64)).default([]),
     })
-    .default({ hidden_builtins: [], hidden_skills: [] }),
+    .default({ hidden_builtins: [], hidden_skills: [], off_skills: [] }),
   github: z.object({ token: z.string().optional() }).default({}),
   db: z
     .object({
@@ -652,6 +657,23 @@ export function loadConfig(overrides?: Partial<OrcConfig>): OrcConfig {
       delete embedding.api_key;
     }
   }
+  for (const host of parsed.data.remote_hosts) {
+    const open = (value: string, name: string) => {
+      try {
+        return decryptSecret(value);
+      } catch (err) {
+        console.warn(
+          `[orc] the saved ${name} for server "${host.label}" cannot be decrypted (${(err as Error).message}); enter it again in Hosts settings`,
+        );
+        return null;
+      }
+    };
+    host.token = open(host.token, "token") ?? "";
+    host.headers = host.headers.flatMap((header) => {
+      const value = open(header.value, `${header.name} header`);
+      return value === null ? [] : [{ name: header.name, value }];
+    });
+  }
   _config = parsed.data;
   return _config;
 }
@@ -674,6 +696,28 @@ export function skillVisibility(): OrcConfig["skills"] {
   return OrcConfigSchema.shape.skills.parse(raw.skills);
 }
 
+/** Encrypts plain remote-host tokens and header values in place; true when anything changed. */
+function sealRemoteHosts(raw: Record<string, unknown>): boolean {
+  if (!Array.isArray(raw.remote_hosts)) return false;
+  let changed = false;
+  const seal = (target: Record<string, unknown> | null, key: string) => {
+    const value = target?.[key];
+    if (!target || typeof value !== "string" || !value || isEncryptedSecret(value)) return;
+    target[key] = encryptSecret(value);
+    changed = true;
+  };
+  for (const host of raw.remote_hosts as (Record<string, unknown> | null)[]) {
+    seal(host, "token");
+    if (Array.isArray(host?.headers)) for (const header of host.headers) seal(header, "value");
+  }
+  return changed;
+}
+
+/** Carries over remote-host secrets that an earlier version saved as plain text. */
+export function encryptSavedRemoteHosts(): void {
+  if (sealRemoteHosts(loadJsonFile(globalConfigPath()))) updateGlobalConfig(() => {});
+}
+
 export function updateGlobalConfig(mutate: (raw: Record<string, unknown>) => void): OrcConfig {
   const path = globalConfigPath();
   let raw: Record<string, unknown> = {};
@@ -685,6 +729,7 @@ export function updateGlobalConfig(mutate: (raw: Record<string, unknown>) => voi
     }
   }
   mutate(raw);
+  sealRemoteHosts(raw);
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });

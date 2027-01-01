@@ -6,7 +6,7 @@ import {
   type WorkspaceEnvironment,
   WorkspaceEnvironmentSchema,
 } from "@orcai/core/workspace-settings";
-import { Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Search, Send, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Project, ProjectStatus, ProjectSummary, UpdateProjectInput } from "@/api/client";
@@ -14,6 +14,7 @@ import { BulkActionBar } from "@/components/BulkActionBar";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
+import { SendToOrc } from "@/components/connect/SendToOrc";
 import { DetailField } from "@/components/DetailField";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
@@ -53,6 +54,7 @@ import { WorkspaceEnvironmentFields } from "@/components/WorkspaceEnvironmentFie
 import { useDetailRoute } from "@/hooks/useDetailRoute";
 import { useListSelection } from "@/hooks/useListSelection";
 import { useBreakpoint } from "@/hooks/useMediaQuery";
+import { usePeers } from "@/hooks/usePeers";
 import {
   useDeleteProject,
   useProjectSummary,
@@ -76,6 +78,9 @@ const STATUS_TABS: Array<{ value: ProjectStatus | "all"; label: string }> = [
 export default function Projects() {
   const desktop = useBreakpoint("xl");
   const { data: projects, isLoading, error, refetch } = useProjects();
+  const shareable = usePeers().data?.projects;
+  const canSend = (project: Project): boolean =>
+    !project.delete_after && !!shareable?.some((item) => item.id === project.id);
   const [query, setQuery] = useViewParam<string>("projectQuery", "");
   const [, setSearchParams] = useSearchParams();
   const [filter, setFilter] = useViewParam<ProjectStatus | "all">("status", "all", [
@@ -88,6 +93,7 @@ export default function Projects() {
   const [firstTaskProject, setFirstTaskProject] = useState<string | null>(null);
   const [createdTask, setCreatedTask] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
+  const [sending, setSending] = useState<Project | null>(null);
   const {
     selectedId: editingId,
     openDetail: openEdit,
@@ -356,6 +362,19 @@ export default function Projects() {
                       <RotateCcw size={14} />
                     </Button>
                   )}
+                  {canSend(project) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      data-testid="send-orc-project"
+                      aria-label={`Send to another ORC: ${project.name}`}
+                      onClick={() => setSending(project)}
+                      className="shrink-0 text-muted-foreground hover:text-primary"
+                    >
+                      <Send size={14} />
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -490,6 +509,20 @@ export default function Projects() {
                             <RotateCcw size={12} />
                           </button>
                         )}
+                        {canSend(p) && (
+                          <button
+                            type="button"
+                            data-testid="send-orc-project"
+                            aria-label={`Send to another ORC: ${p.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSending(p);
+                            }}
+                            className="text-muted-foreground hover:text-primary transition-colors p-1"
+                          >
+                            <Send size={12} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           data-testid="project-delete"
@@ -551,6 +584,12 @@ export default function Projects() {
         <p role="alert" className="mb-3 text-sm text-error">
           {restoreProject.error.message}
         </p>
+      )}
+      {sending && (
+        <SendToOrc
+          item={{ kind: "project", ref: sending.id, title: sending.name }}
+          onClose={() => setSending(null)}
+        />
       )}
       {deleting && (
         <ConfirmDialog

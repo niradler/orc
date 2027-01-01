@@ -105,7 +105,7 @@ Move a project between two ORC installations. Secrets are left out and listed fo
 | Command | Main flags |
 | --- | --- |
 | `orc export` | `-p, --project <name>` (required). Writes the bundle JSON to stdout, so redirect it to a file |
-| `orc import <file>` | Bundle file, or `-` to read stdin. Prints what was imported, what needs re-entry and the new webhook secrets |
+| `orc import <file>` | Bundle file, or `-` to read stdin. `--overwrite` replaces a project that is already there, `--memories` imports only the memories after you read them. Prints what was imported, what needs re-entry and the new webhook secrets |
 
 ## Flows
 
