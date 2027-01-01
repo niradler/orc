@@ -958,3 +958,39 @@ test("a message the server never took shows Not sent, not Working or Failed", ()
   expect(state({ streaming: true, reconnecting: true })).toBe("working");
   expect(state({ streaming: true, sendingQueued: message, unsentId: "m" })).toBe("working");
 });
+
+test("a failed shell run from another project marks its starter only where it is nested", () => {
+  const starter = { id: "starter", title: "Plan release", project_id: "shop" };
+  const run = { ...nativeRun("live-source", "billing", "starter"), starter };
+  const chat = {
+    ...saved,
+    title: "Run",
+    runtimeId: run.session_id ?? "",
+    outcome: "failed" as const,
+  };
+  const root = nativeRun("starter", "shop");
+  const list = (sessions: LiveSession[], grouped: boolean, scope = "all") =>
+    chatHistoryList([], [chat], sessions, [], "", scope, [], [], undefined, grouped);
+  const states = (rows: ReturnType<typeof list>) =>
+    Object.fromEntries(rows.map((row) => [row.id, historyEntryState(row, seenNothing)]));
+
+  expect(states(list([root, run], false))).toEqual({ "native:starter": "needs-you" });
+  const grouped = list([root, run], true);
+  expect(states(grouped)["native:starter"]).not.toBe("needs-you");
+  expect(grouped.find((row) => row.id === `chat:${saved.id}`)).toMatchObject({
+    observedState: "failed",
+    startedBy: { id: "native:starter" },
+  });
+});
+
+test("a run keeps its starter's name when the starter is an empty session without a row", () => {
+  const starter = { id: "starter", title: "Plan release", project_id: "shop" };
+  const root = { ...nativeRun("starter", "shop"), name: null, transcript_pending: true };
+  const run = { ...nativeRun("run", "billing", "starter"), starter };
+  const rows = chatHistoryList([], [], [root, run], [], "", "all", [], [], undefined, true);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    id: "native:run",
+    startedBy: { id: "native:starter", title: "Plan release", projectId: "shop" },
+  });
+});
