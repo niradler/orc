@@ -5,10 +5,25 @@ import {
   ChannelReadChatsSchema,
 } from "@orcai/core/channels";
 import { ValidationError } from "@orcai/core/errors";
-import type { ChannelPage, ChannelReading } from "./providers/base.js";
+import { type ChannelPage, type ChannelReading, ProviderFailure } from "./providers/base.js";
 
 const SEARCHES_PER_PAGE = 10;
-const SEARCH_TIME_MS = 20_000;
+const READING_TIME_MS = 20_000;
+const REQUEST_TIME_MS = 15_000;
+const SHORTEST_REQUEST_MS = 100;
+
+export type ReadingTime = ReturnType<typeof readingTime>;
+export function readingTime() {
+  const deadline = Date.now() + READING_TIME_MS;
+  const expired = () => deadline - Date.now() < SHORTEST_REQUEST_MS;
+  return {
+    expired,
+    timeout() {
+      if (expired()) throw new ProviderFailure("reading_unfinished");
+      return Math.min(deadline - Date.now(), REQUEST_TIME_MS);
+    },
+  };
+}
 
 type Position = { chat: string; cursor?: string | undefined };
 
@@ -28,20 +43,27 @@ function decode(cursor: string, chats: string[]): Position {
 export async function searchChosen(
   chats: string[],
   { limit, cursor }: ChannelPage,
+  time: ReadingTime,
   search: (chat: string, page: ChannelPage) => Promise<ChannelHistory>,
 ): Promise<ChannelHistory> {
   const start = cursor ? decode(cursor, chats) : undefined;
   const first = start ? chats.indexOf(start.chat) : 0;
-  const deadline = Date.now() + SEARCH_TIME_MS;
   const messages: ChannelHistory["messages"] = [];
   for (const [searched, chat] of chats.slice(first).entries()) {
     const stop = { messages, next_cursor: encode({ chat }) };
-    if (
-      searched &&
-      (messages.length >= limit || searched >= SEARCHES_PER_PAGE || Date.now() > deadline)
-    )
+    if (searched && (messages.length >= limit || searched >= SEARCHES_PER_PAGE || time.expired()))
       return stop;
-    const page = await search(chat, { limit, cursor: searched ? undefined : start?.cursor });
+    const page = await search(chat, {
+      limit,
+      cursor: searched ? undefined : start?.cursor,
+    }).catch((error) => {
+      const unfinished =
+        error instanceof ProviderFailure &&
+        (time.expired() || error.providerCode === "reading_unfinished");
+      if (searched && unfinished) return undefined;
+      throw error;
+    });
+    if (!page) return stop;
     if (searched && messages.length + page.messages.length > limit) return stop;
     messages.push(...page.messages);
     if (page.next_cursor)

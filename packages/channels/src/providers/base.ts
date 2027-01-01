@@ -38,6 +38,8 @@ export type ChannelPage = Pick<ChannelRead, "limit" | "cursor">;
 export type ReadingSource = {
   connection: ChannelConnection;
   credentials: Record<string, string>;
+  /** Milliseconds the next request may take. Throws once the whole call is out of time. */
+  timeout(): number;
 };
 type ReadingOperation<Input> =
   | {
@@ -52,7 +54,7 @@ export type ChannelReading = {
   normalizeChat(chat: string, connection: ChannelConnection): string | null;
   fromLink(link: string, connection: ChannelConnection): ChannelConversation | null;
   read: ReadingOperation<ChannelConversation>;
-  /** With `chat`, results and next_cursor must depend on that conversation only. */
+  /** With `chat`, results and next_cursor must depend on that conversation only. Fail instead of returning a short page. */
   search: ReadingOperation<{ query: string; chat?: string | undefined }>;
   failureMessage?(code: string): string | undefined;
 };
@@ -143,6 +145,7 @@ const knownCodes = new Set([
   "workspace_mismatch",
   "read_failed",
   "conversation_moved",
+  "reading_unfinished",
   "thread_not_found",
   "invalid_cursor",
   "invalid_file_path",
@@ -180,6 +183,8 @@ export function providerFailureMessage(
     return `${label} needs a permission this connection does not have: ${detail.scope}. Add it, then save the connection again.`;
   if (code === "network_or_timeout")
     return `Could not reach ${label}. Check the network and try again.`;
+  if (code === "reading_unfinished")
+    return `ORC stopped before ${label} finished, so nothing was returned. Narrow the search with more words or dates, or ask for fewer messages.`;
   if (code === "invalid_response")
     return `${label} returned an unexpected response. Try again or check the credentials.`;
   if (provider === "telegram") {

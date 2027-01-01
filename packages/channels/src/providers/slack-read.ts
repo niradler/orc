@@ -1,6 +1,11 @@
 import type { ChannelHistory } from "@orcai/core/channels";
 import { ValidationError } from "@orcai/core/errors";
-import { type ChannelConversation, type ChannelReading, ProviderFailure } from "./base.js";
+import {
+  type ChannelConversation,
+  type ChannelReading,
+  ProviderFailure,
+  type ReadingSource,
+} from "./base.js";
 import { readSlackApi, type SlackRead, truncateMessage } from "./slack-context.js";
 
 type SlackMessage = {
@@ -20,6 +25,7 @@ type SlackMessage = {
 const MESSAGE_LIMIT = 8000;
 const NAME_LOOKUPS = 20;
 const LAST_SEARCH_PAGE = 100;
+const SEARCH_PAGE_SIZE = 100;
 const conversation = /^[CDG][A-Z0-9]{2,}$/;
 const timestamp = /^\d{1,12}\.\d{6}$/;
 const ownScope = /(^|[^\p{L}\p{N}_])in\s*:/iu;
@@ -114,15 +120,62 @@ async function searchScope(read: SlackRead, chat: string): Promise<string> {
   return `in:${info.name}`;
 }
 
+async function searchPage(read: SlackRead, query: string, page: number, count: number) {
+  const result = await read("search.messages", {
+    query,
+    count,
+    page,
+    sort: "timestamp",
+    sort_dir: "desc",
+  });
+  const found = result.messages as { matches?: unknown; paging?: { pages?: number } } | undefined;
+  return { entries: sentMessages(found?.matches), pages: found?.paging?.pages ?? page };
+}
+
+/** Slack scopes a search by name, which another conversation can share. Only `chat` may shape the result. */
+async function searchConversation(
+  read: SlackRead,
+  chat: string,
+  query: string,
+  limit: number,
+  before = Number.POSITIVE_INFINITY,
+) {
+  const scoped = `${await searchScope(read, chat)} ${query}`;
+  const load = (page: number) => searchPage(read, scoped, page, SEARCH_PAGE_SIZE);
+  const isPast = ({ entries }: Awaited<ReturnType<typeof load>>) =>
+    !entries.length || Number(entries.at(-1)?.ts) < before;
+  let page = 1;
+  let current = await load(page);
+  if (!isPast(current)) {
+    let last = Math.min(current.pages, LAST_SEARCH_PAGE);
+    while (page + 1 < last) {
+      const middle = Math.floor((page + last) / 2);
+      if (isPast(await load(middle))) last = middle;
+      else page = middle;
+    }
+    if (last > page) current = await load(++page);
+  }
+  const found = new Map<string, (typeof current.entries)[number]>();
+  while (true) {
+    for (const entry of current.entries)
+      if (entry.channel?.id === chat && Number(entry.ts) < before) found.set(entry.ts, entry);
+    if (found.size > limit || page >= current.pages || !current.entries.length) break;
+    if (page >= LAST_SEARCH_PAGE) throw new ProviderFailure("reading_unfinished");
+    current = await load(++page);
+  }
+  const entries = [...found.values()].slice(0, limit);
+  return { entries, next_cursor: found.size > limit ? (entries.at(-1)?.ts ?? null) : null };
+}
+
 export function slackReading(
   everything: string,
   headers: (credentials: Record<string, string>) => Record<string, string>,
   searchUnavailable?: string,
 ): ChannelReading {
   const reader =
-    (credentials: Record<string, string>): SlackRead =>
-    (method, payload) =>
-      readSlackApi(headers(credentials), method, payload, 15_000);
+    ({ credentials, timeout }: ReadingSource): SlackRead =>
+    async (method, payload) =>
+      readSlackApi(headers(credentials), method, payload, timeout());
   return {
     chat: {
       label: "Conversation IDs (comma separated)",
@@ -134,10 +187,10 @@ export function slackReading(
     fromLink: slackConversationFromLink,
     read: {
       help: "Pass a Slack link, or a conversation ID with an optional thread timestamp. A channel is newest first and a thread is oldest first. A link to a reply returns the first message of the thread, then starts at that reply.",
-      async run({ credentials }, { chat_id, thread_id, from_id, limit, cursor }) {
+      async run(source, { chat_id, thread_id, from_id, limit, cursor }) {
         if (thread_id && !timestamp.test(thread_id))
           throw new ValidationError("Use a Slack message timestamp such as 1732000000.000100");
-        const read = reader(credentials);
+        const read = reader(source);
         const result = await read(thread_id ? "conversations.replies" : "conversations.history", {
           channel: chat_id,
           ...(thread_id ? { ts: thread_id } : {}),
@@ -160,39 +213,40 @@ export function slackReading(
       ? { unavailable: searchUnavailable }
       : {
           help: "Slack search words and modifiers such as from:@name, before:2026-01-31 and has:link, newest first. Use in: only when agents may read everything.",
-          async run({ credentials }, { query, chat, limit, cursor }) {
-            const page = Number(cursor ?? 1);
-            if (!Number.isInteger(page) || page < 1 || page > LAST_SEARCH_PAGE)
-              throw new ValidationError("Use the next_cursor from the previous search page");
+          async run(source, { query, chat, limit, cursor }) {
             if (chat && ownScope.test(query))
               throw new ValidationError(
                 "Leave out in: because this search already covers only the conversations agents may read",
               );
-            const read = reader(credentials);
-            const result = await read("search.messages", {
-              query: chat ? `${await searchScope(read, chat)} ${query}` : query,
-              count: limit,
-              page,
-              sort: "timestamp",
-              sort_dir: "desc",
-            });
-            const found = result.messages as
-              | { matches?: unknown; paging?: { pages?: number } }
-              | undefined;
-            const matches = Array.isArray(found?.matches) ? (found.matches as SlackMessage[]) : [];
-            const inScope = matches.filter((entry) =>
-              chat ? entry.channel?.id === chat : entry.channel?.id,
-            );
-            const entries = sentMessages(inScope);
+            const position = cursor?.match(chat ? timestamp : /^(\d{1,3}):(\d{1,3})$/);
+            const [page, size] = position && !chat ? position.slice(1).map(Number) : [1, limit];
+            if ((cursor && !position) || !page || page > LAST_SEARCH_PAGE || !size || size > 100)
+              throw new ValidationError("Use the next_cursor from the previous search page");
+            const read = reader(source);
+            const search = async () => {
+              if (chat)
+                return searchConversation(
+                  read,
+                  chat,
+                  query,
+                  limit,
+                  cursor ? Number(cursor) : undefined,
+                );
+              const { entries, pages } = await searchPage(read, query, page, size);
+              const more = page < Math.min(pages, LAST_SEARCH_PAGE);
+              return {
+                entries: entries.filter((entry) => entry.channel?.id),
+                next_cursor: more ? `${page + 1}:${size}` : null,
+              };
+            };
+            const { entries, next_cursor } = await search();
             const names = new Map<string, string>();
             await loadNames(read, entries, names);
-            // Slack's page count can include another conversation with the same name.
-            const more = chat ? inScope.length >= limit : page < (found?.paging?.pages ?? page);
             return {
               messages: entries.map((entry) =>
                 historyMessage(entry, entry.channel?.id ?? "", names),
               ),
-              next_cursor: more && page < LAST_SEARCH_PAGE ? String(page + 1) : null,
+              next_cursor,
             };
           },
         },

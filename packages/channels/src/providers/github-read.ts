@@ -1,6 +1,11 @@
 import type { ChannelConnection, ChannelHistory } from "@orcai/core/channels";
 import { ValidationError } from "@orcai/core/errors";
-import { type ChannelConversation, type ChannelReading, ProviderFailure } from "./base.js";
+import {
+  type ChannelConversation,
+  type ChannelReading,
+  ProviderFailure,
+  type ReadingSource,
+} from "./base.js";
 import { githubRequest, record, threadNumber } from "./github-api.js";
 import { truncateMessage } from "./slack-context.js";
 
@@ -116,8 +121,8 @@ function position(cursor: string | undefined, pattern: RegExp): number[] | undef
 }
 
 export function githubReading(apiBase?: string): ChannelReading {
-  const get = (credentials: Record<string, string>, path: string) =>
-    githubRequest(credentials.token, apiBase)("GET", path, undefined, 15_000);
+  const get = ({ credentials, timeout }: ReadingSource, path: string) =>
+    githubRequest(credentials.token, apiBase)("GET", path, undefined, timeout());
   return {
     chat: {
       label: "Repository",
@@ -133,15 +138,15 @@ export function githubReading(apiBase?: string): ChannelReading {
     fromLink: githubConversationFromLink,
     read: {
       help: "Pass an issue or pull request link, or the repository as chat_id with its number as thread_id. Order: description, comments, reviews, then inline comments, each oldest first. A link to one comment opens the whole conversation from the start.",
-      async run({ connection, credentials }, { thread_id, limit, cursor }) {
+      async run(source, { thread_id, limit, cursor }) {
         if (!thread_id || !threadNumber.test(thread_id))
           throw new ValidationError(
             "Pass thread_id with an issue or pull request number, or use query to find one",
           );
         const [section = 0, offset = 0] = position(cursor, /^([1-3]):(\d{1,6})$/) ?? [];
-        const repository = repositoryOf(connection);
+        const repository = repositoryOf(source.connection);
         const root = `/repos/${repository}`;
-        const item = record(await get(credentials, `${root}/issues/${thread_id}`));
+        const item = record(await get(source, `${root}/issues/${thread_id}`));
         if (sourceRepository(item) !== repository) throw new ProviderFailure("conversation_moved");
         const paths = {
           comments: `${root}/issues/${thread_id}/comments`,
@@ -156,7 +161,7 @@ export function githubReading(apiBase?: string): ChannelReading {
           while (true) {
             const page = Math.floor(at / PAGE_SIZE) + 1;
             const entries = list(
-              await get(credentials, `${paths[name]}?per_page=${PAGE_SIZE}&page=${page}`),
+              await get(source, `${paths[name]}?per_page=${PAGE_SIZE}&page=${page}`),
             );
             for (const entry of entries.slice(at % PAGE_SIZE)) {
               const next = sectionMessage(name, entry, thread_id);
@@ -173,18 +178,18 @@ export function githubReading(apiBase?: string): ChannelReading {
     },
     search: {
       help: "GitHub issue search words and qualifiers such as is:issue, is:pull-request, state:open, author:name and label:bug, most recently updated first. It finds issues and pull requests in this connection's repository; read one by its number for the whole conversation.",
-      async run({ connection, credentials }, { query, limit, cursor }) {
+      async run(source, { query, limit, cursor }) {
         const [page = 1, size = limit] = position(cursor, /^(\d{1,4}):(\d{1,3})$/) ?? [];
         if (page < 1 || size < 1 || size > 100 || page * size > SEARCH_RESULTS + size)
           throw new ValidationError("Use the next_cursor from the previous page");
         const params = new URLSearchParams({
-          q: githubSearchQuery(repositoryOf(connection), query),
+          q: githubSearchQuery(repositoryOf(source.connection), query),
           sort: "updated",
           order: "desc",
           per_page: String(size),
           page: String(page),
         });
-        const result = record(await get(credentials, `/search/issues?${params}`));
+        const result = record(await get(source, `/search/issues?${params}`));
         const items = list(result.items);
         const total = Math.min(Number(result.total_count) || 0, SEARCH_RESULTS);
         return {

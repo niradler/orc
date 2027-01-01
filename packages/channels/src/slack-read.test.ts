@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { ChannelStore } from "@orcai/db/channels";
 import { createTestDb, getSqlite } from "@orcai/db/client";
 import { createChannelTransport } from "./providers/registry.js";
@@ -122,7 +122,7 @@ test("search in chosen conversations asks Slack for those only and hides the res
   const found = await service.read("team", { query: "deploy from:@dana", limit: 5 });
   expect(requests.find((r) => r.method === "search.messages")?.query).toMatchObject({
     query: "in:ops deploy from:@dana",
-    count: "5",
+    count: "100",
     page: "1",
   });
   expect(found.messages).toEqual([
@@ -157,7 +157,7 @@ test("search in chosen conversations continues through each one", async () => {
     cursor: first.next_cursor ?? "",
   });
   expect(second).toEqual({ messages: [], next_cursor: null });
-  await connect(["C0123456789"]);
+  await connect(["D0123456789"]);
   await expect(
     service.read("team", { query: "deploy", cursor: first.next_cursor ?? "" }),
   ).rejects.toThrow("has expired");
@@ -175,9 +175,71 @@ test("search over everything keeps Slack paging and survives a malformed permali
     },
   };
   await connect(["*"]);
-  const open = await service.read("team", { query: "deploy in:#ops", cursor: "2" });
+  const open = await service.read("team", { query: "deploy in:#ops", cursor: "2:20" });
   expect(open.messages.map((m) => m.text)).toEqual(["visible", "direct"]);
-  expect(open.next_cursor).toBe("3");
+  expect(open.next_cursor).toBe("3:20");
+  expect(requests[0]?.query).toMatchObject({ page: "2", count: "20" });
+});
+
+test("a search Slack cannot finish fails without saying why, and keeps what came before", async () => {
+  replies["conversations.info"] = { ok: true, channel: { id: "C0123456789", name: "ops" } };
+  replies["search.messages"] = {
+    ok: true,
+    messages: {
+      matches: [match("C0123456789", "visible"), match("D0123456789", "hidden")],
+      paging: { pages: 500 },
+    },
+  };
+  await connect(["C0123456789"]);
+  const failure = service.read("team", { query: "deploy" });
+  await expect(failure).rejects.toThrow("ORC stopped before Slack finished");
+  await expect(failure).rejects.not.toThrow(/hidden|D0123456789|match/);
+
+  await connect(["C0000000001", "C0123456789"]);
+  onRequest = async () => {
+    const scoped = requests.at(-1)?.query;
+    if (scoped?.channel)
+      replies["conversations.info"] = { ok: true, channel: { name: scoped.channel } };
+    if (scoped?.query?.startsWith("in:C0000000001"))
+      replies["search.messages"] = {
+        ok: true,
+        messages: { matches: [match("C0000000001", "first")] },
+      };
+    else if (scoped?.query)
+      replies["search.messages"] = {
+        ok: true,
+        messages: { matches: [match("D0123456789", "hidden")], paging: { pages: 500 } },
+      };
+  };
+  const partial = await service.read("team", { query: "deploy" });
+  expect(partial.messages.map((m) => m.text)).toEqual(["first"]);
+  expect(partial.next_cursor).not.toBeNull();
+});
+
+test("slow requests share one time limit", async () => {
+  replies["conversations.info"] = { ok: true, channel: { id: "C0123456789", name: "ops" } };
+  await connect(["C0123456789"]);
+  const limits: number[] = [];
+  const { timeout } = AbortSignal;
+  let now = Date.now();
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  AbortSignal.timeout = (ms) => {
+    limits.push(ms);
+    return timeout.call(AbortSignal, ms);
+  };
+  onRequest = async (method) => {
+    now += 12_000;
+    if (method === "search.messages") throw new Error("timed out");
+  };
+  try {
+    await expect(service.read("team", { query: "deploy" })).rejects.toThrow(
+      "ORC stopped before Slack finished",
+    );
+  } finally {
+    AbortSignal.timeout = timeout;
+    clock.mockRestore();
+  }
+  expect(limits).toEqual([15_000, 8_000]);
 });
 
 test("rate limits and missing permissions say what to do", async () => {

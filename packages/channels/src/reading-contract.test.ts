@@ -19,7 +19,10 @@ type Fixture = {
   badLink: string;
   /** Provider replies; `from` is the conversation the provider says the text came from. */
   reply(path: string, from: string, hidden: number): unknown;
+  /** A page of the provider's own search over `matches`, newest first. */
+  search?(url: URL, matches: Match[]): unknown;
 };
+type Match = { id: number; hidden: boolean };
 
 const slackReply: Fixture["reply"] = (path, from, hidden) => {
   const message = { ts: "1732000000.000100", user: "U1", text: "found" };
@@ -41,6 +44,22 @@ const slackReply: Fixture["reply"] = (path, from, hidden) => {
     };
   return { ok: true, messages: [message] };
 };
+const slackSearch: Fixture["search"] = (url, matches) => {
+  if (!url.pathname.endsWith("/search.messages")) return slackReply(url.pathname, "", 0);
+  const count = Number(url.searchParams.get("count"));
+  const page = Number(url.searchParams.get("page"));
+  return {
+    ok: true,
+    messages: {
+      matches: matches.slice((page - 1) * count, page * count).map(({ id, hidden }) => ({
+        ts: `${1732000000 + id}.000100`,
+        text: `${id}`,
+        channel: { id: hidden ? "D0000000009" : "C0123456789", name: "ops" },
+      })),
+      paging: { pages: Math.ceil(matches.length / count) },
+    },
+  };
+};
 const slackFixture = {
   allowed: "C0123456789",
   alias: " C0123456789 ",
@@ -50,6 +69,7 @@ const slackFixture = {
   deniedLink: "https://acme.slack.com/archives/D0123456789/p1732000000000100",
   badLink: "https://example.test/archives/C0123456789",
   reply: slackReply,
+  search: slackSearch,
 };
 const issue = (repository: string) => ({
   number: 7,
@@ -89,6 +109,17 @@ const fixtures: Record<string, Fixture> = {
       ];
       return { total_count: items.length + hidden * 10, items };
     },
+    search(url, matches) {
+      const inRepository = matches.filter(({ hidden }) => !hidden);
+      const size = Number(url.searchParams.get("per_page"));
+      const page = Number(url.searchParams.get("page"));
+      return {
+        total_count: inRepository.length,
+        items: inRepository
+          .slice((page - 1) * size, page * size)
+          .map(({ id }) => ({ ...issue("acme/app"), number: id, body: `${id}` })),
+      };
+    },
   },
   telegram: {
     credentials: { token: "1:fixture" },
@@ -106,15 +137,15 @@ const fixtures: Record<string, Fixture> = {
 const originalFetch = globalThis.fetch;
 let service: ChannelService;
 let requests: string[] = [];
-let respond: (path: string) => Response;
+let respond: (path: string, url: URL) => Response;
 
 beforeEach(() => {
   createTestDb();
   requests = [];
   globalThis.fetch = (async (input: string | URL | Request) => {
-    const { pathname } = new URL(String(input));
-    requests.push(pathname);
-    return respond(pathname);
+    const url = new URL(String(input));
+    requests.push(url.pathname);
+    return respond(url.pathname, url);
   }) as typeof fetch;
   service = new ChannelService(new ChannelStore(getSqlite()), () => ({
     identity: async () => ({ id: "account", name: "Account" }),
@@ -241,6 +272,18 @@ for (const info of channelProviderInfo) {
       await expect(readAllowed()).rejects.toThrow("Reading is off");
     });
 
+    test(`${info.id}: removing the conversation while the provider answers withholds the text`, async () => {
+      await connect([allowed]);
+      respond = (path) => {
+        const { config } = service.connection("team");
+        getSqlite()
+          .query("UPDATE channels SET config = ?")
+          .run(JSON.stringify({ ...config, read_chats: [denied] }));
+        return Response.json(fixture.reply(path, allowed, 0));
+      };
+      expect(await readAllowed()).toEqual({ messages: [], next_cursor: null });
+    });
+
     test(`${info.id}: a rate limit says when to try again`, async () => {
       await connect([allowed]);
       respond = () => new Response("busy", { status: 429, headers: { "retry-after": "30" } });
@@ -278,4 +321,57 @@ for (const info of channelProviderInfo) {
         "next_cursor",
       );
     });
+
+  const { search } = fixture;
+  if (canSearch && search)
+    test(`${info.id}: paging to the end is the same with and without hidden matches`, async () => {
+      await connect([allowed]);
+      const all = Array.from({ length: 700 }, (_, index) => ({
+        id: 1000 - index,
+        hidden: index % 7 < 4 || (index > 200 && index < 420),
+      }));
+      const visible = all.filter(({ hidden }) => !hidden);
+      const run = async (matches: Match[], limits: number[]) => {
+        respond = (_path, url) => Response.json(search(url, matches));
+        const pages = [];
+        let cursor: string | undefined;
+        do {
+          const limit = limits[Math.min(pages.length, limits.length - 1)];
+          const page = await service.read("team", { query: "deploy", limit, cursor });
+          pages.push(page);
+          cursor = page.next_cursor ?? undefined;
+        } while (cursor && pages.length < 100);
+        return pages;
+      };
+      for (const limits of [[100], [20, 50], [50, 20], [7], [visible.length % 100, 100]]) {
+        const pages = await run(all, limits);
+        expect(pages).toEqual(await run(visible, limits));
+        expect(pages.flatMap(({ messages }) => messages.map(({ text }) => text))).toEqual(
+          visible.map(({ id }) => `${id}`),
+        );
+      }
+    });
 }
+
+test("text from another allowed conversation is withheld", async () => {
+  const fixture = fixtures["slack-user"] as Fixture;
+  const { allowed, denied: other } = fixture;
+  const { read, search } = channelProvider("slack-user").reading;
+  if (!("run" in read && "run" in search)) throw new Error("expected a readable provider");
+  const stray = async () => ({
+    messages: [{ id: "1", chat_id: other, sender: "U1", time: "", text: "stray" }],
+    next_cursor: "more",
+  });
+  const runs = [read.run, search.run] as const;
+  read.run = stray;
+  search.run = async (_source, { chat }) =>
+    chat === allowed ? stray() : { messages: [], next_cursor: null };
+  const withheld = { messages: [], next_cursor: null };
+  try {
+    await configure("slack-user", fixture, [allowed, other]);
+    expect(await service.read("team", { chat_id: allowed })).toEqual(withheld);
+    expect(await service.read("team", { query: "deploy" })).toEqual(withheld);
+  } finally {
+    [read.run, search.run] = runs;
+  }
+});

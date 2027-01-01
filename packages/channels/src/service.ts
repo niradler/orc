@@ -47,7 +47,7 @@ import {
   githubWebhookSignature,
 } from "./providers/github.js";
 import { channelProvider, createChannelTransport } from "./providers/registry.js";
-import { checkReadChats, searchChosen } from "./reading.js";
+import { checkReadChats, type ReadingTime, readingTime, searchChosen } from "./reading.js";
 import { routeMessage } from "./routing.js";
 
 const logger = createLogger("channels");
@@ -776,13 +776,16 @@ export class ChannelService {
     if (this.stopped) throw new ConflictError("Channel runtime is stopping");
     const input = ChannelReadSchema.parse(raw);
     const c = this.connection(id);
+    const time = readingTime();
     try {
       return await (input.query
-        ? this.searchMessages(c, input.query, input)
-        : this.readConversation(c, input));
+        ? this.searchMessages(c, input.query, input, time)
+        : this.readConversation(c, input, time));
     } catch (error) {
       if (!(error instanceof ProviderFailure)) throw error;
-      const { providerCode, detail } = error;
+      const { detail } = error;
+      const cutOff = error.providerCode === "network_or_timeout" && time.expired();
+      const providerCode = cutOff ? "reading_unfinished" : error.providerCode;
       const message =
         channelProvider(c.provider).reading.failureMessage?.(providerCode) ??
         providerFailureMessage(c.provider, providerCode, detail);
@@ -794,7 +797,12 @@ export class ChannelService {
       );
     }
   }
-  private async searchMessages(c: ChannelConnection, query: string, page: ChannelPage) {
+  private async searchMessages(
+    c: ChannelConnection,
+    query: string,
+    page: ChannelPage,
+    time: ReadingTime,
+  ) {
     const { info, reading } = channelProvider(c.provider);
     const { search } = reading;
     if ("unavailable" in search)
@@ -802,11 +810,11 @@ export class ChannelService {
         `${info.name} connections cannot search messages. ${search.unavailable}`,
       );
     const { everything, chats } = this.readingAccess(c.id);
-    const source = { connection: c, credentials: this.credentials(c) };
+    const source = { connection: c, credentials: this.credentials(c), timeout: time.timeout };
     const { limit, cursor } = page;
     if (everything)
       return this.onlyReadable(c.id, await search.run(source, { query, limit, cursor }));
-    return searchChosen(chats, page, async (chat, scoped) => {
+    return searchChosen(chats, page, time, async (chat, scoped) => {
       const found = await search.run(source, { query, chat, ...scoped }).catch((error) => {
         if (error instanceof ProviderFailure) error.detail.chat = chat;
         throw error;
@@ -814,7 +822,7 @@ export class ChannelService {
       return this.onlyReadable(c.id, found, chat);
     });
   }
-  private async readConversation(c: ChannelConnection, input: ChannelRead) {
+  private async readConversation(c: ChannelConnection, input: ChannelRead, time: ReadingTime) {
     const { info, reading } = channelProvider(c.provider);
     const { read } = reading;
     if ("unavailable" in read)
@@ -834,7 +842,7 @@ export class ChannelService {
       throw new ForbiddenError(
         `Agents may not read ${chat}. Add it to Agent reading in Settings > Channels.`,
       );
-    const source = { connection: c, credentials: this.credentials(c) };
+    const source = { connection: c, credentials: this.credentials(c), timeout: time.timeout };
     const history = await read.run(source, { ...wanted, chat_id: chat, limit, cursor });
     return this.onlyReadable(c.id, history, chat);
   }
