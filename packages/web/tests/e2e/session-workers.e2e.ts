@@ -127,6 +127,108 @@ for (const width of [1440, 390]) {
         .getByTestId("automatic-session"),
     ).toHaveCount(0);
   });
+  test(`groups runs started from another project at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 620 });
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+    const projects = [
+      { id: "shop", name: "storefront", status: "active" },
+      { id: "billing", name: "billing-api", status: "active" },
+    ];
+    const base = liveRows(["shop"]);
+    const sessions = (linked: boolean) =>
+      (
+        [
+          ["Plan checkout release", "shop", 2],
+          ["Review invoice totals", "billing", 1],
+          ["Review tax rules", "billing", 1.5],
+          ["Review refund flow", "billing", 2],
+          ["Fix cart badge", "shop", 14],
+          ["Rotate webhook keys", "billing", 25],
+        ] as const
+      ).map(([name, project_id, minutes], index) => {
+        const run = linked && index > 0 && index < 4;
+        return {
+          ...base[index],
+          name,
+          agent: "claude" as const,
+          status: index < 4 ? ("running" as const) : ("idle" as const),
+          waiting_for_human: false,
+          project_id,
+          cwd: `/demo/${project_id}`,
+          last_activity_at: new Date(Date.now() - minutes * 60_000).toISOString(),
+          spawned_from_id: run ? base[0].id : null,
+          starter: run
+            ? { id: base[0].id, title: "Plan checkout release", project_id: "shop" }
+            : null,
+        };
+      });
+    const shot = async (name: string) => {
+      if (screenshots)
+        await page.screenshot({
+          path: `${screenshots}/${width}-${name}.png`,
+          animations: "disabled",
+          ...(width === 390 ? {} : { clip: { x: 0, y: 0, width: 640, height: 620 } }),
+        });
+    };
+    const open = async (section: "recents" | "projects", linked: boolean) => {
+      await mockDemo(page, sessions(linked));
+      await page.route(/\/api\/projects(\?.*)?$/, (route) =>
+        route.fulfill({ json: { projects, total: projects.length } }),
+      );
+      await page.goto("/chat?project=all&sessionList=show");
+      await openChatHistory(page, section);
+      if (section === "recents") return;
+      for (const { id } of projects) {
+        const toggle = page
+          .getByTestId(`session-project-${id}`)
+          .getByTestId("session-project-toggle");
+        if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+      }
+    };
+    if (screenshots) {
+      for (const section of ["recents", "projects"] as const) {
+        await open(section, false);
+        await expect(page.getByText("Rotate webhook keys").first()).toBeVisible();
+        await shot(`${section}-before`);
+      }
+    }
+    await open("recents", true);
+    const nested = page.getByTestId("chat-session-subagents-toggle");
+    await expect(nested).toHaveAttribute("aria-expanded", "false");
+    await shot("recents-after-closed");
+    await nested.click();
+    await shot("recents-after-open");
+
+    await open("projects", true);
+    const billing = page.getByTestId("session-project-billing");
+    const shop = page.getByTestId("session-project-shop");
+    const toggle = billing.getByTestId("session-started-group-toggle");
+    await expect(toggle).toHaveText("3 sessions started by Plan checkout release");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(billing.getByTestId("chat-history-row")).toHaveCount(1);
+    await expect(shop.getByTestId("chat-history-row")).toHaveCount(2);
+    await expect(shop.getByTestId("session-started-group-toggle")).toHaveCount(0);
+    await shot("projects-after-closed");
+    await toggle.click();
+    await expect(billing.getByTestId("chat-history-row")).toHaveCount(4);
+    await shot("projects-after-open");
+    const starter = billing.getByTestId("session-started-by");
+    if (width === 390) {
+      for (const control of [toggle, starter])
+        expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+      ).toBeLessThanOrEqual(0);
+    }
+    const resumed = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname.endsWith("/chat/threads") &&
+        request.postDataJSON()?.sourceSessionId === base[0].id,
+    );
+    await starter.click();
+    await resumed;
+  });
   test(`filters linked workers without losing their parent at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await workers(page);

@@ -9,6 +9,7 @@ export type SessionRecord = {
   externalId: string;
   parentId?: string | null;
   spawnedFromId?: string | null;
+  shellStarterId?: string;
   title: string;
   summary?: string | null;
   cwd?: string | null;
