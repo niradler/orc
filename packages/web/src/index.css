@@ -388,13 +388,14 @@ html[data-chat-font="serif"] {
     display: none;
   }
 
-  .chat-composer-row {
-    flex-wrap: wrap;
+  .chat-composer-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
-  .chat-composer-tools {
-    flex: 1 0 auto;
-    max-width: 100%;
+  .chat-send-actions {
+    flex-shrink: 0;
   }
 
   .chat-composer-tools > * {
