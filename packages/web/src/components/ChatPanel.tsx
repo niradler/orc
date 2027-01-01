@@ -715,7 +715,33 @@ export function ChatPanel({
     terminalCenter ? home.terminalId : null,
     viewId ? { id: viewId, session: viewed } : undefined,
   );
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const canShowSessionOnly =
+    fullscreen &&
+    phone &&
+    !assistant &&
+    !assistantSessions &&
+    !!thread &&
+    !terminalCenter &&
+    !viewId &&
+    (messages.length > 0 || streaming);
+  const sessionOnly = canShowSessionOnly && home.sessionOnly === thread.id;
+  const { go: goHome, leaveSessionOnly } = home;
+  const enterSessionOnlyButton = useRef<HTMLButtonElement>(null);
+  const leaveSessionOnlyButton = useRef<HTMLButtonElement>(null);
+  const shownSessionOnly = useRef(false);
+  const focusComposer = useRef(false);
+  useLayoutEffect(() => {
+    if (shownSessionOnly.current === sessionOnly) return;
+    shownSessionOnly.current = sessionOnly;
+    const composer = focusComposer.current ? input.current : null;
+    focusComposer.current = false;
+    if (sessionOnly) leaveSessionOnlyButton.current?.focus({ preventScroll: true });
+    else if (composer) {
+      composer.focus({ preventScroll: true });
+      composer.setSelectionRange(composer.value.length, composer.value.length);
+    } else enterSessionOnlyButton.current?.focus({ preventScroll: true });
+  }, [sessionOnly]);
   // Session context can reconstruct the checkout on every draft edit. Keep the
   // preview provider stable so typing does not reparse every Markdown message.
   const checkoutId =
@@ -878,6 +904,7 @@ export function ChatPanel({
     resetKey: `${activeKey}:${thread?.id ?? ""}`,
     count: messages.length + (streaming ? 1 : 0),
     restoring: loadingHistory,
+    expanded: sessionOnly,
   });
   const longHistory = messages.length > 100;
   const observeHistory = useMemo(
@@ -1144,6 +1171,11 @@ export function ChatPanel({
       setSavedPad(null);
       if (action === "ask") {
         setDraft((current) => appendDraftQuote(current, quoteDraft(bounded, source)));
+        if (sessionOnly) {
+          focusComposer.current = true;
+          leaveSessionOnly();
+          return;
+        }
         window.requestAnimationFrame(() => {
           const field = input.current;
           if (!field) return;
@@ -1164,7 +1196,7 @@ export function ChatPanel({
         content: quoteDraft(bounded, source),
       });
     },
-    [setDraft],
+    [leaveSessionOnly, sessionOnly, setDraft],
   );
   const resolveSelectionSource = useCallback(
     (messageId: string): SelectionSource => {
@@ -1190,14 +1222,18 @@ export function ChatPanel({
   );
   const highlighted = draftSegments.some((segment) => segment.command);
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || sessionOnly) return;
+    const transcript = scroll.element;
     // Measure the placeholder too. It can wrap on a narrow phone.
     const floor = hero && !draft ? HERO_INPUT_HEIGHT : 42;
     const measure = () => {
       if (!input.current) return;
+      const top = transcript?.scrollTop ?? 0;
       input.current.style.height = "auto";
       const height = Math.min(Math.max(input.current.scrollHeight, floor), 160);
       input.current.style.height = `${height}px`;
+      // Collapsing the box clamps the transcript, which would read as scrolling up.
+      if (transcript) transcript.scrollTop = top;
     };
     measure();
     let width = 0;
@@ -1212,7 +1248,33 @@ export function ChatPanel({
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [draft, hero, open]);
+  }, [draft, hero, open, scroll.element, sessionOnly]);
+  const staleSessionOnly =
+    surface === "page" &&
+    !!home.sessionOnly &&
+    (searchParams.get(CHAT_THREAD_PARAM) !== home.sessionOnly || dictation.busy || voice.active);
+  useEffect(() => {
+    if (staleSessionOnly) goHome({ sessionOnly: null }, { replace: true });
+  }, [staleSessionOnly, goHome]);
+  const savedNotice = savedPad && (
+    <p
+      role="status"
+      data-testid="chat-selection-saved"
+      className={cn(
+        "mx-auto mb-1.5 w-full max-w-(--chat-width) px-2 text-xs text-on-surface-variant",
+        sessionOnly && "mt-1.5 shrink-0 px-4",
+      )}
+    >
+      Saved to{" "}
+      <Link
+        to={scratchpadPath(savedPad.id)}
+        data-testid="chat-selection-saved-link"
+        className="text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        {savedPad.title}
+      </Link>
+    </p>
+  );
   const [queueDisclosure, setQueueDisclosure] = useState({ key: activeKey, open: false });
   useLayoutEffect(() => {
     if (open && editingQueuedId)
@@ -1268,6 +1330,7 @@ export function ChatPanel({
       className={cn(
         "relative h-full flex min-h-0 min-w-0 bg-background",
         embedded ? "w-full" : "shrink-0 border-l border-outline-variant",
+        sessionOnly && "chat-session-only",
       )}
     >
       {!embedded && (
@@ -1310,6 +1373,7 @@ export function ChatPanel({
                 !rail &&
                 !phone &&
                 (assistantSessions ? "pl-20 pointer-coarse:pl-26" : "pl-40"),
+              sessionOnly && "hidden",
             )}
           >
             {onBackToChat && (!phone || terminalCenter || viewId) && (
@@ -1370,6 +1434,24 @@ export function ChatPanel({
               {sessionActions}
             </h2>
             <div className="min-w-0 flex-1" aria-hidden="true" />
+            {canShowSessionOnly && (
+              <ActionHelp
+                label="Session only"
+                description="Hide the headers and message box to read the whole screen"
+              >
+                <button
+                  ref={enterSessionOnlyButton}
+                  type="button"
+                  data-testid="chat-session-only-button"
+                  aria-label="Session only"
+                  disabled={dictation.busy || voice.active}
+                  className={cn(iconButton, "min-h-11 min-w-11 shrink-0")}
+                  onClick={() => home.go({ sessionOnly: thread.id })}
+                >
+                  <Maximize2 size={17} />
+                </button>
+              </ActionHelp>
+            )}
             {phone && (
               <button
                 type="button"
@@ -1492,6 +1574,19 @@ export function ChatPanel({
               </p>
             )}
             <div className={cn("relative flex min-h-0 flex-col", !hero && "flex-1")}>
+              {sessionOnly && (
+                <button
+                  ref={leaveSessionOnlyButton}
+                  type="button"
+                  data-testid="chat-session-only-leave"
+                  aria-label="Show controls"
+                  title="Show controls"
+                  onClick={leaveSessionOnly}
+                  className="absolute top-2 right-2 z-10 flex size-11 items-center justify-center rounded-md border border-control-border bg-background text-on-surface shadow-sm hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                >
+                  <Minimize2 size={17} />
+                </button>
+              )}
               <ChatSelectionToolbar
                 surface={surface}
                 resetKey={`${thread?.id ?? "new"}:${open ? "open" : "closed"}`}
@@ -1509,6 +1604,7 @@ export function ChatPanel({
                 className={cn(
                   "chat-messages relative min-h-0 overflow-y-auto px-4 py-5 sm:px-6",
                   hero ? "flex-none py-0" : "flex-1",
+                  sessionOnly && "pt-14",
                   scroll.pinned && "[overflow-anchor:none]",
                 )}
               >
@@ -1848,17 +1944,20 @@ export function ChatPanel({
                 </div>
               )}
             </div>
+            {sessionOnly && savedNotice}
             {((streaming && !unsent) || background.length > 0) && (
-              <ChatWorkStatus
-                agent={streamingAgent}
-                streaming={streaming && !unsent}
-                startedAt={turn?.startedAt}
-                activity={activity}
-                items={background}
-                error={backgroundError}
-                onOpen={(sessionId, native) => void openBackground(sessionId, native)}
-                onStop={(sessionId) => void stopBackground(sessionId)}
-              />
+              <div className={sessionOnly ? "hidden" : "contents"}>
+                <ChatWorkStatus
+                  agent={streamingAgent}
+                  streaming={streaming && !unsent}
+                  startedAt={turn?.startedAt}
+                  activity={activity}
+                  items={background}
+                  error={backgroundError}
+                  onOpen={(sessionId, native) => void openBackground(sessionId, native)}
+                  onStop={(sessionId) => void stopBackground(sessionId)}
+                />
+              </div>
             )}
             <ChatLiveAnnouncer
               streaming={streaming}
@@ -1996,7 +2095,10 @@ export function ChatPanel({
                 }
                 data-testid="chat-message-queue"
                 aria-label="Pending messages"
-                className="group mx-auto w-full max-w-[calc(var(--chat-width)+3rem)] shrink-0 border-t border-outline-variant px-4 sm:px-6"
+                className={cn(
+                  "group mx-auto w-full max-w-[calc(var(--chat-width)+3rem)] shrink-0 border-t border-outline-variant px-4 sm:px-6",
+                  sessionOnly && "hidden",
+                )}
               >
                 <summary
                   data-testid="chat-queue-toggle"
@@ -2114,6 +2216,7 @@ export function ChatPanel({
                 // The hero gives the composer the same column and width as the
                 // docked footer; only its place in the column changes.
                 hero && "pt-4",
+                sessionOnly && "hidden",
               )}
             >
               {thread && issueStart && !streaming && (
@@ -2165,22 +2268,7 @@ export function ChatPanel({
                   {agentInbox && <SessionMessageInbox sessionId={agentInbox.id} />}
                 </div>
               )}
-              {savedPad && (
-                <p
-                  role="status"
-                  data-testid="chat-selection-saved"
-                  className="mx-auto mb-1.5 w-full max-w-(--chat-width) px-2 text-xs text-on-surface-variant"
-                >
-                  Saved to{" "}
-                  <Link
-                    to={scratchpadPath(savedPad.id)}
-                    data-testid="chat-selection-saved-link"
-                    className="text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    {savedPad.title}
-                  </Link>
-                </p>
-              )}
+              {!sessionOnly && savedNotice}
               {supportsGoal && !assistant && !agentInbox && (
                 <ChatGoal
                   key={activeKey}

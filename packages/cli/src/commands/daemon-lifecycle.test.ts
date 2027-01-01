@@ -53,7 +53,7 @@ test("orc daemon start, status and stop on an isolated home release the port", a
     return { stdout, stderr, exitCode: await proc.exited };
   };
   const log = join(home, "start.log");
-  const daemon = Bun.spawn(["bun", CLI, ...global, "daemon", "start"], {
+  const daemon = Bun.spawn([process.execPath, CLI, ...global, "daemon", "start"], {
     env,
     windowsHide: true,
     timeout: 175_000,

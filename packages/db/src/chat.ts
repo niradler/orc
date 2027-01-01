@@ -35,6 +35,17 @@ export type UnfinishedOutcome = "failed" | "interrupted";
 const UNFINISHED_TURN =
   "json_valid(data) AND json_extract(data, '$.turn.status') IN ('failed', 'interrupted')";
 
+type LinkedChat = {
+  id: string;
+  title: string;
+  backend: string | null;
+  host: string | null;
+  runtimeId: string | null;
+  sourceId: string | null;
+  backgroundCount: number | null;
+  projectId: string | null;
+};
+
 export function installChat(sqlite: Database): void {
   sqlite.exec(
     "CREATE TABLE IF NOT EXISTS chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL)",
@@ -265,11 +276,11 @@ export class ChatStore {
     if (!sessionIds.length) return [];
     return this.db
       .query<{ id: string }, string[]>(
-        `SELECT id FROM chat_threads WHERE json_valid(data)
-          AND json_extract(data, '$.spawnedBy.sessionId') IN (${sessionIds.map(() => "?").join(",")})
-          ORDER BY updated_at DESC LIMIT 200`,
+        `SELECT id FROM chat_threads INDEXED BY chat_threads_summary_idx
+          WHERE ${chatSummary.spawnedFrom} IN (SELECT value FROM json_each(?))
+          ORDER BY updated_at DESC, rowid ASC LIMIT 200`,
       )
-      .all(...sessionIds)
+      .all(JSON.stringify(sessionIds))
       .flatMap((row) => this.get(row.id) ?? []);
   }
   heldResultIds(sessionIds: readonly string[]): string[] {
@@ -288,6 +299,34 @@ export class ChatStore {
           WHERE id = ? AND json_extract(data, '$.heldResult.eventId') = ?`,
       )
       .run(threadId, eventId);
+  }
+  childSpawns(sessionIds: string[]): { id: string; spawnedFrom: string; queued: number }[] {
+    return this.db
+      .query<{ id: string; spawnedFrom: string; queued: number }, [string]>(
+        `SELECT id, ${chatSummary.spawnedFrom} AS spawnedFrom, ${chatSummary.queued} AS queued
+          FROM chat_threads INDEXED BY chat_threads_summary_idx
+          WHERE ${chatSummary.spawnedFrom} IN (SELECT value FROM json_each(?))
+          ORDER BY updated_at DESC, rowid ASC LIMIT 200`,
+      )
+      .all(JSON.stringify(sessionIds));
+  }
+  linkedChats(sessionIds: string[], runtimeIds: string[]): LinkedChat[] {
+    return this.db
+      .query<LinkedChat, [string, string]>(
+        `SELECT id, title, json_extract(data, '$.projectId') AS projectId,
+            coalesce(json_extract(data, '$.backend'), json_extract(data, '$.config.agent')) AS backend,
+            json_extract(data, '$.host') AS host, json_extract(data, '$.runtimeId') AS runtimeId,
+            json_extract(data, '$.sourceId') AS sourceId,
+            json_array_length(data, '$.turn.backgroundTasks') AS backgroundCount
+          FROM chat_threads WHERE id IN (
+            SELECT id FROM chat_threads INDEXED BY chat_threads_source_idx
+              WHERE json_valid(data) AND json_extract(data, '$.sourceId') IN (SELECT value FROM json_each(?1))
+            UNION ALL
+            SELECT id FROM chat_threads INDEXED BY chat_threads_runtime_idx
+              WHERE json_valid(data) AND json_extract(data, '$.runtimeId') IN (SELECT value FROM json_each(?2)))
+          ORDER BY updated_at DESC, rowid DESC`,
+      )
+      .all(JSON.stringify(sessionIds), JSON.stringify(runtimeIds));
   }
   pendingSpawns(): ChatThread[] {
     return this.db

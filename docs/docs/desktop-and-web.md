@@ -75,6 +75,8 @@ The other server must list this dashboard's origin under **Settings → Security
 
 On a phone, chat and Inspector open as full pages. On desktop, drag a divider to resize a panel or double-click to restore its width.
 
+To read on the whole phone screen, open a session and tap **Session only** in its header. The headers, pending messages and message box hide, and your draft and queue are kept. Permission prompts and questions still appear for you to answer. Tap **Show controls** at the top right, or go Back, to return.
+
 The desktop app adds a **Browser** tab to the session inspector when available. Browser actions run in the desktop environment. In a browser you can still chat, review tasks and search project knowledge.
 
 ### Browser profiles and imports
