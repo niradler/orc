@@ -45,7 +45,9 @@ function seed() {
         sourceId: `elsewhere-${index}`,
         runtimeId: `elsewhere-native-${index}`,
         backend: "codex-cli",
-        spawnedBy: { sessionId: `elsewhere-${index}`, prompt: "queued" },
+        ...(index % 100
+          ? {}
+          : { spawnedBy: { sessionId: `elsewhere-${index}`, prompt: "queued" } }),
       });
     insert.run("malformed", "malformed chat", 9000, `{"sourceId":"plain","body":"${body}`);
     chat("numeric", 9001, { sourceId: 42, runtimeId: 42, spawnedBy: { sessionId: 42 } });

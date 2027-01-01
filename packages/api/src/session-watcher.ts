@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, type Stats, unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
 import { changes } from "@orcai/core/changes";
 import { type ExecHost, execHostFor, hostRuntime, resolveExecHost } from "@orcai/core/exec-host";
@@ -53,6 +53,7 @@ const logger = createLogger("api:session-sync");
 const MAPPING_CONCURRENCY = 8;
 const CHANGE_DEBOUNCE_MS = 300;
 const RECONCILE_MS = 5 * 60_000;
+const WAL_POLL_MS = 2000;
 
 const selectedHostAlias = (): string | null => {
   const host = resolveExecHost();
@@ -894,7 +895,17 @@ export function startSessionWatcher(
           if (stopped || generation !== watcherGeneration) return;
           if (host.kind === "ssh")
             fileWatchers.push(watchRemotePaths(host, paths, () => schedule()));
-          else for (const path of paths) watchLocal(path, roots.includes(path) ? "pi" : "opencode");
+          else {
+            for (const path of paths) watchLocal(path, roots.includes(path) ? "pi" : "opencode");
+            // Windows reports no event for a commit while the writer keeps the database open.
+            const wal = `${db}-wal`;
+            const onStat = (now: Stats, before: Stats) => {
+              if (now.size !== before.size || now.mtimeMs !== before.mtimeMs)
+                schedule([wal], "opencode");
+            };
+            watchFile(wal, { interval: WAL_POLL_MS, persistent: false }, onStat);
+            fileWatchers.push(() => unwatchFile(wal, onStat));
+          }
         })
         .catch((error) => logger.warn("Cannot watch Pi and OpenCode session files", { error }));
       const codexFiles = [

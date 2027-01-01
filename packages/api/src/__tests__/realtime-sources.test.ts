@@ -27,12 +27,12 @@ async function waitForChange(
   expect(count()).toBeGreaterThan(previous);
 }
 
-async function waitForQuiet(count: () => number): Promise<number> {
-  const deadline = Date.now() + 3000;
+async function waitForQuiet(count: () => number, quietMs = 400, timeoutMs = 3000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
   let settled: number;
   do {
     settled = count();
-    await Bun.sleep(400);
+    await Bun.sleep(quietMs);
   } while (count() !== settled && Date.now() < deadline);
   expect(count()).toBe(settled);
   return settled;
@@ -157,7 +157,7 @@ test("registry writes refresh Claude immediately without forcing unrelated sessi
   }
 });
 
-test("should scan OpenCode sessions again after a write to their database, not after its own read", async () => {
+test("should scan OpenCode sessions after every write while OpenCode stays open, not after its own read", async () => {
   setupTestApp();
   const root = mkdtempSync(join(tmpdir(), "orc-opencode-watch-"));
   const isolated = {
@@ -187,21 +187,40 @@ test("should scan OpenCode sessions again after a write to their database, not a
     if (name === "opencode.db-shm") reads++;
   });
   const stop = startSessionWatcher({ registryDir: null, liveRegistryDir: null });
-  let writer: Database | undefined;
+  let writer: Bun.Subprocess<"pipe", "ignore", "inherit"> | undefined;
   const found = (id: string) => () =>
     getSqlite().query("SELECT 1 FROM gateway_sessions WHERE runtime_session_id = ?").all(id).length;
   try {
     await waitForChange(found("ses_old"), 0, 10_000);
-    await Bun.sleep(2000);
-    const settled = reads;
-    expect(settled).toBeGreaterThan(0);
-    await Bun.sleep(3000);
-    expect(reads).toBe(settled);
-    writer = new Database(path);
-    writer.run(insert, ["ses_new"]);
-    await waitForChange(found("ses_new"), 0, 10_000);
+    expect(await waitForQuiet(() => reads, 3000, 20_000)).toBeGreaterThan(0);
+    // OpenCode also uses NORMAL: with FULL, Windows reports each flushed commit and hides the gap.
+    writer = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { Database } from "bun:sqlite";
+        const db = new Database(process.env.WRITER_DB);
+        db.run("PRAGMA synchronous = NORMAL");
+        for await (const id of console) db.run(process.env.WRITER_SQL, [id]);`,
+      ],
+      {
+        env: { ...process.env, WRITER_DB: path, WRITER_SQL: insert },
+        stdin: "pipe",
+        stdout: "ignore",
+        stderr: "inherit",
+        windowsHide: true,
+      },
+    );
+    for (const id of ["ses_first", "ses_second", "ses_third"]) {
+      writer.stdin.write(`${id}\n`);
+      writer.stdin.flush();
+      await waitForChange(found(id), 0, 15_000);
+      await waitForQuiet(() => reads, 3000, 20_000);
+    }
+    expect(writer.exitCode).toBeNull();
   } finally {
-    writer?.close();
+    writer?.kill();
+    await writer?.exited;
     stop();
     watcher.close();
     for (const [key, value] of original) {
@@ -211,7 +230,7 @@ test("should scan OpenCode sessions again after a write to their database, not a
     teardownTestApp();
     await removeTempTree(root);
   }
-}, 30_000);
+}, 90_000);
 
 test.skipIf(process.platform !== "linux")(
   "should report a write to a database on an SSH host, not a read of it",
