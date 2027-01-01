@@ -353,29 +353,33 @@ test("should expose MCP create, list and stop through the same API and enforce p
   const options = { agentSessionId: sessionId };
   const forward = JSON.parse(
     await executeTool(
-      "proxy_create",
-      { port: upstream.port, mode: "path", ttl_minutes: 2 },
+      "proxy",
+      { action: "create", port: upstream.port, mode: "path", ttl_minutes: 2 },
       options,
     ),
   );
   expect(forward.session_id).toBe(sessionId);
   expect(
-    JSON.parse(await executeTool("proxy_list", {}, options)).forwards.some(
+    JSON.parse(await executeTool("proxy", { action: "list" }, options)).forwards.some(
       (entry: PortForward) => entry.id === forward.id,
     ),
   ).toBe(true);
   await expect(
     executeTool(
-      "proxy_list",
-      {},
+      "proxy",
+      { action: "list" },
       { ...options, projectScopes: [{ id: "foreign", name: "Foreign" }] },
     ),
   ).rejects.toThrow("outside selected projects");
-  expect(JSON.parse(await executeTool("proxy_stop", { id: forward.id }, options)).stopped).toBe(
-    true,
-  );
+  expect(
+    JSON.parse(await executeTool("proxy", { action: "stop", id: forward.id }, options)).stopped,
+  ).toBe(true);
   await expect(
-    executeTool("proxy_create", { port: upstream.port, mode: "path", host: "remote" }, options),
+    executeTool(
+      "proxy",
+      { action: "create", port: upstream.port, mode: "path", host: "remote" },
+      options,
+    ),
   ).rejects.toThrow();
 });
 

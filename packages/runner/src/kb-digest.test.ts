@@ -97,11 +97,11 @@ describe("KB digest runner", () => {
     expect(prompts).toEqual([]);
     expect(digest()?.token).toBeNull();
     getSqlite().query("DELETE FROM gateway_sessions WHERE id='holder'").run();
-    await expect(run).rejects.toThrow(/without digest_complete/);
+    await expect(run).rejects.toThrow(/without completing kb_digest/);
     expect(prompts).toHaveLength(1);
   });
 
-  test("a run that ends without digest_complete fails and keeps the watermark", async () => {
+  test("a run that ends without completing kb_digest fails and keeps the watermark", async () => {
     const runId = newRun();
     await expect(
       runKbDigest(kbId, {
@@ -113,7 +113,7 @@ describe("KB digest runner", () => {
           return { trace: `worked on ${tokenOf(run.prompt)}`, runtimeId: "rt-1", error: null };
         },
       }),
-    ).rejects.toThrow(/without digest_complete/);
+    ).rejects.toThrow(/without completing kb_digest/);
     expect(digest()).toMatchObject({ last_status: "failed", last_success_at: null, token: null });
     expect(runSession(runId)?.summary).toContain("failed");
     const live = getSqlite()

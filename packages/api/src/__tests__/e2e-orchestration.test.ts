@@ -99,7 +99,7 @@ describe("2. Skill Discovery", () => {
 
 describe("3. Planning Phase - Batch Task Creation", () => {
   test("agent creates parent + subtasks with dependencies", async () => {
-    const result = await executeTool("task_batch_create", {
+    const result = await executeTool("task_create", {
       project: "stretch-reminder",
       tasks: [
         {

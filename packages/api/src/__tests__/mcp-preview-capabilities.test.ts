@@ -101,7 +101,7 @@ async function expectDelivery(client: Client, id: string, lease: string, target?
     });
   });
   const targeted = client.callTool({
-    name: "preview_open_url",
+    name: "preview_open",
     arguments: { client_id: target, url: "https://example.test" },
   });
   await queued;
@@ -118,10 +118,9 @@ test("should reflect only the caller's session/client capabilities through real 
   expect(await previewNames(full)).toEqual([]);
   expect(
     text(await meta.callTool({ name: "tool_search", arguments: { query: "preview" } })),
-  ).not.toContain("preview_open_url:");
+  ).not.toContain("preview_open:");
   expect(
-    (await meta.callTool({ name: "tool_describe", arguments: { name: "preview_open_url" } }))
-      .isError,
+    (await meta.callTool({ name: "tool_describe", arguments: { name: "preview_open" } })).isError,
   ).toBe(true);
   const unrelated = crypto.randomUUID();
   const otherLease = previewBroker.register(unrelated, other, undefined, true);
@@ -130,7 +129,7 @@ test("should reflect only the caller's session/client capabilities through real 
   const id = crypto.randomUUID();
   const { lease } = previewBroker.register(id, session, undefined, true);
   desktops.push({ id, lease });
-  expect(await previewNames(full)).toContain("preview_open_url");
+  expect(await previewNames(full)).toContain("preview_open");
   expect(await previewNames(full)).not.toContain("preview_browser_act");
   previewBroker.register(id, session, lease, true, true);
   expect(await previewNames(full)).toContain("preview_browser_act");
@@ -139,7 +138,7 @@ test("should reflect only the caller's session/client capabilities through real 
   const hook = await fetch(`${process.env.ORC_API_BASE}/api/mcp/tool`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer test-secret" },
-    body: JSON.stringify({ name: "preview_clients", args: { session_id: session } }),
+    body: JSON.stringify({ name: "preview_status", args: { session_id: session } }),
   });
   expect(hook.status).toBe(400);
   expect(await hook.text()).toContain("Unknown MCP tool");
@@ -152,12 +151,12 @@ test("should reflect only the caller's session/client capabilities through real 
         arguments: { query: "preview", ...desktopTarget },
       }),
     ),
-  ).not.toContain("preview_browser_snapshot:");
+  ).not.toContain("preview_read:");
   expect(
     (
       await webMeta.callTool({
         name: "tool_describe",
-        arguments: { name: "preview_browser_snapshot", ...desktopTarget },
+        arguments: { name: "preview_read", ...desktopTarget },
       })
     ).isError,
   ).toBe(true);
@@ -165,23 +164,23 @@ test("should reflect only the caller's session/client capabilities through real 
     (
       await webMeta.callTool({
         name: "tool_invoke",
-        arguments: { name: "preview_clients", arguments: { session_id: session } },
+        arguments: { name: "preview_status", arguments: { session_id: session } },
       })
     ).isError,
   ).toBe(true);
   expect(
-    (await unbound.callTool({ name: "preview_clients", arguments: { session_id: session } }))
+    (await unbound.callTool({ name: "preview_status", arguments: { session_id: session } }))
       .isError,
   ).toBe(true);
   expect(
-    text(await meta.callTool({ name: "tool_search", arguments: { query: "preview_open_url" } })),
-  ).toContain("preview_open_url:");
+    text(await meta.callTool({ name: "tool_search", arguments: { query: "preview_open" } })),
+  ).toContain("preview_open:");
   expect(
     (await meta.callTool({ name: "tool_describe", arguments: { name: "preview_browser_act" } }))
       .isError,
   ).not.toBe(true);
   previewBroker.register(id, session, lease, false);
-  expect(await previewNames(full)).toContain("preview_open_file");
+  expect(await previewNames(full)).toContain("preview_open");
   expect(await previewNames(full)).not.toContain("preview_browser_act");
   expect(
     (
@@ -195,7 +194,7 @@ test("should reflect only the caller's session/client capabilities through real 
     (
       await meta.callTool({
         name: "tool_invoke",
-        arguments: { name: "preview_browser_snapshot", arguments: { session_id: session } },
+        arguments: { name: "preview_read", arguments: { session_id: session } },
       })
     ).isError,
   ).toBe(true);
@@ -212,7 +211,7 @@ test("should reflect only the caller's session/client capabilities through real 
     const external = await connect("full", true, second);
     const differentCaller = await connect("full", true, second, other);
     expect(await previewNames(unbound)).toContain("preview_browser_act");
-    expect(await previewNames(external)).toContain("preview_open_file");
+    expect(await previewNames(external)).toContain("preview_open");
     expect(await previewNames(external)).not.toContain("preview_browser_act");
     expect(await previewNames(differentCaller)).toEqual([]);
     await expectDelivery(external, second, secondLease.lease);
@@ -220,26 +219,25 @@ test("should reflect only the caller's session/client capabilities through real 
   } finally {
     registerChatControl(control);
   }
-  expect(await previewNames(full)).toEqual(["preview_clients", "preview_request_get"]);
+  expect(await previewNames(full)).toEqual(["preview_status"]);
   expect(
     (
       await meta.callTool({
         name: "tool_describe",
-        arguments: { name: "preview_open_url", client_id: id },
+        arguments: { name: "preview_open", client_id: id },
       })
     ).isError,
   ).not.toBe(true);
   await expectDelivery(full, id, lease, id);
   const pinned = await connect("full", true, id);
-  expect(await previewNames(pinned)).toContain("preview_open_url");
+  expect(await previewNames(pinned)).toContain("preview_open");
   expect(
-    (await pinned.callTool({ name: "preview_browser_snapshot", arguments: { session_id: other } }))
-      .isError,
+    (await pinned.callTool({ name: "preview_read", arguments: { session_id: other } })).isError,
   ).toBe(true);
   expect(
     (
       await pinned.callTool({
-        name: "preview_browser_snapshot",
+        name: "preview_read",
         arguments: { session_id: session, client_id: second },
       })
     ).isError,
@@ -249,16 +247,16 @@ test("should reflect only the caller's session/client capabilities through real 
   expect(
     (
       await pinned.callTool({
-        name: "preview_open_url",
+        name: "preview_open",
         arguments: { session_id: session, url: "https://example.com" },
       })
     ).isError,
   ).toBe(true);
-  expect(await previewNames(full)).toContain("preview_open_url");
+  expect(await previewNames(full)).toContain("preview_open");
   const replacement = previewBroker.register(id, session, undefined, true);
   desktops.push({ id, lease: replacement.lease });
   // A stale lease must fail; reconnecting uses the newly returned lease.
   expect(replacement.lease).not.toBe(lease);
   expect(() => previewBroker.pending(id, lease)).toThrow();
-  expect(await previewNames(pinned)).toContain("preview_open_url");
+  expect(await previewNames(pinned)).toContain("preview_open");
 });

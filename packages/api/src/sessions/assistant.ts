@@ -434,9 +434,10 @@ export function handoffEvidence(messages: ChatMessage[]): string[] {
       const text = `${item.input}\n${item.result ?? ""}`;
       for (const match of text.matchAll(PR_PATTERN)) found.add(match[0]);
       for (const match of text.matchAll(SHA_PATTERN)) found.add(match[0]);
-      if (tool === "task_batch_create") {
-        for (const match of (item.result ?? "").matchAll(BATCH_PATTERN)) found.add(match[1] ?? "");
-        continue;
+      if (tool === "task_batch_create" || tool === "task_create") {
+        const batch = [...(item.result ?? "").matchAll(BATCH_PATTERN)];
+        for (const match of batch) found.add(match[1] ?? "");
+        if (batch.length || tool === "task_batch_create") continue;
       }
       const ids = tool === "session_start" ? SESSION_PATTERN : TASK_PATTERN;
       const first = ids.exec(item.result ?? "");

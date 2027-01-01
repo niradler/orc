@@ -110,7 +110,6 @@ import { AgentBackendSchema, TaskLinkTypeSchema, TaskStatusSchema } from "@orcai
 import { AuditLog } from "@orcai/db/audit";
 import { getDb, getSqlite, projectFolder } from "@orcai/db/client";
 import { projectKbCount } from "@orcai/db/kb";
-import { KbDigestStore } from "@orcai/db/kb-digest";
 import {
   GLOBAL_MEMORY,
   MEMORY_DESCRIPTION_MAX,
@@ -144,7 +143,13 @@ import { z } from "zod";
 import { orcApi } from "./api-client.js";
 import type { ElicitFn } from "./code-mode.js";
 import { approveAssistantFlow, callFactoryTool, factoryTools } from "./factory-tools.js";
-import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
+import {
+  completeKbDigest,
+  executeKbTool,
+  isKbTool,
+  kbSearchLines,
+  kbToolDefinitions,
+} from "./kb-tools.js";
 import { executePreviewTool, type PreviewScope, previewToolDefinitions } from "./preview-tools.js";
 import type { McpProject } from "./project-scope.js";
 import {
@@ -153,6 +158,7 @@ import {
   pendingQuestionSummary,
 } from "./session-questions.js";
 import { sessionTools } from "./session-tools.js";
+import { checkVariant } from "./tool-variant.js";
 
 const logger = createLogger("mcp:tools");
 const SKILL_LIST_LIMIT = 30;
@@ -344,6 +350,73 @@ const memoryPriorityParam = z
   .nullable()
   .optional()
   .describe("0-100: how important and broadly relevant; higher loads first in context");
+const taskBatchParams = z.strictObject({
+  tasks: z
+    .array(
+      z.object({
+        ref: z.string().describe("Temporary reference ID, e.g. 'T1'"),
+        title: z.string(),
+        body: z.string().optional(),
+        priority: z.enum(["low", "normal", "high", "critical"]).optional().default("normal"),
+        tags: z.array(z.string()).optional(),
+        skill_name: z.string().optional().describe("Skill for agent execution"),
+        required_review: z.boolean().optional().default(true),
+        agent_backend: AgentBackendSchema.optional(),
+        agent_model: z.string().optional().describe("Model override for the agent"),
+        max_review_rounds: z.number().int().min(1).optional().default(3),
+        depends_on: z.array(z.string()).optional().describe("Refs of tasks that block this one"),
+        subtask_of: z.string().optional().describe("Ref of parent task"),
+      }),
+    )
+    .min(1)
+    .max(100),
+  project: projectParam,
+  author: z.string().optional(),
+});
+const taskLinkParams = z
+  .strictObject({
+    action: z.enum(["list", "add", "remove"]).default("list"),
+    to_task_id: z.string().optional().describe("Target task for add"),
+    link_type: TaskLinkTypeSchema.optional().describe("Link type for add"),
+    link_id: z.string().optional().describe("Link ID for remove"),
+    target: AttachmentTargetSchema.optional().describe("Same-project pad, with add or remove"),
+  })
+  .refine(
+    (v) =>
+      !v.target ||
+      (v.action !== "list" &&
+        v.to_task_id === undefined &&
+        v.link_type === undefined &&
+        v.link_id === undefined),
+    "Use target alone with add or remove",
+  );
+const jobCreateParams = JobCreateFieldsSchema.omit({ project_id: true })
+  .extend({ project: projectParam })
+  .strict();
+const agentPackageReplaceParams = z.strictObject({
+  name: z.string().min(1).max(200),
+  content: z
+    .string()
+    .min(1)
+    .max(8 * 1024 * 1024),
+  files: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(1024),
+        content: z.string().max(12 * 1024 * 1024),
+        encoding: z.enum(["utf8", "base64"]).optional(),
+      }),
+    )
+    .max(512),
+  expected_revision: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const memoryRevert = z
+  .strictObject({
+    change_id: z.string().min(1),
+    expected_change_id: z.string().min(1).describe("The latest change"),
+    reason: z.string().trim().min(1).max(2000),
+  })
+  .describe("Restore the state from before change_id");
 const scopedProjectParams = z.object({
   project: projectParam,
   project_id: z
@@ -361,13 +434,42 @@ const channelScopeParams = z.object({
   project: projectParam,
   project_id: z.string().min(1).max(100).optional(),
 });
-const channelTargetsParams = channelScopeParams.extend({ connection: z.string().min(1).max(100) });
 const channelSendParams = ChannelSendSchema.extend({ project: projectParam });
-const channelReadParams = channelScopeParams.extend({ id: z.string().min(1).max(100) });
 const channelEditParams = ChannelUpdateSchema.extend({
-  id: z.string().min(1).max(100),
+  message_id: z.string().min(1).max(100),
   project: projectParam,
 });
+const channelListParams = channelScopeParams
+  .extend({
+    connection: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("List this connection's approved destinations"),
+    message_id: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("Read the delivery receipt of this sent message"),
+  })
+  .refine((input) => input.connection === undefined || input.message_id === undefined, {
+    message: "Pass connection or message_id, not both",
+  });
+const channelDeliverParams = channelSendParams
+  .extend({
+    connection: channelSendParams.shape.connection.optional(),
+    target: channelSendParams.shape.target.optional(),
+    message_id: channelEditParams.shape.message_id
+      .optional()
+      .describe("Edit this accepted message instead of sending a new one"),
+  })
+  .superRefine((input, ctx) =>
+    input.message_id === undefined
+      ? checkVariant(channelSendParams, input, ctx, "Send")
+      : checkVariant(channelEditParams, input, ctx, "Edit"),
+  );
 const auditParams = scopeParams.extend({
   entity_type: z
     .enum([
@@ -395,8 +497,9 @@ const skillUpdateParams = SkillUpdateSchema.omit({ project_id: true })
   .extend(scopeParams.shape)
   .strict();
 const skillHistoryParams = scopeParams.extend({ name: z.string().min(1).max(200) });
-const skillFileWriteParams = skillHistoryParams
+const skillFileWriteParams = scopeParams
   .extend({
+    skill_name: skillHistoryParams.shape.name,
     path: z
       .string()
       .min(1)
@@ -415,11 +518,37 @@ const skillFileWriteParams = skillHistoryParams
     session_id: z.string().min(1).max(200).optional(),
   })
   .strict();
-const skillRevertParams = skillHistoryParams.extend({
-  change_id: z.string().min(1),
-  expected_change_id: z.string().min(1),
-  reason: z.string().trim().min(1).max(2000),
-});
+const skillRevertParams = scopeParams
+  .extend({
+    skill_name: skillHistoryParams.shape.name,
+    change_id: z.string().min(1),
+    expected_change_id: z.string().min(1),
+    reason: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+const skillChangeParams = skillUpdateParams
+  .extend({
+    content: skillFileWriteParams.shape.content
+      .optional()
+      .describe("Full new SKILL.md including frontmatter, or full new text of path"),
+    expected_content: skillFileWriteParams.shape.expected_content
+      .optional()
+      .describe("Current text; a mismatch rejects a stale edit. With path, null adds a new file"),
+    path: skillFileWriteParams.shape.path
+      .optional()
+      .describe("Edit this supporting file, e.g. scripts/summary.py, instead of SKILL.md"),
+    change_id: skillRevertParams.shape.change_id
+      .optional()
+      .describe("Revert this change from skill_read history"),
+    expected_change_id: skillRevertParams.shape.expected_change_id
+      .optional()
+      .describe("Revert: the current change"),
+  })
+  .superRefine((input, ctx) => {
+    if (input.change_id !== undefined) checkVariant(skillRevertParams, input, ctx, "Revert");
+    else if (input.path !== undefined) checkVariant(skillFileWriteParams, input, ctx, "File edit");
+    else checkVariant(skillUpdateParams, input, ctx, "SKILL.md edit");
+  });
 const humanCreateParams = HumanRequestInputSchema.safeExtend({
   project: projectParam,
 });
@@ -466,13 +595,53 @@ const humanUnsnoozeParams = z
     version: z.number().int().positive().optional(),
   })
   .strict();
-const digestCompleteParams = z
+const humanUpdateParams = z
   .object({
-    token: z.string().uuid(),
-    outcome: z.enum(["applied", "no_change"]),
-    note: z.string().trim().min(1).max(2000),
+    action: z.enum(["acknowledge", "snooze", "unsnooze"]),
+    id: humanAckParams.shape.id,
+    version: humanAckParams.shape.version
+      .optional()
+      .describe("Exact version; optional for unsnooze"),
+    until: humanSnoozeParams.shape.until.describe("snooze: epoch ms"),
+    after_seconds: humanSnoozeParams.shape.after_seconds.describe("snooze: duration"),
   })
-  .strict();
+  .strict()
+  .superRefine(({ action, ...input }, ctx) => {
+    const schema = {
+      acknowledge: humanAckParams,
+      snooze: humanSnoozeParams,
+      unsnooze: humanUnsnoozeParams,
+    }[action];
+    checkVariant(schema, input, ctx, action);
+  });
+const proxySession = z
+  .string()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe("Defaults to the calling session; specify for an unbound connection.");
+const proxyVariants = {
+  create: PortForwardInputSchema.extend({ session_id: proxySession }),
+  list: z.strictObject({ session_id: proxySession }),
+  stop: z.strictObject({ id: PortForwardIdSchema, session_id: proxySession }),
+};
+const proxyParams = z
+  .strictObject({
+    action: z.enum(["create", "list", "stop"]),
+    port: PortForwardInputSchema.shape.port.optional().describe("create: dev server port"),
+    mode: PortForwardInputSchema.shape.mode
+      .optional()
+      .describe("create: hostname preserves root routes; path needs the app's base path"),
+    ttl_minutes: PortForwardInputSchema.shape.ttl_minutes
+      .unwrap()
+      .optional()
+      .describe("create: default 60"),
+    id: PortForwardIdSchema.optional().describe("stop: proxy ID"),
+    session_id: proxySession,
+  })
+  .superRefine(({ action, ...input }, ctx) =>
+    checkVariant(proxyVariants[action], input, ctx, action),
+  );
 export type ProjectDefaultPolicy = false | ((input: Readonly<Record<string, unknown>>) => boolean);
 
 export const toolDefinitions = [
@@ -485,72 +654,33 @@ export const toolDefinitions = [
   },
   ...factoryTools,
   {
-    name: "proxy_create",
+    name: "proxy",
     description:
-      "Expose an allowed loopback HTTP dev server through ORC. Specify port, hostname/path routing and TTL in minutes. Hostname mode preserves root routes; path mode requires the app's base path. Only servers on the ORC API host are supported. Returns a private authenticated launch URL; does not start the app.",
-    inputSchema: PortForwardInputSchema.extend({
-      session_id: z
-        .string()
-        .min(1)
-        .max(200)
-        .optional()
-        .describe("Defaults to the calling session; specify for an unbound connection."),
-    }),
-  },
-  {
-    name: "proxy_list",
-    description:
-      "List a session's active dev-port proxies, launch links, expiry and available modes. Defaults to the calling session.",
-    inputSchema: z.object({ session_id: z.string().min(1).max(200).optional() }).strict(),
-  },
-  {
-    name: "proxy_stop",
-    description:
-      "Stop forwarding a dev port and close its active proxy connections. The dev server keeps running. Defaults to the calling session.",
-    inputSchema: z
-      .object({ id: PortForwardIdSchema, session_id: z.string().min(1).max(200).optional() })
-      .strict(),
+      "Create, list or stop a proxy that exposes a dev server through ORC. create forwards an allowed loopback HTTP port and returns a private authenticated launch URL; it does not start the app, and only servers on the ORC API host are supported. list shows a session's active proxies, launch links, expiry and available modes. stop ends forwarding and closes its connections; the dev server keeps running.",
+    inputSchema: proxyParams,
   },
   {
     name: "command_request",
     description:
-      "Ask the user to run a command in Notifications. Supply a script for the execution host's default shell (same as terminals), host (omit to use the global default execution host; otherwise an SSH alias configured for ORC, not a machine hostname; null for the API host), cwd and argument declarations. Reference each user-filled value as a quoted environment variable: $ORC_INPUT_NAME in bash/zsh, $env:ORC_INPUT_NAME in PowerShell; never ask for secrets in chat. Declare allow_secret_ref:true on an argument to let the user pick a saved project secret (project/<name>) instead of typing; only opted-in arguments resolve references, all others stay literal. References resolve server-side at Run time. The user can edit the script and explicitly Run. This call creates a durable request; poll human_request_get with wait_seconds:30 until answered (pending/running means keep waiting). The command result is returned to this requesting workflow, with supplied values redacted. Acknowledge after consuming it. Cancelled/expired/unavailable never authorize retries.",
+      "Ask the user to run a command in Notifications. Supply a script for the execution host's default shell (same as terminals), host (omit to use the global default execution host; otherwise an SSH alias configured for ORC, not a machine hostname; null for the API host), cwd and argument declarations. Reference each user-filled value as a quoted environment variable: $ORC_INPUT_NAME in bash/zsh, $env:ORC_INPUT_NAME in PowerShell; never ask for secrets in chat. Declare allow_secret_ref:true on an argument to let the user pick a saved project secret (project/<name>) instead of typing; only opted-in arguments resolve references, all others stay literal. References resolve server-side at Run time. The user can edit the script and explicitly Run. This call creates a durable request; poll human_request_get with wait_seconds:30 until answered (pending/running means keep waiting). The command result is returned to this requesting workflow, with supplied values redacted. Acknowledge with human_request_update after consuming it. Cancelled/expired/unavailable never authorize retries.",
     inputSchema: commandCreateParams,
   },
   {
     name: "channel_list",
     description:
-      "Discover configured communication channels, readiness, provider capabilities and native message documentation. Configure connections in Settings > Channels; credentials are never returned.",
-    inputSchema: channelScopeParams,
-  },
-  {
-    name: "channel_targets",
-    description:
-      "List approved channel destinations and aliases such as me, subject to project restrictions.",
-    inputSchema: channelTargetsParams,
+      "Discover configured communication channels, approved destinations and delivery receipts. Without arguments: readiness, provider capabilities and native message documentation. Pass connection to list its approved destinations and aliases such as me, subject to project restrictions. Pass message_id from channel_send to read its delivery receipt: inspect unknown or partial delivery before retrying, never assume exactly-once delivery. Configure connections in Settings > Channels; credentials are never returned.",
+    inputSchema: channelListParams,
   },
   {
     name: "channel_send",
     description:
-      "Send a message through a configured channel. Common Markdown renders automatically. Optional overrides are the provider's native JSON payload: all message options pass through unchanged and explicit fields replace generated fields. ORC owns credentials and destination. Return a delivery receipt; accepted is provider acceptance, not human read. Use an idempotency key for retries. Read orc-platform references/channels.md for examples.",
-    inputSchema: channelSendParams,
-  },
-  {
-    name: "channel_message_get",
-    description:
-      "Inspect a channel delivery receipt. Unknown or partial delivery requires inspection before retrying; never assume exactly-once delivery.",
-    inputSchema: channelReadParams,
-  },
-  {
-    name: "channel_message_update",
-    description:
-      "Edit an accepted channel message using Markdown or native overrides. Keep the same number of provider message chunks.",
-    inputSchema: channelEditParams,
+      "Send a message through a configured channel, or edit an accepted one with message_id (keep the same number of provider message chunks). Common Markdown renders automatically. Optional overrides are the provider's native JSON payload: all message options pass through unchanged and explicit fields replace generated fields. ORC owns credentials and destination. Return a delivery receipt; accepted is provider acceptance, not human read. Use an idempotency key for retries. Read orc-platform references/channels.md for examples.",
+    inputSchema: channelDeliverParams,
   },
   {
     name: "human_request",
     description:
-      "Ask the user for help in Notifications: a question, approval, reviewed command, or multi-field secret request. Use title for a short action name and prompt to explain why it is needed. For kind:secret supply 1-10 fields (key, label, optional description, required, multiline, link, reference_name) and optional save_to_project; never ask for credentials in chat. For kind:command supply the exact host, cwd, native-shell script and command.arguments with name, label, optional description and required. Creation never executes anything or grants OS privileges. Retain the id and poll human_request_get while pending/running, consume only in the requesting workflow, then acknowledge the returned version. Cancelled/expired/unavailable never authorize retries.",
+      "Ask the user for help in Notifications: a question, approval, reviewed command, or multi-field secret request. Use title for a short action name and prompt to explain why it is needed. For kind:secret supply 1-10 fields (key, label, optional description, required, multiline, link, reference_name) and optional save_to_project; never ask for credentials in chat. For kind:command supply the exact host, cwd, native-shell script and command.arguments with name, label, optional description and required. Creation never executes anything or grants OS privileges. Retain the id and poll human_request_get while pending/running, consume only in the requesting workflow, then acknowledge the returned version with human_request_update. Cancelled/expired/unavailable never authorize retries.",
     inputSchema: humanCreateParams,
   },
   {
@@ -560,10 +690,10 @@ export const toolDefinitions = [
     inputSchema: humanGetParams,
   },
   {
-    name: "human_request_acknowledge",
+    name: "human_request_update",
     description:
-      "After consuming the answer in your originating workflow, acknowledge its exact answered version. Cancelled, expired, unavailable, or denied requests never authorize execution. This does not execute anything.",
-    inputSchema: humanAckParams,
+      "Acknowledge, snooze or unsnooze a human request. acknowledge the exact answered version after consuming it in your originating workflow; this executes nothing, and cancelled, expired, unavailable or denied requests never authorize execution. snooze a pending request until a time or for a duration without answering, cancelling or changing its expiry. unsnooze returns it to Needs you now.",
+    inputSchema: humanUpdateParams,
   },
   {
     name: "project_secret_list",
@@ -572,44 +702,10 @@ export const toolDefinitions = [
     inputSchema: scopedProjectParams,
   },
   {
-    name: "human_request_snooze",
-    description:
-      "Snooze a pending human request until a future timestamp (epoch ms via until) or duration (after_seconds) without answering, cancelling or changing its expiry. Only pending requests can be snoozed.",
-    inputSchema: humanSnoozeParams,
-  },
-  {
-    name: "human_request_unsnooze",
-    description: "Wake a snoozed pending human request immediately so it returns to Needs you.",
-    inputSchema: humanUnsnoozeParams,
-  },
-  {
     name: "skill_update",
     description:
-      "Update effective SKILL.md instructions from verified lessons. Read current raw SKILL.md first and pass expected_content. Changes are audited with history; supporting authored files stay intact. Normal skill_read returns the edited version in scope.",
-    inputSchema: skillUpdateParams,
-  },
-  {
-    name: "skill_file_write",
-    description:
-      "Edit or add a supporting text file (script, reference, asset) of a user skill. To edit, read it with skill_read ref first and pass that text as expected_content; pass null to add a new file. Writes the installed file for every scope and is audited; SKILL.md goes through skill_update. Built-in and package skills are read-only.",
-    inputSchema: skillFileWriteParams,
-  },
-  {
-    name: "skill_history",
-    description: "Read instruction change history, including prior raw content for manual revert.",
-    inputSchema: skillHistoryParams,
-  },
-  {
-    name: "skill_revert",
-    description:
-      "Manually revert a skill change. Pin expected_change_id from the current mutation and give a reason.",
-    inputSchema: skillRevertParams,
-  },
-  {
-    name: "digest_complete",
-    description:
-      "Finish an assigned knowledge base digest run after handling its open comments and new input. Pass the assigned token; this records the run and advances what the next run looks at. Never call for unrelated work.",
-    inputSchema: digestCompleteParams,
+      "Update a skill's SKILL.md or supporting files from verified lessons, or revert a change. Changes are audited with history. SKILL.md: read the raw file first and pass content with expected_content; the change stays scoped and supporting files stay intact. Supporting script, reference or asset of a user skill: also pass path; it writes the installed file for every scope, and built-in and package skills are read-only. Revert: pass change_id with expected_change_id, the current change, both from skill_read history: true.",
+    inputSchema: skillChangeParams,
   },
   {
     name: "audit_list",
@@ -797,10 +893,13 @@ export const toolDefinitions = [
   },
   {
     name: "memory_read",
-    description: "Read a memory by name. Counts a read, which ranks the memory higher in lists.",
+    description:
+      "Read a memory by name, or its change history. Counts a read, which ranks the memory higher in lists. " +
+      "history: true returns its changes instead, newest first, with the state before and after each.",
     projectDefault: (input) => !input.global,
     inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
+      history: z.boolean().optional().describe("Return changes instead; not counted as a read"),
     }),
   },
   {
@@ -825,45 +924,36 @@ export const toolDefinitions = [
   {
     name: "memory_update",
     description:
-      "Update a memory's description, content or priority. Only the fields you pass change; " +
-      "priority null clears the score. The previous state stays in memory_history.",
+      "Update a memory's description, content or priority, or revert a change. Only the fields you pass change; " +
+      "priority null clears the score. Pass revert alone to restore the state from before a change " +
+      "(reverting a creation deletes the memory); IDs come from memory_read history: true.",
     projectDefault: (input) => !input.global,
-    inputSchema: memoryScope.safeExtend({
-      name: memoryNameParam,
-      description: z.string().min(1).max(MEMORY_DESCRIPTION_MAX).optional(),
-      content: z.string().min(1).optional(),
-      priority: memoryPriorityParam,
-      reason: z.string().max(2000).optional().describe("Why it changed"),
-    }),
+    inputSchema: memoryScope
+      .safeExtend({
+        name: memoryNameParam,
+        description: z.string().min(1).max(MEMORY_DESCRIPTION_MAX).optional(),
+        content: z.string().min(1).optional(),
+        priority: memoryPriorityParam,
+        reason: z.string().max(2000).optional().describe("Why it changed"),
+        revert: memoryRevert.optional(),
+      })
+      .refine(
+        (input) =>
+          !input.revert ||
+          [input.description, input.content, input.priority, input.reason].every(
+            (value) => value === undefined,
+          ),
+        "Use revert without description, content, priority or reason",
+      ),
   },
   {
     name: "memory_delete",
-    description: "Delete a memory that is wrong or no longer useful. memory_revert can restore it.",
+    description:
+      "Delete a memory that is wrong or no longer useful. memory_update with revert can restore it.",
     projectDefault: (input) => !input.global,
     inputSchema: memoryScope.safeExtend({
       name: memoryNameParam,
       reason: z.string().max(2000).optional(),
-    }),
-  },
-  {
-    name: "memory_history",
-    description: "Changes to a memory, newest first, with the state before and after each change.",
-    projectDefault: (input) => !input.global,
-    inputSchema: memoryScope.safeExtend({
-      name: memoryNameParam,
-    }),
-  },
-  {
-    name: "memory_revert",
-    description:
-      "Restore the state from before a change (reverting a creation deletes the memory). " +
-      "expected_change_id must be the latest change from memory_history.",
-    projectDefault: (input) => !input.global,
-    inputSchema: memoryScope.safeExtend({
-      name: memoryNameParam,
-      change_id: z.string().min(1),
-      expected_change_id: z.string().min(1),
-      reason: z.string().trim().min(1).max(2000),
     }),
   },
   {
@@ -1043,115 +1133,102 @@ export const toolDefinitions = [
   },
   {
     name: "task_create",
-    description: "Create a new task.",
-    inputSchema: z.object({
-      title: z.string(),
-      body: z.string().optional(),
-      project: projectParam,
-      priority: z.enum(["low", "normal", "high", "critical"]).optional().default("normal"),
-      author: z.string().optional().default("agent"),
-      tags: z.array(z.string()).optional(),
-      skill_name: z
-        .string()
-        .optional()
-        .describe("Skill to use for agent execution (e.g. orc-sdlc)"),
-      required_review: z
-        .boolean()
-        .optional()
-        .default(true)
-        .describe("Require human review before done"),
-      agent_backend: AgentBackendSchema.optional().describe(
-        "Agent backend for task execution (e.g. claude, codex, gemini, a2a)",
-      ),
-      agent_model: z
-        .string()
-        .optional()
-        .describe("Model override for the agent (e.g. gpt-5.4, o3-mini)"),
-      max_review_rounds: z
-        .number()
-        .int()
-        .min(1)
-        .optional()
-        .default(3)
-        .describe("Max review iterations before pausing"),
-    }),
+    description:
+      "Create a task with title, or several linked tasks atomically with tasks (PRD-to-task workflows). " +
+      "In a batch each task has a 'ref' (temporary ID like 'T1') used to express dependencies.",
+    inputSchema: z
+      .object({
+        title: z.string().optional().describe("Required unless tasks is passed"),
+        body: z.string().optional(),
+        project: projectParam,
+        priority: z
+          .enum(["low", "normal", "high", "critical"])
+          .optional()
+          .describe("Default normal"),
+        author: z.string().optional().describe("Default agent"),
+        tags: z.array(z.string()).optional(),
+        skill_name: z
+          .string()
+          .optional()
+          .describe("Skill to use for agent execution (e.g. orc-sdlc)"),
+        required_review: z
+          .boolean()
+          .optional()
+          .describe("Require human review before done (default true)"),
+        agent_backend: AgentBackendSchema.optional().describe(
+          "Agent backend for task execution (e.g. claude, codex, gemini, a2a)",
+        ),
+        agent_model: z
+          .string()
+          .optional()
+          .describe("Model override for the agent (e.g. gpt-5.4, o3-mini)"),
+        max_review_rounds: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Max review iterations before pausing (default 3)"),
+        tasks: taskBatchParams.shape.tasks
+          .optional()
+          .describe("Create this batch instead; only project and author apply beside it"),
+      })
+      .superRefine((input, ctx) => {
+        if (input.tasks) checkVariant(taskBatchParams, input, ctx, "Batch");
+        else if (input.title === undefined)
+          ctx.addIssue({ code: "custom", message: "Pass title, or tasks for a batch" });
+      }),
   },
   {
     name: "task_update",
     description:
-      "Update task status, fields or git links, or add a comment. Status transitions are validated; null clears a nullable field.",
-    inputSchema: z.object({
-      project: projectParam,
-      id: z.string(),
-      status: TaskStatusSchema.optional(),
-      title: z.string().min(1).max(500).optional(),
-      body: z.string().optional(),
-      tags: z.array(z.string()).nullable().optional(),
-      due_at: z.string().datetime().nullable().optional(),
-      skill_name: z.string().nullable().optional(),
-      required_review: z.boolean().optional(),
-      max_review_rounds: z.number().int().min(1).optional(),
-      git_branch: z.string().min(1).max(1024).nullable().optional(),
-      github_issue: z
-        .string()
-        .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/)
-        .nullable()
-        .optional(),
-      github_pr: z
-        .string()
-        .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/)
-        .nullable()
-        .optional()
-        .describe("Pull request URL, e.g. https://github.com/owner/repo/pull/12"),
-      priority: z.enum(["low", "normal", "high", "critical"]).optional(),
-      comment: z.string().optional().describe("Add a comment to the task"),
-      progress: z
-        .number()
-        .int()
-        .min(0)
-        .max(100)
-        .optional()
-        .describe("Observed task progress, from 0 to 100"),
-      agent_backend: AgentBackendSchema.optional().describe(
-        "Agent backend for task execution (e.g. claude, acpx, a2a, gemini)",
+      "Update task status, fields or git links, add a comment, or link tasks and pads. Status transitions are validated; null clears a nullable field. Pass link alone to list, add or remove links to another task (blocks, blocked_by, relates_to, duplicates, clones, subtask_of, parent_of) or to attach or detach a pad with target:{kind:'pad',id}. Blocker links gate when a task may start.",
+    inputSchema: z
+      .object({
+        project: projectParam,
+        id: z.string(),
+        status: TaskStatusSchema.optional(),
+        title: z.string().min(1).max(500).optional(),
+        body: z.string().optional(),
+        tags: z.array(z.string()).nullable().optional(),
+        due_at: z.string().datetime().nullable().optional(),
+        skill_name: z.string().nullable().optional(),
+        required_review: z.boolean().optional(),
+        max_review_rounds: z.number().int().min(1).optional(),
+        git_branch: z.string().min(1).max(1024).nullable().optional(),
+        github_issue: z
+          .string()
+          .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/)
+          .nullable()
+          .optional(),
+        github_pr: z
+          .string()
+          .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/)
+          .nullable()
+          .optional()
+          .describe("Pull request URL, e.g. https://github.com/owner/repo/pull/12"),
+        priority: z.enum(["low", "normal", "high", "critical"]).optional(),
+        comment: z.string().optional().describe("Add a comment to the task"),
+        progress: z
+          .number()
+          .int()
+          .min(0)
+          .max(100)
+          .optional()
+          .describe("Observed task progress, from 0 to 100"),
+        agent_backend: AgentBackendSchema.optional().describe(
+          "Agent backend for task execution (e.g. claude, acpx, a2a, gemini)",
+        ),
+        agent_model: z
+          .string()
+          .optional()
+          .describe("Model override for the agent (e.g. gpt-5.4, o3-mini)"),
+        link: taskLinkParams.optional(),
+      })
+      .refine(
+        ({ id: _id, project: _project, link, ...fields }) =>
+          !link || Object.values(fields).every((value) => value === undefined),
+        "Use link without other changes",
       ),
-      agent_model: z
-        .string()
-        .optional()
-        .describe("Model override for the agent (e.g. gpt-5.4, o3-mini)"),
-    }),
-  },
-  {
-    name: "task_batch_create",
-    description:
-      "Create multiple tasks with dependency links atomically. Use for PRD-to-task workflows. " +
-      "Each task has a 'ref' (temporary ID like 'T1') used to express dependencies between tasks in the batch.",
-    inputSchema: z.object({
-      tasks: z
-        .array(
-          z.object({
-            ref: z.string().describe("Temporary reference ID, e.g. 'T1'"),
-            title: z.string(),
-            body: z.string().optional(),
-            priority: z.enum(["low", "normal", "high", "critical"]).optional().default("normal"),
-            tags: z.array(z.string()).optional(),
-            skill_name: z.string().optional().describe("Skill for agent execution"),
-            required_review: z.boolean().optional().default(true),
-            agent_backend: AgentBackendSchema.optional(),
-            agent_model: z.string().optional().describe("Model override for the agent"),
-            max_review_rounds: z.number().int().min(1).optional().default(3),
-            depends_on: z
-              .array(z.string())
-              .optional()
-              .describe("Refs of tasks that block this one"),
-            subtask_of: z.string().optional().describe("Ref of parent task"),
-          }),
-        )
-        .min(1)
-        .max(100),
-      project: projectParam,
-      author: z.string().optional().default("agent"),
-    }),
   },
   {
     name: "search",
@@ -1169,15 +1246,6 @@ export const toolDefinitions = [
   },
   ...kbToolDefinitions,
   {
-    name: "job_list",
-    description:
-      "List jobs with system flag, enabled state, trigger, run count and id. System jobs can be disabled but cannot be deleted.",
-    inputSchema: z.object({
-      limit: z.number().int().optional().default(20),
-      project: projectParam,
-    }),
-  },
-  {
     name: "job_run",
     description: "Trigger a job by name.",
     inputSchema: z.object({
@@ -1186,24 +1254,26 @@ export const toolDefinitions = [
     }),
   },
   {
-    name: "job_create",
+    name: "job_save",
     description:
-      "Create a job for an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. For learning, pass the project, cron_expr, enabled and pinned action.learning for inline Assistant approval. Returns the job with next_run_at.",
-    inputSchema: JobCreateFieldsSchema.omit({ project_id: true }).extend({ project: projectParam }),
-  },
-  {
-    name: "job_update",
-    description:
-      "Change a job addressed by id or name within the project: schedule, enabled, prompt/action, settings. For learning approval include the complete action, enabled and cron_expr. Only the fields given change. Returns the job with next_run_at.",
-    inputSchema: JobUpdateFieldsSchema.omit({ project_id: true }).extend({
-      project: projectParam,
-      job: z.string().min(1).describe("Job id or name"),
-    }),
+      "Create a job, or change an existing one by passing job. Create: an agent prompt (action.type agent with agent/model/profile/permissions), saved project flow (type flow with flow_id), shell command or task; name and trigger_type are required. Choose cron, manual, file watch or webhook. The task trigger selects one saved flow for automatic project pickup. Update: only the fields given change. For learning, pass the project, cron_expr, enabled and complete pinned action.learning for inline Assistant approval. Returns the job with next_run_at.",
+    inputSchema: JobUpdateFieldsSchema.omit({ project_id: true })
+      .extend({
+        project: projectParam,
+        job: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Id or name of the job to change; omit to create a new job"),
+      })
+      .superRefine((input, ctx) => {
+        if (input.job === undefined) checkVariant(jobCreateParams, input, ctx, "Create");
+      }),
   },
   {
     name: "job_delete",
     description:
-      "Delete a user job by id or name within the project, including run history. For system jobs use job_update with enabled: false.",
+      "Delete a user job by id or name within the project, including run history. For system jobs use job_save with enabled: false.",
     inputSchema: z.object({
       project: projectParam,
       job: z.string().min(1).describe("Job id or name"),
@@ -1212,37 +1282,22 @@ export const toolDefinitions = [
   {
     name: "job_status",
     description:
-      "Get run status + exit code + error for a specific run ID; pass logs:true to include output lines.",
-    inputSchema: z.object({
-      project: projectParam,
-      run_id: z.string(),
-      logs: z.boolean().optional().default(false),
-      stream: z.enum(["stdout", "stderr"]).optional(),
-      log_limit: z.number().int().min(1).max(2000).optional().default(200),
-    }),
-  },
-  {
-    name: "task_link",
-    description:
-      "List, add or remove links between existing tasks (blocks, blocked_by, relates_to, duplicates, clones, subtask_of, parent_of). Blocker links gate when a task may start. To attach or detach a same-project pad pass target:{kind:'pad',id} with add or remove.",
+      "List jobs, or read one run's status and logs with run_id. Jobs show system flag, enabled state, trigger, run count and id; system jobs can be disabled but cannot be deleted. A run shows status, exit code and error; add logs:true to include output lines.",
     inputSchema: z
       .object({
         project: projectParam,
-        id: z.string().describe("Task ID"),
-        action: z.enum(["list", "add", "remove"]).default("list"),
-        to_task_id: z.string().optional().describe("Target task for add"),
-        link_type: TaskLinkTypeSchema.optional().describe("Link type for add"),
-        link_id: z.string().optional().describe("Link ID for remove"),
-        target: AttachmentTargetSchema.optional(),
+        limit: z.number().int().optional().describe("Max jobs to list (default 20)"),
+        run_id: z.string().optional(),
+        logs: z.boolean().optional().describe("With run_id"),
+        stream: z.enum(["stdout", "stderr"]).optional().describe("With logs"),
+        log_limit: z.number().int().min(1).max(2000).optional().describe("With logs (default 200)"),
       })
       .refine(
-        (v) =>
-          !v.target ||
-          (v.action !== "list" &&
-            v.to_task_id === undefined &&
-            v.link_type === undefined &&
-            v.link_id === undefined),
-        "Use target alone with add or remove",
+        (input) =>
+          input.run_id === undefined
+            ? [input.logs, input.stream, input.log_limit].every((value) => value === undefined)
+            : input.limit === undefined,
+        "Use limit to list jobs, or run_id with logs, stream and log_limit for one run",
       ),
   },
   {
@@ -1368,23 +1423,29 @@ export const toolDefinitions = [
   {
     name: "skill_read",
     description:
-      "Read a skill by name. Returns SKILL.md instructions and an inventory of supporting files. " +
-      "Pass ref with a skill-relative path to load supporting files. For scripts/assets use download:true with ref to get a signed ten-minute URL and SHA-256 instead of reconstructing file content. Downloading never executes scripts.",
-    inputSchema: z.object({
-      name: z.string().describe("Skill name"),
-      project: projectParam,
-      scope: z.literal("global").optional(),
-      download: z
-        .boolean()
-        .optional()
-        .describe("With ref, return a signed download URL instead of file content"),
-      ref: z
-        .string()
-        .optional()
-        .describe(
-          "Skill-relative file path, e.g. scripts/check.py or references/guide.md. Bare filenames read references/; SKILL.md reads the raw root SKILL.md.",
-        ),
-    }),
+      "Read a skill by name, its supporting files or its change history. Returns SKILL.md instructions and an inventory of supporting files. " +
+      "Pass ref with a skill-relative path to load supporting files. For scripts/assets use download:true with ref to get a signed ten-minute URL and SHA-256 instead of reconstructing file content. Downloading never executes scripts. history: true returns its changes instead, newest first, for skill_update to revert.",
+    inputSchema: z
+      .object({
+        name: z.string().describe("Skill name"),
+        history: z.boolean().optional().describe("Return changes; use without ref or download"),
+        project: projectParam,
+        scope: z.literal("global").optional(),
+        download: z
+          .boolean()
+          .optional()
+          .describe("With ref, return a signed download URL instead of file content"),
+        ref: z
+          .string()
+          .optional()
+          .describe(
+            "Skill-relative file path, e.g. scripts/check.py or references/guide.md. Bare filenames read references/; SKILL.md reads the raw root SKILL.md.",
+          ),
+      })
+      .refine(
+        (input) => !input.history || (input.ref === undefined && !input.download),
+        "Use history without ref or download",
+      ),
   },
   {
     name: "skill_create",
@@ -1410,30 +1471,35 @@ export const toolDefinitions = [
   {
     name: "agent_list",
     description:
-      "List persistent agent addresses for session_send and APM profiles for session_start with inventory_agent. Profiles are role definitions, not execution harnesses; session_start's agent parameter lists the harness ids. Includes malformed definitions with validation errors.",
-    inputSchema: z.object({}),
+      "List persistent agent addresses for session_send, APM profiles for session_start with inventory_agent, or shared packages. Profiles are role definitions, not execution harnesses; session_start's agent parameter lists the harness ids. Includes malformed definitions with validation errors. packages: true lists shared OpenAPM and Agent Plugins packages instead.",
+    inputSchema: z.object({
+      packages: z.boolean().optional().describe("List packages instead of agents"),
+    }),
   },
   {
     name: "agent_read",
     description:
-      "Read a shared APM agent profile: original YAML/Markdown, role, model, tools and handoffs. A profile is separate from its execution backend.",
-    inputSchema: z.object({
-      id: z.string().describe("Agent ID from agent_list, including package prefix when present"),
-    }),
-  },
-  {
-    name: "agent_create",
-    description:
-      "Create a shared, validated APM .agent.md definition available to every connected coding agent.",
-    inputSchema: z.object({
-      id: z.string(),
-      content: z.string().describe("Original .agent.md including YAML frontmatter"),
-    }),
+      "Read a shared APM agent profile by id, or a shared package's manifest and files. Profile: original YAML/Markdown, role, model, tools and handoffs (separate from its execution backend). Package: pass package for its original manifest, file inventory and revision; add ref for one package-relative resource. Binary resources return base64.",
+    inputSchema: z
+      .object({
+        id: z
+          .string()
+          .optional()
+          .describe("Agent ID from agent_list, including package prefix when present"),
+        package: z.string().optional().describe("Package name from agent_list packages: true"),
+        ref: z.string().optional().describe("With package, a package-relative file"),
+      })
+      .refine(
+        (input) =>
+          (input.id === undefined) !== (input.package === undefined) &&
+          (input.ref === undefined || input.package !== undefined),
+        "Pass id for an agent, or package with optional ref",
+      ),
   },
   {
     name: "agent_update",
     description:
-      "Replace an agent definition. Read it with agent_read first and pass its raw and path; a changed agent is rejected.",
+      "Create or replace a shared, validated APM .agent.md definition available to every connected coding agent. To replace one, read it with agent_read first and pass its raw and path; a changed agent is rejected. Without them it creates, and fails if the agent exists.",
     inputSchema: z
       .object({
         id: z.string().min(1).max(1024),
@@ -1441,86 +1507,80 @@ export const toolDefinitions = [
           .string()
           .min(1)
           .max(8 * 1024 * 1024)
-          .describe("Complete new .agent.md"),
-        expected_raw: z.string().max(8 * 1024 * 1024),
-        expected_path: z.string().min(1).max(4096),
+          .describe("Complete .agent.md including YAML frontmatter"),
+        expected_raw: z
+          .string()
+          .max(8 * 1024 * 1024)
+          .optional()
+          .describe("raw from agent_read; required to replace"),
+        expected_path: z
+          .string()
+          .min(1)
+          .max(4096)
+          .optional()
+          .describe("path from agent_read; required to replace"),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (input) => (input.expected_raw === undefined) === (input.expected_path === undefined),
+        "Pass expected_raw and expected_path together to replace, or neither to create",
+      ),
   },
   {
     name: "agent_delete",
     description:
-      "Delete an agent definition (package resources are kept). Pass the raw content from agent_read to confirm the version being deleted.",
+      "Delete an agent definition (package resources are kept) with id and the raw content from agent_read, or remove a package from the shared catalog (archived; installed project copies are kept) with package and the revision from agent_read.",
     inputSchema: z
-      .object({ id: z.string().min(1).max(1024), expected_raw: z.string().max(8 * 1024 * 1024) })
-      .strict(),
-  },
-  {
-    name: "agent_package_list",
-    description: "List shared OpenAPM and Agent Plugins packages and their source formats.",
-    inputSchema: z.object({}),
-  },
-  {
-    name: "agent_package_read",
-    description:
-      "Read the original package manifest and file inventory, or one package-relative resource with ref. Binary resources return base64.",
-    inputSchema: z.object({ name: z.string(), ref: z.string().optional() }),
-  },
-  {
-    name: "agent_package_import",
-    description:
-      "Import an intact OpenAPM or portable Agent Plugins package. Preserves original manifests, resources and relative links. OpenAPM primitives are validated; portable plugin skill failures are isolated during discovery. Does not execute scripts or resolve dependencies.",
-    inputSchema: z.object({
-      name: z.string(),
-      content: z.string().describe("Original apm.yml or plugin.json"),
-      format: z.enum(["apm", "agent-plugin"]).optional(),
-      files: z
-        .array(
-          z.object({
-            path: z.string(),
-            content: z.string(),
-            encoding: z.enum(["utf8", "base64"]).optional(),
-          }),
-        )
-        .max(512),
-    }),
+      .object({
+        id: z.string().min(1).max(1024).optional(),
+        expected_raw: z
+          .string()
+          .max(8 * 1024 * 1024)
+          .optional()
+          .describe("Required with id"),
+        package: z.string().min(1).max(200).optional(),
+        expected_revision: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional()
+          .describe("Required with package"),
+      })
+      .strict()
+      .refine((input) => {
+        const agent = input.id !== undefined && input.expected_raw !== undefined;
+        const pkg = input.package !== undefined && input.expected_revision !== undefined;
+        return agent !== pkg && Object.values(input).filter((v) => v !== undefined).length === 2;
+      }, "Pass id with expected_raw, or package with expected_revision"),
   },
   {
     name: "agent_package_update",
     description:
-      "Replace a package's manifest and complete file set (add, edit or drop files). Read it with agent_package_read first and pass its revision; the previous version is archived.",
+      "Import an OpenAPM or portable Agent Plugins package, or replace an existing one's manifest and complete file set (add, edit or drop files). To replace, read it with agent_read package first and pass its revision; the previous version is archived. Without expected_revision it imports, and fails if the package exists. Preserves original manifests, resources and relative links; does not execute scripts or resolve dependencies.",
     inputSchema: z
       .object({
-        name: z.string().min(1).max(200),
-        content: z
-          .string()
-          .min(1)
-          .max(8 * 1024 * 1024)
-          .describe("Complete apm.yml or plugin.json"),
+        name: z.string(),
+        content: z.string().describe("Complete apm.yml or plugin.json"),
+        format: z.enum(["apm", "agent-plugin"]).optional().describe("Import only"),
         files: z
           .array(
             z.object({
-              path: z.string().min(1).max(1024),
-              content: z.string().max(12 * 1024 * 1024),
+              path: z.string(),
+              content: z.string(),
               encoding: z.enum(["utf8", "base64"]).optional(),
             }),
           )
           .max(512)
           .describe("Every file the package keeps; omitted files are removed"),
-        expected_revision: z.string().regex(/^[a-f0-9]{64}$/),
+        expected_revision: z
+          .string()
+          .optional()
+          .describe("revision from agent_read; required to replace"),
       })
-      .strict(),
-  },
-  {
-    name: "agent_package_delete",
-    description:
-      "Remove a package from the shared catalog (archived; installed project copies are kept). Pass the revision from agent_package_read.",
-    inputSchema: z
-      .object({
-        name: z.string().min(1).max(200),
-        expected_revision: z.string().regex(/^[a-f0-9]{64}$/),
-      })
-      .strict(),
+      .strict()
+      .superRefine((input, ctx) => {
+        if (input.expected_revision !== undefined)
+          checkVariant(agentPackageReplaceParams, input, ctx, "Replace");
+      }),
   },
   {
     name: "flow_report",
@@ -1567,15 +1627,6 @@ export const toolDefinitions = [
             message: "Provide a task or saved flow execution IDs. Evidence requires a saved flow.",
           });
       }),
-  },
-  {
-    name: "flow_status",
-    description:
-      "Inspect task flow status and reviewer recordings — use tool_execute with nodes[].gateway_session_id for read-only links like [Review 1](/chat?sessionView=<id>). " +
-      "Match each visit and retry. Omit links for missing IDs. Includes active nodes, outcomes, visit counts and halt reason.",
-    inputSchema: z.object({
-      task: z.string().describe("Task ID"),
-    }),
   },
   {
     name: "monitor_create",
@@ -1671,17 +1722,6 @@ export const toolDefinitions = [
     inputSchema: z.object({
       id: z.string().describe("Goal ID"),
       decision: StandingDecisionSchema.optional(),
-    }),
-  },
-  {
-    name: "flow_list",
-    description:
-      "List available flow graphs (built-in + user). A flow defines the nodes, conditional edges and loops " +
-      "a task runs through. Use flow_read for file definitions. Select source=template for bundled saved-flow starters to clone with flow_preview.",
-    inputSchema: z.object({
-      q: z.string().optional().describe("Keyword search on name and description"),
-      source: z.enum(["builtin", "user", "project", "template"]).optional(),
-      project: z.string().optional().describe("Project whose folder's .orc/flows to include"),
     }),
   },
   {
@@ -1962,12 +2002,7 @@ async function findJob(job: string, project: string | undefined, access: AgentPr
   return row;
 }
 
-async function reviewLearningJob(
-  name: "job_create" | "job_update",
-  args: unknown,
-  options: ToolOptions,
-  level: number,
-) {
+async function reviewLearningJob(args: { job?: unknown }, options: ToolOptions, level: number) {
   const schedule = {
     settings: JobSettingsSchema.pick({ timezone: true }).strict().optional(),
     project: z.string().min(1),
@@ -1976,7 +2011,7 @@ async function reviewLearningJob(
     enabled: z.boolean(),
   };
   const parsed =
-    name === "job_update"
+    args.job !== undefined
       ? JobUpdateFieldsSchema.pick({ action: true, name: true, description: true })
           .extend({
             ...schedule,
@@ -2034,7 +2069,7 @@ async function reviewLearningJob(
       Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
   await approveAssistantFlow(
-    name,
+    "job_save",
     session,
     level,
     `/factory/flows/${encodeURIComponent(action.flow_id)}`,
@@ -2299,7 +2334,8 @@ async function runTool(
       await orcApi("POST", `/monitors/${monitorTarget.parse(args).id}/stop`, { headers }),
     );
   }
-  if (name === "job_create" || name === "job_update") {
+  if (name === "job_save") {
+    if (inputArgs?.job === undefined) args = jobCreateParams.parse(args);
     const agent = (args as { action?: { type?: string; agent?: unknown } }).action?.agent;
     const agents = [
       ...CODING_AGENT_IDS,
@@ -2315,22 +2351,16 @@ async function runTool(
     const reason = privilegedJob(args as Record<string, unknown>, caller.level);
     const candidate = inputArgs?.action as { type?: string; learning?: unknown } | undefined;
     if (reason && candidate?.type === "flow" && candidate.learning)
-      return jobResult(await reviewLearningJob(name, args, options, caller.level), setData);
+      return jobResult(await reviewLearningJob(inputArgs ?? {}, options, caller.level), setData);
     if (reason)
       throw new ValidationError(
         `This session runs in ${caller.mode}, so it cannot create or change a job that ${reason}. Raise the session's permission mode, or set it on the Jobs page.`,
       );
   }
-  if (name === "proxy_create" || name === "proxy_list" || name === "proxy_stop") {
+  if (name === "proxy") {
     if (options.projectScopes && options.projectScopes.length === 0)
       throw new ForbiddenError("No projects are selected in this MCP connection");
-    const input = registered?.inputSchema.parse(args) as {
-      session_id?: string;
-      id?: string;
-      port?: number;
-      mode?: "hostname" | "path";
-      ttl_minutes?: number;
-    };
+    const input = proxyParams.parse(args);
     const session =
       input.session_id ?? (options.coordinatorSessionId ? undefined : options.agentSessionId);
     if (!session) throw new ValidationError("Specify session_id for this proxy operation");
@@ -2339,11 +2369,11 @@ async function runTool(
       : "";
     const path = `/sessions/${encodeURIComponent(session)}/port-forwards`;
     const data =
-      name === "proxy_create"
+      input.action === "create"
         ? await orcApi("POST", `${path}${query}`, {
-            body: { port: input.port, mode: input.mode, ttl_minutes: input.ttl_minutes },
+            body: { port: input.port, mode: input.mode, ttl_minutes: input.ttl_minutes ?? 60 },
           })
-        : name === "proxy_stop"
+        : input.action === "stop"
           ? await orcApi("DELETE", `${path}/${encodeURIComponent(input.id ?? "")}${query}`)
           : await orcApi("GET", `${path}${query}`);
     const output = data ?? { stopped: true };
@@ -2356,49 +2386,35 @@ async function runTool(
     return executePreviewTool(name, args, options.previewScope);
   }
   if (name.startsWith("channel_")) {
-    const schema =
-      name === "channel_list"
-        ? channelScopeParams
-        : name === "channel_targets"
-          ? channelTargetsParams
-          : name === "channel_send"
-            ? channelSendParams
-            : name === "channel_message_get"
-              ? channelReadParams
-              : channelEditParams;
+    const schema = name === "channel_list" ? channelListParams : channelDeliverParams;
     const parsed = schema.parse(args);
     const scope = parsed.project
       ? resolveProjectId(parsed.project)?.id
       : (parsed.project_id ?? options.projectScopes?.[0]?.id ?? resolveProjectId()?.id ?? null);
     const query = scope ? `?project_id=${encodeURIComponent(scope)}` : "";
     if (name === "channel_list") {
+      const { connection, message_id } = channelListParams.parse(args);
+      if (message_id !== undefined)
+        return JSON.stringify(
+          await orcApi("GET", `/channels/messages/${encodeURIComponent(message_id)}${query}`),
+        );
+      if (connection !== undefined)
+        return JSON.stringify(
+          await orcApi("GET", `/channels/${encodeURIComponent(connection)}/targets${query}`),
+        );
       const [connections, providers] = await Promise.all([
         orcApi("GET", `/channels${query}`),
         orcApi("GET", "/channels/providers"),
       ]);
       return JSON.stringify({ connections, providers });
     }
-    if (name === "channel_targets") {
-      const input = channelTargetsParams.parse(args);
-      return JSON.stringify(
-        await orcApi("GET", `/channels/${encodeURIComponent(input.connection)}/targets${query}`),
-      );
-    }
-    if (name === "channel_send") {
-      const { project: _project, ...input } = channelSendParams.parse(args);
-      return JSON.stringify(
-        await orcApi("POST", "/channels/messages", { body: { ...input, project_id: scope } }),
-      );
-    }
-    const input =
-      name === "channel_message_get"
-        ? channelReadParams.parse(args)
-        : channelEditParams.parse(args);
-    const path = `/channels/messages/${encodeURIComponent(input.id)}`;
-    if (name === "channel_message_get")
-      return JSON.stringify(await orcApi("GET", `${path}${query}`));
-    const { id: _id, project: _project, ...body } = channelEditParams.parse(args);
-    return JSON.stringify(await orcApi("PATCH", path, { body: { ...body, project_id: scope } }));
+    const { project: _project, message_id, ...input } = channelDeliverParams.parse(args);
+    const body = { ...input, project_id: scope };
+    return JSON.stringify(
+      message_id === undefined
+        ? await orcApi("POST", "/channels/messages", { body })
+        : await orcApi("PATCH", `/channels/messages/${encodeURIComponent(message_id)}`, { body }),
+    );
   }
   if (name === "human_request" || name === "command_request") {
     const { project, ...input } =
@@ -2414,9 +2430,8 @@ async function runTool(
       await orcApi("POST", "/human-requests", { body: { ...input, project_id: scope } }),
     );
   }
-  if (name === "human_request_get" || name === "human_request_acknowledge") {
-    const input =
-      name === "human_request_get" ? humanGetParams.parse(args) : humanAckParams.parse(args);
+  if (name === "human_request_get") {
+    const input = humanGetParams.parse(args);
     const path = `/human-requests/${encodeURIComponent(input.id)}`;
     const read = async () => {
       const request = HumanRequestSchema.parse(await orcApi("GET", path));
@@ -2425,10 +2440,6 @@ async function runTool(
       return request;
     };
     let request = await read();
-    if ("version" in input)
-      return JSON.stringify(
-        await orcApi("POST", `${path}/acknowledge`, { body: { version: input.version } }),
-      );
     const deadline = Date.now() + input.wait_seconds * 1000;
     while (["pending", "running"].includes(request.status) && Date.now() < deadline) {
       await Bun.sleep(Math.min(500, deadline - Date.now()));
@@ -2482,30 +2493,27 @@ async function runTool(
     if (!scope) throw new ValidationError("Select a project to list its secrets");
     return JSON.stringify(await orcApi("GET", `/projects/${encodeURIComponent(scope)}/secrets`));
   }
-  if (name === "human_request_snooze" || name === "human_request_unsnooze") {
-    const input =
-      name === "human_request_snooze"
-        ? humanSnoozeParams.parse(args)
-        : humanUnsnoozeParams.parse(args);
-    const path = `/human-requests/${encodeURIComponent(input.id)}`;
-    const existing = HumanRequestSchema.parse(await orcApi("GET", `${path}/view`));
+  if (name === "human_request_update") {
+    const { action, id, version, until, after_seconds } = humanUpdateParams.parse(args);
+    const path = `/human-requests/${encodeURIComponent(id)}`;
+    const existing = HumanRequestSchema.parse(
+      await orcApi("GET", action === "acknowledge" ? path : `${path}/view`),
+    );
     if (!callerOwns(options.agentSessionId, existing.input.origin.session_id))
       throw new ValidationError("Human request belongs to another agent session");
-    if (name === "human_request_snooze") {
-      const snoozeInput = input as z.infer<typeof humanSnoozeParams>;
+    if (action === "acknowledge")
+      return JSON.stringify(await orcApi("POST", `${path}/acknowledge`, { body: { version } }));
+    if (action === "snooze")
       return JSON.stringify(
         await orcApi("POST", `${path}/snooze`, {
           body: {
-            version: snoozeInput.version,
-            ...(snoozeInput.until !== undefined ? { until: snoozeInput.until } : {}),
-            ...(snoozeInput.after_seconds !== undefined
-              ? { after_seconds: snoozeInput.after_seconds }
-              : {}),
+            version,
+            ...(until !== undefined ? { until } : {}),
+            ...(after_seconds !== undefined ? { after_seconds } : {}),
           },
         }),
       );
-    }
-    const query = input.version !== undefined ? `?version=${input.version}` : "";
+    const query = version !== undefined ? `?version=${version}` : "";
     return JSON.stringify(await orcApi("DELETE", `${path}/snooze${query}`));
   }
   if (name === "session_sync") {
@@ -2622,6 +2630,7 @@ async function runTool(
   }
   if (isKbTool(name)) {
     const input = args as Record<string, unknown>;
+    if (name === "kb_digest" && input.action === "complete") return completeKbDigest(input);
     const project = typeof input.project === "string" ? input.project : undefined;
     const projectId = home?.id ?? resolveProjectId(project)?.id ?? null;
     const access = bound ? new AgentProjectAccess(getSqlite(), bound) : undefined;
@@ -3056,27 +3065,283 @@ async function runTool(
     if (!canAccessTask(id)) throw new ForbiddenError("Private agent project.");
   };
 
+  async function createTaskBatch(): Promise<string> {
+    const {
+      tasks: items,
+      project,
+      author,
+    } = args as {
+      tasks: {
+        ref: string;
+        title: string;
+        body?: string;
+        priority?: string;
+        tags?: string[];
+        skill_name?: string;
+        required_review?: boolean;
+        agent_backend?: string;
+        agent_model?: string;
+        max_review_rounds?: number;
+        depends_on?: string[];
+        subtask_of?: string;
+      }[];
+      project?: string;
+      author?: string;
+    };
+    const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
+    projectAccess().require(resolved?.id);
+    const now = new Date();
+    const mapping: Record<string, string> = {};
+
+    const sqlite = getSqlite();
+    // Atomic batch: all tasks + their dependency links commit together or not
+    // at all. bun:sqlite transactions are synchronous, so drizzle inserts run
+    // via .run() (sync) on the same underlying connection inside the txn.
+    const runBatch = sqlite.transaction(() => {
+      for (const item of items) {
+        const id = ulid();
+        mapping[item.ref] = id;
+        withTaskAudit(sqlite, [id], () => {
+          db.insert(tasks)
+            .values({
+              id,
+              title: item.title,
+              body: item.body,
+              project_id: resolved?.id,
+              priority: (item.priority ?? "normal") as "low" | "normal" | "high" | "critical",
+              author: author ?? "agent",
+              origin_session_id: options.agentSessionId ?? null,
+              status: "todo",
+              tags: item.tags,
+              skill_name: item.skill_name,
+              required_review: item.required_review ?? true,
+              agent_backend: item.agent_backend as string | undefined,
+              agent_model: item.agent_model,
+              max_review_rounds: item.max_review_rounds ?? 3,
+              created_at: now,
+              updated_at: now,
+            })
+            .run();
+        });
+      }
+
+      for (const item of items) {
+        const taskId = mapping[item.ref] as string;
+        if (item.depends_on) {
+          for (const dep of item.depends_on) {
+            const blockerId = mapping[dep];
+            if (!blockerId) continue;
+            sqlite
+              .query(
+                "INSERT INTO task_links (id, from_task_id, to_task_id, link_type, created_at) VALUES (?, ?, ?, 'blocks', unixepoch())",
+              )
+              .run(ulid(), blockerId, taskId);
+          }
+        }
+        if (item.subtask_of) {
+          const parentId = mapping[item.subtask_of];
+          if (parentId) {
+            sqlite
+              .query(
+                "INSERT INTO task_links (id, from_task_id, to_task_id, link_type, created_at) VALUES (?, ?, ?, 'subtask_of', unixepoch())",
+              )
+              .run(ulid(), taskId, parentId);
+            sqlite
+              .query(
+                "INSERT INTO task_links (id, from_task_id, to_task_id, link_type, created_at) VALUES (?, ?, ?, 'parent_of', unixepoch())",
+              )
+              .run(ulid(), parentId, taskId);
+          }
+        }
+      }
+    });
+    runBatch();
+
+    const lines = items.map((item) => `  ${item.ref} → ${mapping[item.ref]} - ${item.title}`);
+    import("@orcai/runner/flow-pickup")
+      .then((m) => m.triggerTaskCheck())
+      .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
+    return `Created ${items.length} tasks:\n${lines.join("\n")}`;
+  }
+
+  async function changeTaskLink(): Promise<string> {
+    const { id, link: change } = args as { id: string; link: z.infer<typeof taskLinkParams> };
+    const { action, to_task_id, link_type, link_id, target } = change;
+    if (target && (action === "add" || action === "remove")) {
+      changeAttachment(getSqlite(db), id, target, action, projectAccess());
+      return `${action === "add" ? "Attached" : "Detached"} pad ${target.id} ${action === "add" ? "to" : "from"} task ${id}`;
+    }
+    if (action === "add" || action === "remove") {
+      const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
+      if (!task) throw new NotFoundError("Task", id);
+      projectAccess().require(task.project_id);
+    }
+    if (action === "add") {
+      if (!to_task_id || !link_type)
+        throw new ValidationError("Adding a link requires to_task_id and link_type");
+      if (to_task_id === id) throw new ValidationError("Cannot link a task to itself");
+      const target = await db.query.tasks.findFirst({ where: eq(tasks.id, to_task_id) });
+      if (!target) throw new NotFoundError("Task", to_task_id);
+      projectAccess().require(target.project_id);
+      const existing = await db.query.task_links.findFirst({
+        where: and(eq(task_links.from_task_id, id), eq(task_links.to_task_id, to_task_id)),
+      });
+      if (existing) throw new ValidationError("Link already exists between these tasks");
+      const linkId = ulid();
+      await db.insert(task_links).values({
+        id: linkId,
+        from_task_id: id,
+        to_task_id,
+        link_type,
+        created_at: new Date(),
+      });
+      import("@orcai/runner/flow-pickup")
+        .then((m) => m.triggerTaskCheck())
+        .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
+      return `Linked ${id} ${link_type} ${to_task_id} [link: ${linkId}]`;
+    }
+    if (action === "remove") {
+      if (!link_id) throw new ValidationError("Removing a link requires link_id");
+      const link = await db.query.task_links.findFirst({ where: eq(task_links.id, link_id) });
+      if (!link || (link.from_task_id !== id && link.to_task_id !== id))
+        throw new NotFoundError("TaskLink", link_id);
+      requireTask(link.from_task_id === id ? link.to_task_id : link.from_task_id);
+      await db.delete(task_links).where(eq(task_links.id, link_id));
+      import("@orcai/runner/flow-pickup")
+        .then((m) => m.triggerTaskCheck())
+        .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
+      return `Removed link ${link_id}`;
+    }
+    const {
+      links: rows,
+      watched_task: watched,
+      attachments: pads,
+    } = taskReferences(db, id, projectAccess());
+    const lines = rows.map(
+      (l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`,
+    );
+    if (watched?.kind === "task") lines.push(`Watched task: ${watched.id}`);
+    for (const pad of pads) lines.push(`[pad: ${pad.id}] ${JSON.stringify(pad.label)}`);
+    return lines.join("\n") || `No links for task ${id}.`;
+  }
+
+  async function listJobs(): Promise<string> {
+    const { limit, project } = args as { limit?: number; project?: string };
+    const projectIds = selectedProjectIds(project, options);
+    if (project) projectAccess().require(projectIds?.[0]);
+    const rows = await db.query.jobs.findMany({
+      where: and(
+        allowedProjects(jobs.project_id),
+        projectIds ? inArray(jobs.project_id, projectIds) : undefined,
+      ),
+      limit: limit ?? 20,
+    });
+    const listed = rows.map((j) => ({
+      id: j.id,
+      name: j.name,
+      system: systemJobReason(j) !== null,
+      enabled: j.enabled,
+      trigger_type: j.trigger_type,
+      run_count: j.run_count,
+      project_id: j.project_id,
+    }));
+    setData?.({ jobs: listed });
+    if (listed.length === 0) return "No jobs defined.";
+    return listed
+      .map(
+        (j) =>
+          `${j.enabled ? "●" : "○"} ${j.name.padEnd(24)} ${j.trigger_type.padEnd(12)} runs:${j.run_count} [id: ${j.id}]` +
+          (j.system ? " [system job, can disable, cannot delete]" : "") +
+          (options.projectScopes && options.projectScopes.length > 1
+            ? ` [project: ${options.projectScopes.find((p) => p.id === j.project_id)?.name}]`
+            : ""),
+      )
+      .join("\n");
+  }
+
+  async function createJob(): Promise<string> {
+    const { project, ...body } = args as z.infer<typeof JobCreateFieldsSchema> & {
+      project?: string;
+    };
+    const target = resolveProjectId(project);
+    projectAccess().require(target?.id);
+    return jobResult(
+      await orcApi("POST", "/jobs", { body: { ...body, project_id: target?.id ?? null } }),
+      setData,
+    );
+  }
+
+  async function updateJob(): Promise<string> {
+    const { project, job, ...body } = args as z.infer<typeof JobUpdateFieldsSchema> & {
+      project?: string;
+      job: string;
+    };
+    const stored = await findJob(job, project, projectAccess());
+    if (
+      stored.action?.type === "flow" &&
+      stored.action.learning &&
+      options.projectScopes &&
+      !options.projectScopes.some((p) => p.id === stored.project_id)
+    )
+      throw new ForbiddenError("Learning schedule is outside selected projects");
+    const { id } = stored;
+    const caller = await callerPermission(options);
+    const reason = privilegedJob(stored, caller.level);
+    if (
+      reason &&
+      Object.entries(body).some(
+        ([key, value]) =>
+          !(
+            key === "name" ||
+            (key === "cron_expr" && !(stored.action?.type === "flow" && stored.action.learning)) ||
+            (key === "enabled" && value === false)
+          ),
+      )
+    )
+      throw new ValidationError(
+        stored.action?.type === "flow" && stored.action.learning
+          ? "Submit a complete learning schedule for Assistant approval or pause it."
+          : `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
+      );
+    return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
+  }
+
   switch (name) {
     case "skill_update": {
-      const { project, scope, ...input } = skillUpdateParams.parse(args);
-      return JSON.stringify(
-        new SkillHistory(getSqlite(db)).update({
-          ...input,
-          project_id: resolveScope({ project, scope }),
-          author: input.author ?? process.env.ORC_AGENT ?? "agent",
-          session_id: input.session_id ?? process.env.ORC_SESSION_ID,
-        }),
-      );
-    }
-    case "skill_file_write": {
-      const { name: skillName, project, scope, ...input } = skillFileWriteParams.parse(args);
-      if (input.path === "SKILL.md")
-        throw new ValidationError("Edit SKILL.md with skill_update so the change stays scoped");
+      const change = skillChangeParams.parse(args);
       const history = new SkillHistory(getSqlite(db));
-      if (!history.visible(skillName, resolveSkillScope({ project, scope }, options, skillName)))
-        throw new NotFoundError("Skill", skillName);
+      if (change.change_id !== undefined) {
+        const input = skillRevertParams.parse(change);
+        return JSON.stringify(
+          history.revert(
+            input.skill_name,
+            resolveScope(input),
+            input.change_id,
+            input.expected_change_id,
+            input.reason,
+          ),
+        );
+      }
+      if (change.path === undefined) {
+        const { project, scope, ...input } = skillUpdateParams.parse(change);
+        return JSON.stringify(
+          history.update({
+            ...input,
+            project_id: resolveScope({ project, scope }),
+            author: input.author ?? process.env.ORC_AGENT ?? "agent",
+            session_id: input.session_id ?? process.env.ORC_SESSION_ID,
+          }),
+        );
+      }
+      const { skill_name, project, scope, ...input } = skillFileWriteParams.parse(change);
+      if (input.path === "SKILL.md")
+        throw new ValidationError(
+          "Edit SKILL.md with skill_update without path so the change stays scoped",
+        );
+      if (!history.visible(skill_name, resolveSkillScope({ project, scope }, options, skill_name)))
+        throw new NotFoundError("Skill", skill_name);
       const skill = history.writeFile({
-        name: skillName,
+        name: skill_name,
         path: input.path,
         content: input.content,
         expectedContent: input.expected_content,
@@ -3085,34 +3350,6 @@ async function runTool(
         sessionId: input.session_id ?? process.env.ORC_SESSION_ID,
       });
       return `${input.expected_content === null ? "Added" : "Updated"} ${input.path} in ${skill.name}`;
-    }
-    case "skill_history": {
-      const input = skillHistoryParams.parse(args);
-      return JSON.stringify({
-        changes: new SkillHistory(getSqlite(db)).history(
-          input.name,
-          resolveSkillScope(input, options, input.name),
-        ),
-      });
-    }
-    case "skill_revert": {
-      const input = skillRevertParams.parse(args);
-      return JSON.stringify(
-        new SkillHistory(getSqlite(db)).revert(
-          input.name,
-          resolveScope(input),
-          input.change_id,
-          input.expected_change_id,
-          input.reason,
-        ),
-      );
-    }
-    case "digest_complete": {
-      const input = digestCompleteParams.parse(args);
-      const actor =
-        [process.env.ORC_AGENT, process.env.CLAUDE_MODEL].filter(Boolean).join("/") || "agent";
-      new KbDigestStore(getSqlite(db)).complete(input.token, input.outcome, input.note, actor);
-      return "Digest completed";
     }
     case "audit_list": {
       const input = auditParams.parse(args);
@@ -3195,7 +3432,13 @@ async function runTool(
     }
 
     case "memory_read": {
-      const { name: memoryName, project } = args as { name: string; project?: string };
+      const {
+        name: memoryName,
+        project,
+        history,
+      } = args as { name: string; project?: string; history?: boolean };
+      if (history)
+        return JSON.stringify({ changes: memories().history(memoryTarget(project), memoryName) });
       const access = projectAccess();
       const ids = globalMemory
         ? [GLOBAL_MEMORY]
@@ -3238,15 +3481,27 @@ async function runTool(
         name: memoryName,
         project,
         reason,
+        revert,
         ...fields
       } = args as {
         name: string;
+        revert?: z.infer<typeof memoryRevert>;
         description?: string;
         content?: string;
         priority?: number | null;
         reason?: string;
         project?: string;
       };
+      if (revert) {
+        const memory = memories().revert(
+          memoryTarget(project),
+          memoryName,
+          revert.change_id,
+          revert.expected_change_id,
+          { ...memoryWriter(options), reason: revert.reason },
+        );
+        return memory ? `Reverted memory ${memory.name}` : `Reverted: memory ${memoryName} removed`;
+      }
       memories().update(memoryTarget(project), memoryName, fields, {
         ...memoryWriter(options),
         reason,
@@ -3268,32 +3523,7 @@ async function runTool(
         ...memoryWriter(options),
         reason,
       });
-      return `Deleted memory ${memoryName}; memory_revert can restore it`;
-    }
-
-    case "memory_history": {
-      const { name: memoryName, project } = args as { name: string; project?: string };
-      return JSON.stringify({
-        changes: memories().history(memoryTarget(project), memoryName),
-      });
-    }
-
-    case "memory_revert": {
-      const input = args as {
-        name: string;
-        change_id: string;
-        expected_change_id: string;
-        reason: string;
-        project?: string;
-      };
-      const memory = memories().revert(
-        memoryTarget(input.project),
-        input.name,
-        input.change_id,
-        input.expected_change_id,
-        { ...memoryWriter(options), reason: input.reason },
-      );
-      return memory ? `Reverted memory ${memory.name}` : `Reverted: memory ${input.name} removed`;
+      return `Deleted memory ${memoryName}; memory_update with revert can restore it`;
     }
 
     case "pad_list": {
@@ -3590,6 +3820,7 @@ async function runTool(
     }
 
     case "task_create": {
+      if (inputArgs?.tasks) return createTaskBatch();
       const {
         title,
         body,
@@ -3649,6 +3880,7 @@ async function runTool(
     }
 
     case "task_update": {
+      if (inputArgs?.link) return changeTaskLink();
       const {
         id,
         status,
@@ -3726,40 +3958,6 @@ async function runTool(
       return `Updated: ${id}`;
     }
 
-    case "job_list": {
-      const { limit, project } = args as { limit?: number; project?: string };
-      const projectIds = selectedProjectIds(project, options);
-      if (project) projectAccess().require(projectIds?.[0]);
-      const rows = await db.query.jobs.findMany({
-        where: and(
-          allowedProjects(jobs.project_id),
-          projectIds ? inArray(jobs.project_id, projectIds) : undefined,
-        ),
-        limit: limit ?? 20,
-      });
-      const listed = rows.map((j) => ({
-        id: j.id,
-        name: j.name,
-        system: systemJobReason(j) !== null,
-        enabled: j.enabled,
-        trigger_type: j.trigger_type,
-        run_count: j.run_count,
-        project_id: j.project_id,
-      }));
-      setData?.({ jobs: listed });
-      if (listed.length === 0) return "No jobs defined.";
-      return listed
-        .map(
-          (j) =>
-            `${j.enabled ? "●" : "○"} ${j.name.padEnd(24)} ${j.trigger_type.padEnd(12)} runs:${j.run_count} [id: ${j.id}]` +
-            (j.system ? " [system job, can disable, cannot delete]" : "") +
-            (options.projectScopes && options.projectScopes.length > 1
-              ? ` [project: ${options.projectScopes.find((p) => p.id === j.project_id)?.name}]`
-              : ""),
-        )
-        .join("\n");
-    }
-
     case "job_run": {
       const { name, project } = args as { name: string; project?: string };
       const target = resolveProjectId(project);
@@ -3788,54 +3986,8 @@ async function runTool(
       return `Triggered: ${name} → run_id: ${runId}`;
     }
 
-    case "job_create": {
-      const { project, ...body } = args as z.infer<typeof JobCreateFieldsSchema> & {
-        project?: string;
-      };
-      const target = resolveProjectId(project);
-      projectAccess().require(target?.id);
-      return jobResult(
-        await orcApi("POST", "/jobs", { body: { ...body, project_id: target?.id ?? null } }),
-        setData,
-      );
-    }
-
-    case "job_update": {
-      const { project, job, ...body } = args as z.infer<typeof JobUpdateFieldsSchema> & {
-        project?: string;
-        job: string;
-      };
-      const stored = await findJob(job, project, projectAccess());
-      if (
-        stored.action?.type === "flow" &&
-        stored.action.learning &&
-        options.projectScopes &&
-        !options.projectScopes.some((p) => p.id === stored.project_id)
-      )
-        throw new ForbiddenError("Learning schedule is outside selected projects");
-      const { id } = stored;
-      const caller = await callerPermission(options);
-      const reason = privilegedJob(stored, caller.level);
-      if (
-        reason &&
-        Object.entries(body).some(
-          ([key, value]) =>
-            !(
-              key === "name" ||
-              (key === "cron_expr" &&
-                !(stored.action?.type === "flow" && stored.action.learning)) ||
-              (key === "enabled" && value === false)
-            ),
-        )
-      )
-        throw new ValidationError(
-          stored.action?.type === "flow" && stored.action.learning
-            ? "Submit a complete learning schedule for Assistant approval or pause it."
-            : `This job ${reason}, above this session's ${caller.mode}; only its name and schedule can change, or it can be disabled. Edit it on the Jobs page.`,
-        );
-      return jobResult(await orcApi("PATCH", `/jobs/${encodeURIComponent(id)}`, { body }), setData);
-    }
-
+    case "job_save":
+      return inputArgs?.job === undefined ? createJob() : updateJob();
     case "job_delete": {
       const { project, job } = args as { project?: string; job: string };
       const stored = await findJob(job, project, projectAccess());
@@ -3853,6 +4005,7 @@ async function runTool(
     }
 
     case "job_status": {
+      if (inputArgs?.run_id === undefined) return listJobs();
       const { run_id, logs, stream, log_limit } = args as {
         run_id: string;
         logs?: boolean;
@@ -3887,73 +4040,6 @@ async function runTool(
         error: run.error_msg,
         ...(logs ? { logs: lines.reverse().map((l) => ({ stream: l.stream, line: l.line })) } : {}),
       });
-    }
-
-    case "task_link": {
-      const { id, action, to_task_id, link_type, link_id, target } = args as {
-        target?: z.infer<typeof AttachmentTargetSchema>;
-        id: string;
-        action?: "list" | "add" | "remove";
-        to_task_id?: string;
-        link_type?: z.infer<typeof TaskLinkTypeSchema>;
-        link_id?: string;
-      };
-      if (target && (action === "add" || action === "remove")) {
-        changeAttachment(getSqlite(db), id, target, action, projectAccess());
-        return `${action === "add" ? "Attached" : "Detached"} pad ${target.id} ${action === "add" ? "to" : "from"} task ${id}`;
-      }
-      if (action === "add" || action === "remove") {
-        const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) });
-        if (!task) throw new NotFoundError("Task", id);
-        projectAccess().require(task.project_id);
-      }
-      if (action === "add") {
-        if (!to_task_id || !link_type)
-          throw new ValidationError("Adding a link requires to_task_id and link_type");
-        if (to_task_id === id) throw new ValidationError("Cannot link a task to itself");
-        const target = await db.query.tasks.findFirst({ where: eq(tasks.id, to_task_id) });
-        if (!target) throw new NotFoundError("Task", to_task_id);
-        projectAccess().require(target.project_id);
-        const existing = await db.query.task_links.findFirst({
-          where: and(eq(task_links.from_task_id, id), eq(task_links.to_task_id, to_task_id)),
-        });
-        if (existing) throw new ValidationError("Link already exists between these tasks");
-        const linkId = ulid();
-        await db.insert(task_links).values({
-          id: linkId,
-          from_task_id: id,
-          to_task_id,
-          link_type,
-          created_at: new Date(),
-        });
-        import("@orcai/runner/flow-pickup")
-          .then((m) => m.triggerTaskCheck())
-          .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
-        return `Linked ${id} ${link_type} ${to_task_id} [link: ${linkId}]`;
-      }
-      if (action === "remove") {
-        if (!link_id) throw new ValidationError("Removing a link requires link_id");
-        const link = await db.query.task_links.findFirst({ where: eq(task_links.id, link_id) });
-        if (!link || (link.from_task_id !== id && link.to_task_id !== id))
-          throw new NotFoundError("TaskLink", link_id);
-        requireTask(link.from_task_id === id ? link.to_task_id : link.from_task_id);
-        await db.delete(task_links).where(eq(task_links.id, link_id));
-        import("@orcai/runner/flow-pickup")
-          .then((m) => m.triggerTaskCheck())
-          .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
-        return `Removed link ${link_id}`;
-      }
-      const {
-        links: rows,
-        watched_task: watched,
-        attachments: pads,
-      } = taskReferences(db, id, projectAccess());
-      const lines = rows.map(
-        (l) => `[link: ${l.id}] ${l.from_task_id} ${l.link_type} ${l.to_task_id}`,
-      );
-      if (watched?.kind === "task") lines.push(`Watched task: ${watched.id}`);
-      for (const pad of pads) lines.push(`[pad: ${pad.id}] ${JSON.stringify(pad.label)}`);
-      return lines.join("\n") || `No links for task ${id}.`;
     }
 
     case "context": {
@@ -4229,105 +4315,6 @@ async function runTool(
       );
     }
 
-    case "task_batch_create": {
-      const {
-        tasks: items,
-        project,
-        author,
-      } = args as {
-        tasks: {
-          ref: string;
-          title: string;
-          body?: string;
-          priority?: string;
-          tags?: string[];
-          skill_name?: string;
-          required_review?: boolean;
-          agent_backend?: string;
-          agent_model?: string;
-          max_review_rounds?: number;
-          depends_on?: string[];
-          subtask_of?: string;
-        }[];
-        project?: string;
-        author?: string;
-      };
-      const resolved = resolveProjectId(project ?? options.projectScopes?.[0]?.name);
-      projectAccess().require(resolved?.id);
-      const now = new Date();
-      const mapping: Record<string, string> = {};
-
-      const sqlite = getSqlite();
-      // Atomic batch: all tasks + their dependency links commit together or not
-      // at all. bun:sqlite transactions are synchronous, so drizzle inserts run
-      // via .run() (sync) on the same underlying connection inside the txn.
-      const runBatch = sqlite.transaction(() => {
-        for (const item of items) {
-          const id = ulid();
-          mapping[item.ref] = id;
-          withTaskAudit(sqlite, [id], () => {
-            db.insert(tasks)
-              .values({
-                id,
-                title: item.title,
-                body: item.body,
-                project_id: resolved?.id,
-                priority: (item.priority ?? "normal") as "low" | "normal" | "high" | "critical",
-                author: author ?? "agent",
-                origin_session_id: options.agentSessionId ?? null,
-                status: "todo",
-                tags: item.tags,
-                skill_name: item.skill_name,
-                required_review: item.required_review ?? true,
-                agent_backend: item.agent_backend as string | undefined,
-                agent_model: item.agent_model,
-                max_review_rounds: item.max_review_rounds ?? 3,
-                created_at: now,
-                updated_at: now,
-              })
-              .run();
-          });
-        }
-
-        for (const item of items) {
-          const taskId = mapping[item.ref] as string;
-          if (item.depends_on) {
-            for (const dep of item.depends_on) {
-              const blockerId = mapping[dep];
-              if (!blockerId) continue;
-              sqlite
-                .query(
-                  "INSERT INTO task_links (id, from_task_id, to_task_id, link_type, created_at) VALUES (?, ?, ?, 'blocks', unixepoch())",
-                )
-                .run(ulid(), blockerId, taskId);
-            }
-          }
-          if (item.subtask_of) {
-            const parentId = mapping[item.subtask_of];
-            if (parentId) {
-              sqlite
-                .query(
-                  "INSERT INTO task_links (id, from_task_id, to_task_id, link_type, created_at) VALUES (?, ?, ?, 'subtask_of', unixepoch())",
-                )
-                .run(ulid(), taskId, parentId);
-              sqlite
-                .query(
-                  "INSERT INTO task_links (id, from_task_id, to_task_id, link_type, created_at) VALUES (?, ?, ?, 'parent_of', unixepoch())",
-                )
-                .run(ulid(), parentId, taskId);
-            }
-          }
-        }
-      });
-      runBatch();
-
-      const lines = items.map((item) => `  ${item.ref} → ${mapping[item.ref]} - ${item.title}`);
-      import("@orcai/runner/flow-pickup")
-        .then((m) => m.triggerTaskCheck())
-        .catch((err) => logger.warn("triggerTaskCheck failed", { err }));
-      return `Created ${items.length} tasks:\n${lines.join("\n")}`;
-    }
-
     case "search": {
       const { query, resources, project, limit } = args as {
         query: string;
@@ -4484,8 +4471,10 @@ async function runTool(
         project,
         scope,
         download,
+        history,
       } = args as {
         name: string;
+        history?: boolean;
         ref?: string;
         project?: string;
         scope?: "global";
@@ -4493,6 +4482,7 @@ async function runTool(
       };
       const skillHistory = new SkillHistory(getSqlite(db));
       const skillScope = resolveSkillScope({ project, scope }, options, sName);
+      if (history) return JSON.stringify({ changes: skillHistory.history(sName, skillScope) });
       if (!skillHistory.visible(sName, skillScope)) return `Skill not found: ${sName}`;
       if (download) {
         if (!ref) throw new ValidationError("download:true requires a skill-relative ref");
@@ -4554,6 +4544,7 @@ async function runTool(
     }
 
     case "agent_list": {
+      if (inputArgs?.packages) return JSON.stringify(listPackages());
       const instances = agentDefinitionIds().flatMap((id) => {
         try {
           const definition = agentDefinition(id);
@@ -4573,31 +4564,52 @@ async function runTool(
       return JSON.stringify({ ...discoverAgents(), instances });
     }
     case "agent_read": {
-      const { id } = args as { id: string };
-      const agent = readAgent(id);
+      const {
+        id,
+        package: packageName,
+        ref,
+      } = args as {
+        id?: string;
+        package?: string;
+        ref?: string;
+      };
+      if (packageName !== undefined) {
+        if (ref) return JSON.stringify(readPackageFile(packageName, ref));
+        const pkg = readPackage(packageName);
+        return JSON.stringify(pkg ? { ...pkg, revision: packageRevision(pkg) } : pkg);
+      }
+      const agent = readAgent(id as string);
       return agent ? JSON.stringify(agent) : `Agent not found: ${id}`;
     }
-    case "agent_create": {
-      const { id, content } = args as { id: string; content: string };
-      return JSON.stringify(createAgent(id, content));
-    }
     case "agent_update": {
-      const input = args as {
+      const { id, content, expected_raw, expected_path } = args as {
         id: string;
         content: string;
-        expected_raw: string;
-        expected_path: string;
+        expected_raw?: string;
+        expected_path?: string;
       };
+      if (expected_raw === undefined || expected_path === undefined)
+        return JSON.stringify(createAgent(id, content));
       return JSON.stringify(
-        updateAgent(input.id, {
-          content: input.content,
-          expectedRaw: input.expected_raw,
-          expectedPath: input.expected_path,
-        }),
+        updateAgent(id, { content, expectedRaw: expected_raw, expectedPath: expected_path }),
       );
     }
     case "agent_delete": {
-      const { id, expected_raw } = args as { id: string; expected_raw: string };
+      const {
+        id,
+        expected_raw,
+        package: packageName,
+        expected_revision,
+      } = args as {
+        id: string;
+        expected_raw: string;
+        package?: string;
+        expected_revision?: string;
+      };
+      if (packageName !== undefined && expected_revision !== undefined) {
+        deletePackage(packageName, expected_revision);
+        return `Deleted package ${packageName}`;
+      }
       const agent = readAgent(id);
       if (!agent) throw new NotFoundError("Agent", id);
       if (agent.raw !== expected_raw)
@@ -4605,37 +4617,18 @@ async function runTool(
       deleteAgent(id);
       return `Deleted agent ${id}`;
     }
-    case "agent_package_list":
-      return JSON.stringify(listPackages());
-    case "agent_package_read": {
-      const { name, ref } = args as { name: string; ref?: string };
-      if (ref) return JSON.stringify(readPackageFile(name, ref));
-      const pkg = readPackage(name);
-      return JSON.stringify(pkg ? { ...pkg, revision: packageRevision(pkg) } : pkg);
-    }
     case "agent_package_update": {
-      const { name, content, files, expected_revision } = args as {
-        name: string;
-        content: string;
-        files: SkillFileInput[];
-        expected_revision: string;
-      };
-      const pkg = updatePackage(name, { content, files, expectedRevision: expected_revision });
-      return JSON.stringify({ ...pkg, revision: packageRevision(pkg) });
-    }
-    case "agent_package_delete": {
-      const { name, expected_revision } = args as { name: string; expected_revision: string };
-      deletePackage(name, expected_revision);
-      return `Deleted package ${name}`;
-    }
-    case "agent_package_import": {
-      const { name, content, files, format } = args as {
+      const { name, content, files, format, expected_revision } = args as {
         name: string;
         content: string;
         files: SkillFileInput[];
         format?: "apm" | "agent-plugin";
+        expected_revision?: string;
       };
-      return JSON.stringify(createPackage(name, content, files, format));
+      if (expected_revision === undefined)
+        return JSON.stringify(createPackage(name, content, files, format));
+      const pkg = updatePackage(name, { content, files, expectedRevision: expected_revision });
+      return JSON.stringify({ ...pkg, revision: packageRevision(pkg) });
     }
     case "flow_report": {
       if (args && typeof args === "object" && "run_id" in args) {

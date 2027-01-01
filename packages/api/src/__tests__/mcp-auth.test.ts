@@ -179,6 +179,19 @@ describe("MCP HTTP endpoint mode", () => {
     }
   });
 
+  test("should reject filters naming a retired tool and name its replacement", async () => {
+    for (const kind of ["include", "exclude"])
+      for (const mode of ["full", "meta", "restricted"]) {
+        const response = await rpc(`?mode=${mode}&${kind}=task_list,kb_evidence`, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+        });
+        expect(response.status).toBe(400);
+        expect(await response.text()).toContain("kb_evidence was replaced by kb_search");
+      }
+  });
+
   test("?mode=meta lists only the meta tools", async () => {
     expect(await listNames("?mode=meta")).toEqual([
       "tool_search",

@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { ValidationError } from "@orcai/core/errors";
 import { getSqlite } from "@orcai/db/client";
 import { ScratchpadStore } from "@orcai/db/scratchpads";
+import { retiredToolMessage } from "@orcai/mcp/retired-tools";
 import { executeTool, toolDefinitions } from "@orcai/mcp/tools";
 import { clientOrigin } from "../lib/client-origin.js";
 import { createRouter } from "../lib/router.js";
@@ -46,7 +47,7 @@ app.openapi(mcpToolRoute, async (c) => {
   const { name, args } = c.req.valid("json");
 
   const toolDef = toolDefinitions.find((t) => t.name === name);
-  if (!toolDef) throw new ValidationError(`Unknown MCP tool: ${name}`);
+  if (!toolDef) throw new ValidationError(retiredToolMessage(name) ?? `Unknown MCP tool: ${name}`);
 
   const parsed = toolDef.inputSchema.safeParse(args ?? {});
   if (!parsed.success) throw new ValidationError(`Invalid args: ${parsed.error.message}`);

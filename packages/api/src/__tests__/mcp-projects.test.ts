@@ -121,7 +121,7 @@ describe("connection-wide MCP project defaults", () => {
   test("should default all project-aware lists and context to one selected project", async () => {
     for (const tool of [
       "task_list",
-      "job_list",
+      "job_status",
       "memory_list",
       "context",
       "audit_list",
@@ -146,7 +146,7 @@ describe("connection-wide MCP project defaults", () => {
     for (const meta of [false, true]) {
       for (const tool of [
         "task_list",
-        "job_list",
+        "job_status",
         "memory_list",
         "context",
         "audit_list",
@@ -222,13 +222,12 @@ describe("connection-wide MCP project defaults", () => {
 
   test("should search project knowledge plus global KBs and let scope=all and ids reach other projects", async () => {
     for (const meta of [false, true]) {
-      for (const tool of ["kb_list", "kb_search", "kb_evidence"]) {
-        const result = await rpc(
-          multi,
-          tool,
-          tool === "kb_list" ? { scope: "all" } : { query: "needle", scope: "all" },
-          meta,
-        );
+      for (const [tool, args] of [
+        ["kb_list", {}],
+        ["kb_search", { query: "needle" }],
+        ["kb_search", { query: "needle", token_budget: 4000 }],
+      ] as const) {
+        const result = await rpc(multi, tool, { ...args, scope: "all" }, meta);
         expect(result.error).not.toBe(true);
         expect(result.text).toContain("alpha");
         expect(result.text).toContain("beta");
@@ -237,7 +236,7 @@ describe("connection-wide MCP project defaults", () => {
       }
       expect((await rpc(multi, "kb_read", { id: docs.beta }, meta)).error).not.toBe(true);
       expect((await rpc(multi, "kb_read", { id: docs.gamma }, meta)).error).not.toBe(true);
-      expect((await rpc(multi, "kb_documents", { kb_id: kbs.gamma }, meta)).error).not.toBe(true);
+      expect((await rpc(multi, "kb_list", { kb_id: kbs.gamma }, meta)).error).not.toBe(true);
     }
   });
 

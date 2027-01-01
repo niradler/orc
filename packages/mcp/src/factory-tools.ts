@@ -23,30 +23,63 @@ const draft = z.strictObject({ draft_id: id });
 const run = z.strictObject({ run_id: id });
 export const factoryTools = [
   {
-    name: "flow_catalog",
+    name: "flow_list",
     description:
-      "List saved flows and revisions, optionally by project. Set templates=true for bundled starters and sample evidence. Clone with flow_preview, copy_from set to the template ID and definition containing a new name.",
-    inputSchema: z.strictObject({ project: project.optional(), templates: z.boolean().optional() }),
-    projectDefault: false,
+      "List available flow graphs (built-in + user), saved flows or bundled templates. A flow defines the nodes, conditional edges and loops " +
+      'a task runs through. Use flow_read for file definitions. Set catalog: "saved" for saved flows and their revisions, or "templates" for bundled starters and sample evidence to clone with flow_preview (copy_from = template ID).',
+    inputSchema: z
+      .object({
+        q: z.string().optional().describe("Keyword search on name and description"),
+        source: z.enum(["builtin", "user", "project", "template"]).optional(),
+        catalog: z
+          .enum(["saved", "templates"])
+          .optional()
+          .describe("List saved flows or bundled starters. Not with q or source."),
+        project: z
+          .string()
+          .optional()
+          .describe("Project whose .orc/flows to include, or whose saved flows to list"),
+      })
+      .refine((input) => !input.catalog || (input.q === undefined && !input.source), {
+        message: "Use catalog without q or source",
+      }),
+    projectDefault: (input: Record<string, unknown>) => !input.catalog,
   },
   {
     name: "flow_preview",
     description:
-      'Preview a saved flow without execution. Example definition {"name":"check","entry":"test","nodes":{"test":{"kind":"command","command":"bun test"},"done":{"kind":"terminal"}},"edges":[{"from":"test","to":"done","when":{"outcome":"passed"}}]}. Use named nodes (agent, command, job, human, gate, task, timer, event, notify, subflow, terminal), ordered edges, max_visits on steps, limits.execution_timeout_secs and limits.max_tokens. For edits supply flow_id and revision. For duplication supply copy_from. Read orc-platform references/factory.md for details.',
-    inputSchema: factoryDraft.omit({ project_id: true }).extend({ project }),
+      'Preview, read or simulate a saved-flow draft without execution, to review and then save. Example definition {"name":"check","entry":"test","nodes":{"test":{"kind":"command","command":"bun test"},"done":{"kind":"terminal"}},"edges":[{"from":"test","to":"done","when":{"outcome":"passed"}}]}. Use named nodes (agent, command, job, human, gate, task, timer, event, notify, subflow, terminal), ordered edges, max_visits on steps, limits.execution_timeout_secs and limits.max_tokens. For edits supply flow_id and revision. For duplication supply copy_from. Pass draft_id alone to read that exact draft, its validation errors and changes. Pass draft_id with outcomes to simulate it without running tools. Read orc-platform references/factory.md for details.',
+    inputSchema: z
+      .strictObject({
+        project: project.optional(),
+        ...factoryDraft.omit({ project_id: true }).partial().shape,
+        draft_id: id.optional().describe("Existing draft to read or simulate"),
+        outcomes: factorySimulation.shape.outcomes
+          .optional()
+          .describe(
+            "Simulate: node ID to outcomes in visit order. Stops at the first unspecified outcome.",
+          ),
+        input: factorySimulation.shape.input.describe("Simulation input"),
+      })
+      .superRefine((input, ctx) => {
+        const fail = (message: string): void => ctx.addIssue({ code: "custom", message });
+        const creating = [
+          input.project,
+          input.definition,
+          input.flow_id,
+          input.revision,
+          input.copy_from,
+        ].some((value) => value !== undefined);
+        if (input.draft_id) {
+          if (creating) fail("Use draft_id only with outcomes and input");
+          if (input.input && !input.outcomes) fail("input needs outcomes");
+          return;
+        }
+        if (input.outcomes || input.input) fail("Simulation needs draft_id");
+        if (!input.project || !input.definition)
+          fail("Pass project and definition to create a draft, or draft_id to read one");
+      }),
     projectDefault: false,
-  },
-  {
-    name: "flow_draft",
-    description:
-      "Read the exact draft definition, validation errors and changes before revising, simulating or saving.",
-    inputSchema: draft,
-  },
-  {
-    name: "flow_simulate",
-    description:
-      "Simulate a draft without running tools. Map each node ID to outcomes in visit order. Stops at the first unspecified outcome.",
-    inputSchema: factorySimulation.extend({ draft_id: id }),
   },
   {
     name: "flow_save",
@@ -62,19 +95,31 @@ export const factoryTools = [
     projectDefault: false,
   },
   {
-    name: "flow_inspect",
+    name: "flow_status",
     description:
-      "Read the exact saved run, linked tasks, step visits, evidence, budgets, and waiting reasons.",
-    inputSchema: run,
-  },
-  {
-    name: "flow_runs",
-    description: "Find saved flow runs by task or project.",
-    inputSchema: z.strictObject({
-      project: project.optional(),
-      task_id: id.optional(),
-      flow_id: id.optional(),
-    }),
+      "Inspect saved-flow runs, or task flow status and reviewer recordings — use tool_execute with nodes[].gateway_session_id for read-only links like [Review 1](/chat?sessionView=<id>). " +
+      "Pass task for a task's flow: match each visit and retry. Omit links for missing IDs. Includes active nodes, outcomes, visit counts and halt reason. " +
+      "Pass run_id for one saved-flow run: linked tasks, step visits, evidence, budgets and waiting reasons. Pass saved_runs: true to find saved-flow runs by project, task or flow_id.",
+    inputSchema: z
+      .object({
+        task: z.string().optional().describe("Task ID"),
+        run_id: id.optional().describe("Saved-flow run ID"),
+        saved_runs: z.literal(true).optional().describe("Find saved-flow runs"),
+        flow_id: id.optional().describe("Filter for saved_runs"),
+        project: project.optional().describe("Filter for saved_runs"),
+      })
+      .superRefine((input, ctx) => {
+        const fail = (message: string): void => ctx.addIssue({ code: "custom", message });
+        if (input.saved_runs) {
+          if (input.run_id) fail("Use run_id without saved_runs");
+          if (input.task !== undefined && !id.safeParse(input.task).success) fail("Invalid task");
+          return;
+        }
+        if ((input.task === undefined) === (input.run_id === undefined))
+          fail("Pass exactly one of task, run_id or saved_runs: true");
+        if (input.flow_id || input.project) fail("flow_id and project need saved_runs: true");
+      }),
+    projectDefault: (input: Record<string, unknown>) => input.saved_runs === true,
   },
   {
     name: "flow_signal",
@@ -100,7 +145,7 @@ export async function approveAssistantFlow(
   data: Record<string, unknown>,
   signal?: AbortSignal,
 ) {
-  const scheduling = name === "job_create" || name === "job_update";
+  const scheduling = name === "job_save";
   const db = getSqlite();
   const chats = new ChatStore(db);
   const thread = caller ? chats.get(caller) : null;
@@ -145,7 +190,7 @@ export async function approveAssistantFlow(
         ? "Save this Flow?"
         : "Run this Flow?",
     prompt: scheduling
-      ? `${name === "job_create" ? "Create" : "Update"} recurring learning for ${JSON.stringify(project.name)} (${flow.project_id}), flow ${JSON.stringify(flow.definition.name)} revision ${flow.revision}. This may spend model tokens. Publication requires separate authority.\n${JSON.stringify(data)}`
+      ? `${data.job === undefined ? "Create" : "Update"} recurring learning for ${JSON.stringify(project.name)} (${flow.project_id}), flow ${JSON.stringify(flow.definition.name)} revision ${flow.revision}. This may spend model tokens. Publication requires separate authority.\n${JSON.stringify(data)}`
       : `${saving ? "Save" : "Run"} "${flow.definition.name}" in ${project.name} (${flow.project_id}). ${saving ? "This updates the catalog used by future runs." : `This executes revision ${flow.revision} with the configured project permissions.`}`,
     action: {
       tool: name,
@@ -187,7 +232,14 @@ export async function callFactoryTool(
   const tool = factoryTools.find((t) => t.name === name);
   if (!tool) return;
   const input = tool.inputSchema.parse(args);
-  const { project, draft_id, run_id, ...rest } = input as Record<string, unknown>;
+  const { project, draft_id, run_id, saved_runs, catalog, task, ...rest } = input as Record<
+    string,
+    unknown
+  >;
+  // File-based flows and a task's own ledger are served by the main tool switch.
+  if ((name === "flow_list" && !catalog) || (name === "flow_status" && !saved_runs && !run_id))
+    return;
+  if (saved_runs && task) rest.task_id = task;
   const projectId = project ? resolve(String(project)) : undefined;
   const db = getSqlite();
   const access = new AgentProjectAccess(db, caller);
@@ -229,10 +281,7 @@ export async function callFactoryTool(
       if (name === "flow_run") data.revision = revision;
     }
   }
-  if (name === "flow_catalog") {
-    if (rest.templates) return { templates: templateCatalog() };
-    delete rest.templates;
-  }
+  if (catalog === "templates") return { templates: templateCatalog() };
   if (
     name === "flow_preview" &&
     typeof rest.copy_from === "string" &&
@@ -244,8 +293,8 @@ export async function callFactoryTool(
     data.definition = { ...source.definition, ...(rest.definition as Record<string, unknown>) };
     delete data.copy_from;
   }
-  if (name === "flow_catalog" || name === "flow_runs") {
-    const key = name === "flow_catalog" ? "flows" : "runs";
+  if (catalog || saved_runs) {
+    const key = catalog ? "flows" : "runs";
     const list: unknown[] = [];
     for (const scope of projectId ? [projectId] : (scopes ?? [undefined])) {
       if (!access.allows(scope)) continue;
@@ -261,17 +310,15 @@ export async function callFactoryTool(
     return { [key]: list };
   }
   switch (name) {
-    case "flow_draft":
-      return orcApi("GET", draft);
     case "flow_preview":
+      if (rest.outcomes) return orcApi("POST", `${draft}/simulate`, { body: rest });
+      if (draft_id) return orcApi("GET", draft);
       return orcApi("POST", "/factory/drafts", { body: data });
     case "flow_save":
       return orcApi("POST", `${draft}/save`, { body: {} });
-    case "flow_simulate":
-      return orcApi("POST", `${draft}/simulate`, { body: rest });
     case "flow_run":
       return orcApi("POST", "/factory/runs", { body: data });
-    case "flow_inspect":
+    case "flow_status":
       return orcApi("GET", run);
     case "flow_cancel":
       return orcApi("POST", `${run}/cancel`, { body: {} });
