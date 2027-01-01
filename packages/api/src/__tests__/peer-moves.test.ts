@@ -167,6 +167,89 @@ test("the private project and linked tasks are refused, and one item moves once"
   expect((await send({ kind: "task", ref: "t-two" })).status).toBe(409);
 });
 
+test("a move never takes work an agent, a goal, notes or GitHub sync still holds", async () => {
+  const db = getSqlite();
+  const flow =
+    "INSERT INTO factory_flows(id,project_id,revision,definition,name,updated_at) VALUES('f','shop',1,'{}','f',0)";
+  const run =
+    "INSERT INTO factory_runs(id,project_id,flow_id,revision,definition,frozen,state,status,root_id,origin,correlation,cwd,started_at) VALUES('r','shop','f',1,'{}','{}','{}','running','r','o','c','.',0)";
+  const link = "INSERT INTO factory_links(run_id,task_id) VALUES('r','t-shop')";
+  const holds: [string[], string, number, boolean][] = [
+    [
+      ["UPDATE tasks SET claimed_by='s1' WHERE id='t-shop'"],
+      "UPDATE tasks SET claimed_by=NULL",
+      409,
+      true,
+    ],
+    [[flow, run, link], "DELETE FROM factory_flows", 409, true],
+    [
+      ["INSERT INTO goals(id,task_id,objective,spec) VALUES('g','t-shop','o','{}')"],
+      "DELETE FROM goals",
+      400,
+      false,
+    ],
+    [
+      [
+        "INSERT INTO standing_goals(task_id,project_id,owner,spec,next_review) VALUES('t-shop','shop','me','{}',0)",
+      ],
+      "DELETE FROM standing_goals",
+      400,
+      false,
+    ],
+    [
+      [
+        `UPDATE projects SET github_sync='{"enabled":true}' WHERE id='shop'`,
+        "UPDATE tasks SET github_issue_id='9' WHERE id='t-shop'",
+      ],
+      "UPDATE projects SET github_sync=NULL",
+      400,
+      false,
+    ],
+  ];
+  for (const [hold, free, status, project] of holds) {
+    for (const sql of hold) db.run(sql);
+    expect((await send({ kind: "task", ref: "t-shop", mode: "move" })).status).toBe(status);
+    if (project)
+      expect((await send({ kind: "project", ref: "shop", mode: "move" })).status).toBe(status);
+    db.run(free);
+  }
+  await taskParcel("t-shop", "move");
+  db.run("UPDATE tasks SET claimed_by='s1' WHERE id='t-shop'");
+  receipt = (item) => saved(item.digest);
+  await driveMoves();
+  expect((await moves())[0]?.state).toBe("kept");
+  expect(one("SELECT claimed_by FROM tasks WHERE id='t-shop'")).toEqual({ claimed_by: "s1" });
+});
+
+test("a project moved by its name is archived", async () => {
+  receipt = (item) => saved(item.digest);
+  expect((await send({ kind: "project", ref: "Shop", mode: "move" })).status).toBe(200);
+  await driveMoves();
+  expect(one("SELECT status FROM projects WHERE id='shop'")).toEqual({ status: "archived" });
+  expect((await send({ kind: "project", ref: "nope" })).status).toBe(404);
+});
+
+test("a task in review arrives paused, so no agent starts on it", async () => {
+  const parcel = await taskParcel();
+  Object.assign(parcel.tasks[0], { id: "t-new", status: "review", auto_start: true });
+  await offer("task", parcel);
+  const [item] = await waiting();
+  const seen = await json(req(app, "GET", `/peers/moves/${item?.id}`));
+  expect(seen.facts).toContain("1 task in review, paused");
+  expect((await accept(item?.id, { project_id: "shop" })).status).toBe(200);
+  expect(one("SELECT status,auto_start FROM tasks WHERE id='t-new'")).toEqual({
+    status: "paused",
+    auto_start: 0,
+  });
+});
+
+test("a document shows its description and file before it is accepted", async () => {
+  const doc = { title: "Plan", path: "a/plan.md", description: "why", labels: ["x"], content: "c" };
+  expect((await offer("document", doc)).status).toBe(200);
+  const seen = await json(req(app, "GET", `/peers/moves/${(await waiting())[0]?.id}`));
+  expect(seen.facts).toEqual(["why", "File: a/plan.md", "x"]);
+});
+
 test("an offer changes nothing until it is accepted, and declining changes nothing", async () => {
   const parcel = await taskParcel();
   parcel.project.name = "Elsewhere";
@@ -374,6 +457,11 @@ test("memories and rules land where the owner says, rules switched off", async (
   ]);
   await driveMoves();
   expect(rules.active().some((revision) => revision.workspace === made.workspace)).toBe(false);
+
+  getSqlite().run("UPDATE rule_revisions SET project_id='mind'");
+  const more = JSON.parse(offered.at(-1)?.body ?? "null");
+  await offer("rule", { ...more, id: "another" });
+  expect((await accept((await waiting())[0]?.id, { project_id: "shop" })).status).toBe(400);
 });
 
 test("disconnecting drops what waits and stops what is on its way", async () => {

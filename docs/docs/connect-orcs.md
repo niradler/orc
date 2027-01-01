@@ -28,9 +28,9 @@ The private Assistant project is never listed or sent. **Everything** gives full
 Choose **Send to…** on a task, project, skill, rule or memory. For a document, use **Send to another ORC** in its actions menu.
 
 - **Keep a copy here** leaves your original in place.
-- **Move it** removes your original only after the other ORC confirms it saved the item. A moved project is archived, with its jobs turned off.
+- **Move it** removes your original only after the other ORC confirms it saved the item. A moved project is archived, with its jobs turned off. ORC refuses a move while an agent is working on the item; send a copy or wait.
 
-The item waits under **Waiting for you** on the other ORC. Nothing is saved until someone there reviews it and chooses **Accept**. **Decline** changes nothing on either side. Skills and rules arrive switched off. If the connection drops, ORC tries again and keeps your original until the move is confirmed.
+The item waits under **Waiting for you** on the other ORC. Nothing is saved until someone there reviews it and chooses **Accept**. **Decline** changes nothing on either side. Skills and rules arrive switched off. A task that was in review arrives paused. If the connection drops, ORC tries again and keeps your original until the move is confirmed.
 
 To continue a chat on another machine, [hand off the session](./session-handoff.md).
 

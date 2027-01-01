@@ -239,6 +239,11 @@ function describe(kind: Kind, body: string): Parcel {
       title: clean(kind === "task" ? (bundle.tasks[0]?.title ?? "") : bundle.project.name),
       facts: [
         ...(kind === "project" ? count(bundle.tasks.length, "task") : []),
+        ...count(
+          bundle.tasks.filter((task) => task.status === "review").length,
+          "task in review, paused",
+          "tasks in review, paused",
+        ),
         ...count(bundle.comments.length, "comment"),
         ...count(bundle.jobs.length, "job, switched off", "jobs, switched off"),
         ...count(bundle.rules.length, "rule set, switched off", "rule sets, switched off"),
@@ -298,7 +303,16 @@ function describe(kind: Kind, body: string): Parcel {
     };
   }
   const doc = DocumentParcel.parse(raw);
-  return { ...plain, title: clean(doc.title), facts: doc.labels, text: doc.content };
+  return {
+    ...plain,
+    title: clean(doc.title),
+    facts: [
+      ...(doc.description ? [doc.description] : []),
+      ...(doc.path ? [`File: ${doc.path}`] : []),
+      ...doc.labels,
+    ],
+    text: doc.content,
+  };
 }
 
 const privateError = () => new ValidationError("Your private assistant's project is never shared.");
@@ -318,8 +332,7 @@ function pack(kind: Kind, ref: Ref, mode: Mode, kb: KnowledgeService | null): st
       throw new ValidationError(
         "This task is linked to other tasks. Send a copy, or move the whole project.",
       );
-    if (mode === "move" && runningFlow(kind, ref.id))
-      throw new ConflictError("Its workflow is running. Wait for it to finish, or send a copy.");
+    if (mode === "move") requireMovable(kind, ref.id);
     return JSON.stringify({ ...withoutShared(bundle), exported_at: "" });
   }
   if (kind === "skill") {
@@ -366,15 +379,48 @@ function pack(kind: Kind, ref: Ref, mode: Mode, kb: KnowledgeService | null): st
   });
 }
 
-function runningFlow(kind: Kind, id: string): boolean {
-  const where = kind === "task" ? "t.id=?1" : "(t.project_id=?1 OR p.name=?1)";
-  return Boolean(
-    getSqlite()
-      .query(
-        `SELECT 1 FROM flow_runs f JOIN tasks t ON t.id=f.task_id LEFT JOIN projects p ON p.id=t.project_id WHERE f.status='running' AND ${where}`,
-      )
-      .get(id),
-  );
+function requireMovable(kind: Kind, id: string) {
+  const db = getSqlite();
+  const busy = db
+    .query(
+      `SELECT 1 FROM tasks t WHERE ${kind === "task" ? "t.id" : "t.project_id"}=? AND (t.claimed_by IS NOT NULL
+        OR EXISTS (SELECT 1 FROM flow_runs f WHERE f.task_id=t.id AND f.status='running')
+        OR EXISTS (SELECT 1 FROM factory_runs r LEFT JOIN factory_links l ON l.run_id=r.id
+          WHERE r.status='running' AND (l.task_id=t.id OR r.task_id=t.id)))`,
+    )
+    .get(id);
+  const running =
+    kind === "project" &&
+    db.query("SELECT 1 FROM factory_runs WHERE project_id=? AND status='running'").get(id);
+  if (busy || running)
+    throw new ConflictError("An agent is working on it. Wait for it to finish, or send a copy.");
+  if (kind !== "task") return;
+  const tied = db
+    .query(
+      `SELECT 1 FROM standing_goals WHERE task_id=?1 UNION ALL SELECT 1 FROM goals WHERE task_id=?1
+       UNION ALL SELECT 1 FROM task_attachments WHERE task_id=?1`,
+    )
+    .get(id);
+  if (tied)
+    throw new ValidationError("It has a goal or notes that would stay behind. Send a copy.");
+  const synced = db
+    .query(
+      `SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id
+       WHERE t.id=? AND t.github_issue_id IS NOT NULL AND json_extract(p.github_sync,'$.enabled')=1`,
+    )
+    .get(id);
+  if (synced) throw new ValidationError("GitHub sync would bring this task back. Send a copy.");
+}
+
+/** A project can be named by its name; removing the original later needs its id. */
+function projectId(ref: string): string {
+  const found = getSqlite()
+    .query<{ id: string }, [string]>(
+      "SELECT id FROM projects WHERE id=?1 OR name=?1 ORDER BY id=?1 DESC LIMIT 1",
+    )
+    .get(ref);
+  if (!found) throw new NotFoundError("Project", ref);
+  return found.id;
 }
 
 function takeAway(kind: Kind, ref: Ref, kb: KnowledgeService | null, peer: string): string[] {
@@ -413,7 +459,10 @@ export async function sendItem(peerId: string, item: z.infer<typeof SendItemSche
   refusePassOn();
   const peer = findPeer(peerId);
   const kb = item.kind === "document" ? await knowledge() : null;
-  const ref: Ref = { id: item.ref, scope: item.scope ?? null };
+  const ref: Ref = {
+    id: item.kind === "project" ? projectId(item.ref) : item.ref,
+    scope: item.scope ?? null,
+  };
   const body = pack(item.kind, ref, item.mode, kb);
   if (body.length > MAX_PARCEL_CHARS) throw new ValidationError("This is too big to send.");
   const { title } = inspect(item.kind, body);
@@ -713,6 +762,7 @@ function save(
     }
     const store = new RuleStore(db);
     const current = store.active().find((revision) => revision.workspace === folder);
+    if (current?.project_id && isPrivateProject(current.project_id)) throw privateError();
     if (current?.policy?.rules.some((one) => one.id === rule.id))
       throw new ConflictError("A rule with this name is already there.");
     const policy: RulePolicy = {
@@ -766,6 +816,8 @@ function saveBundle(
   const taskId = bundle.tasks[0]?.id;
   if (row.kind === "task" && db.query("SELECT 1 FROM tasks WHERE id=?").get(taskId ?? ""))
     throw new ConflictError("You already have this task.");
+  // The agent loop starts reviews by itself, so a received task must not arrive in review.
+  for (const task of bundle.tasks) if (task.status === "review") task.status = "paused";
   const touched: string[] = [];
   const result = importBundle(db, bundle, {
     memoriesOnly: held,
