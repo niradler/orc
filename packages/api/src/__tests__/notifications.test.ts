@@ -19,6 +19,7 @@ import {
   recordObservedNotification,
   retireChatNotifications,
 } from "../notifications.js";
+import { formatNativeStarter } from "../sessions/native-starter.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
 
 let app: ReturnType<typeof setupTestApp>;
@@ -298,6 +299,60 @@ test("should leave a completed turn linked to its active chat and move the next 
   expect(items()[0]?.path).toContain(`/chat?sessionLive=${nativeId}`);
   expect(items()[0]?.read_at).toBeNull();
   expect(sqlite.query("SELECT id FROM notifications WHERE source_id=?").get(thread.id)).toBeNull();
+});
+
+test("should alert for a started run only when it was started from a shell and waits", async () => {
+  const sqlite = getSqlite();
+  const starter = crypto.randomUUID();
+  const links = {
+    shell: formatNativeStarter({ kind: "shell", id: starter }),
+    app: formatNativeStarter({ kind: "app", id: starter }),
+    none: null,
+  };
+  const setting = (enabled: boolean) =>
+    req(app, "PATCH", "/settings", { notify_external_sessions: enabled });
+  expect((await setting(true)).status).toBe(200);
+  sqlite
+    .query("INSERT INTO bridge_chats(id,platform,chat_id) VALUES (?,'test',?)")
+    .run(starter, starter);
+  const ids: string[] = [];
+  for (const [kind, link] of Object.entries(links))
+    for (const waiting of [true, false]) {
+      const id = `${starter}-${kind}-${waiting ? "question" : "finished"}`;
+      ids.push(id);
+      sqlite
+        .query(
+          "INSERT INTO gateway_sessions(id,chat_id,backend,mode,runtime_session_id,status,native_starter_id) VALUES (?,?,'claude','headless',?,'running',?)",
+        )
+        .run(id, starter, id, link);
+      recordObservedNotification(
+        {
+          id,
+          backend: "claude",
+          host: null,
+          nativeId: id,
+          title: id,
+          projectId: null,
+          previous: "running",
+          status: waiting ? "running" : "idle",
+          waiting,
+          wasWaiting: false,
+          activity: Date.now(),
+        },
+        () => true,
+      );
+    }
+  await Bun.sleep(1100);
+  expect((await setting(false)).status).toBe(200);
+  const sent = new NotificationStore(sqlite)
+    .list()
+    .notifications.filter((item) => ids.includes(item.source_id))
+    .map((item) => `${item.source_id.slice(starter.length + 1)}:${item.type}`);
+  expect(sent.sort()).toEqual([
+    "none-finished:agent.finished",
+    "none-question:agent.question",
+    "shell-question:agent.question",
+  ]);
 });
 
 test("should store only the latest managed turn completion", async () => {
