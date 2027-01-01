@@ -23,6 +23,7 @@ const sidebar = [
       { text: "Notifications", link: "/docs/notifications" },
       { text: "Terminal workspace", link: "/docs/terminal-workspace" },
       { text: "Project knowledge", link: "/docs/usage-guide" },
+      { text: "Connect two ORCs", link: "/docs/connect-orcs" },
       { text: "Hand off a session", link: "/docs/session-handoff" },
     ],
   },
