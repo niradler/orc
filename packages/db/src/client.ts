@@ -138,6 +138,8 @@ function setupDb(sqlite: Database): void {
       stderr TEXT,
       error_msg TEXT,
       retry_num INTEGER NOT NULL DEFAULT 0,
+      retry_of TEXT,
+      retry_at INTEGER,
       created_at INTEGER NOT NULL DEFAULT (unixepoch())
     );
 
@@ -494,6 +496,8 @@ function setupDb(sqlite: Database): void {
     "ALTER TABLE jobs ADD COLUMN environment TEXT",
     "ALTER TABLE job_runs ADD COLUMN task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL",
     "ALTER TABLE job_runs ADD COLUMN session_id TEXT",
+    "ALTER TABLE job_runs ADD COLUMN retry_of TEXT",
+    "ALTER TABLE job_runs ADD COLUMN retry_at INTEGER",
     "ALTER TABLE tasks ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE tasks ADD COLUMN agent_model TEXT",
     "ALTER TABLE gateway_sessions ADD COLUMN permission_mode TEXT",
@@ -753,6 +757,7 @@ const INDEXES = `
   CREATE INDEX IF NOT EXISTS job_runs_task_idx ON job_runs(task_id);
   CREATE INDEX IF NOT EXISTS job_runs_created_idx ON job_runs(created_at);
   CREATE INDEX IF NOT EXISTS job_runs_status_idx ON job_runs(status);
+  CREATE INDEX IF NOT EXISTS job_runs_retry_of_idx ON job_runs(retry_of);
   CREATE INDEX IF NOT EXISTS jobs_project_idx ON jobs(project_id);
   CREATE INDEX IF NOT EXISTS bridge_messages_chat_idx ON bridge_messages(chat_id);
   CREATE INDEX IF NOT EXISTS bridge_messages_run_idx ON bridge_messages(job_run_id);

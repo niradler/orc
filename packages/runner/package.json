@@ -9,6 +9,7 @@
     "./executor": "./src/executor.ts",
     "./factory-jobs": "./src/factory-jobs.ts",
     "./factory-effects": "./src/factory-effects.ts",
+    "./job-retry": "./src/job-retry.ts",
     "./scheduler": "./src/scheduler.ts",
     "./watcher": "./src/watcher.ts",
     "./checkout-watcher": "./src/checkout-watcher.ts",

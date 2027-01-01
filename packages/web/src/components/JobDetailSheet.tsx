@@ -168,6 +168,7 @@ export function JobDetailSheet({
                         key={run.id}
                         run={run}
                         jobId={jobId as string}
+                        maxRetries={job?.max_retries ?? 0}
                         expanded={expandedRun === run.id}
                         onToggle={() => setExpandedRun(expandedRun === run.id ? null : run.id)}
                       />
@@ -230,11 +231,13 @@ export function JobDetailSheet({
 function RunItem({
   run,
   jobId,
+  maxRetries,
   expanded,
   onToggle,
 }: {
   run: JobRun;
   jobId: string;
+  maxRetries: number;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -243,6 +246,8 @@ function RunItem({
   const [opening, setOpening] = useState(false);
 
   const [sessionError, setSessionError] = useState("");
+
+  const waitingUntil = run.status === "pending" ? run.retry_at : null;
 
   async function openNative(): Promise<void> {
     setOpening(true);
@@ -279,8 +284,17 @@ function RunItem({
           <ChevronRight size={12} className="text-outline shrink-0" />
         )}
         <StatusBadge status={run.status} type="job" />
+        {run.retry_num > 0 && (
+          <span className="whitespace-nowrap font-label text-xs">
+            Attempt {run.retry_num + 1} of {Math.max(maxRetries, run.retry_num) + 1}
+          </span>
+        )}
         <span className="order-last basis-full min-w-0 font-label text-xs text-outline sm:order-none sm:basis-auto sm:flex-1">
-          {run.started_at ? new Date(run.started_at).toLocaleString() : "\u2014"}
+          {waitingUntil
+            ? `Retry starts about ${new Date(waitingUntil).toLocaleTimeString()}`
+            : run.started_at
+              ? new Date(run.started_at).toLocaleString()
+              : "\u2014"}
           {run.ended_at && (
             <span className="ml-2">
               {"\u2192"} {new Date(run.ended_at).toLocaleTimeString()}

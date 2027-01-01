@@ -23,6 +23,7 @@ import { withSqliteTx } from "@orcai/db/tx";
 import { eq } from "drizzle-orm";
 import { dispatchFlowTarget } from "./factory-jobs.js";
 import { prepareJobAction, runJobAction } from "./job-actions.js";
+import { queueRetry } from "./job-retry.js";
 import { runKbDigest } from "./kb-digest.js";
 import { workspaceEnvFor } from "./workspace-env.js";
 
@@ -40,8 +41,8 @@ export type RunOptions = {
   validateJob?: (job: Job) => void;
   runId?: string;
   triggerBy?: string;
-  envOverrides?: Record<string, string>;
-  input?: { stdin: string; env?: Record<string, string> };
+  envOverrides?: Record<string, string> | undefined;
+  input?: { stdin: string; env?: Record<string, string> } | undefined;
   execution?: {
     argv: string[];
     stdin: string;
@@ -49,6 +50,10 @@ export type RunOptions = {
     cwd: string;
   };
 };
+
+export function hasActiveRun(jobId: string): boolean {
+  return activeRuns.has(jobId);
+}
 
 export async function executeJob(opts: RunOptions): Promise<string> {
   const db = getDb();
@@ -92,6 +97,8 @@ export async function executeJob(opts: RunOptions): Promise<string> {
           project_id: row.project_id,
           snapshot: { job_id: row.job_id, status: row.status, exit_code: row.exit_code },
         });
+        if (row.status === "failed" && !opts.signal?.aborted)
+          queueRetry(sqlite, runId, { input: opts.input, envOverrides: opts.envOverrides });
       })
       .immediate();
   };

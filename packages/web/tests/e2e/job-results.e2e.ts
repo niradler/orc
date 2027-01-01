@@ -48,6 +48,8 @@ for (const width of [1440, 390, 320]) {
               exit_code: 0,
               error_msg: null,
               retry_num: 0,
+              retry_of: null,
+              retry_at: null,
             },
           ],
         },
@@ -156,3 +158,62 @@ for (const width of [1440, 390, 320]) {
     }
   });
 }
+
+test("job runs show each attempt and when a waiting retry starts", async ({
+  page,
+  request,
+}, info) => {
+  const job = await apiPost<{ id: string }>(request, "/jobs", {
+    name: tid("nightly-sync"),
+    trigger_type: "manual",
+    command: "exit 1",
+    max_retries: 2,
+  });
+  const failedRun = {
+    job_id: job.id,
+    session_id: null,
+    native_session_id: null,
+    status: "failed",
+    trigger_by: "cron",
+    started_at: "2026-12-01T02:00:00.000Z",
+    ended_at: "2026-12-01T02:00:04.000Z",
+    created_at: "2026-12-01T02:00:00.000Z",
+    exit_code: 1,
+    error_msg: null,
+    retry_num: 0,
+    retry_of: null,
+    retry_at: null,
+  };
+  const runs = [
+    {
+      ...failedRun,
+      id: "attempt-3",
+      status: "pending",
+      started_at: null,
+      ended_at: null,
+      exit_code: null,
+      retry_num: 2,
+      retry_of: "attempt-1",
+      retry_at: "2026-12-01T02:00:36.000Z",
+    },
+    { ...failedRun, id: "attempt-2", retry_num: 1, retry_of: "attempt-1" },
+    { ...failedRun, id: "attempt-1" },
+  ];
+  await page.route(`**/api/jobs/${job.id}/runs**`, (route) => route.fulfill({ json: { runs } }));
+  await gotoView(page, "jobs");
+  await page
+    .locator(`[data-testid="job-row"][data-job-id="${job.id}"]`)
+    .getByTestId("job-open-detail")
+    .click();
+  await expect(page.getByText("Attempt 2 of 3")).toBeVisible();
+  await expect(page.getByText("Attempt 3 of 3")).toBeVisible();
+  await expect(page.getByText(/Retry starts about/)).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath("job-attempts.png") });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect
+    .poll(async () => (await page.getByTestId("job-detail-sheet").boundingBox())?.x)
+    .toBe(0);
+  await expect(page.getByText(/Retry starts about/)).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("job-attempts-phone.png") });
+  await apiDelete(request, `/jobs/${job.id}`);
+});

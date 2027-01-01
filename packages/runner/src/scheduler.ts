@@ -4,23 +4,25 @@ import { PICKUP_COMMAND } from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import { type LongTimeout, setLongTimeout } from "@orcai/core/timers";
 import { checkpointWal, getDb, getSqlite } from "@orcai/db/client";
+import { publishJobNotification } from "@orcai/db/notification-producers";
 import {
   DEFAULT_DATABASE_SIZE_LIMIT_MB,
   DEFAULT_REQUEST_RETENTION_DAYS,
   databaseSizeBytes,
   pruneRetention,
 } from "@orcai/db/retention";
-import { comments, job_runs, jobs } from "@orcai/db/schema";
+import { comments, jobs } from "@orcai/db/schema";
 import { Cron } from "croner";
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { failQueuedAgentRuns } from "./agent-slots.js";
-import { executeJob } from "./executor.js";
+import { executeJob, hasActiveRun } from "./executor.js";
 import {
   initializeTaskPickup,
   recordedCycle,
   stopTaskPickup,
   triggerTaskCheck,
 } from "./flow-pickup.js";
+import { claimRetry, dueRetries, type WaitingRetry } from "./job-retry.js";
 import { drainRuleActions, reconcileRuleActions } from "./rule-actions.js";
 import { startWatcher, stopWatcher } from "./watcher.js";
 
@@ -30,6 +32,7 @@ const activeCrons = new Map<string, Cron>();
 const activeTimers = new Map<string, LongTimeout>();
 let cleanupInterval: ReturnType<typeof setInterval> | null = null;
 let checkpointInterval: ReturnType<typeof setInterval> | null = null;
+const startingRetries = new Set<string>();
 let running = false;
 let ruleInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -47,6 +50,7 @@ export async function startScheduler(): Promise<void> {
   failQueuedAgentRuns();
   ruleInterval = setInterval(() => {
     void drainRuleActions();
+    void drainRetries().catch((err) => logger.error("Could not start waiting job retries", err));
   }, 2000);
   const db = getDb();
   const allJobs = await db.query.jobs.findMany({
@@ -224,14 +228,45 @@ export function pruneHistory(): void {
   }
 }
 
-async function checkCircuitBreaker(jobId: string, name: string): Promise<void> {
+export async function drainRetries(): Promise<void> {
+  const due = dueRetries().filter((retry) => !startingRetries.has(retry.id));
+  await Promise.all(due.map(runRetry));
+}
+
+async function runRetry(retry: WaitingRetry): Promise<void> {
+  startingRetries.add(retry.id);
+  try {
+    const triggerInput = claimRetry(retry, hasActiveRun(retry.job_id));
+    if (triggerInput)
+      await executeJob({
+        jobId: retry.job_id,
+        runId: retry.id,
+        triggerBy: retry.trigger_by,
+        ...triggerInput,
+      });
+    else publishJobNotification(getSqlite(), retry.id);
+  } catch (err) {
+    logger.error(`Job retry failed: ${retry.job_name}`, err);
+  } finally {
+    startingRetries.delete(retry.id);
+  }
+  if (retry.trigger_by === "cron")
+    await checkCircuitBreaker(retry.job_id, retry.job_name).catch((err) =>
+      logger.warn(`Circuit breaker check failed for ${retry.job_name}`, err),
+    );
+}
+
+export async function checkCircuitBreaker(jobId: string, name: string): Promise<void> {
   const db = getDb();
-  const recent = await db
-    .select({ status: job_runs.status })
-    .from(job_runs)
-    .where(eq(job_runs.job_id, jobId))
-    .orderBy(desc(job_runs.created_at))
-    .limit(CIRCUIT_BREAKER_THRESHOLD);
+  const recent = getSqlite()
+    .query<{ status: string }, [string, number]>(
+      `SELECT r.status FROM job_runs r
+       WHERE r.job_id=? AND r.status NOT IN ('pending','running')
+       AND NOT EXISTS(SELECT 1 FROM job_runs later
+         WHERE later.retry_of=coalesce(r.retry_of,r.id) AND later.retry_num>r.retry_num)
+       ORDER BY r.created_at DESC,r.rowid DESC LIMIT ?`,
+    )
+    .all(jobId, CIRCUIT_BREAKER_THRESHOLD);
 
   if (recent.length < CIRCUIT_BREAKER_THRESHOLD) return;
   if (!recent.every((r) => r.status === "failed")) return;

@@ -233,6 +233,15 @@ tokens and signed links out of it.
 
 New jobs are disabled until `--enable` or `orc job update <job> --enabled`.
 
+Retries are off by default. `--retries <n>` (up to 10) runs a failed job again, so only
+use it for work that is safe to repeat. Each attempt is its own run in `orc job runs`.
+The first retry waits about 10 seconds, and the wait doubles up to about 5 minutes.
+Waiting retries survive a daemon restart, except for file-watch, webhook and channel
+runs: their input is not stored, so after a restart the retry ends as failed.
+You get one notification, after the last attempt. Skipped and cancelled runs are not
+retried, flow steps follow the flow's own rules, and `orc job run --wait` returns the
+first attempt's result.
+
 ## Sessions
 
 | Command | Main flags |

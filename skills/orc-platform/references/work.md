@@ -93,7 +93,9 @@ run with `orc job run verify`, then `orc job runs verify --logs`, or wait for th
 output with `orc job run verify --wait` (exits non-zero unless the run succeeds; JSON
 stdout comes back as `result` with `--json`; API: `POST /jobs/{id}/trigger?sync=true`). Verify the actual
 cwd/project and command before executing; add cron/watch only when recurring work
-is wanted. Pausing a schedule uses job update/disabled; inspect whether an already
+is wanted. `max_retries` (default 0, up to 10) repeats a failed run after a growing
+wait; set it only for work that is safe to repeat. Each attempt is a separate run with
+`retry_num` and `retry_of`. Pausing a schedule uses job update/disabled; inspect whether an already
 running job still needs an explicit stop. Check retries, timeout and scheduler logs
 on failure instead of endlessly triggering duplicate work.
 

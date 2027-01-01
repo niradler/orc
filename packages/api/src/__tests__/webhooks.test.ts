@@ -1,8 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isEncryptedSecret } from "@orcai/core/secrets";
 import { getDb } from "@orcai/db/client";
 import { job_runs, webhook_deliveries, webhooks } from "@orcai/db/schema";
+import { drainRetries } from "@orcai/runner/scheduler";
 import { eq } from "drizzle-orm";
 import type { createApp } from "../server.js";
 import { req, setupTestApp, teardownTestApp } from "./helpers.js";
@@ -19,11 +23,14 @@ async function waitForRun(id: string) {
   throw new Error("job did not finish");
 }
 
+const markerFolder = mkdtempSync(join(tmpdir(), "orc-webhook-retry-"));
+
 beforeAll(() => {
   app = setupTestApp();
 });
 afterAll(() => {
   teardownTestApp();
+  rmSync(markerFolder, { recursive: true, force: true });
 });
 
 describe("managed webhooks", () => {
@@ -117,6 +124,58 @@ describe("managed webhooks", () => {
         where: eq(webhook_deliveries.webhook_id, hook.id),
       }),
     ).toHaveLength(1);
+  });
+
+  test("a delivery succeeds when a retry of its job works", async () => {
+    const marker = join(markerFolder, "ran").replaceAll("\\", "/");
+    const job = await (
+      await req(app, "POST", "/jobs", {
+        name: "webhook-retry-job",
+        enabled: true,
+        command: `if [ -f '${marker}' ]; then cat; else touch '${marker}'; exit 1; fi`,
+        trigger_type: "webhook",
+        max_retries: 1,
+      })
+    ).json();
+    const hook = await (
+      await req(app, "POST", "/webhooks", {
+        name: "Retry hook",
+        provider: "generic",
+        job_id: job.id,
+        events: ["deploy"],
+      })
+    ).json();
+    const body = JSON.stringify({ value: 7 });
+    const accepted = await app.request(`/webhooks/${hook.token}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-orc-event": "deploy",
+        "x-orc-delivery": "delivery-retry",
+        "x-orc-signature-256": sign(hook.secret, body),
+      },
+      body,
+    });
+    expect(accepted.status).toBe(202);
+    const { run_id } = (await accepted.json()) as { run_id: string };
+    expect((await waitForRun(run_id)).status).toBe("failed");
+    await getDb()
+      .update(job_runs)
+      .set({ retry_at: new Date(0) })
+      .where(eq(job_runs.retry_of, run_id));
+    await drainRetries();
+    const { runs } = await (await req(app, "GET", `/jobs/${job.id}/runs`)).json();
+    expect(runs).toMatchObject([
+      { status: "success", stdout: body, retry_num: 1, retry_of: run_id },
+      { id: run_id, status: "failed", retry_num: 0, retry_of: null, retry_at: null },
+    ]);
+    const readDelivery = () =>
+      getDb().query.webhook_deliveries.findFirst({
+        where: eq(webhook_deliveries.job_run_id, run_id),
+      });
+    for (let i = 0; i < 60 && (await readDelivery())?.status !== "success"; i++)
+      await Bun.sleep(50);
+    expect(await readDelivery()).toMatchObject({ status: "success", error: null });
   });
 
   test("GitHub uses its signature headers and filters arbitrary events", async () => {

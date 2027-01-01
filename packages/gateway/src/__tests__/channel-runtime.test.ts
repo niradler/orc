@@ -20,6 +20,7 @@ import { ChannelStore } from "@orcai/db/channels";
 import { createTestDb, getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { AgentProjectAccess } from "@orcai/db/session-messages";
+import { drainRetries } from "@orcai/runner/scheduler";
 import { type ChannelAgentLaunch, startChannelRuntime } from "../channel-runtime.js";
 import {
   appendMessage,
@@ -2035,6 +2036,32 @@ test("a job route runs the job with the message and replies with its output", as
   await service.receive({ ...message, connection: "jobs", message_id: "j-1", text: "ping" });
   expect(String(sent.at(-1)?.text)).toContain("ping from nir");
 });
+
+test("a job route replies once, with the result of the retry that worked", async () => {
+  const marker = join(home, "job-retry-ran").replaceAll("\\", "/");
+  getSqlite()
+    .query("UPDATE jobs SET command=?,max_retries=1 WHERE id='j1'")
+    .run(`if [ -f '${marker}' ]; then printf 'second '; cat; else touch '${marker}'; exit 1; fi`);
+  const before = sent.length;
+  const received = service.receive({
+    ...message,
+    connection: "jobs",
+    message_id: "j-retry",
+    text: "ping",
+  });
+  const waiting = () =>
+    getSqlite()
+      .query(
+        "UPDATE job_runs SET retry_at=unixepoch()-1 WHERE job_id='j1' AND status='pending' AND retry_num=1",
+      )
+      .run().changes;
+  while (!waiting()) await Bun.sleep(20);
+  expect(sent.length).toBe(before);
+  await drainRetries();
+  await received;
+  expect(sent.length).toBe(before + 1);
+  expect(String(sent.at(-1)?.text)).toContain("second ping");
+}, 20_000);
 
 test("strangers cannot trigger a job whose agent may change files", async () => {
   getSqlite()

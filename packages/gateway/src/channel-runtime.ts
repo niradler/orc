@@ -27,6 +27,7 @@ import { withOrcContext } from "@orcai/core/chat-context";
 import { loadConfig } from "@orcai/core/config";
 import { ConflictError, ValidationError } from "@orcai/core/errors";
 import { execHostFor, hostIsDirectory, resolveExecHost } from "@orcai/core/exec-host";
+import { ulid } from "@orcai/core/ids";
 import { upgradeJobAction } from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import type { SessionFile } from "@orcai/core/session-file-types";
@@ -34,6 +35,7 @@ import { storeSessionFiles, uploadPrompt } from "@orcai/core/session-files";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
 import { executeJob } from "@orcai/runner/executor";
+import { waitForFinalAttempt } from "@orcai/runner/job-retry";
 import {
   channelControls,
   channelDirectCommand,
@@ -299,9 +301,17 @@ export async function startChannelRuntime(
       await reply(message, target, `${job.name} only runs for named senders.`, "plain");
       return;
     }
-    const runId = await executeJob({
+    const firstRunId = ulid();
+    const triggerBy = `channel:${message.connection}`;
+    getSqlite()
+      .query(
+        "INSERT INTO job_runs(id,job_id,status,trigger_by,created_at) VALUES(?,?,'pending',?,unixepoch())",
+      )
+      .run(firstRunId, route.action.job_id, triggerBy);
+    const firstError = await executeJob({
       jobId: route.action.job_id,
-      triggerBy: `channel:${message.connection}`,
+      runId: firstRunId,
+      triggerBy,
       input: {
         stdin: message.text,
         env: {
@@ -314,7 +324,12 @@ export async function startChannelRuntime(
           ORC_CHANNEL_ROUTE: route.id,
         },
       },
-    });
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    const runId = await waitForFinalAttempt(firstRunId);
+    if (firstError && runId === firstRunId) throw firstError;
     const run = getSqlite()
       .query<{ status: string; stdout: string | null; error_msg: string | null }, [string]>(
         "SELECT status,stdout,error_msg FROM job_runs WHERE id=?",

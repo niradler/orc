@@ -18,6 +18,7 @@ import {
 import { withTx } from "@orcai/db/tx";
 import { executeJob } from "@orcai/runner/executor";
 import { dispatchFlowTarget } from "@orcai/runner/factory-jobs";
+import { waitForFinalAttempt } from "@orcai/runner/job-retry";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
@@ -603,14 +604,18 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
         ),
       )
         .then(async (results) => {
-          const runs = getSqlite()
-            .query<{ status: string; error_msg: string | null }, [string]>(
-              "SELECT r.status,r.error_msg FROM job_runs r JOIN webhook_delivery_runs d ON d.job_run_id=r.id WHERE d.delivery_id=?",
-            )
-            .all(delivery.id);
+          const finalRunIds = await Promise.all(
+            deferred.map((target) => waitForFinalAttempt(target.runId)),
+          );
+          const readRun = getSqlite().query<{ status: string; error_msg: string | null }, [string]>(
+            "SELECT status,error_msg FROM job_runs WHERE id=?",
+          );
+          const runs = finalRunIds.flatMap((runId) => readRun.get(runId) ?? []);
           const failed =
-            results.some((result) => result.status === "rejected") ||
-            runs.some((run) => run.status !== "success");
+            results.some(
+              (result, index) =>
+                result.status === "rejected" && finalRunIds[index] === deferred[index]?.runId,
+            ) || runs.some((run) => run.status !== "success");
           await getDb()
             .update(webhook_deliveries)
             .set({

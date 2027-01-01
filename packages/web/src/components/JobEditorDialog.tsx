@@ -528,6 +528,7 @@ export function JobEditorDialog({
                       type="number"
                       required
                       min={0}
+                      max={10}
                       value={draft.max_retries}
                       onChange={(event) => change("max_retries", Number(event.target.value))}
                     />
