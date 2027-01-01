@@ -510,6 +510,10 @@ export const ChannelHistorySchema = z.object({
     }),
   ),
   next_cursor: z.string().nullable(),
+  skipped: z
+    .array(z.object({ chat_id: z.string(), reason: z.string() }))
+    .optional()
+    .describe("Chosen conversations this search could not reach. Their messages are missing."),
 });
 export type ChannelRead = z.infer<typeof ChannelReadSchema>;
 export type ChannelReadInput = z.input<typeof ChannelReadSchema>;

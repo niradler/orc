@@ -49,27 +49,32 @@ export async function searchChosen(
   const start = cursor ? decode(cursor, chats) : undefined;
   const first = start ? chats.indexOf(start.chat) : 0;
   const messages: ChannelHistory["messages"] = [];
+  const skipped: NonNullable<ChannelHistory["skipped"]> = [];
+  const result = (next_cursor: string | null): ChannelHistory => ({
+    messages,
+    next_cursor,
+    ...(skipped.length ? { skipped } : {}),
+  });
   for (const [searched, chat] of chats.slice(first).entries()) {
-    const stop = { messages, next_cursor: encode({ chat }) };
     if (searched && (messages.length >= limit || searched >= SEARCHES_PER_PAGE || time.expired()))
-      return stop;
+      return result(encode({ chat }));
     const page = await search(chat, {
       limit,
       cursor: searched ? undefined : start?.cursor,
     }).catch((error) => {
       const unfinished =
         error instanceof ProviderFailure &&
-        (time.expired() || error.providerCode === "reading_unfinished");
+        (time.expired() || ["reading_unfinished", "rate_limited"].includes(error.providerCode));
       if (searched && unfinished) return undefined;
       throw error;
     });
-    if (!page) return stop;
-    if (searched && messages.length + page.messages.length > limit) return stop;
+    if (!page) return result(encode({ chat }));
+    if (searched && messages.length + page.messages.length > limit) return result(encode({ chat }));
     messages.push(...page.messages);
-    if (page.next_cursor)
-      return { messages, next_cursor: encode({ chat, cursor: page.next_cursor }) };
+    skipped.push(...(page.skipped ?? []));
+    if (page.next_cursor) return result(encode({ chat, cursor: page.next_cursor }));
   }
-  return { messages, next_cursor: null };
+  return result(null);
 }
 
 /** Returns canonical IDs. Saved ones that no longer match stay saved, but they never grant access. */

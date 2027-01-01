@@ -7,6 +7,7 @@ import {
   type ReadingSource,
 } from "./base.js";
 import { readSlackApi, type SlackRead, truncateMessage } from "./slack-context.js";
+import { slackMessageText } from "./slack-text.js";
 
 type SlackMessage = {
   ts?: string;
@@ -18,7 +19,8 @@ type SlackMessage = {
   bot_profile?: { name?: string };
   reply_count?: number;
   files?: { name?: string; title?: string }[];
-  attachments?: { text?: string; fallback?: string }[];
+  blocks?: unknown;
+  attachments?: unknown;
   channel?: { id?: string; name?: string };
   permalink?: string;
 };
@@ -51,16 +53,6 @@ export function slackConversationFromLink(link: string): ChannelConversation | n
   return { chat_id: chat, thread_id: thread, from_id: ts };
 }
 
-function messageText(entry: SlackMessage): string {
-  const text =
-    entry.text ||
-    (entry.attachments ?? [])
-      .map((attachment) => attachment.text || attachment.fallback || "")
-      .filter(Boolean)
-      .join("\n");
-  return truncateMessage(text, MESSAGE_LIMIT);
-}
-
 function historyMessage(
   entry: SlackMessage & { ts: string },
   chat: string,
@@ -80,7 +72,7 @@ function historyMessage(
     sender,
     ...(name ? { sender_name: name } : {}),
     time: new Date(Number(entry.ts) * 1000).toISOString(),
-    text: messageText(entry),
+    text: truncateMessage(slackMessageText(entry), MESSAGE_LIMIT),
     ...(files.length ? { files } : {}),
     ...(entry.reply_count ? { reply_count: entry.reply_count } : {}),
     ...(entry.permalink ? { link: entry.permalink } : {}),

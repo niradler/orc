@@ -255,7 +255,7 @@ On a Slack user connection, a channel join comes from `slack:system:channel_join
 
 By default agents see only the messages sent to them and, on Slack, that thread's recent replies. To let them open links, read conversations or search, edit the connection and set **Agent reading**:
 
-- **Chosen conversations**: only the conversations you list. Search covers only these, and ORC rejects an ID the connection could never read.
+- **Chosen conversations**: only the conversations you list. Search covers only these, and ORC rejects an ID the connection could never read. If one was deleted or you left it, search skips it and tells the agent which.
 - **Everything this connection can see**: see the table for what that includes.
 
 | Connection | Read | Search | Conversation ID | Everything includes |

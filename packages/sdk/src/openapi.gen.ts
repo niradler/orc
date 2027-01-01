@@ -18369,6 +18369,11 @@ export interface paths {
                                 link?: string;
                             }[];
                             next_cursor: string | null;
+                            /** @description Chosen conversations this search could not reach. Their messages are missing. */
+                            skipped?: {
+                                chat_id: string;
+                                reason: string;
+                            }[];
                         };
                     };
                 };

@@ -216,6 +216,142 @@ test("a search Slack cannot finish fails without saying why, and keeps what came
   expect(partial.next_cursor).not.toBeNull();
 });
 
+const sentAs = async (message: Record<string, unknown>) => {
+  replies["conversations.history"] = {
+    ok: true,
+    messages: [{ ts: "1732000000.000100", user: "U2", ...message }],
+  };
+  return (await service.read("team", { chat_id: "C0123456789" })).messages[0]?.text;
+};
+
+test("text in blocks and attachments is returned beside the message text", async () => {
+  await connect(["C0123456789"]);
+  expect(
+    await sentAs({
+      text: "Alert",
+      attachments: [
+        {
+          fallback: "ignored when the parts are there",
+          title: "DB down",
+          title_link: "https://example.test/1",
+          text: "connections refused",
+          fields: [{ title: "Host", value: "db1" }, { value: "critical" }],
+        },
+      ],
+    }),
+  ).toBe("Alert\n<https://example.test/1|DB down>\nconnections refused\nHost: db1\ncritical");
+  expect(
+    await sentAs({
+      text: "",
+      blocks: [
+        { type: "header", text: { type: "plain_text", text: "Deploy 42 failed" } },
+        { type: "section", fields: [{ type: "mrkdwn", text: "*Step:* migrate" }] },
+        { type: "context", elements: [{ type: "mrkdwn", text: "by CI" }] },
+        { type: "actions", elements: [{ type: "button", text: { text: "Retry" } }] },
+      ],
+      attachments: [
+        {
+          fallback: "[no preview available]",
+          blocks: [{ type: "section", text: { type: "mrkdwn", text: "exit code 1" } }],
+        },
+      ],
+    }),
+  ).toBe("Deploy 42 failed\n*Step:* migrate\nby CI\nexit code 1");
+  expect(await sentAs({ text: "", blocks: [null, { type: "new" }], attachments: [null] })).toBe("");
+});
+
+test("text Slack repeats in blocks appears once", async () => {
+  await connect(["C0123456789"]);
+  const text =
+    "*Hi* <@U7> see <https://example.test|the plan> &amp; reply :tada:\n1. first\n2. second\n&gt; quoted";
+  const section = (...elements: unknown[]) => ({ type: "rich_text_section", elements });
+  const words = (value: string) => ({ type: "text", text: value });
+  expect(
+    await sentAs({
+      text,
+      blocks: [
+        {
+          type: "rich_text",
+          elements: [
+            section(
+              { ...words("Hi"), style: { bold: true } },
+              words(" "),
+              { type: "user", user_id: "U7" },
+              words(" see "),
+              { type: "link", url: "https://example.test", text: "the plan" },
+              words(" & reply "),
+              { type: "emoji", name: "tada" },
+              words("\n"),
+            ),
+            {
+              type: "rich_text_list",
+              style: "ordered",
+              elements: [section(words("first")), section(words("second"))],
+            },
+            { type: "rich_text_quote", elements: [words("quoted")] },
+          ],
+        },
+      ],
+    }),
+  ).toBe(text);
+});
+
+test("an unreachable conversation is named and the others are still searched", async () => {
+  const lost = "C0000000001";
+  const info = (channel?: string) =>
+    channel === lost
+      ? { ok: false, error: "channel_not_found" }
+      : { ok: true, channel: { name: channel } };
+  onRequest = async () => {
+    const query = requests.at(-1)?.query;
+    if (query?.channel) replies["conversations.info"] = info(query.channel);
+    const chat = query?.query?.match(/^in:(\S+)/)?.[1];
+    if (chat) replies["search.messages"] = { ok: true, messages: { matches: [match(chat, chat)] } };
+  };
+  for (const chats of [
+    [lost, "C0000000002", "C0000000003"],
+    ["C0000000002", lost, "C0000000003"],
+  ]) {
+    await connect(chats);
+    const found = await service.read("team", { query: "deploy" });
+    expect(found.messages.map((m) => m.chat_id)).toEqual(["C0000000002", "C0000000003"]);
+    expect(found.skipped).toEqual([
+      { chat_id: lost, reason: expect.stringContaining("could not find that channel") },
+    ]);
+    expect(found.next_cursor).toBeNull();
+  }
+  await connect([lost, "C0000000002"]);
+  const respond = onRequest;
+  onRequest = async (method) => {
+    await respond(method);
+    replies["conversations.info"] = { ok: false, error: "invalid_auth" };
+  };
+  await expect(service.read("team", { query: "deploy" })).rejects.toThrow("rejected this user");
+});
+
+test("a rate limit keeps what came before and resumes at the same conversation", async () => {
+  let limited = true;
+  onRequest = async () => {
+    const query = requests.at(-1)?.query;
+    if (query?.channel)
+      replies["conversations.info"] =
+        limited && query.channel === "C0000000002"
+          ? { ok: false, error: "ratelimited" }
+          : { ok: true, channel: { name: query.channel } };
+    const chat = query?.query?.match(/^in:(\S+)/)?.[1];
+    if (chat) replies["search.messages"] = { ok: true, messages: { matches: [match(chat, chat)] } };
+  };
+  await connect(["C0000000001", "C0000000002"]);
+  const first = await service.read("team", { query: "deploy" });
+  expect(first.messages.map((m) => m.chat_id)).toEqual(["C0000000001"]);
+  const cursor = first.next_cursor ?? "";
+  await expect(service.read("team", { query: "deploy", cursor })).rejects.toThrow("rate limiting");
+  limited = false;
+  const second = await service.read("team", { query: "deploy", cursor });
+  expect(second.messages.map((m) => m.chat_id)).toEqual(["C0000000002"]);
+  expect(second.next_cursor).toBeNull();
+});
+
 test("slow requests share one time limit", async () => {
   replies["conversations.info"] = { ok: true, channel: { id: "C0123456789", name: "ops" } };
   await connect(["C0123456789"]);
