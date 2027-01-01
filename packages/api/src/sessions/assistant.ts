@@ -36,9 +36,8 @@ import {
 } from "./agent-definitions.js";
 import {
   ASSISTANT_PROFILE_TEMPLATE,
-  ASSISTANT_TOOL_GUIDANCE,
-  LEGACY_TOOL_GUIDANCE,
-  PREVIOUS_ASSISTANT_PROFILE,
+  assistantProfileHash,
+  SHIPPED_ASSISTANT_HASHES,
 } from "./builtin-assistant.js";
 
 export const ASSISTANT_PROJECT = "assistant";
@@ -263,11 +262,7 @@ export function assistantInstructions(scope: string, instanceId = ASSISTANT_ID):
   }
   const profile = readAgent(ASSISTANT_PROFILE, scope);
   if (!profile) throw new ValidationError("The assistant agent profile is missing.");
-  const raw = profile.raw.replaceAll("\r\n", "\n").trim();
-  const previous =
-    raw === PREVIOUS_ASSISTANT_PROFILE.trim() ||
-    raw ===
-      PREVIOUS_ASSISTANT_PROFILE.replace(ASSISTANT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE).trim();
+  const previous = SHIPPED_ASSISTANT_HASHES.includes(assistantProfileHash(profile.raw));
   const saved = loadConfig().assistant_state?.project_id ?? "";
   const own =
     owner ??
@@ -434,9 +429,10 @@ export function handoffEvidence(messages: ChatMessage[]): string[] {
       const text = `${item.input}\n${item.result ?? ""}`;
       for (const match of text.matchAll(PR_PATTERN)) found.add(match[0]);
       for (const match of text.matchAll(SHA_PATTERN)) found.add(match[0]);
-      if (tool === "task_batch_create") {
-        for (const match of (item.result ?? "").matchAll(BATCH_PATTERN)) found.add(match[1] ?? "");
-        continue;
+      if (tool === "task_batch_create" || tool === "task_create") {
+        const batch = [...(item.result ?? "").matchAll(BATCH_PATTERN)];
+        for (const match of batch) found.add(match[1] ?? "");
+        if (batch.length || tool === "task_batch_create") continue;
       }
       const ids = tool === "session_start" ? SESSION_PATTERN : TASK_PATTERN;
       const first = ids.exec(item.result ?? "");

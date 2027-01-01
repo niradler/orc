@@ -75,10 +75,10 @@ references over a file per operation. Avoid generic agent personas, repeated
 lifecycle rules and exhaustive API/CLI manuals.
 
 For audited instruction edits, read raw `SKILL.md`, then `skill_update` with
-`expected_content`, scope, reason and session ID when available. Reconcile conflicts
-against the current version. This edits entry instructions, not supporting files.
+`expected_content`, scope, reason and session ID if available. Reconcile conflicts
+with the current version. This edits entry instructions only.
 For a script, reference or other text file of a user skill, read it with `skill_read`
-and `ref`, then `skill_file_write` with the full new text, that read text as
+and `ref`, then `skill_update` with `path`, the new text, that read text as
 `expected_content` (null adds a new file) and a reason. File writes apply to every
 scope; built-in and package skills are read-only. Preserve original assets
 and local edits. Verify save/reopen and effective reads in the intended scope.

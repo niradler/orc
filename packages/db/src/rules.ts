@@ -4,9 +4,9 @@ import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { ConflictError, ValidationError } from "@orcai/core/errors";
 import { ulid } from "@orcai/core/ids";
+import { matchToolRule } from "@orcai/core/retired-tool-uses";
 import { processRuleCommand } from "@orcai/core/rule-command";
 import { ruleEventCapability } from "@orcai/core/rule-events";
-import { matchesRuleFilter } from "@orcai/core/rule-filters";
 import { runRuleScript } from "@orcai/core/rule-script";
 import type { RuleRevision } from "@orcai/core/rule-types";
 import {
@@ -461,7 +461,7 @@ export class RuleStore {
             rule.scope.events.some(
               (name) => name === event.phase || name === `native:${event.native_event}`,
             ) &&
-            matchesRuleFilter(rule.filter, event)
+            matchToolRule(rule.filter, event)
               ? rule.target.timeout_ms
               : 0),
           0,
@@ -487,7 +487,7 @@ export class RuleStore {
         (rule) =>
           rule.kind === "event" &&
           rule.target.type === "rewrite_command" &&
-          matchesRuleFilter(rule.filter, event),
+          matchToolRule(rule.filter, event),
       );
       if (processors.length) {
         const validationBudget = applicable.reduce(

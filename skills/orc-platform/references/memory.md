@@ -22,11 +22,11 @@ agent instructions in skills. Do not duplicate source-owned README/code content.
 
 ## History and safe correction
 
-`memory_history` returns newest changes with before/after state. Prefer updating a
+`memory_read({name, history:true})` returns newest changes with before/after state. Prefer updating a
 wrong fact to deleting/recreating it; history retains its rationale. `memory_delete`
 is for an obsolete/wrong fact when removal is actually authorized.
 
-`memory_revert` restores the state **before** the selected `change_id`. Pin
+`memory_update` with `revert` restores the state **before** the selected `change_id`. Pin
 `expected_change_id` to the latest history entry and give a reason. On conflict,
 reread history and reconcile. Reverting creation deletes the memory; reverting a
 delete can restore it. Inspect the intended before-state and respect project

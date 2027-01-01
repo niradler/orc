@@ -359,6 +359,7 @@ export function ChatPanel({
     queued,
     queuePaused,
     unsent,
+    steersSoon,
     queueWarning,
     queueSaving,
     editingQueuedId,
@@ -2182,6 +2183,8 @@ export function ChatPanel({
                     <QueuedMessage
                       key={entry.id}
                       content={entry.content}
+                      steering={steersSoon(entry)}
+                      needsAnswer={!!(permission || question)}
                       editing={editingQueuedId === entry.id}
                       draft={queuedDraft}
                       onDraftChange={setQueuedDraft}
@@ -2661,6 +2664,8 @@ function LoadOlder({
 
 function QueuedMessage({
   content,
+  steering,
+  needsAnswer,
   editing,
   draft,
   onDraftChange,
@@ -2676,6 +2681,8 @@ function QueuedMessage({
   onRemove,
 }: {
   content: string;
+  steering: boolean;
+  needsAnswer: boolean;
   editing: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
@@ -2742,13 +2749,16 @@ function QueuedMessage({
         </form>
       ) : (
         <div className="flex min-h-11 items-center gap-1 sm:min-h-9">
-          <p
-            data-testid="chat-queued-content"
-            title={content}
-            className="min-w-0 flex-1 truncate text-xs"
-          >
-            {content}
-          </p>
+          <div className="min-w-0 flex-1 text-xs">
+            <p data-testid="chat-queued-content" title={content} className="truncate">
+              {content}
+            </p>
+            {steering && (
+              <p data-testid="chat-queued-steering" className="text-on-surface-variant">
+                {needsAnswer ? "Sending after you answer" : "Sending when the agent is ready"}
+              </p>
+            )}
+          </div>
           <ActionHelp label="Move pending message up">
             <button
               type="button"

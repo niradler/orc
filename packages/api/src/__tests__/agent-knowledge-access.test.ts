@@ -114,8 +114,11 @@ test("shared project knowledge stays available without disclosing another instan
     } finally {
       loadConfig().activeProject = active;
     }
-    for (const name of ["kb_list", "kb_search", "kb_evidence"]) {
-      const query = name === "kb_list" ? {} : { query: "Orchard" };
+    for (const [name, query] of [
+      ["kb_list", {}],
+      ["kb_search", { query: "Orchard" }],
+      ["kb_search", { query: "Orchard", token_budget: 2000 }],
+    ] as const) {
       const result = await tool(reviewer.id, name, { ...query, scope: "all" });
       expect(result.status).toBe(200);
       const text = await result.text();
@@ -127,7 +130,7 @@ test("shared project knowledge stays available without disclosing another instan
       ["kb_search", { scope: "all", kb_ids: [own.kb], query: "Orchard" }],
       ["kb_read", { id: own.doc }],
       ["kb_read", { citation: `kb:${own.doc}@1#0`, session_id: dev.id }],
-      ["kb_documents", { kb_id: own.kb }],
+      ["kb_list", { kb_id: own.kb }],
       ["kb_document", { document_id: own.doc, action: "history" }],
       ["kb_write", { kb_id: own.kb, title: "Peer", content: "unexpected", note: "test" }],
     ] as const)

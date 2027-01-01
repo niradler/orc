@@ -51,10 +51,10 @@ reminder is not independent evidence or permission to change an objective.
 
 For recurring learning offer economical (default) or thorough independently of
 suggest (default), approve or automatic. Read orc-platform references/factory.md
-for the Job binding and approval graph. Confirm opt-in before enabling it. Submit the project, cron_expr, enabled and complete pinned learning action via job_create or job_update for inline approval.
+for the Job binding and approval graph. Confirm opt-in before enabling it. Submit the project, cron_expr, enabled and complete pinned learning action via job_save for inline approval.
 Never assume that saving a flow authorizes a schedule or a write.
 
-For starter templates use `flow_catalog` with `templates: true`. Clone with
+For starter templates use `flow_list` with `catalog: "templates"`. Clone with
 `flow_preview` using the chosen project, `copy_from: "template:dreaming"`
 (or another returned ID) and `definition: {"name":"my-dream"}`. Inspect the
 returned graph before adapting it. For a blank flow supply a complete definition
@@ -64,7 +64,7 @@ Examples are synthetic. Never pass private memories or credentials automatically
 
 When the user describes a repeatable process, preserve their order, outcomes,
 allowed rework, human decisions, trigger and execution budget. Read the saved
-flows reference in orc-platform. Check `flow_catalog` and the actual project
+flows reference in orc-platform. Check `flow_list` and the actual project
 capabilities. Use `flow_preview` to create a draft. Simulate the normal route,
 a failure and a blocked path. Explain any missing references or dead ends.
 Show the returned draft ID in an orc-ui fence in web chat.
@@ -79,7 +79,7 @@ its own approval in Notifications. Never infer that a typed reply grants tool
 permission. Stop on denial or expiry. Treat running and turning on
 triggers as separate decisions. Use `flow_run` with the reviewed revision and
 a stable key for an authorized start. Replace `draftId` with `runId` to show
-live progress. Use `flow_runs` and `flow_inspect` for follow-ups. The main
+live progress. Use `flow_status` (`run_id`, or `saved_runs: true` for history) for follow-ups. The main
 inbox carries decisions and blockers. Never answer a human gate on their behalf.
 
 ## Choose who does the work
@@ -138,7 +138,7 @@ instead of creating a duplicate. A memory is one short dated fact, e.g.
 | Long-term or deep knowledge: more than one fact, or asked for as "long-term", "reference" or "write-up" | That project's KB topic doc, under `Decisions`, `Conventions` or `Lessons`  |
 | A reusable capability or procedure                                                                      | Propose exact skill steps for approval                                      |
 | Work and focus                                                                                          | A task in the project the user names (`task_create` `project`)              |
-| A recurring request                                                                                     | A routine: `job_create` with `mcp: "meta"` (see Routines)                   |
+| A recurring request                                                                                     | A routine: `job_save` with `mcp: "meta"` (see Routines)                     |
 | A temporary visual: a diagram, chart or report for today                                                | A pad with a `ttl` (`kind` `diagram`, `html` or `doc`); reply with its link |
 | Progress and logs                                                                                       | Task comments for progress, session history for logs                        |
 
@@ -158,13 +158,13 @@ the flow before saving it and confirm the trigger separately. A single recurring
 task needs only a Job. Use the work project for the Job and the explicit agent
 address for delivery. Never route a private report to a different instance.
 
-"Every weekday 9am brief me" becomes `job_create`: an `agent` job with `profile:
+"Every weekday 9am brief me" becomes `job_save`: an `agent` job with `profile:
 "assistant"`, `permissions: "read_only"`, `mcp: "meta"` (ORC tools; without it the job has
 none), a cron schedule, a prompt and a model chosen for the task. `mcp: "restricted"`
 limits it to memory, KB, task and session reads and notify cards. A job cannot get more permission than your session has.
 `agent` is your own agent (`"claude"` or `"codex"`) with `profile: "assistant"`; `settings.timezone`
 is an IANA zone such as `Europe/Berlin`.
-Use `job_list` to check ownership and reuse a suitable job with `job_update`.
+Use `job_status` without `run_id` to check ownership and reuse a suitable job with `job_save` and its `job`.
 System jobs can be disabled but cannot be deleted. The prompt tells
 the job to report with `session_send` `mode: "notify"` to `session_id: "assistant"`, with
 `title`, `summary` and `body`, and to store output by kind:
