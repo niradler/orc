@@ -133,7 +133,7 @@ test("a send that never reaches the server waits as Not sent and goes out once i
   await send(panel, "Reply with exactly: RECOVERED.");
 
   await expect(panel.getByTestId("chat-reconnecting")).toContainText("not sent yet");
-  const row = page.locator("[data-history-id]").filter({ hasText: "FIRST" });
+  const row = page.locator('[data-history-id][data-active="true"]');
   await expect(row).toHaveAttribute("data-state", "not-sent");
   await expect(panel.getByTestId("chat-activity-status")).toHaveCount(0);
   await expect(panel.getByTestId("chat-error")).toHaveCount(0);
