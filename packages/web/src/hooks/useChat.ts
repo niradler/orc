@@ -185,6 +185,8 @@ export interface ChatTab extends PendingQueue {
   activity: ChatActivity[];
   turn?: ChatTurn | undefined;
   error: string | null;
+  /** The tool activity this chat was opened without was refused, so nothing is loading. */
+  activityFailed?: boolean;
   permissions: PendingPermission[];
   questions: ChatQuestion[];
   runId: string;
@@ -220,15 +222,17 @@ function mergeWindow(
     : { messages: fresh.messages, historyBefore: threadCursor(fresh) };
 }
 
-/** Puts the activity `source` has for the same messages into `messages`. */
+/** Puts the activity `source` has into `messages`, except where one changed since `before`. */
 function fillActivity(
   messages: readonly ChatMessage[],
   source: readonly ChatMessage[],
+  before: readonly ChatMessage[] = messages,
 ): ChatMessage[] {
   const known = new Map(source.map((message) => [message.id, message]));
   return messages.map((message) => {
     const { activity, providerActivity } = known.get(message.id) ?? {};
     if (!activity && !providerActivity) return message;
+    if ((message.activity || message.providerActivity) && !before.includes(message)) return message;
     return {
       ...message,
       ...(activity ? { activity } : {}),
@@ -1193,7 +1197,9 @@ function useChatStore(desktopViewport: boolean) {
         const thread = find(key)?.thread;
         return thread?.id === id && thread.activityDeferred === true;
       };
+      if (pending()) update(key, () => ({ activityFailed: false }));
       for (let failures = 0; pending(); ) {
+        const before = find(key)?.messages;
         try {
           const fresh = await api.chat.get(id, AbortSignal.timeout(60_000));
           if (!pending()) return;
@@ -1203,21 +1209,25 @@ function useChatStore(desktopViewport: boolean) {
             const thread = { ...tab.thread, activityDeferred: undefined };
             const known = new Set(fresh.messages.map((entry) => entry.id));
             if (thread.messages.every((entry) => known.has(entry.id)))
-              return { thread, messages: fillActivity(tab.messages, fresh.messages) };
+              return { thread, messages: fillActivity(tab.messages, fresh.messages, before) };
             // The chat changed between the two reads: page what this read no longer covers.
             const from = tab.messages.findIndex((entry) => known.has(entry.id));
             if (from === -1)
-              return tab.streaming ? { thread } : { thread: fresh, ...mergeWindow(tab, fresh) };
+              return tab.streaming ? {} : { thread: fresh, ...mergeWindow(tab, fresh) };
             return {
               thread,
-              messages: fillActivity(tab.messages.slice(from), fresh.messages),
+              messages: fillActivity(tab.messages.slice(from), fresh.messages, before),
               historyBefore: threadCursor(fresh),
             };
           });
           return;
         } catch (cause) {
-          if (cause instanceof ApiError && cause.status < 500) {
-            update(key, () => ({ error: message(cause, "Tool activity could not be loaded.") }));
+          if (cause instanceof ApiError && cause.status < 500 && cause.status !== 429) {
+            if (pending())
+              update(key, () => ({
+                activityFailed: true,
+                error: `Tool activity could not be loaded. ${cause.message}`,
+              }));
             return;
           }
           await waitToReconnect(
@@ -2907,6 +2917,7 @@ function useChatSurfaceController(
     streamText: tab.streamText,
     activity: tab.activity,
     error: tab.error,
+    activityFailed: tab.activityFailed,
     workspace: tab.workspace,
     workspacePickerSession,
     workspacePickerOpen,

@@ -335,6 +335,7 @@ export function ChatPanel({
     activity,
     turn,
     error,
+    activityFailed,
     config,
     ready,
     thread,
@@ -1928,7 +1929,7 @@ export function ChatPanel({
                   )}
                 </div>
               </ThreadPrimitive.Viewport>
-              {thread?.activityDeferred && scroll.pinned && (
+              {thread?.activityDeferred && !activityFailed && scroll.pinned && (
                 <div
                   role="status"
                   data-testid="chat-activity-loading"

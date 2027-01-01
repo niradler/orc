@@ -81,3 +81,67 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: testInfo.outputPath(`activity-loaded-${width}.png`) });
   });
 }
+
+for (const status of [429, 403]) {
+  test(`@sanity tool activity answered with ${status} ${status === 429 ? "is asked for again" : "stops loading and says so"}`, async ({
+    page,
+  }) => {
+    const now = Date.now();
+    const full: ChatThread = {
+      id: ID,
+      title: "Round cart totals to cents",
+      config: ChatSettingsSchema.parse({ agent: "codex" }),
+      cwd: "/home/demo/acme-shop",
+      host: null,
+      runtimeId: null,
+      sourceId: null,
+      backend: "codex-cli",
+      updatedAt: now,
+      messages: [
+        {
+          id: "answer",
+          role: "assistant",
+          content: "The subtotal is rounded too late.",
+          timestamp: now,
+          activity: [{ type: "tool", id: "read", name: "Read", input: "{}", result: "ok" }],
+        },
+      ],
+    };
+    let refused = false;
+    await page.addInitScript((secret) => {
+      localStorage.setItem(`orc_api_secret:${new URL("/api", location.href).href}`, secret);
+    }, API_SECRET);
+    await page.route("**/api/chat/models?**", (route) =>
+      route.fulfill({ json: { models: [{ id: "demo", label: "Demo" }], warning: null } }),
+    );
+    await page.route(`**/api/chat/threads/${ID}/live`, (route) => route.fulfill({ status: 204 }));
+    await page.route(`**/api/chat/threads/${ID}{,?window=tail*}`, (route) => {
+      if (new URL(route.request().url()).searchParams.get("activity") === "defer")
+        return route.fulfill({
+          json: {
+            ...full,
+            activityDeferred: true,
+            messages: full.messages.map(({ activity: _, ...message }) => message),
+          },
+        });
+      if (refused && status === 429) return route.fulfill({ json: full });
+      refused = true;
+      return route.fulfill({ status, json: { error: "Refused by the demo server." } });
+    });
+
+    await page.goto(`/chat?chatThread=${ID}`);
+    const answer = page.getByTestId("chat-message").filter({ visible: true });
+    await expect(answer).toContainText("The subtotal is rounded too late.");
+    await expect.poll(() => refused).toBe(true);
+    const error = page.getByTestId("chat-error").filter({ visible: true });
+    if (status === 429) {
+      await expect(answer.getByText("Worked · 1 tool")).toBeVisible();
+      await expect(error).toHaveCount(0);
+    } else {
+      await expect(error).toContainText("Tool activity could not be loaded.");
+    }
+    await expect(page.getByTestId("chat-activity-loading").filter({ visible: true })).toHaveCount(
+      0,
+    );
+  });
+}

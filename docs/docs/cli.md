@@ -49,7 +49,7 @@ Commands that take a project (`task`, `job`, `mem`, `kb`) default to the active 
 | `orc home` | Show `ORC_HOME` files (including `logs/orc.log` and `daemon.log`), daemon state and API config |
 | `orc status` | API health and counts |
 | `orc doctor` | Check which agent backends are usable on this machine |
-| `orc doctor restore-chat-format` | Store chats the way older ORC versions read them. Run it with ORC stopped, before [going back to an older version](./self-hosted.md#go-back-to-an-older-version) |
+| `orc doctor restore-chat-format` | Store chats the way older ORC versions read them. Always run it, with ORC stopped, before [going back to an older version](./self-hosted.md#go-back-to-an-older-version): without it, saved tool activity can be lost |
 | `orc schema [resource] [--list]` | Show resource schemas from the running API's OpenAPI spec |
 
 ## Projects

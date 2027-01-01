@@ -76,7 +76,7 @@ To restore, stop ORC, restore the complete volume snapshot to the data volume, t
 
 ### Go back to an older version
 
-ORC stores the tool activity of a chat in its own table. An older version opens such a chat but shows no tool activity in it. To go back without losing any:
+ORC stores the tool activity of a chat in its own table. Always run `orc doctor restore-chat-format` before you start an older version. Without it, the older version shows no tool activity in those chats, and continuing one can lose some for good: when the older version adds an item to an existing message, such as an interrupted status, that item replaces the message's saved activity at the next save in the newer version. To go back without losing any:
 
 1. Stop ORC with `orc daemon stop` and close the desktop app.
 2. With the newer version still installed, run `orc doctor restore-chat-format`.

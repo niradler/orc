@@ -495,6 +495,39 @@ describe("backup before the table is added", () => {
     db.close();
   }, 30_000);
 
+  test("copies left by a killed backup are removed, and nothing else is", async () => {
+    const { dir, path } = oldDatabase();
+    const gone = Bun.spawn([process.execPath, "--version"], {
+      stdout: "ignore",
+      windowsHide: true,
+    });
+    await gone.exited;
+    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(60_000)"], {
+      windowsHide: true,
+    });
+    const partial = (pid: number, name = "orc") =>
+      `${name}-before-chat-activity.db.${pid}-${crypto.randomUUID()}.partial`;
+    const dead = partial(gone.pid);
+    const kept = [
+      partial(live.pid),
+      partial(gone.pid, "other"),
+      "other-before-chat-activity.db",
+      "orc-before-chat-activity.db.partial",
+    ];
+    mkdirSync(join(dir, "backups"));
+    for (const name of [dead, `${dead}-journal`, partial(process.pid), ...kept])
+      writeFileSync(join(dir, "backups", name), "x");
+    try {
+      getSqlite(createDb(path)).close();
+      expect(readdirSync(join(dir, "backups")).sort()).toEqual(
+        [...kept, "orc-before-chat-activity.db"].sort(),
+      );
+    } finally {
+      live.kill();
+      await live.exited;
+    }
+  });
+
   test("a failed backup stops the start and leaves the database as it was", () => {
     const { dir, path } = oldDatabase();
     writeFileSync(join(dir, "backups"), "in the way");
