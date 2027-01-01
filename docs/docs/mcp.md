@@ -537,6 +537,7 @@ See [Human requests](./human-requests.md) and [Command requests](./command-reque
 | --- | --- |
 | `channel_list` | Configured channels, readiness and capabilities |
 | `channel_targets` | Approved destinations and aliases such as `me` |
+| `channel_read` | Read a conversation, thread or message link, or search messages, where [reading is allowed](./configuration.md#let-agents-read-slack) |
 | `channel_send` | Send a message through a channel |
 | `channel_message_get` | Inspect a delivery receipt |
 | `channel_message_update` | Edit an accepted message |

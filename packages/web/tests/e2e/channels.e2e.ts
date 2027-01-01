@@ -319,7 +319,7 @@ for (const width of [1440, 390]) {
   test(`Slack user session setup shows session credentials and self-pairing guidance at ${width}px`, async ({
     page,
     request,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await gotoView(page, "settings");
     await settingsSection(page, "connections", { connectionsTab: "channels" });
@@ -366,6 +366,43 @@ for (const width of [1440, 390]) {
     await page.screenshot({
       path: `../../.claude/docs/channels-slack-user-setup-${width}.png`,
     });
+    const id = tid("slack-reader");
+    await page.getByTestId("channel-id").fill(id);
+    await page.getByTestId("channel-name").fill(`Slack reader ${width}`);
+    const access = page.getByTestId("channel-read-access");
+    await expect(access).toHaveValue("off");
+    await access.selectOption("chosen");
+    await page.getByTestId("channel-read-chats").fill("C0123456789, D0123456789,");
+    const save = async () => {
+      await page.getByTestId("channel-save").click();
+      await expect(page.getByRole("status").filter({ hasText: "Connection saved" })).toBeVisible();
+    };
+    const savedChats = async () =>
+      (
+        await apiGet<Array<{ id: string; config: { read_chats?: string[] } }>>(request, "/channels")
+      ).find((connection) => connection.id === id)?.config.read_chats;
+    try {
+      await save();
+      await expect.poll(savedChats).toEqual(["C0123456789", "D0123456789"]);
+      await access.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`channel-reading-chosen-${width}.png`) });
+      await page.reload();
+      await settingsSection(page, "connections", { connectionsTab: "channels" });
+      await page.getByRole("button", { name: `Edit Slack reader ${width}`, exact: true }).click();
+      await expect(access).toHaveValue("chosen");
+      await expect(page.getByTestId("channel-read-chats")).toHaveValue("C0123456789, D0123456789");
+      await access.selectOption("all");
+      await expect(page.getByText("Agents can read every private message")).toBeVisible();
+      await access.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`channel-reading-all-${width}.png`) });
+      await save();
+      await expect.poll(savedChats).toEqual(["*"]);
+      await access.selectOption("off");
+      await save();
+      await expect.poll(savedChats).toEqual([]);
+    } finally {
+      await apiDelete(request, `/channels/${id}`);
+    }
   });
 }
 

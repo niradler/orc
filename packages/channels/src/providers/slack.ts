@@ -11,6 +11,7 @@ import {
 } from "./base.js";
 import { type MarkdownMarks, renderText } from "./markdown.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
+import { slackConversationFromLink, slackMessageReader } from "./slack-read.js";
 
 const marks: MarkdownMarks = {
   strong: (t) => `*${t}*`,
@@ -214,6 +215,7 @@ export const slack: ChannelProvider = {
       threads: true,
       files: true,
       native_overrides: true,
+      read: true,
     },
     setup: [
       "Create a Slack app from the supplied manifest and install it into your workspace.",
@@ -257,6 +259,7 @@ export const slack: ChannelProvider = {
     return { payloads, warnings };
   },
   destination: (chat, thread) => ({ channel: chat, ...(thread ? { thread_ts: thread } : {}) }),
+  conversationFromLink: slackConversationFromLink,
   controls(text, format, rows) {
     const rendered = slack.render({ text: text || " ", format, links: [] }).payloads[0];
     return {
@@ -287,7 +290,11 @@ export const slack: ChannelProvider = {
     let loop: Promise<void> | undefined;
     let botId = "";
     let workspaceId = "";
+    const { readMessages } = slackMessageReader((method, payload) =>
+      readSlackApi({ Authorization: `Bearer ${token}` }, method, payload, 15_000),
+    );
     return {
+      readMessages,
       readSlackContext: (message, options) =>
         readSlackContext(
           (method, payload) => readSlackApi({ Authorization: `Bearer ${token}` }, method, payload),

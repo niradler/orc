@@ -7,6 +7,7 @@ import {
   ChannelConnectionSchema,
   type ChannelProviderId,
   type ChannelProviderInfo,
+  ChannelReadChatsSchema,
   type ChannelRoute,
   ChannelRouteSchema,
   type ChannelTarget,
@@ -662,6 +663,30 @@ function ConnectionEditor({
   const [removeOpen, setRemoveOpen] = useState(false);
   const [configText, setConfigText] = useState(JSON.stringify(draft.config, null, 2));
   const [configError, setConfigError] = useState("");
+  const savedReadChats = ChannelReadChatsSchema.safeParse(draft.config.read_chats ?? []);
+  const readChats = savedReadChats.success ? savedReadChats.data : [];
+  const [readText, setReadText] = useState(
+    readChats.filter((chat) => chat !== CHANNEL_ANY).join(", "),
+  );
+  const [choosingReads, setChoosingReads] = useState(false);
+  const reading = readChats.includes(CHANNEL_ANY)
+    ? "all"
+    : readChats.length || choosingReads
+      ? "chosen"
+      : "off";
+  const setReadChats = (read_chats: string[]) => {
+    const config = { ...draft.config, read_chats };
+    update({ ...draft, config });
+    setConfigText(JSON.stringify(config, null, 2));
+  };
+  const chatIds = (text: string) => [
+    ...new Set(
+      text
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id && id !== CHANNEL_ANY),
+    ),
+  ];
   const pairState = useQuery({
     queryKey: ["channel-pairing", pair?.id],
     queryFn: () => api.channels.pairing(pair?.id ?? ""),
@@ -1042,6 +1067,59 @@ function ConnectionEditor({
             >
               Copy Slack app manifest
             </Button>
+          )}
+          {provider.capabilities.read && (
+            <>
+              <Field
+                label="Agent reading"
+                help={
+                  <HelpPopover label="Agent reading" testId="channel-read-help">
+                    Lets agents in every project read and search messages through this connection.
+                    Chosen conversations keeps the rest private. A conversation ID is the part of a
+                    Slack link that starts with C, D or G.
+                  </HelpPopover>
+                }
+              >
+                <select
+                  className={control}
+                  data-testid="channel-read-access"
+                  value={reading}
+                  onChange={(event) => {
+                    setChoosingReads(event.target.value === "chosen");
+                    setReadChats(
+                      event.target.value === "all"
+                        ? [CHANNEL_ANY]
+                        : event.target.value === "chosen"
+                          ? chatIds(readText)
+                          : [],
+                    );
+                  }}
+                >
+                  <option value="off">Off</option>
+                  <option value="chosen">Chosen conversations</option>
+                  <option value="all">Everything this account can see</option>
+                </select>
+              </Field>
+              {reading === "chosen" && (
+                <Field label="Conversation IDs (comma separated)">
+                  <Input
+                    data-testid="channel-read-chats"
+                    placeholder="C0123456789, D0123456789"
+                    value={readText}
+                    onChange={(event) => {
+                      setChoosingReads(true);
+                      setReadText(event.target.value);
+                      setReadChats(chatIds(event.target.value));
+                    }}
+                  />
+                </Field>
+              )}
+              {reading === "all" && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Agents can read every private message and channel this account can see.
+                </p>
+              )}
+            </>
           )}
           <details>
             <summary className="min-h-11 cursor-pointer py-3 text-sm">

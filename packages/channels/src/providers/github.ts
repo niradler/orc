@@ -366,6 +366,7 @@ export const github: ChannelProvider = {
       threads: true,
       files: false,
       native_overrides: false,
+      read: false,
     },
     setup: [
       "Use a GitHub token with permission to comment on this repository.",

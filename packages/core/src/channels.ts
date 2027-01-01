@@ -76,6 +76,7 @@ export const ChannelCapabilities = [
   "threads",
   "files",
   "native_overrides",
+  "read",
 ] as const;
 export type ChannelProviderInfo = {
   id: ChannelProviderId;
@@ -300,6 +301,11 @@ export const ChannelTargetSchema = z
   })
   .strict();
 
+export const ChannelReadChatsSchema = z.array(z.string().trim().min(1).max(200)).max(100);
+export function channelReadChats(config: Record<string, unknown>): string[] {
+  return ChannelReadChatsSchema.parse(config.read_chats ?? []);
+}
+
 export const ChannelConnectionSchema = z
   .object({
     id: key,
@@ -364,6 +370,12 @@ export const ChannelConnectionSchema = z
         code: "custom",
         message: commands.error.message,
         path: ["config", "commands"],
+      });
+    if (!ChannelReadChatsSchema.safeParse(v.config.read_chats ?? []).success)
+      ctx.addIssue({
+        code: "custom",
+        message: "config.read_chats must list up to 100 conversation IDs, or * for all",
+        path: ["config", "read_chats"],
       });
     for (const [index, target] of v.targets.entries()) {
       if (target.attention && target.user_ids.includes(CHANNEL_ANY))
@@ -436,6 +448,55 @@ export const ChannelUpdateSchema = ChannelSendSchema.omit({
   idempotency_key: true,
   chat_id: true,
 });
+export const ChannelReadSchema = z
+  .object({
+    link: z.url().max(2000).optional().describe("Provider message, thread or channel link."),
+    chat_id: z.string().trim().min(1).max(200).optional().describe("Conversation to read."),
+    thread_id: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe("Thread to read inside chat_id."),
+    query: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe("Search instead of reading. Slack modifiers such as from: and in: work."),
+    limit: z.number().int().min(1).max(100).default(30),
+    cursor: z.string().min(1).max(500).optional().describe("next_cursor from the previous page."),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if ([input.link, input.chat_id, input.query].filter(Boolean).length !== 1)
+      ctx.addIssue({ code: "custom", message: "Supply exactly one of link, chat_id or query" });
+    if (input.thread_id && !input.chat_id)
+      ctx.addIssue({ code: "custom", message: "thread_id needs chat_id", path: ["thread_id"] });
+  });
+export const ChannelHistorySchema = z.object({
+  messages: z.array(
+    z.object({
+      id: z.string(),
+      chat_id: z.string(),
+      chat_name: z.string().optional(),
+      thread_id: z.string().optional(),
+      sender: z.string(),
+      sender_name: z.string().optional(),
+      time: z.string(),
+      text: z.string(),
+      files: z.array(z.string()).optional(),
+      reply_count: z.number().int().optional(),
+      link: z.string().optional(),
+    }),
+  ),
+  next_cursor: z.string().nullable(),
+});
+export type ChannelRead = z.infer<typeof ChannelReadSchema>;
+export type ChannelReadInput = z.input<typeof ChannelReadSchema>;
+export type ChannelHistory = z.infer<typeof ChannelHistorySchema>;
 export const ChannelViewSchema = z.object({
   id: key,
   name: z.string(),

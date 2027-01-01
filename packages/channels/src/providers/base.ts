@@ -1,8 +1,10 @@
 import type {
   ChannelConnection,
+  ChannelHistory,
   ChannelInbound,
   ChannelMessage,
   ChannelProviderInfo,
+  ChannelRead,
 } from "@orcai/core/channels";
 import { OrcError, ValidationError } from "@orcai/core/errors";
 import { UPLOAD_MAX_BYTES, type UploadFile } from "@orcai/core/session-file-types";
@@ -25,7 +27,11 @@ export type SlackContext = {
   history?: string | undefined;
   through?: string | undefined;
 };
+export type ChannelConversation = { chat_id: string; thread_id?: string | undefined };
+export type ChannelPage = Pick<ChannelRead, "limit" | "cursor">;
 export type ChannelTransport = {
+  readMessages?(input: ChannelConversation & ChannelPage): Promise<ChannelHistory>;
+  searchMessages?(input: { query: string } & ChannelPage): Promise<ChannelHistory>;
   readSlackContext?(message: ChannelInbound, options: SlackContextOptions): Promise<SlackContext>;
   downloadFile?(file: ChannelAttachment): Promise<UploadFile>;
   identity(): Promise<ProviderIdentity>;
@@ -50,6 +56,7 @@ export type ChannelProvider = {
   transport: TransportFactory;
   render(message: ChannelMessage): RenderedMessage;
   destination(chat: string, thread?: string): NativePayload;
+  conversationFromLink?(link: string): ChannelConversation | null;
   controls(text: string, format: ChannelMessage["format"], rows: ChannelButton[][]): NativePayload;
   pairing(identity: ProviderIdentity, token: string): { url: string; message: string };
 };
@@ -88,6 +95,8 @@ const knownCodes = new Set([
   "session_expired",
   "workspace_mismatch",
   "slack_read_failed",
+  "thread_not_found",
+  "invalid_cursor",
   "invalid_file_path",
   "file_download_failed",
 ]);
@@ -155,6 +164,8 @@ export function providerFailureMessage(provider: string, value: string): string 
     if (code === "restricted_action") return "Slack blocked this action for this user session.";
     if (code === "slack_read_failed")
       return "Slack could not read the conversation history. Check the session token and cookie.";
+    if (code === "thread_not_found") return "Slack could not find that thread.";
+    if (code === "invalid_cursor") return "That page has expired. Start reading again without it.";
     if (code === "invalid_socket_url" || code.startsWith("socket_"))
       return "Slack Socket Mode disconnected. Check the session and settings; ORC will retry.";
     return "Slack rejected this user session. Paste a fresh token and cookie, then save the connection.";
@@ -172,6 +183,8 @@ export function providerFailureMessage(provider: string, value: string): string 
     return "The Slack bot and app tokens belong to different workspaces. Use tokens from the same workspace.";
   if (code === "slack_read_failed")
     return "Slack could not read the conversation history. Check the app permissions.";
+  if (code === "thread_not_found") return "Slack could not find that thread.";
+  if (code === "invalid_cursor") return "That page has expired. Start reading again without it.";
   if (code === "invalid_socket_url" || code.startsWith("socket_"))
     return "Slack Socket Mode could not connect. Check the app token and Socket Mode settings, then save the connection to retry.";
   return "Slack rejected the request. Check the bot and app tokens and the app permissions.";

@@ -5,7 +5,9 @@ import {
   CHANNEL_ANY,
   type ChannelConnection,
   ChannelConnectionSchema,
+  type ChannelHistory,
   type ChannelInbound,
+  ChannelReadSchema,
   type ChannelReceipt,
   type ChannelRetryView,
   type ChannelRoute,
@@ -13,10 +15,17 @@ import {
   ChannelSendSchema,
   type ChannelTarget,
   type ChannelView,
+  channelReadChats,
   GitHubChannelRepositorySchema,
   targetAccepts,
 } from "@orcai/core/channels";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  OrcError,
+  ValidationError,
+} from "@orcai/core/errors";
 import { createLogger } from "@orcai/core/logger";
 import { decryptSecret, encryptSecret, isEncryptedSecret } from "@orcai/core/secrets";
 import {
@@ -242,7 +251,12 @@ export class ChannelService {
         provider: c.provider,
         enabled: c.enabled,
         revision: c.revision,
-        config: project === undefined ? c.config : {},
+        config:
+          project === undefined
+            ? c.config
+            : c.config.read_chats
+              ? { read_chats: c.config.read_chats }
+              : {},
         credentials,
         identity: live?.identity ?? null,
         status: error ? "error" : !c.enabled ? "disabled" : live ? "ready" : "setup",
@@ -739,6 +753,57 @@ export class ChannelService {
     if (project !== undefined && receipt.project_id !== project)
       throw new ForbiddenError("Receipt belongs to another project");
     return receipt;
+  }
+  private readableChats(id: string): (chat: string) => boolean {
+    const c = this.connection(id);
+    if (!c.enabled) throw new ForbiddenError("This channel connection is disabled");
+    const chats = channelReadChats(c.config);
+    if (!chats.length)
+      throw new ForbiddenError(
+        `Reading is off for ${c.name}. Turn on Agent reading in Settings > Channels.`,
+      );
+    return (chat) => chats.includes(CHANNEL_ANY) || chats.includes(chat);
+  }
+  async read(id: string, raw: unknown): Promise<ChannelHistory> {
+    if (this.stopped) throw new ConflictError("Channel runtime is stopping");
+    const { link, chat_id, thread_id, query, ...page } = ChannelReadSchema.parse(raw);
+    const c = this.connection(id);
+    const provider = channelProvider(c.provider);
+    if (!provider.info.capabilities.read)
+      throw new ValidationError(`${provider.info.name} connections cannot read messages`);
+    const readable = this.readableChats(id);
+    const conversation = link
+      ? provider.conversationFromLink?.(link)
+      : chat_id
+        ? { chat_id, thread_id }
+        : undefined;
+    if (link && !conversation)
+      throw new ValidationError("Use a link to a message, thread or channel in this workspace");
+    if (conversation && !readable(conversation.chat_id))
+      throw new ForbiddenError(
+        `Agents may not read ${conversation.chat_id}. Add it to Agent reading in Settings > Channels.`,
+      );
+    const transport = this.live.get(id)?.transport ?? this.factory(c, this.credentials(c));
+    try {
+      let history: ChannelHistory;
+      if (conversation && transport.readMessages)
+        history = await transport.readMessages({ ...conversation, ...page });
+      else if (query && transport.searchMessages)
+        history = await transport.searchMessages({ query, ...page });
+      else
+        throw new ValidationError(
+          "This connection cannot search. Read by link or chat_id, or connect a Slack user session.",
+        );
+      const stillReadable = this.readableChats(id);
+      return {
+        ...history,
+        messages: history.messages.filter((message) => stillReadable(message.chat_id)),
+      };
+    } catch (error) {
+      if (error instanceof OrcError && !(error instanceof ProviderFailure)) throw error;
+      const code = error instanceof ProviderFailure ? error.providerCode : "network_or_timeout";
+      throw new ProviderFailure(code, false, providerFailureMessage(c.provider, code));
+    }
   }
   async react(connection: string, chat: string, ts: string, name: string, on: boolean) {
     const c = this.connection(connection);

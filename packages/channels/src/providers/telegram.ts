@@ -64,6 +64,7 @@ export const telegram: ChannelProvider = {
       threads: true,
       files: true,
       native_overrides: true,
+      read: false,
     },
     setup: [
       "Create a bot with @BotFather, or use the configured token.",

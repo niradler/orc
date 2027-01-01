@@ -17078,6 +17078,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/channels/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read or search messages in the conversations this connection lets agents read */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri
+                         * @description Provider message, thread or channel link.
+                         */
+                        link?: string;
+                        /** @description Conversation to read. */
+                        chat_id?: string;
+                        /** @description Thread to read inside chat_id. */
+                        thread_id?: string;
+                        /** @description Search instead of reading. Slack modifiers such as from: and in: work. */
+                        query?: string;
+                        /** @default 30 */
+                        limit?: number;
+                        /** @description next_cursor from the previous page. */
+                        cursor?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Channel result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            messages: {
+                                id: string;
+                                chat_id: string;
+                                chat_name?: string;
+                                thread_id?: string;
+                                sender: string;
+                                sender_name?: string;
+                                time: string;
+                                text: string;
+                                files?: string[];
+                                reply_count?: number;
+                                link?: string;
+                            }[];
+                            next_cursor: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/channels/{id}/verify": {
         parameters: {
             query?: never;

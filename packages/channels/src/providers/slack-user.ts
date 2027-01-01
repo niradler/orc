@@ -5,6 +5,7 @@ import { ValidationError } from "@orcai/core/errors";
 import { type ChannelProvider, type NativePayload, ProviderFailure, postJson } from "./base.js";
 import { slack, slackSection } from "./slack.js";
 import { readSlackApi, readSlackContext } from "./slack-context.js";
+import { slackConversationFromLink, slackMessageReader } from "./slack-read.js";
 
 const TRANSPORTS: string[] = ["auto", "rtm", "gateway"];
 const USER_SUBTYPES = new Set(["file_share", "thread_broadcast", "reply_broadcast", "me_message"]);
@@ -123,6 +124,7 @@ export const slackUser: ChannelProvider = {
       threads: true,
       files: false,
       native_overrides: true,
+      read: true,
     },
     setup: [
       "Connects as you over your own Slack session — no app or admin approval; replies post as you.",
@@ -142,6 +144,7 @@ export const slackUser: ChannelProvider = {
     return rendered;
   },
   destination: (chat, thread) => slack.destination(chat, thread),
+  conversationFromLink: slackConversationFromLink,
   controls(text, format, rows) {
     const rendered = slack.render({ text: text || " ", format, links: [] }).payloads[0];
     const commands = rows
@@ -179,6 +182,14 @@ export const slackUser: ChannelProvider = {
       if (posted.size > 1000) posted.delete(posted.values().next().value as string);
     };
     return {
+      ...slackMessageReader((method, payload) =>
+        readSlackApi(
+          { Authorization: `Bearer ${token}`, Cookie: `d=${cookie}` },
+          method,
+          payload,
+          15_000,
+        ),
+      ),
       readSlackContext: (message, options) =>
         readSlackContext(
           (method, payload) =>

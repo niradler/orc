@@ -251,6 +251,15 @@ Open **Settings → Connections → Channels** and add a connection. Pair an aut
 
 On a Slack user connection, a channel join comes from `slack:system:channel_join`. The member named in the notice does not count as the sender or a mention. To handle joins, allow that sender on the recipient and match it in an inbound sender rule. Rules that accept every sender can also match notices. System senders cannot use named-user privileges.
 
+#### Let agents read Slack
+
+By default agents see only the messages sent to them and that thread's recent replies. To let them open Slack links, read conversations or search, edit the connection and set **Agent reading**:
+
+- **Chosen conversations**: only the conversation IDs you list. The ID is the part of a Slack link that starts with `C`, `D` or `G`.
+- **Everything this account can see**: on a Slack user connection this includes your private channels and direct messages.
+
+The setting covers agents in every project that can use ORC's MCP tools. Search needs a Slack user connection, because Slack does not let an app's bot token search. Agents cannot change this setting through MCP.
+
 ### `speech`, `tts`
 
 | Env | Purpose |

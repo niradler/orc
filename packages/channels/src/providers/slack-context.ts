@@ -4,9 +4,10 @@ import {
   ProviderFailure,
   type SlackContext,
   type SlackContextOptions,
+  safeProviderCode,
 } from "./base.js";
 
-type SlackRead = (method: string, payload: NativePayload) => Promise<NativePayload>;
+export type SlackRead = (method: string, payload: NativePayload) => Promise<NativePayload>;
 type SlackHistoryMessage = {
   ts?: string;
   thread_ts?: string;
@@ -21,18 +22,22 @@ export async function readSlackApi(
   headers: Record<string, string>,
   method: string,
   payload: NativePayload,
+  timeoutMs = 3500,
 ): Promise<NativePayload> {
   const url = new URL(`https://slack.com/api/${method}`);
   for (const [key, value] of Object.entries(payload)) url.searchParams.set(key, String(value));
   const response = await fetch(url, {
     method: "GET",
     headers,
-    signal: AbortSignal.timeout(3500),
+    signal: AbortSignal.timeout(timeoutMs),
     redirect: "error",
   });
   const body = (await response.json()) as NativePayload;
-  if (!response.ok || !body.ok)
-    throw new ProviderFailure(response.status === 429 ? "rate_limited" : "slack_read_failed");
+  if (response.status === 429) throw new ProviderFailure("rate_limited");
+  if (!response.ok || !body.ok) {
+    const code = safeProviderCode(String(body.error ?? ""));
+    throw new ProviderFailure(code === "provider_failure" ? "slack_read_failed" : code);
+  }
   return body;
 }
 
@@ -41,7 +46,7 @@ function formatMessage(entry: SlackHistoryMessage, parent: boolean): string {
   return `${parent ? "Parent" : "Reply"} (${who}, ${entry.ts}): ${truncateMessage(entry.text ?? "", parent ? 1600 : 400)}`;
 }
 
-function truncateMessage(text: string, limit: number): string {
+export function truncateMessage(text: string, limit: number): string {
   return text.length <= limit
     ? text
     : `${text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;

@@ -1,8 +1,10 @@
 import type { AgentDefinition, AgentInventory } from "@orcai/core/agent-instances";
 import type {
   ChannelConnection,
+  ChannelHistory,
   ChannelPairingView,
   ChannelProviderInfo,
+  ChannelReadInput,
   ChannelReceipt,
   ChannelSend,
   ChannelView,
@@ -384,6 +386,8 @@ export function createOrcClient(options?: OrcClientOptions) {
         c<ChannelView["targets"]>("GET", `/channels/${encodeURIComponent(id)}/targets`, undefined, {
           project_id,
         }),
+      read: (id: string, input: ChannelReadInput) =>
+        c<ChannelHistory>("POST", `/channels/${encodeURIComponent(id)}/read`, input),
       send: (input: ChannelSend) =>
         c<ChannelReceipt & { warnings: string[] }>("POST", "/channels/messages", input),
       message: (id: string, project_id?: string) =>
