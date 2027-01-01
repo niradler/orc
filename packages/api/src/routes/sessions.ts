@@ -621,34 +621,10 @@ async function toLiveDtos(rows: GatewayRow[], access: AgentProjectAccess) {
     })),
   );
   const chatThreads = rows.length
-    ? getSqlite()
-        .query<
-          {
-            id: string;
-            title: string;
-            backend: string | null;
-            host: string | null;
-            runtimeId: string | null;
-            sourceId: string | null;
-            backgroundCount: number | null;
-            projectId: string | null;
-          },
-          [string, string]
-        >(
-          `SELECT id, title, json_extract(data, '$.projectId') AS projectId,
-            coalesce(json_extract(data, '$.backend'), json_extract(data, '$.config.agent')) AS backend,
-            json_extract(data, '$.host') AS host, json_extract(data, '$.runtimeId') AS runtimeId,
-            json_extract(data, '$.sourceId') AS sourceId,
-            json_array_length(data, '$.turn.backgroundTasks') AS backgroundCount
-          FROM chat_threads WHERE json_valid(data) AND (
-            json_extract(data, '$.sourceId') IN (SELECT value FROM json_each(?))
-            OR json_extract(data, '$.runtimeId') IN (SELECT value FROM json_each(?)))
-          ORDER BY updated_at DESC`,
-        )
-        .all(
-          JSON.stringify(rows.map((r) => r.id)),
-          JSON.stringify(rows.flatMap((r) => r.runtime_session_id ?? [])),
-        )
+    ? new ChatStore(getSqlite()).linkedChats(
+        rows.map((r) => r.id),
+        rows.flatMap((r) => r.runtime_session_id ?? []),
+      )
     : [];
   const threadKey = (backend: string, host: string | null, runtimeId: string) =>
     `${sessionMessageBackend(backend)}\0${normalizeHost(host)}\0${runtimeId}`;

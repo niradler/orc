@@ -305,7 +305,7 @@ export class SessionMessageStore {
                 json_extract(data,'$.runtimeId') AS runtime_session_id,
                 json_extract(data,'$.host') AS execution_host, 'chat' AS status, title
          FROM chat_threads
-         WHERE json_extract(data,'$.sourceId') = ?
+         WHERE json_valid(data) AND json_extract(data,'$.sourceId') = ?
          ORDER BY updated_at DESC
          LIMIT 1`,
       )
@@ -321,7 +321,7 @@ export class SessionMessageStore {
                 json_extract(data,'$.runtimeId') AS runtime_session_id,
                 json_extract(data,'$.host') AS execution_host, 'chat' AS status, title
          FROM chat_threads
-         WHERE json_extract(data,'$.runtimeId') = ?
+         WHERE json_valid(data) AND json_extract(data,'$.runtimeId') = ?
          ORDER BY updated_at DESC
          LIMIT 10`,
       )
@@ -382,7 +382,7 @@ export class SessionMessageStore {
                 json_extract(data,'$.runtimeId') AS runtime_session_id,
                 json_extract(data,'$.host') AS execution_host, 'chat' AS status, title
          FROM chat_threads
-         WHERE json_extract(data,'$.runtimeId') = ?
+         WHERE json_valid(data) AND json_extract(data,'$.runtimeId') = ?
          ORDER BY updated_at DESC
          LIMIT 2`,
       )

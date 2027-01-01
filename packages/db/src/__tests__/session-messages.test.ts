@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { SessionMessageStore } from "../session-messages.js";
 
 type Session = {
@@ -75,6 +75,42 @@ test("resolves a native target id and delivers only at a claimed safe point", ()
       delivered_via: "hook",
     });
     expect(store.claim("codex", "native-2")).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test("finds the chat behind a session by index, past malformed rows", () => {
+  const { db, store } = fixture([
+    { id: "s1", native: "native-1" },
+    { id: "s2", native: "native-2" },
+  ]);
+  try {
+    const insert = db.query("INSERT INTO chat_threads VALUES (?, 'Chat', ?, ?)");
+    for (let index = 0; index < 300; index++)
+      insert.run(`other-${index}`, index, JSON.stringify({ sourceId: `o-${index}` }));
+    insert.run("broken", 900, "{");
+    insert.run("by-source", 901, JSON.stringify({ sourceId: "s1", backend: "claude" }));
+    insert.run("by-native", 902, JSON.stringify({ runtimeId: "native-2", backend: "claude-cli" }));
+    insert.run("chat-only", 903, JSON.stringify({ runtimeId: "native-3", backend: "claude" }));
+    const queries = spyOn(db, "query");
+    const targets = ["s1", "s2", "native-3"].map(
+      (id) => store.create({ session_id: id, body: "hello" }, human).target_session_id,
+    );
+    const lookups = new Set(
+      queries.mock.calls
+        .map(([sql]) => sql)
+        .filter((sql) => /FROM chat_threads\s+WHERE json_/.test(sql)),
+    );
+    queries.mockRestore();
+    expect(targets).toEqual(["by-source", "by-native", "chat-only"]);
+    expect(lookups.size).toBe(3);
+    for (const sql of lookups) {
+      const plan = db.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql}`).all();
+      expect(plan.some((row) => row.detail.startsWith("SEARCH chat_threads USING INDEX"))).toBe(
+        true,
+      );
+    }
   } finally {
     db.close();
   }

@@ -3,6 +3,7 @@ import { delimiter, join } from "node:path";
 import { type HostRuntime, hostRuntime, LOCAL_HOST } from "@orcai/core/exec-host";
 import { userHome } from "@orcai/core/home";
 import { agentHomes } from "@orcai/core/provider-service";
+import { ChatStore } from "@orcai/db/chat";
 import { getDb, getSqlite } from "@orcai/db/client";
 import { gateway_sessions } from "@orcai/db/schema";
 import { and, desc, eq, isNull } from "drizzle-orm";
@@ -160,13 +161,8 @@ export async function searchSessions(opts: {
   };
 
   const chatTitled = new Set(
-    getSqlite()
-      .query<{ title: string; sourceId: string | null; runtimeId: string | null }, []>(
-        `SELECT title, json_extract(data, '$.sourceId') AS sourceId,
-          json_extract(data, '$.runtimeId') AS runtimeId
-        FROM chat_threads WHERE json_valid(data)`,
-      )
-      .all()
+    new ChatStore(getSqlite())
+      .listSessions()
       .filter((thread) => thread.title.toLowerCase().includes(needle))
       .flatMap((thread) => [thread.sourceId, thread.runtimeId].filter((ref) => ref !== null)),
   );
