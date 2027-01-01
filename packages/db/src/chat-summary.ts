@@ -43,6 +43,7 @@ export const chatSummary = {
     sendAt,
   ],
   assistantId: chats.assistantId,
+  spawnedFrom: common.spawnedFrom,
   chats: columns(chats),
   sessions: columns(sessions),
   hidden: sessions.hidden,

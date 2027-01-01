@@ -20,9 +20,11 @@ async function start(name: string): Promise<string> {
   env.ORC_HOME = join(home, name);
   env.ORC_DB_PATH = ":memory:";
   env.ORC_API_SECRET = secret;
-  const proc = Bun.spawn(["bun", join(import.meta.dir, "move-task-server.ts")], {
+  // Not "bun": under `bun run` that is a launcher, and kill() would leave the real server behind.
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "move-task-server.ts")], {
     cwd: join(import.meta.dir, "..", "..", ".."),
     env,
+    stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -146,5 +148,13 @@ describe("task move", () => {
     expect(await comments.json()).toMatchObject({
       comments: [expect.objectContaining({ content: "note from the laptop" })],
     });
-  });
+  }, 60_000);
 });
+
+test("should stop its servers when the test run that started them goes away", async () => {
+  await start("orphan");
+  const server = servers.at(-1);
+  if (!server?.stdin || typeof server.stdin === "number") throw new Error("stdin is not piped");
+  server.stdin.end();
+  expect(await Promise.race([server.exited, Bun.sleep(5000).then(() => "still running")])).toBe(0);
+}, 30_000);

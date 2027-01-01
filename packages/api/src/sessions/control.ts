@@ -375,22 +375,13 @@ export function childWorkCountsMany(parents: ChildWorkParent[]): Map<string, Chi
   if (spawnIds.length) {
     // Raw summaries, not parsed threads: a legacy or corrupt child row must not
     // take down the status read that lists it.
-    const marks = spawnIds.map(() => "?").join(",");
-    const children = sqlite
-      .query<{ id: string; spawnedFrom: string | null; hasPrompt: number }, string[]>(
-        `SELECT id, json_extract(data, '$.spawnedBy.sessionId') AS spawnedFrom,
-           json_extract(data, '$.spawnedBy.prompt') IS NOT NULL AS hasPrompt
-         FROM chat_threads WHERE json_valid(data)
-           AND json_extract(data, '$.spawnedBy.sessionId') IN (${marks})
-         ORDER BY updated_at DESC LIMIT 200`,
-      )
-      .all(...spawnIds);
+    const children = new ChatStore(sqlite).childSpawns(spawnIds);
     for (const child of children) {
       const running = chatControl().running(child.id);
       // A queued spawn holds work the parent is waiting on even before its first turn.
-      if (!running && !child.hasPrompt) continue;
+      if (!running && !child.queued) continue;
       const waiting = running && chatControl().waiting(child.id) !== null;
-      for (const owner of ownersBySpawnId.get(child.spawnedFrom ?? "") ?? []) {
+      for (const owner of ownersBySpawnId.get(child.spawnedFrom) ?? []) {
         add(owner, waiting);
       }
     }
