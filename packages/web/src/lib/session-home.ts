@@ -4,6 +4,7 @@ export const SESSION_VIEW_PARAM = "sessionView";
 export const SESSION_LIST_PARAM = "sessionList";
 export const INSPECTOR_PARAM = "inspector";
 export const DRAWER_PARAM = "drawer";
+export const SESSION_ONLY_PARAM = "sessionOnly";
 const LINKED_PULL_PARAM = "linkedPull";
 
 /** Pane id shared by the desktop and phone inspector git/files panels. */
@@ -22,6 +23,8 @@ export interface SessionHomeState {
   inspector: InspectorTab | null;
   linkedPull: string | null;
   drawer: boolean;
+  /** The chat shown without headers and composer on a phone. */
+  sessionOnly: string | null;
 }
 
 const HOME_PARAMS = [
@@ -32,6 +35,7 @@ const HOME_PARAMS = [
   INSPECTOR_PARAM,
   LINKED_PULL_PARAM,
   DRAWER_PARAM,
+  SESSION_ONLY_PARAM,
 ];
 
 export function readSessionHome(params: URLSearchParams): SessionHomeState {
@@ -51,6 +55,7 @@ export function readSessionHome(params: URLSearchParams): SessionHomeState {
           : null,
     linkedPull: params.get(LINKED_PULL_PARAM),
     drawer: params.get(DRAWER_PARAM) === "terminal",
+    sessionOnly: params.get(SESSION_ONLY_PARAM) || null,
   };
 }
 
@@ -80,6 +85,7 @@ export function patchSessionHome(
   else if ("inspector" in patch || "terminalId" in patch || "liveId" in patch || "viewId" in patch)
     next.delete(LINKED_PULL_PARAM);
   if ("drawer" in patch) put(next, DRAWER_PARAM, patch.drawer ? "terminal" : null);
+  if ("sessionOnly" in patch) put(next, SESSION_ONLY_PARAM, patch.sessionOnly ?? null);
   return next;
 }
 

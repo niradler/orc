@@ -4,25 +4,29 @@ import { PICKUP_COMMAND } from "@orcai/core/job-actions";
 import { createLogger } from "@orcai/core/logger";
 import { type LongTimeout, setLongTimeout } from "@orcai/core/timers";
 import { checkpointWal, getDb, getSqlite } from "@orcai/db/client";
+import { publishJobNotification } from "@orcai/db/notification-producers";
 import {
   DEFAULT_DATABASE_SIZE_LIMIT_MB,
   DEFAULT_REQUEST_RETENTION_DAYS,
   databaseSizeBytes,
   pruneRetention,
 } from "@orcai/db/retention";
-import { comments, job_runs, jobs } from "@orcai/db/schema";
+import { comments, jobs } from "@orcai/db/schema";
 import { Cron } from "croner";
-import { desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { failQueuedAgentRuns } from "./agent-slots.js";
-import { executeJob } from "./executor.js";
+import { executeJob, hasActiveRun } from "./executor.js";
 import {
   initializeTaskPickup,
   recordedCycle,
   stopTaskPickup,
   triggerTaskCheck,
 } from "./flow-pickup.js";
+import { settleInterruptedRuns } from "./interrupted-runs.js";
+import { claimRetry, dueRetries, hasOpenRetry, type WaitingRetry } from "./job-retry.js";
 import { drainRuleActions, reconcileRuleActions } from "./rule-actions.js";
 import { startWatcher, stopWatcher } from "./watcher.js";
+import { settleWebhookDeliveries } from "./webhook-deliveries.js";
 
 const logger = createLogger("runner:scheduler");
 
@@ -30,6 +34,7 @@ const activeCrons = new Map<string, Cron>();
 const activeTimers = new Map<string, LongTimeout>();
 let cleanupInterval: ReturnType<typeof setInterval> | null = null;
 let checkpointInterval: ReturnType<typeof setInterval> | null = null;
+const activeRetries = new Map<string, string>();
 let running = false;
 let ruleInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -45,8 +50,10 @@ export async function startScheduler(): Promise<void> {
   running = true;
   reconcileRuleActions();
   failQueuedAgentRuns();
+  await settleAfterInterruption();
   ruleInterval = setInterval(() => {
     void drainRuleActions();
+    void drainRetries().catch((err) => logger.error("Could not start waiting job retries", err));
   }, 2000);
   const db = getDb();
   const allJobs = await db.query.jobs.findMany({
@@ -117,7 +124,10 @@ export function pruneHistory(): void {
       : (preferences.job_history_retention_days ?? DEFAULT_JOB_HISTORY_RETENTION_DAYS);
     const cutoffTs = Math.floor((Date.now() - jobDays * 24 * 60 * 60 * 1000) / 1000);
     // Only finished runs are history; a long-running job must survive any cutoff.
-    const finishedRuns = "created_at < ? AND status IN ('success','failed','cancelled','skipped')";
+    // A failed attempt stays until its job's last attempt has been reported.
+    const finishedRuns = `created_at < ? AND status IN ('success','failed','cancelled','skipped')
+      AND NOT EXISTS(SELECT 1 FROM job_runs later WHERE later.retry_of=coalesce(job_runs.retry_of,job_runs.id)
+        AND later.status IN ('pending','running'))`;
 
     // Run as one transaction: nulling/deleting referrers and then the parent
     // rows must commit together. Otherwise a FK error on the parent delete
@@ -224,19 +234,76 @@ export function pruneHistory(): void {
   }
 }
 
-async function checkCircuitBreaker(jobId: string, name: string): Promise<void> {
+export async function drainRetries(): Promise<void> {
+  await settleAfterInterruption();
+  await Promise.all(takeDueRetries().map(runRetry));
+  settleWebhookDeliveries();
+}
+
+/** One retry per job at a time, and no more jobs at once than the runner allows; the rest keep waiting. */
+function takeDueRetries(): WaitingRetry[] {
+  const limit = Math.max(1, loadConfig().runner.max_concurrent_jobs);
+  const taken: WaitingRetry[] = [];
+  for (const retry of dueRetries()) {
+    if (activeRetries.size >= limit) break;
+    if ([...activeRetries.values()].includes(retry.job_id)) continue;
+    activeRetries.set(retry.id, retry.job_id);
+    taken.push(retry);
+  }
+  return taken;
+}
+
+async function settleAfterInterruption(): Promise<void> {
+  const settled = settleInterruptedRuns();
+  if (settled.length) settleWebhookDeliveries();
+  for (const run of settled)
+    if (run.trigger_by === "cron") await checkCircuitBreaker(run.job_id, run.job_name);
+}
+
+async function runRetry(retry: WaitingRetry): Promise<void> {
+  try {
+    const triggerInput = claimRetry(retry, hasActiveRun(retry.job_id));
+    if (triggerInput)
+      await executeJob({
+        jobId: retry.job_id,
+        runId: retry.id,
+        triggerBy: retry.trigger_by,
+        ...triggerInput,
+      });
+    else publishJobNotification(getSqlite(), retry.id);
+  } catch (err) {
+    logger.error(`Job retry failed: ${retry.job_name}`, err);
+  } finally {
+    activeRetries.delete(retry.id);
+  }
+  if (retry.trigger_by === "cron")
+    await checkCircuitBreaker(retry.job_id, retry.job_name).catch((err) =>
+      logger.warn(`Circuit breaker check failed for ${retry.job_name}`, err),
+    );
+}
+
+export async function checkCircuitBreaker(jobId: string, name: string): Promise<void> {
   const db = getDb();
-  const recent = await db
-    .select({ status: job_runs.status })
-    .from(job_runs)
-    .where(eq(job_runs.job_id, jobId))
-    .orderBy(desc(job_runs.created_at))
-    .limit(CIRCUIT_BREAKER_THRESHOLD);
+  const recent = getSqlite()
+    .query<{ status: string }, [string, number]>(
+      `SELECT r.status FROM job_runs r
+       WHERE r.job_id=? AND r.status NOT IN ('pending','running','skipped','cancelled')
+       AND NOT EXISTS(SELECT 1 FROM job_runs later
+         WHERE later.retry_of=coalesce(r.retry_of,r.id) AND later.retry_num>r.retry_num
+         AND later.status NOT IN ('skipped','cancelled'))
+       ORDER BY r.created_at DESC,r.rowid DESC LIMIT ?`,
+    )
+    .all(jobId, CIRCUIT_BREAKER_THRESHOLD);
 
   if (recent.length < CIRCUIT_BREAKER_THRESHOLD) return;
   if (!recent.every((r) => r.status === "failed")) return;
 
-  await db.update(jobs).set({ enabled: false, updated_at: new Date() }).where(eq(jobs.id, jobId));
+  const disabled = await db
+    .update(jobs)
+    .set({ enabled: false, updated_at: new Date() })
+    .where(and(eq(jobs.id, jobId), eq(jobs.enabled, true)))
+    .returning({ id: jobs.id });
+  if (!disabled.length) return;
   await db.insert(comments).values({
     id: ulid(),
     resource_type: "job",
@@ -248,6 +315,12 @@ async function checkCircuitBreaker(jobId: string, name: string): Promise<void> {
   unscheduleJob(jobId);
   logger.warn(
     `Job "${name}" auto-disabled after ${CIRCUIT_BREAKER_THRESHOLD} consecutive failures`,
+  );
+}
+
+function runFailed(runId: string): boolean {
+  return Boolean(
+    getSqlite().query("SELECT 1 FROM job_runs WHERE id=? AND status='failed'").get(runId),
   );
 }
 
@@ -274,13 +347,18 @@ export function scheduleCronJob(
       return;
     }
     if (!still.enabled) return;
+    if (hasOpenRetry(jobId)) {
+      logger.info(`Cron trigger passed over while a retry is waiting or running: ${name}`);
+      return;
+    }
     logger.info(`Cron trigger: ${name}`);
     try {
       if (still.command === PICKUP_COMMAND) {
         await recordedCycle();
         return;
       }
-      await executeJob({ jobId, triggerBy: "cron", scheduledFor });
+      const runId = await executeJob({ jobId, triggerBy: "cron", scheduledFor });
+      if (!runFailed(runId)) return;
     } catch (err) {
       logger.error(`Cron job failed: ${name}`, err);
     }

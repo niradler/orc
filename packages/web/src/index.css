@@ -330,6 +330,12 @@ html[data-chat-font="serif"] {
   }
 }
 
+@utility chat-session-only {
+  html:has(&) .workspace-header {
+    display: none;
+  }
+}
+
 @utility chat-header-controls {
   html[data-compact-viewport="true"] & {
     display: none;

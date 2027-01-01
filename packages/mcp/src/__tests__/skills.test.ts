@@ -142,7 +142,7 @@ MCP test body.`;
   });
 });
 
-describe("skill_file_write", () => {
+describe("skill_update supporting files", () => {
   const name = `mcp-file-write-${process.pid}`;
   afterAll(() => {
     rmSync(join(getUserSkillsDir(), name), { recursive: true, force: true });
@@ -157,8 +157,8 @@ describe("skill_file_write", () => {
       files: [{ path: "scripts/run.py", content: "print('old')" }],
     });
     expect(
-      await executeTool("skill_file_write", {
-        name,
+      await executeTool("skill_update", {
+        skill_name: name,
         path: "scripts/run.py",
         content: "print('new')",
         expected_content: "print('old')",
@@ -169,8 +169,8 @@ describe("skill_file_write", () => {
       "print('new')",
     );
     expect(
-      await executeTool("skill_file_write", {
-        name,
+      await executeTool("skill_update", {
+        skill_name: name,
         path: "references/notes.md",
         content: "Notes",
         expected_content: null,
@@ -189,7 +189,7 @@ describe("skill_file_write", () => {
 
   test("should reject stale, duplicate, SKILL.md and built-in writes", async () => {
     const write = (args: Record<string, unknown>) =>
-      executeTool("skill_file_write", { name, reason: "test", ...args });
+      executeTool("skill_update", { skill_name: name, reason: "test", ...args });
     await expect(
       write({ path: "scripts/run.py", content: "x", expected_content: "print('old')" }),
     ).rejects.toThrow("changed since it was opened");
@@ -203,8 +203,8 @@ describe("skill_file_write", () => {
       write({ path: "../escape.py", content: "x", expected_content: null }),
     ).rejects.toThrow("Invalid");
     await expect(
-      executeTool("skill_file_write", {
-        name: "orc-sdlc",
+      executeTool("skill_update", {
+        skill_name: "orc-sdlc",
         path: "references/x.md",
         content: "x",
         expected_content: null,

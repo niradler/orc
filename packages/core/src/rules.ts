@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { matchToolRule } from "./retired-tool-uses.js";
 import { type RuleHookBackend, ruleEventCapability } from "./rule-events.js";
-import { matchesRuleFilter } from "./rule-filters.js";
 
 export type {
   RuleDecision,
@@ -179,7 +179,8 @@ export function evaluateRules(
       )
     )
       continue;
-    if (!matchesRuleFilter(rule.filter, event)) continue;
+    const match = matchToolRule(rule.filter, event);
+    if (!match) continue;
     const capability = ruleEventCapability(
       event.backend,
       event.native_event ? `native:${event.native_event}` : event.phase,
@@ -187,7 +188,12 @@ export function evaluateRules(
     const target = rule.target;
     if (target.type === "block") {
       if (!capability?.block) throw new Error("Agent event does not support blocking");
-      deny(rule.id, rule.reason);
+      deny(
+        rule.id,
+        match.retired
+          ? `${rule.reason} (rule ${rule.id} covers ${match.retired}, which is now part of ${match.now})`
+          : rule.reason,
+      );
     } else if (target.type === "inject_context") {
       if (!capability?.context) throw new Error("Agent event does not support context injection");
       result.context.push(target.content);

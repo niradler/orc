@@ -11,6 +11,7 @@ import {
   type ToolErrorCode,
   type ToolResult,
 } from "./meta-tools.js";
+import { retiredToolMessage } from "./retired-tools.js";
 import { discoverSpecTools, markExternal, type SpecDiscovery } from "./spec-discovery.js";
 
 type ToolName = ServedTool["name"];
@@ -24,44 +25,33 @@ const readable: ReadonlySet<ToolName> = new Set<ToolName>([
   "kb_list",
   "kb_search",
   "kb_read",
-  "kb_evidence",
-  "kb_documents",
   "memory_list",
   "memory_read",
-  "memory_history",
   "pad_list",
   "pad_get",
-  "job_list",
   "job_status",
   "monitor_status",
   "session_list",
-  "proxy_list",
   "session_options",
   "session_status",
   "session_search",
   "session_read",
   "skill_list",
   "skill_read",
-  "skill_history",
   "agent_list",
   "agent_read",
-  "agent_package_list",
-  "agent_package_read",
   "flow_list",
   "flow_read",
   "flow_status",
-  "preview_browser_snapshot",
+  "preview_read",
   "spec_list",
   "spec_tools",
   "spec_describe",
 ]);
 const writable: ReadonlySet<ToolName> = new Set<ToolName>([
   "task_create",
-  "proxy_create",
-  "proxy_stop",
+  "proxy",
   "task_update",
-  "task_batch_create",
-  "task_link",
   "session_associate",
   "project_delete",
   "memory_create",
@@ -87,8 +77,8 @@ const outputHints: Partial<Record<ToolName, string>> = {
   flow_list: "Structured data: { flows, broken }; text has one flow per line.",
   flow_read:
     "Structured data: { name, source, version, description, path, definition }; text has header + JSON.",
-  job_list:
-    "Structured data: { jobs: [{ id, name, system, enabled, trigger_type, run_count, project_id }] }; text has one job per line.",
+  job_status:
+    "Without run_id, structured data: { jobs: [{ id, name, system, enabled, trigger_type, run_count, project_id }] }; text has one job per line.",
   memory_list:
     "Structured data: { memories, total }; text has one memory per line. Use memory_read with its name to fetch content.",
   memory_read:
@@ -175,6 +165,27 @@ export type ElicitFn = (params: {
 export function toolEffect(name: ToolName): "read" | "write" | undefined {
   if (readable.has(name)) return "read";
   if (writable.has(name)) return "write";
+}
+
+function callEffect(name: ToolName, args: Record<string, unknown>): "read" | "write" | undefined {
+  if (name === "proxy" && args.action === "list") return "read";
+  return toolEffect(name);
+}
+
+/** Uses of a scriptable tool that scripts may not make. */
+function isScriptBlocked(name: ToolName, args: Record<string, unknown>): boolean {
+  switch (name) {
+    case "memory_update":
+      return args.revert !== undefined;
+    case "preview_read":
+      return args.format === "screenshot";
+    case "flow_list":
+      return args.catalog !== undefined;
+    case "flow_status":
+      return args.run_id !== undefined || args.saved_runs !== undefined;
+    default:
+      return false;
+  }
 }
 
 export function scriptToolInfo(name: ToolName) {
@@ -420,8 +431,18 @@ export async function runCodeMode(
         };
       }
       const tool = tools.find((candidate) => candidate.name === request.name);
+      if (request.operation === "call" && tool && isScriptBlocked(tool.name, request.args))
+        return {
+          serial: false,
+          envelope: true,
+          async dispatch() {
+            const message = `"${tool.name}" with these arguments is not callable from tool_execute; use tool_invoke instead.`;
+            return encodeCallReply({ ok: false, error: { code: "FORBIDDEN", message } });
+          },
+        };
       return {
-        serial: request.operation === "call" && !!tool && toolEffect(tool.name) === "write",
+        serial:
+          request.operation === "call" && !!tool && callEffect(tool.name, request.args) === "write",
         envelope: request.operation === "call",
         ...(request.operation === "call"
           ? {
@@ -471,7 +492,8 @@ export async function runCodeMode(
             }
             const close = closeNames(tools, request.name);
             const hint = close.length > 0 ? ` Close names: ${close.join(", ")}` : "";
-            const message = `Unknown tool: ${request.name}.${hint}`;
+            const message =
+              retiredToolMessage(request.name) ?? `Unknown tool: ${request.name}.${hint}`;
             return request.operation === "call"
               ? encodeCallReply({ ok: false, error: { code: "NOT_FOUND", message } })
               : encodeReply({ error: message });

@@ -83,7 +83,7 @@ leaves external resources alone.
 ## Jobs and channels
 
 Jobs execute configured commands: inspect command, cwd, environment, trigger and
-timeout before running. `job_list`, `job_run`, `job_status` (pass `logs: true` for output) cover agent operations;
+timeout before running. `job_run` and `job_status` (no `run_id` lists jobs; `logs: true` adds output) cover operations;
 use CLI/API help for creation and schedules. `cron` replaces the old `repeat` trigger.
 Verify a run's exit code and bounded log output; scheduler presence is not success.
 
@@ -93,7 +93,11 @@ run with `orc job run verify`, then `orc job runs verify --logs`, or wait for th
 output with `orc job run verify --wait` (exits non-zero unless the run succeeds; JSON
 stdout comes back as `result` with `--json`; API: `POST /jobs/{id}/trigger?sync=true`). Verify the actual
 cwd/project and command before executing; add cron/watch only when recurring work
-is wanted. Pausing a schedule uses job update/disabled; inspect whether an already
+is wanted. `max_retries` (default 0, up to 10) repeats a failed run after a growing
+wait; set it only for work that is safe to repeat. Each attempt is a separate run with
+`retry_num` and `retry_of`. A schedule starts nothing new while a retry waits or runs, and
+under the default overlap any other new run ends `skipped` while an attempt is running.
+An attempt cut off by an ORC stop ends failed on the next start and counts as used. Pausing a schedule uses job update/disabled; inspect whether an already
 running job still needs an explicit stop. Check retries, timeout and scheduler logs
 on failure instead of endlessly triggering duplicate work.
 

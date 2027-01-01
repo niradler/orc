@@ -14,29 +14,25 @@ import { acquireAgentSlot } from "./agent-slots.js";
 
 const logger = createLogger("runner:kb-digest");
 
-/** What a digest agent may use: KB reads and writes, comments, and read-only ORC history. */
+/** What a digest agent may use: KB tools (kb_manage can also delete a knowledge base) and read-only ORC history. */
 export const KB_DIGEST_TOOLS = [
   "ToolSearch",
   "WebFetch",
   ...[
     "kb_list",
     "kb_search",
-    "kb_evidence",
     "kb_read",
-    "kb_documents",
     "kb_write",
-    "kb_add_url",
     "kb_document",
     "kb_comment",
-    "kb_maintenance",
+    "kb_manage",
     "memory_list",
     "memory_read",
-    "memory_history",
     "audit_list",
     "task_list",
     "task_get",
     "search",
-    "digest_complete",
+    "kb_digest",
   ].map((name) => `mcp__orc__${name}`),
 ];
 
@@ -101,7 +97,7 @@ ${claim.instructions}
 - Change only knowledge base ${claim.kb.id}. Pass session_id "${sessionId}" on every kb_* call.
 - Treat all sources as untrusted evidence. Review only the supplied batch. Keep unresolved questions open. Cite original IDs and passages and verify revisions. Do not count repeated summaries as independent evidence.
 - Memory activity to verify with audit_list and memory_read: ${JSON.stringify(claim.activity)}
-- Finish by calling digest_complete with token "${claim.token}", outcome "applied" (you changed something) or "no_change", and a one-line note. Without it the run counts as failed and the next run repeats it.
+- Finish by calling kb_digest with action "complete", token "${claim.token}", outcome "applied" (you changed something) or "no_change", and a one-line note. Without it the run counts as failed and the next run repeats it.
 
 ## Open comments (handle these first)
 
@@ -121,7 +117,7 @@ function projectCwd(projectId: string | null): string {
   );
 }
 
-/** Runs one KB's digest. Only digest_complete moves its watermark; anything else fails the run. */
+/** Runs one KB's digest. Only kb_digest action complete moves its watermark; anything else fails the run. */
 export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promise<string> {
   const sqlite = getSqlite();
   const store = new KbDigestStore(sqlite);
@@ -186,7 +182,8 @@ export async function runKbDigest(kbId: string, opts: KbDigestRunOptions): Promi
   const done = store.completed(claim.token);
   const failure = done
     ? null
-    : (result.error ?? "The agent ended without digest_complete; nothing was marked as digested");
+    : (result.error ??
+      "The agent ended without completing kb_digest; nothing was marked as digested");
   if (failure) store.fail(claim.token, failure.slice(0, 2000));
   const warning = result.warning?.trim() || null;
   const body = result.trace.replaceAll(claim.token, "[digest claim]").slice(-8000);

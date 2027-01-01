@@ -2542,8 +2542,8 @@ describe("native chat runtime", () => {
     const thread = (await (
       await request("/chat/threads", { sourceSessionId: "claude-orc-resident" })
     ).json()) as ChatThread;
-    const provider = Bun.spawn(["bun", "-e", "setInterval(() => {}, 1000)"], {
-      stdin: "ignore",
+    const provider = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], {
+      stdin: "pipe",
       stdout: "ignore",
       stderr: "ignore",
     });

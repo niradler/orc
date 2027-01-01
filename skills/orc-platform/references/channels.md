@@ -6,8 +6,8 @@ Channels are bidirectional: an approved inbound message can invoke an agent thro
 
 1. Select the intended ORC installation and project; call context as usual.
 2. Call `channel_list` for connections, readiness, provider capabilities and native API documentation.
-3. Call `channel_targets` with a connection ID. Use a configured recipient alias such as `me`; never invent chat IDs or choose a different recipient on failure.
-4. Call `channel_send`; retain its receipt ID. Use `channel_message_get` to inspect delivery and `channel_message_update` to edit an accepted message.
+3. Call `channel_list({connection})`. Use a configured recipient alias such as `me`; never invent chat IDs or choose a different recipient on failure.
+4. Call `channel_send`; retain its receipt ID. Pass that `message_id` to `channel_list` to inspect delivery or to `channel_send` to edit an accepted message.
 
 All request bodies are JSON. Examples below are MCP arguments; the equivalent send API is `POST /api/channels/messages` with the same body (use `project_id` for HTTP requests).
 
@@ -194,7 +194,7 @@ Use the saved-rule preview in Settings, or `POST /api/channels/{id}/route-test`,
 
 ## Questions, approvals and delivery
 
-Use existing `human_request` / `human_request_get` / `human_request_acknowledge` tools for durable questions and approvals. Select provider notifications with `notify`; the destination must opt into Questions and approvals. Channel-native agent requests enter the same Attention store. `/attention` replies are bound to the offered connection, recipient, chat/thread, request version and expiry. Approval messages do not bypass ORC rules or native permissions.
+Use existing `human_request` / `human_request_get` / `human_request_update` tools for durable questions and approvals. Select provider notifications with `notify`; the destination must opt into Questions and approvals. Channel-native agent requests enter the same Attention store. `/attention` replies are bound to the offered connection, recipient, chat/thread, request version and expiry. Approval messages do not bypass ORC rules or native permissions.
 
 `accepted` means the provider accepted a message, not that Nir read it. `failed` means a definite provider rejection; `unknown` means the request may have reached the provider; `partial` means some chunks succeeded. Inspect unknown/partial outcomes before retrying. The same idempotency key and identical request return the same receipt; reusing a key with different content conflicts. Never promise exactly-once delivery across network failures.
 

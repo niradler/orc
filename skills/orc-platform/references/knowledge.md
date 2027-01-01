@@ -21,7 +21,7 @@ cross-project searches need an actual reason.
 
 `context` gives compact project context. Read relevant memories with `memory_read`;
 `memory_list({q})` searches names/descriptions. `search` spans tasks, memories and
-KBs. For document questions, `kb_search` returns cited passages and `kb_evidence`
+KBs. For document questions, `kb_search` returns cited passages; `token_budget`
 returns a bounded evidence pack. Read a `kb:` citation, heading or numbered line
 range with `kb_read` before requesting a whole document. Cite the returned
 `kb:<document>@<revision>#<passage>` handles. Derived summaries are not independent
@@ -61,7 +61,7 @@ overrides; inspect extracted text/tables and search results, not just parser exi
 
 ## Maintain documents
 
-Use `kb_list`/`kb_documents` to identify the intended KB, document and permissions.
+Use `kb_list` (`kb_id` lists documents) to identify the intended KB, document and permissions.
 `editable_by` applies to the actual call source. Read-only over MCP means comment
 for the owner/digest, not retry through another interface to bypass the restriction.
 
@@ -79,7 +79,7 @@ for the owner/digest, not retry through another interface to bypass the restrict
   the user's scope and project destructive-operation rules, not an automatic cleanup.
 
 Use `kb_comment` for a correction request or material needing editorial judgment.
-Resolve/dismiss with a reply explaining the result. `kb_maintenance` identifies
+Resolve/dismiss with a reply explaining the result. `kb_manage` `maintenance` lists
 failed files, stale derived documents and missing links. A KB digest is a scheduled
 agent applying that KB's instructions; its full maintenance loop is below.
 
@@ -113,9 +113,9 @@ conditions differ. No durable learning means no forced document or memory write.
 3. Within scope use action `run` / `orc kb digest run <kb>`, then action `runs`
    / `orc kb digest runs <kb>`. Scheduled runs can skip when nothing new has
    happened since completion; manual runs always run. Inspect logs/session evidence,
-   comments resolved, actual document revisions and `kb_maintenance` stale/failed items.
+   comments resolved, actual document revisions and `kb_manage` `maintenance` stale/failed items.
 4. The **assigned digest agent** handles open comments first, stays within its KB,
-   attributes writes to its run session and calls `digest_complete` with the supplied
+   attributes writes to its run session and calls `kb_digest` `complete` with the supplied
    token and `applied` or `no_change`. A timeout/error/missing completion fails the run
    without advancing its watermark, so the next run repeats input. Ordinary workers
    never invent this token or use digest completion instead of `flow_report`.

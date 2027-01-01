@@ -95,13 +95,13 @@ test("MCP discovery/send/status/edit use the real HTTP service and default proje
   expect(JSON.parse(await executeTool("channel_send", input, options)).id).toBe(receipt.id);
   expect(sent).toHaveLength(1);
   expect(
-    JSON.parse(await executeTool("channel_message_get", { id: receipt.id }, options)).status,
+    JSON.parse(await executeTool("channel_list", { message_id: receipt.id }, options)).status,
   ).toBe("accepted");
   expect(
     JSON.parse(
       await executeTool(
-        "channel_message_update",
-        { id: receipt.id, message: { text: "Updated" } },
+        "channel_send",
+        { message_id: receipt.id, message: { text: "Updated" } },
         options,
       ),
     ).id,
@@ -113,7 +113,7 @@ test("MCP discovery/send/status/edit use the real HTTP service and default proje
   ).rejects.toThrow();
   const other = JSON.parse(
     await executeTool(
-      "channel_targets",
+      "channel_list",
       { connection: "slack" },
       { projectScopes: [{ id: "p2", name: "channel-two" }] },
     ),

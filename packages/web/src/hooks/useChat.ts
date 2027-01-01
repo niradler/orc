@@ -49,7 +49,13 @@ import {
   withInterjection,
 } from "@/lib/chat-interjection";
 import { groupChatMessages } from "@/lib/chat-message-groups";
-import { type PendingQueue, queueScope, readQueue, saveQueue } from "@/lib/chat-queue";
+import {
+  type PendingQueue,
+  type QueuedMessage,
+  queueScope,
+  readQueue,
+  saveQueue,
+} from "@/lib/chat-queue";
 import { permissionModes } from "@/lib/composer-chips";
 import { desktopBridge, desktopClientId } from "@/lib/desktop-bridge";
 import { folderHistory, rememberFolder } from "@/lib/folder-history";
@@ -124,6 +130,13 @@ interface PendingPermission {
   allowSession?: boolean;
 }
 
+interface SteerRetry {
+  runId: string;
+  attempts: number;
+  waiting: boolean;
+  held: boolean;
+}
+
 /** One open conversation. Each tab streams on its own, so turns keep running in the background. */
 export interface ChatTab extends PendingQueue {
   workspace?: ChatWorkspace;
@@ -146,6 +159,12 @@ export interface ChatTab extends PendingQueue {
   queuePaused: boolean;
   queueSaving?: boolean;
   queueHeld: boolean;
+  /** Message being steered now. Steers go one at a time so a later one cannot overtake it. */
+  steering?: string | undefined;
+  /** The running turn refused a waiting steer; try again once it may accept. */
+  steerRetry?: SteerRetry | undefined;
+  /** Waiting steer whose delivery failed unclearly; check history before sending it again. */
+  steerDoubt?: string | undefined;
   historyBefore: ChatCursor | null;
   loadingHistory: boolean;
   streaming: boolean;
@@ -317,6 +336,55 @@ function isGoalSend(tab: ChatTab, input: string) {
   return (
     isSessionGoalCommand(input) && supportsSessionGoal(tab.config.agent, tab.thread, tab.workspace)
   );
+}
+
+function canSteerText(tab: ChatTab, input: string) {
+  return !!input.trim() && input.trim() !== "/compact" && !isGoalSend(tab, input);
+}
+
+function wantsToSteer(tab: ChatTab, entry: QueuedMessage) {
+  return !!entry.steer && canSteerText(tab, entry.content);
+}
+
+function hasOutput(tab: ChatTab) {
+  return (
+    !!tab.streamText ||
+    tab.interjectionSegments.length > 0 ||
+    tab.activity.some((entry) => entry.type !== "status")
+  );
+}
+
+/** A waiting message that should reach the running turn rather than the next one. */
+function steersSoon(tab: ChatTab, entry: QueuedMessage) {
+  const capabilities = tab.thread?.capabilities;
+  const known = !!capabilities && capabilities.source !== "unknown";
+  return (
+    tab.streaming &&
+    !tab.stopRequested &&
+    !tab.queuePaused &&
+    !tab.error &&
+    wantsToSteer(tab, entry) &&
+    !(tab.steerRetry?.runId === tab.runId && tab.steerRetry.held) &&
+    (known ? capabilities.steering : !hasOutput(tab))
+  );
+}
+
+function nextSteer(tab: ChatTab): QueuedMessage | undefined {
+  if (!canSteer(tab) || (tab.steerRetry?.runId === tab.runId && tab.steerRetry.waiting)) return;
+  const entry = tab.queued.find((item) => wantsToSteer(tab, item));
+  return entry && entry.id !== tab.editingQueuedId && steersSoon(tab, entry) ? entry : undefined;
+}
+
+/** Stored history settles whether an unclear steer arrived. */
+function settleDoubt(tab: ChatTab, fresh: ChatThread): Partial<ChatTab> {
+  const id = tab.steerDoubt;
+  if (!id) return {};
+  return {
+    steerDoubt: undefined,
+    ...(fresh.messages.some((entry) => entry.id === id)
+      ? { queued: tab.queued.filter((entry) => entry.id !== id) }
+      : {}),
+  };
 }
 
 /**
@@ -703,6 +771,7 @@ function useChatStore(desktopViewport: boolean) {
       else if (event.type === "capabilities")
         update(key, (tab) => ({
           thread: tab.thread ? { ...tab.thread, capabilities: event.capabilities } : tab.thread,
+          ...(tab.steerRetry ? { steerRetry: { ...tab.steerRetry, waiting: false } } : {}),
         }));
       else if (event.type === "model")
         update(key, (tab) => ({
@@ -831,6 +900,7 @@ function useChatStore(desktopViewport: boolean) {
           : {
               thread: fresh,
               ...mergeWindow(tab, fresh),
+              ...settleDoubt(tab, fresh),
             },
       );
     },
@@ -895,6 +965,7 @@ function useChatStore(desktopViewport: boolean) {
                   update(key, (loaded) => ({
                     thread: fresh,
                     ...mergeWindow(loaded, fresh),
+                    ...settleDoubt(loaded, fresh),
                     streamText: "",
                     activity: [],
                     error: null,
@@ -1535,7 +1606,7 @@ function useChatStore(desktopViewport: boolean) {
   );
 
   const sendQueued = useCallback(
-    async (key: string, userMessage: ChatMessage) => {
+    async (key: string, userMessage: QueuedMessage) => {
       const current = find(key);
       if (
         !ready ||
@@ -1544,6 +1615,8 @@ function useChatStore(desktopViewport: boolean) {
         current.refreshing ||
         current.queuePaused ||
         current.queueHeld ||
+        current.steering ||
+        current.steerDoubt === userMessage.id ||
         current.editingQueuedId ||
         current.error ||
         current.queued[0]?.id !== userMessage.id ||
@@ -1710,7 +1783,9 @@ function useChatStore(desktopViewport: boolean) {
     const live = new Set<string>();
     for (const tab of tabs) {
       const { runId, key } = tab;
-      if (!tab.config.supervisor || !tab.streaming || !runId || !tab.queued.length) continue;
+      if (!tab.config.supervisor || !tab.streaming || !runId) continue;
+      if (tab.queued.every((entry) => entry.id === tab.steering || steersSoon(tab, entry)))
+        continue;
       live.add(runId);
       if (yielded.current.has(runId)) continue;
       void api.chat.yieldToQueue(runId).catch((cause) => {
@@ -1738,6 +1813,8 @@ function useChatStore(desktopViewport: boolean) {
         !tab.error &&
         !tab.queuePaused &&
         !tab.queueHeld &&
+        !tab.steering &&
+        tab.steerDoubt !== tab.queued[0]?.id &&
         !tab.editingQueuedId &&
         !streams.current.has(tab.key)
       ) {
@@ -1749,13 +1826,14 @@ function useChatStore(desktopViewport: boolean) {
   // Keyed so an awaited steer can queue into the conversation that asked for it,
   // even if another tab became active meanwhile.
   const queueFor = useCallback(
-    async (key: string, input: string, files = find(key)?.files) => {
+    async (key: string, input: string, files = find(key)?.files, steer = false) => {
       if (!ready || !files || (!input.trim() && !files.length)) return;
-      const entry: ChatMessage = {
+      const entry: QueuedMessage = {
         id: crypto.randomUUID(),
         role: "user",
         content: input.trim() || "Please inspect the attached files.",
         timestamp: Date.now(),
+        ...(steer ? { steer } : {}),
       };
       update(key, (tab) => ({
         queued: [...tab.queued, entry],
@@ -1765,10 +1843,12 @@ function useChatStore(desktopViewport: boolean) {
           : {}),
         // An explicit new send resumes a stopped queue.
         queuePaused: false,
-        error: tab.streaming ? tab.error : null,
+        error: tab.streaming && !steer ? tab.error : null,
       }));
+      const current = find(key);
+      if (current?.steerDoubt && !current.streaming) void syncThread(key);
     },
-    [ready, find, update],
+    [ready, find, update, syncThread],
   );
   const send = useCallback(
     (surface: ChatSurface, input: string) => queueFor(activeKeysRef.current[surface], input),
@@ -1808,9 +1888,12 @@ function useChatStore(desktopViewport: boolean) {
     (surface: ChatSurface, id: string | null, content?: string) => {
       const key = activeKeysRef.current[surface];
       update(key, (tab) => {
-        if (id && !tab.queued.some((entry) => entry.id === id)) return {};
+        if (id && (id === tab.steering || !tab.queued.some((entry) => entry.id === id))) return {};
         if (content !== undefined && !content.trim()) return {};
+        // Edited text is a new message: its old ID may already be in the conversation.
+        const doubted = content !== undefined && !!id && tab.steerDoubt === id;
         return {
+          ...(doubted ? { steerDoubt: undefined } : {}),
           editingQueuedId: content === undefined ? id : null,
           queuedDraft:
             content === undefined
@@ -1820,7 +1903,13 @@ function useChatStore(desktopViewport: boolean) {
             content === undefined
               ? tab.queued
               : tab.queued.map((entry) =>
-                  entry.id === id ? { ...entry, content: content.trim() } : entry,
+                  entry.id === id
+                    ? {
+                        ...entry,
+                        ...(doubted ? { id: crypto.randomUUID() } : {}),
+                        content: content.trim(),
+                      }
+                    : entry,
                 ),
         };
       });
@@ -1841,14 +1930,18 @@ function useChatStore(desktopViewport: boolean) {
   );
   const removeQueued = useCallback(
     (surface: ChatSurface, id: string) =>
-      update(activeKeysRef.current[surface], (tab) => ({
-        queued: tab.queued.filter((entry) => entry.id !== id),
-        queueHeld: tab.queued.some((entry) => entry.id !== id) && tab.queueHeld,
-        queuedFiles: Object.fromEntries(
-          Object.entries(tab.queuedFiles).filter(([key]) => key !== id),
-        ),
-        ...(tab.editingQueuedId === id ? { editingQueuedId: null, queuedDraft: "" } : {}),
-      })),
+      update(activeKeysRef.current[surface], (tab) =>
+        tab.steering === id
+          ? {}
+          : {
+              queued: tab.queued.filter((entry) => entry.id !== id),
+              queueHeld: tab.queued.some((entry) => entry.id !== id) && tab.queueHeld,
+              queuedFiles: Object.fromEntries(
+                Object.entries(tab.queuedFiles).filter(([key]) => key !== id),
+              ),
+              ...(tab.editingQueuedId === id ? { editingQueuedId: null, queuedDraft: "" } : {}),
+            },
+      ),
     [update],
   );
   const setQueuedDraft = useCallback(
@@ -1861,8 +1954,9 @@ function useChatStore(desktopViewport: boolean) {
     async (surface: ChatSurface, id: string) => {
       const key = activeKeysRef.current[surface];
       const tab = find(key);
-      const entry = tab?.queued.find((entry) => entry.id === id);
-      if (!tab || !entry || tab.refreshing || tab.editingQueuedId) return;
+      const queued = tab?.queued.find((entry) => entry.id === id);
+      if (!tab || !queued || tab.refreshing || tab.editingQueuedId || tab.steering === id) return;
+      const entry: QueuedMessage = { ...queued, steer: undefined };
       const stream = streams.current.get(key);
       queueHolds.current.get(key)?.abort();
       update(key, () => ({
@@ -1870,7 +1964,12 @@ function useChatStore(desktopViewport: boolean) {
         queuePaused: false,
         queueHeld: false,
         error: null,
+        // This turn is about to stop, so nothing else should steer into it.
+        ...(tab.streaming
+          ? { steerRetry: { runId: tab.runId, attempts: 0, waiting: false, held: true } }
+          : {}),
       }));
+      if (!tab.streaming && tab.steerDoubt) void syncThread(key);
       if (!tab.streaming || (await find(key)?.queueWrite) === false) return;
       const current = find(key);
       // The running stream can receive its first ID while the queue write commits.
@@ -1883,7 +1982,7 @@ function useChatStore(desktopViewport: boolean) {
       )
         stop(key);
     },
-    [find, stop, update, scope],
+    [find, stop, update, scope, syncThread],
   );
   const moveQueued = useCallback(
     (surface: ChatSurface, id: string, direction: -1 | 1) => {
@@ -1912,21 +2011,16 @@ function useChatStore(desktopViewport: boolean) {
   // API, capability withdrawn, steering limit). It is not a failure: the caller
   // queues the message instead of asking the user to fix something.
   const steerInput = useCallback(
-    async (key: string, input: string): Promise<"steered" | "unavailable" | "failed"> => {
+    async (
+      key: string,
+      input: string,
+      requestId: string,
+      retry: boolean,
+    ): Promise<"steered" | "unavailable" | "unconfirmed" | "failed"> => {
       const current = find(key);
-      if (current && isGoalSend(current, input)) return "unavailable";
-      if (!current?.streaming || !current.runId || !input.trim() || current.files.length)
-        return "unavailable";
-      setResponding(true);
+      if (!current?.streaming || !current.runId) return "unavailable";
+      const runId = current.runId;
       try {
-        const previous = steeringRequest.current;
-        const requestId =
-          previous?.key === key && previous.runId === current.runId && previous.input === input
-            ? previous.requestId
-            : crypto.randomUUID();
-        steeringRequest.current = { key, runId: current.runId, input, requestId };
-        const runId = current.runId;
-        const retry = previous?.requestId === requestId;
         const thread = await api.chat
           .steer(runId, input, requestId)
           .catch(async (cause: unknown) => {
@@ -1960,7 +2054,6 @@ function useChatStore(desktopViewport: boolean) {
             }
             return saved;
           });
-        steeringRequest.current = null;
         const delivered = thread.messages.find((message) => message.id === requestId) ?? {
           id: requestId,
           role: "user" as const,
@@ -1974,7 +2067,6 @@ function useChatStore(desktopViewport: boolean) {
             return {
               thread,
               error: null,
-              draft: fresh.draft === input ? "" : fresh.draft,
               ...change,
               ...(change.sealedId
                 ? { interjectionSegments: [...fresh.interjectionSegments, change.sealedId] }
@@ -1985,32 +2077,150 @@ function useChatStore(desktopViewport: boolean) {
           // The turn ended (or another started) while delivery was in flight: the
           // stored thread owns the order now, and splitting the live buffer would
           // misplace the message. Reconcile from storage instead.
-          update(key, (fresh) => ({
-            error: null,
-            draft: fresh.draft === input ? "" : fresh.draft,
-          }));
+          update(key, () => ({ error: null }));
           void syncThread(key);
         }
         return "steered";
       } catch (cause) {
+        const unconfirmed = cause instanceof ApiError && cause.code === STEER_UNCONFIRMED;
         // A plain conflict means the turn cannot take the message: queueing is safe.
         // An unconfirmed steer may already be in the conversation, so resending it
-        // would duplicate both the text and the turn. A refused steer's local split
-        // (the dispatch event arrived before the refusal) reconciles at turn end.
-        if (cause instanceof ApiError && cause.status === 409 && cause.code !== STEER_UNCONFIRMED) {
-          steeringRequest.current = null;
-          return "unavailable";
-        }
+        // would duplicate both the text and the turn.
+        if (cause instanceof ApiError && cause.status === 409 && !unconfirmed) return "unavailable";
         update(key, () => ({
           error: message(cause, "The message could not be sent into the active response."),
         }));
-        return "failed";
-      } finally {
-        setResponding(false);
+        return unconfirmed ? "unconfirmed" : "failed";
       }
     },
     [find, update, syncThread],
   );
+  const refusedSteer = useCallback(
+    (key: string, id: string, place: (queued: QueuedMessage[]) => QueuedMessage[]) => {
+      const tab = find(key);
+      if (!tab) return;
+      const attempts = tab.steerRetry?.runId === tab.runId ? tab.steerRetry.attempts + 1 : 1;
+      const steerRetry: SteerRetry = {
+        runId: tab.runId,
+        attempts,
+        waiting: true,
+        // A refusal stops a goal's review, so its message opens the next turn instead.
+        held: !!tab.config.supervisor && hasOutput(tab),
+      };
+      update(key, (current) => ({
+        steering: undefined,
+        steerRetry,
+        // The dispatch event can arrive before the refusal that rolls it back.
+        messages: current.messages.filter((entry) => entry.id !== id),
+        queued: place(current.queued),
+      }));
+      window.setTimeout(
+        () =>
+          update(key, (current) =>
+            current.steerRetry === steerRetry
+              ? { steerRetry: { ...steerRetry, waiting: false } }
+              : {},
+          ),
+        reconnectDelay(attempts),
+      );
+    },
+    [find, update],
+  );
+  /** Steers now, or queues behind the messages that are already waiting to steer. */
+  const sendSteer = useCallback(
+    async (key: string, input: string): Promise<"steered" | "queued" | "failed"> => {
+      const current = find(key);
+      if (!current) return "failed";
+      const previous = steeringRequest.current;
+      const retry =
+        previous?.key === key && previous.runId === current.runId && previous.input === input;
+      if (
+        !canSteer(current) ||
+        current.steering ||
+        (!retry && current.queued.some((entry) => wantsToSteer(current, entry)))
+      ) {
+        await queueFor(key, input, [], true);
+        return "queued";
+      }
+      const requestId = retry ? previous.requestId : crypto.randomUUID();
+      const earlier = new Set(current.queued.map((entry) => entry.id));
+      steeringRequest.current = { key, runId: current.runId, input, requestId };
+      update(key, () => ({ steering: requestId }));
+      setResponding(true);
+      const outcome = await steerInput(key, input, requestId, retry);
+      setResponding(false);
+      if (
+        (outcome === "steered" || outcome === "unavailable") &&
+        steeringRequest.current?.requestId === requestId
+      )
+        steeringRequest.current = null;
+      if (outcome === "unavailable") {
+        const entry: QueuedMessage = {
+          id: requestId,
+          role: "user",
+          content: input.trim(),
+          timestamp: Date.now(),
+          steer: true,
+        };
+        refusedSteer(key, requestId, (queued) => {
+          const index = queued.map((item) => earlier.has(item.id)).lastIndexOf(true) + 1;
+          return [...queued.slice(0, index), entry, ...queued.slice(index)];
+        });
+        update(key, (tab) => (tab.stopRequested ? {} : { queuePaused: false, error: null }));
+        return "queued";
+      }
+      update(key, (tab) => ({
+        steering: undefined,
+        ...(outcome === "steered" && tab.draft === input ? { draft: "" } : {}),
+      }));
+      return outcome === "steered" ? "steered" : "failed";
+    },
+    [find, queueFor, refusedSteer, steerInput, update],
+  );
+  const steerQueued = useCallback(
+    async (key: string, id: string) => {
+      const runId = find(key)?.runId;
+      update(key, () => ({ steering: id }));
+      const owned = (await find(key)?.queueWrite) !== false && scope === queueScope();
+      const current = find(key);
+      const entry = current && nextSteer(current);
+      if (!owned || !entry || entry.id !== id || current.runId !== runId) {
+        update(key, () => ({
+          steering: undefined,
+          ...(owned
+            ? {}
+            : {
+                queuePaused: true,
+                error: "Queue ownership changed. Reload before sending.",
+              }),
+        }));
+        return;
+      }
+      const outcome = await steerInput(key, entry.content, id, false);
+      if (outcome === "unavailable") {
+        refusedSteer(key, id, (queued) => queued);
+        return;
+      }
+      update(key, (tab) =>
+        outcome === "failed"
+          ? { steering: undefined, queuePaused: true, steerDoubt: id }
+          : {
+              steering: undefined,
+              steerRetry: undefined,
+              ...(tab.steerDoubt === id ? { steerDoubt: undefined } : {}),
+              queued: tab.queued.filter((item) => item.id !== id),
+            },
+      );
+    },
+    [find, refusedSteer, scope, steerInput, update],
+  );
+  useEffect(() => {
+    if (!ready) return;
+    for (const tab of tabs) {
+      const entry = tab.steering ? undefined : nextSteer(tab);
+      if (entry) void steerQueued(tab.key, entry.id);
+    }
+  }, [tabs, ready, steerQueued]);
   const deliver = useCallback(
     async (surface: ChatSurface, input: string): Promise<"steered" | "queued" | "failed"> => {
       const key = activeKeysRef.current[surface];
@@ -2018,14 +2228,17 @@ function useChatStore(desktopViewport: boolean) {
       if (checking && !(await checking)) return "failed";
       const current = find(key);
       if (!ready || !current) return "failed";
-      if (steersLive(current, input)) {
-        const outcome = await steerInput(key, input);
-        if (outcome !== "unavailable") return outcome;
-      }
+      if (
+        current.streaming &&
+        current.config.sendWhileRunning === "steer" &&
+        !current.files.length &&
+        canSteerText(current, input)
+      )
+        return sendSteer(key, input);
       await queueFor(key, input, current.files);
       return "queued";
     },
-    [find, queueFor, ready, steerInput],
+    [find, queueFor, ready, sendSteer],
   );
   const steer = useCallback(
     async (surface: ChatSurface) => {
@@ -2040,12 +2253,13 @@ function useChatStore(desktopViewport: boolean) {
       )
         return;
       const input = current.draft;
-      const outcome = await steerInput(key, input);
-      if (outcome === "unavailable") await queueFor(key, input, current.files);
+      const outcome = canSteerText(current, input)
+        ? await sendSteer(key, input)
+        : await queueFor(key, input, current.files);
       if (outcome !== "failed")
         update(key, (tab) => ({ draft: tab.draft === input ? "" : tab.draft }));
     },
-    [find, queueFor, responding, steerInput, update],
+    [find, queueFor, responding, sendSteer, update],
   );
 
   const respondPermission = useCallback(
@@ -2554,7 +2768,13 @@ function useChatSurfaceController(
     addFiles,
     removeFile,
     setDraft,
-    queued: tab.queued,
+    queued: tab.steering
+      ? tab.queued.filter(
+          (entry) =>
+            entry.id !== tab.steering || !tab.messages.some((item) => item.id === entry.id),
+        )
+      : tab.queued,
+    steersSoon: (entry: QueuedMessage) => steersSoon(tab, entry),
     queuePaused: tab.queuePaused,
     queueWarning: tab.queueWarning,
     queueSaving: tab.queueSaving,

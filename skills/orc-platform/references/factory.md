@@ -1,6 +1,6 @@
 # Saved flows
 
-Use project names for MCP. Inspect `flow_catalog`, project settings, installed
+Use project names for MCP. Inspect `flow_list`, project settings, installed
 APM profiles, script Jobs and permitted channel targets. Confirm the trigger,
 success signal, failure routes and budget. Keep specialization in the agent
 package. A personal report might need just two Jobs and a notification.
@@ -13,7 +13,7 @@ replace project copies. Use Dreaming for memory and Wiki Curator for KB.
 Skill Improvement and Project Report stay suggestion-only.
 
 - Use a cron Job with action {type:"flow",flow_id,learning:{revision,effort,mode}}.
-  For Assistant approval use job_create or job_update with project, cron_expr, enabled and the complete pinned action. Review the schedule in chat. Pausing needs only enabled:false.
+  For Assistant approval use job_save with project, cron_expr, enabled and the complete pinned action. Review the schedule in chat. Pausing needs only enabled:false.
   Confirm the trigger separately. Check existing Jobs and pause a conflicting
   Learnings or destination digest only with permission. No second schedule.
 - effort economical (four references) can opt into reuse_session:true for
@@ -34,7 +34,7 @@ Skill Improvement and Project Report stay suggestion-only.
 
 ## Author
 
-Discover bundled templates via `flow_catalog({templates:true})` or
+Discover bundled templates via `flow_list({catalog:"templates"})` or
 `flow_list({source:"template"})`. For a new clone use `flow_preview` with
 `copy_from` set to a returned template ID and `definition` containing a unique
 lowercase name. Overrides replace whole top-level fields. Keep all nodes when
@@ -126,7 +126,7 @@ completion or `failed` on interruption. Avoid cycles between flows.
 
 ## Review, run and recover
 
-Use `flow_simulate` with `draft_id` and outcomes by visit, for example
+Use `flow_preview` with `draft_id` and outcomes by visit, for example
 `{"check":["failed","passed"],"repair":["ready"],"decision":["approve"]}`.
 Leave the decision out to show the wait. Simulations choose outcomes and cannot
 prove a command or delivery works. Preview edits with the current `flow_id`
@@ -136,7 +136,7 @@ all references and triggers. On conflict preview again. Save the reviewed
 
 Start with `flow_run`, including a unique stable `key`, optional `task_id` and
 `budget` in seconds and tokens. Retry the same request with the same key.
-Use `flow_inspect` for stage visits, waits, tool activity, evidence and costs.
+Use `flow_status({run_id})` for stage visits, waits, tool activity, evidence and costs.
 Check a missing report or blocked tool before replacing an agent. Verify any
 uncertain external action against the destination before recording its result.
 Escalate a changed model, changed definition, required skip or unverified effect
