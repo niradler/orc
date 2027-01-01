@@ -5,6 +5,7 @@
   },
   "include": ["src"],
   "exclude": [
+    "src/bin.ts",
     "src/bin-entry.ts",
     "src/_code-worker.generated.ts",
     "src/_web-manifest.generated.ts",

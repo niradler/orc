@@ -320,7 +320,9 @@ export function createMcpServer({
           : {}),
       };
     } catch (err) {
-      logger.error(`Tool error: ${name}`, scripted ? undefined : err);
+      if (err instanceof OrcError && err.statusCode < 500)
+        logger.info(`Tool refused: ${name} (${err.code})`);
+      else logger.error(`Tool error: ${name}`, scripted ? undefined : err);
       const msg = err instanceof Error ? err.message : "Unknown error";
       return {
         content: [{ type: "text" as const, text: msg }],
@@ -515,10 +517,19 @@ export function createMcpServer({
   return server;
 }
 
-export async function startStdioServer(mode?: McpMode) {
+export type McpToolNames = { include?: string | undefined; exclude?: string | undefined };
+
+export function parseToolSelection({ include, exclude }: McpToolNames) {
+  const tools = (names: string | undefined) => (names === undefined ? undefined : [names]);
+  return McpToolSelectionSchema.parse({ include: tools(include), exclude: tools(exclude) });
+}
+
+export async function startStdioServer(mode?: McpMode, names: McpToolNames = {}) {
+  const selection = parseToolSelection(names);
   serveStdio(() =>
     createMcpServer({
       agentSessionId: agentSessionFromEnv(),
+      selection,
       ...(mode ? { mode } : {}),
     }),
   );
