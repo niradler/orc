@@ -75,6 +75,7 @@ async function crash(streamed: string, tools: string[] = [], human?: ChatMessage
   });
   const live = { ...segment(""), turn: { startedAt: STARTED_AT } };
   const journal = new TurnJournal(runId, () => ({
+    provider: { agent: "claude", providerId: "claude" },
     threadId: id,
     live,
     sealed: human ? [{ message: segment("SEALED"), beforeId: human.id }] : [],
@@ -137,6 +138,7 @@ test("text cut in the middle of a word is completed, not repeated", async () => 
 
 test("provider secrets in the agent's own transcript stay out of the chat", async () => {
   const secret = "fixture-provider-secret";
+  const key = 'fixture-key-line-one\nfixture-key "line two"';
   const settings = readProviderSettings();
   saveProviderSettings({
     ...settings,
@@ -149,12 +151,19 @@ test("provider secrets in the agent's own transcript stay out of the chat", asyn
         enabled: true,
         executable: "",
         model: "",
-        environment: [{ name: "FIXTURE_TOKEN", value: secret, secret: true }],
+        environment: [
+          { name: "FIXTURE_TOKEN", value: secret, secret: true },
+          { name: "FIXTURE_KEY", value: key, secret: true },
+        ],
       },
     ],
   });
   try {
     const { store, id } = await crash("Token is [REDACTED].");
+    const switched = store.get(id);
+    if (!switched) throw new Error("The crashed chat is missing");
+    switched.config.providerId = "claude-other";
+    store.save(switched);
     await catchUpInterruptedTurns(
       store,
       reader([
@@ -162,6 +171,11 @@ test("provider secrets in the agent's own transcript stay out of the chat", asyn
         turn("assistant", [
           tool("read-1", `env: ${secret}`, JSON.stringify({ token: secret })),
           tool("read-2"),
+          tool(
+            "read-3",
+            "written",
+            `${JSON.stringify({ key, body: "x".repeat(80) }).slice(0, -2)}\n… [99 more characters]`,
+          ),
         ]),
         turn("tool", [{ type: "tool_result", forId: "read-2", text: secret }]),
         turn("assistant", [text(`Long ${secret.slice(0, 12)}\n… [99 more characters]`)]),
@@ -171,10 +185,13 @@ test("provider secrets in the agent's own transcript stay out of the chat", asyn
     );
     const saved = JSON.stringify(store.get(id));
     expect(saved).not.toContain(secret.slice(0, 12));
+    expect(saved).not.toContain("fixture-key");
+    expect(saved).toContain("xxxx");
     expect(last(store, id)?.content).toStartWith("Token is [REDACTED].\n\n");
     expect(steps(last(store, id))).toEqual([
       ["read-1", "env: [REDACTED]"],
       ["read-2", "[REDACTED]"],
+      ["read-3", "written"],
       "status",
     ]);
   } finally {
@@ -250,6 +267,7 @@ test("an agent that outlives the daemon keeps adding to the same message", async
   try {
     const { store: liveStore, id: liveId } = await crash("ALPHA");
     const journal = new TurnJournal(liveStore.get(liveId)?.turn?.runId ?? "", () => ({
+      provider: { agent: "claude", providerId: "claude" },
       threadId: liveId,
       live: liveStore.get(liveId)?.messages.at(-1) as ChatMessage,
       sealed: [],

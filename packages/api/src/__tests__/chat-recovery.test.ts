@@ -154,6 +154,7 @@ test("a killed turn keeps its streamed text, steps and message boundaries exactl
   store.save(thread);
 
   const journal = new TurnJournal(deadLease.runId, () => ({
+    provider: { agent: "claude", providerId: "claude" },
     threadId: id,
     live,
     sealed: [{ message: sealed, beforeId: human.id }],

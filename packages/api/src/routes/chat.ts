@@ -4927,8 +4927,10 @@ async function beginTurn(
     // Tracks whether a tool call interrupted the prose, so the next text starts a
     // new paragraph instead of running into the previous remark.
     let proseInterrupted = false;
+    const provider = { agent: thread.config.agent, providerId: thread.config.providerId };
     journal = new TurnJournal(runId, () => ({
       threadId: thread.id,
+      provider,
       live: assistant,
       sealed: sealedSegments,
     }));

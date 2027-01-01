@@ -6,10 +6,16 @@ import {
   ownsChatActivity,
 } from "@orcai/core/chat";
 import { isProcessAlive } from "@orcai/core/daemon-runtime";
+import { createJobOutputRedactor, resolveJobEnvironment } from "@orcai/core/job-environment";
 import { createLogger } from "@orcai/core/logger";
-import { providerForAgent, resolveProviderEnvironment } from "@orcai/core/provider-service";
+import { providerForAgent } from "@orcai/core/provider-service";
 import type { ChatStore } from "@orcai/db/chat";
-import { discardTurnJournal, listTurnJournals, readTurnJournal } from "./chat-turn-journal.js";
+import {
+  discardTurnJournal,
+  listTurnJournals,
+  readTurnJournal,
+  type TurnSnapshot,
+} from "./chat-turn-journal.js";
 import type { TranscriptTurn } from "./sessions/transcript.js";
 
 const logger = createLogger("api:chat-restart-output");
@@ -17,6 +23,7 @@ const TRUNCATED = /\n… \[\d+ more characters\]$/;
 
 export type InterruptedTurn = {
   threadId: string;
+  provider: TurnSnapshot["provider"];
   runId: string;
   segmentIds: string[];
   agentPids: number[];
@@ -49,13 +56,20 @@ export function recoveredMark(thread: ChatThread): string | undefined {
 }
 
 /** Live events arrive with provider secrets masked; the agent's own transcript does not. */
-function maskProviderSecrets(thread: ChatThread, turns: TranscriptTurn[]): TranscriptTurn[] {
-  const { agent, providerId } = thread.config;
-  const { redact, stream } = resolveProviderEnvironment(providerForAgent(agent, providerId, true));
+function maskProviderSecrets(
+  { agent, providerId }: TurnSnapshot["provider"],
+  turns: TranscriptTurn[],
+): TranscriptTurn[] {
+  const profile = providerForAgent(agent, providerId, true);
+  const { secrets, redact } = resolveJobEnvironment(profile?.environment ?? []);
+  // Cut tool input is no longer valid JSON, so its secrets can only be matched in escaped form.
+  const escaped = secrets.map((secret) => JSON.stringify(secret).slice(1, -1));
   const mask = (text: string): string => {
     const suffix = text.match(TRUNCATED)?.[0];
     // The cut can split a secret, and the stream holds back an end that may belong to one.
-    return suffix ? stream().push(text.slice(0, -suffix.length)) + suffix : redact(text);
+    if (!suffix) return redact(text);
+    const redactor = createJobOutputRedactor([...secrets, ...escaped]);
+    return redactor.write(text.slice(0, -suffix.length)) + suffix;
   };
   return turns.map((turn) => ({
     ...turn,
@@ -223,7 +237,7 @@ async function importMissedOutput(
   const thread = loadThread();
   if (!thread || thread.turn?.runId !== turn.runId) return false;
   if (!mark || !turns) return true;
-  const ours = addMissedOutput(thread, turn.segmentIds, maskProviderSecrets(thread, turns));
+  const ours = addMissedOutput(thread, turn.segmentIds, maskProviderSecrets(turn.provider, turns));
   if (ours) thread.transcriptMark = mark;
   save(thread);
   turn.importedMark = mark;
@@ -264,6 +278,7 @@ function loadInterruptedTurns(store: ChatStore): InterruptedTurn[] {
       }
       found.push({
         threadId: thread.id,
+        provider: recorded.provider,
         runId,
         segmentIds: [...recorded.sealed.map((segment) => segment.message.id), recorded.live.id],
         agentPids: recorded.agentPids,

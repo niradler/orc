@@ -15,6 +15,7 @@ import {
   type ChatEvent,
   type ChatMessage,
   ChatMessageSchema,
+  type ChatThread,
   ownsChatActivity,
 } from "@orcai/core/chat";
 import { orcHome } from "@orcai/core/home";
@@ -38,6 +39,7 @@ export type SealedSegment = { message: ChatMessage; beforeId?: string | undefine
 
 export type TurnSnapshot = {
   threadId: string;
+  provider: Pick<ChatThread["config"], "agent" | "providerId">;
   live: ChatMessage;
   sealed: SealedSegment[];
 };
@@ -187,6 +189,7 @@ export function readTurnJournal(runId: string): RecordedTurn | undefined {
     if (line.type === "snapshot") {
       turn = {
         threadId: line.threadId,
+        provider: line.provider,
         live: ChatMessageSchema.parse(line.live),
         sealed: line.sealed.map((segment) => ({
           ...segment,
