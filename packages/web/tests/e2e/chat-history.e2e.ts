@@ -35,7 +35,7 @@ for (const width of [1440, 390]) {
       { id, other, secret: API_SECRET },
     );
     for (const target of [id, other]) {
-      await page.route(`**/api/chat/threads/${target}{,?window=tail}`, (route) =>
+      await page.route(`**/api/chat/threads/${target}{,?window=tail*}`, (route) =>
         route.fulfill({
           json: {
             id: target,

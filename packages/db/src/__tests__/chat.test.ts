@@ -388,7 +388,7 @@ test("session lists and queue sweeps use indexed metadata and follow chat update
     expect(store.pendingSpawns().map((t) => t.id)).toEqual(ids);
     const statements = queries.mock.calls
       .map(([sql]) => sql)
-      .filter((sql) => !sql.startsWith("SELECT data"));
+      .filter((sql) => !/^SELECT (data|message_id)/.test(sql));
     queries.mockRestore();
     expect(statements).toHaveLength(5);
     for (const sql of statements) {

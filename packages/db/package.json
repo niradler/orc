@@ -14,6 +14,7 @@
     "./session-messages": "./src/session-messages.ts",
     "./push": "./src/push.ts",
     "./chat": "./src/chat.ts",
+    "./chat-activity": "./src/chat-activity.ts",
     ".": "./src/index.ts",
     "./schema": "./src/schema.ts",
     "./client": "./src/client.ts",

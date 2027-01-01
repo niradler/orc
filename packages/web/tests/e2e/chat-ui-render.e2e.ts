@@ -573,12 +573,12 @@ async function mockApi(
   await page.route("**/api/chat/models?**", (route) =>
     route.fulfill({ json: { models: [], warning: null } }),
   );
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.fulfill({
       json: { threads: [{ id: THREAD, title: thread.title, updatedAt: now, running: false }] },
     }),
   );
-  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail}`, (route) =>
+  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail*}`, (route) =>
     route.fulfill({ json: thread }),
   );
   await page.route(`**/api/chat/threads/${THREAD}/live`, (route) => route.fulfill({ status: 204 }));
@@ -2048,7 +2048,7 @@ test("inventory pins survive reload and older references load on demand", async 
       },
     }),
   );
-  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail}`, (route) =>
+  await page.route(`**/api/chat/threads/${THREAD}{,?window=tail*}`, (route) =>
     route.fulfill({
       json: {
         id: THREAD,

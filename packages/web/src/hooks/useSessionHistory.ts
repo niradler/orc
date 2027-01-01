@@ -693,7 +693,7 @@ export function useSessionHistory({
         leaveAssistant();
         home.go({ terminalId: null }, { chatThread: entry.thread.id });
         setOpen(false);
-      } else void select(() => api.chat.get(entry.thread.id), entry.projectId, entry);
+      } else void select(() => api.chat.open(entry.thread.id), entry.projectId, entry);
     } else if (entry.kind === "native") {
       if (!nativeChatAgent(entry.session.agent)) {
         if (!home) {

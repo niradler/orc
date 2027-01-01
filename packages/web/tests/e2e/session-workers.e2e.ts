@@ -35,10 +35,10 @@ async function workers(page: Page) {
   await page.route(/\/api\/projects(\?.*)?$/, (route) =>
     route.fulfill({ json: { projects: [project], total: 1 } }),
   );
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.fulfill({ json: { threads } }),
   );
-  await page.route(`**/api/chat/threads/${worker.id}{,?window=tail}`, (route) =>
+  await page.route(`**/api/chat/threads/${worker.id}{,?window=tail*}`, (route) =>
     route.fulfill({
       json: ChatThreadSchema.parse({
         ...worker,

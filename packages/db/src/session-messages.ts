@@ -76,7 +76,9 @@ const CHILD_REQUEST = `q.sender_kind <> 'system'
 
 /** A message that stopped before the child saw it; a terminal leaves only its delivery state. */
 const NEVER_SHOWN = `(q.state IN ('interrupted','failed') AND COALESCE(
-             (SELECT instr(c.data, q.id) = 0 FROM chat_threads c WHERE c.id = q.target_session_id),
+             (SELECT instr(c.data, q.id) = 0 AND NOT EXISTS (
+                SELECT 1 FROM chat_activity a WHERE a.thread_id = c.id AND instr(a.data, q.id) > 0)
+              FROM chat_threads c WHERE c.id = q.target_session_id),
              q.state = 'failed'))`;
 
 /** Marks a queued fallback cancelled because an explicit reply took its request. */
@@ -1288,7 +1290,8 @@ export class SessionMessageStore {
           if (!row?.result) return true;
           const shown = this.db
             .query<{ id: string }, [string, string]>(
-              "SELECT id FROM chat_threads WHERE id = ? AND instr(data, ?) > 0",
+              `SELECT id FROM chat_threads WHERE id = ?1 AND (instr(data, ?2) > 0 OR EXISTS (
+                SELECT 1 FROM chat_activity WHERE thread_id = ?1 AND instr(data, ?2) > 0))`,
             )
             .get(row.target_session_id, JSON.stringify(id));
           this.db

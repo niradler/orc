@@ -141,10 +141,10 @@ for (const width of [1440, 390]) {
     await page.route(`**/api/chat/threads/${thread.id}/live`, (route) =>
       route.fulfill({ status: 204 }),
     );
-    await page.route(`**/api/chat/threads/${thread.id}{,?window=tail}`, (route) =>
+    await page.route(`**/api/chat/threads/${thread.id}{,?window=tail*}`, (route) =>
       route.fulfill({ json: thread }),
     );
-    await page.route("**/api/chat/threads{,?window=tail}", (route) => {
+    await page.route("**/api/chat/threads{,?window=tail*}", (route) => {
       if (route.request().method() !== "POST") return route.continue();
       expect(route.request().postDataJSON()).toEqual({ sourceSessionId: session.id });
       if (reject) {

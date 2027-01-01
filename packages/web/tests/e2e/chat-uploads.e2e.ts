@@ -20,7 +20,7 @@ test("image comparisons stay with the original draft when opening another chat",
   page,
 }) => {
   await mockResumedChat(page, "saved-session");
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.fulfill({
       json: {
         threads: [

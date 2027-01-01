@@ -14,7 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ChatMessage, type ChatThread, ChatThreadSchema } from "@orcai/core/chat";
+import type { ChatMessage, ChatThread } from "@orcai/core/chat";
+import { ChatStore } from "@orcai/db/chat";
 
 const AGENTS = ["claude", "codex", "opencode", "pi"] as const;
 type Agent = (typeof AGENTS)[number];
@@ -155,12 +156,15 @@ async function waitFor(what: string, check: () => boolean | Promise<boolean>): P
 function readThreads(): Map<Agent, ChatThread> {
   const db = new Database(database, { readonly: true });
   try {
-    const rows = db.query<{ data: string }, []>("SELECT data FROM chat_threads").all();
+    const store = new ChatStore(db);
     return new Map(
-      rows.map(({ data }) => {
-        const thread = ChatThreadSchema.parse(JSON.parse(data));
-        return [thread.config.agent as Agent, thread];
-      }),
+      db
+        .query<{ id: string }, []>("SELECT id FROM chat_threads")
+        .all()
+        .flatMap(({ id }) => {
+          const thread = store.get(id);
+          return thread ? [[thread.config.agent as Agent, thread] as const] : [];
+        }),
     );
   } finally {
     db.close();

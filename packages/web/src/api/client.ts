@@ -1096,6 +1096,15 @@ export const api = {
         { window: "tail" },
         { signal },
       ),
+    /** Reads a chat to show it: large tool activity is left out until `get` loads it. */
+    open: (id: string, signal?: AbortSignal) =>
+      req<ChatThread>(
+        "GET",
+        `/chat/threads/${encodeURIComponent(id)}`,
+        undefined,
+        { window: "tail", activity: "defer" },
+        { signal },
+      ),
     tool: (id: string, toolId: string, signal?: AbortSignal) =>
       req<ChatTool>(
         "GET",

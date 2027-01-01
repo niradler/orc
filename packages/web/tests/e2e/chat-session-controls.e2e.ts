@@ -64,7 +64,7 @@ for (const width of [1440, 390]) {
         json: { models: [{ id: "claude-sonnet-4-6", label: "Sonnet 4.6" }], warning: null },
       }),
     );
-    await page.route("**/api/chat/threads{,?window=tail}", async (route) => {
+    await page.route("**/api/chat/threads{,?window=tail*}", async (route) => {
       if (route.request().method() === "POST") {
         expect(route.request().postDataJSON()).toEqual({ sourceSessionId: "native-claude" });
         resumeCalls++;
@@ -84,7 +84,7 @@ for (const width of [1440, 390]) {
           },
         });
     });
-    await page.route(`**/api/chat/threads/${saved.id}{,?window=tail}`, (route) => {
+    await page.route(`**/api/chat/threads/${saved.id}{,?window=tail*}`, (route) => {
       savedReads++;
       return route.fulfill({ json: saved });
     });

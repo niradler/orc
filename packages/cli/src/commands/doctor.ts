@@ -1,8 +1,9 @@
 import { probeBackends } from "@orcai/agent-runtime";
 import { loadConfig } from "@orcai/core/config";
+import { restoreInlineActivityFile } from "@orcai/db/chat-activity";
 import { readDbStorageStats } from "@orcai/db/client";
 import { Command } from "commander";
-import { isJson, jsonOut } from "../output.js";
+import { commandError, isJson, jsonErr, jsonOut } from "../output.js";
 
 const DIM = "\x1b[90m";
 const RESET = "\x1b[0m";
@@ -14,6 +15,34 @@ function bytes(value: number): string {
   return `${value} B`;
 }
 
+function restoreChatFormatCommand() {
+  return new Command("restore-chat-format")
+    .description("Store chats the way older ORC versions read them, before installing one")
+    .action(() => {
+      const { path } = loadConfig().db;
+      try {
+        const result = restoreInlineActivityFile(path);
+        if (isJson()) jsonOut({ path, ...(result ?? { restored: 0, items: 0, failed: [] }) });
+        else if (!result?.restored) console.log("No chats need changing.");
+        else
+          console.log(
+            `Changed ${result.restored} chats (${result.items} activity items) back to the older format.`,
+          );
+        if (result?.failed.length) {
+          if (isJson()) process.exitCode = 1;
+          else
+            commandError(
+              `${result.failed.length} chats could not be read and were left as they are: ${result.failed.join(", ")}`,
+            );
+        } else if (!isJson())
+          console.log("Install the older ORC version before starting ORC again.");
+      } catch (error) {
+        if (isJson()) jsonErr(error);
+        commandError(error);
+      }
+    });
+}
+
 /**
  * Answers "which coding agents can this install actually run, and what do I
  * install to fix the rest?" - which previously required starting a task and
@@ -23,6 +52,7 @@ function bytes(value: number): string {
 export function doctorCommand() {
   return new Command("doctor")
     .description("Check which agent backends are usable on this machine")
+    .addCommand(restoreChatFormatCommand())
     .action(async () => {
       const config = loadConfig();
       const probes = await probeBackends();

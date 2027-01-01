@@ -34,7 +34,7 @@ async function mockThreeChats(page: Page) {
     ],
   };
   const all = [...data.chats, chatC];
-  await page.route("**/api/chat/threads{,?window=tail}", (route) =>
+  await page.route("**/api/chat/threads{,?window=tail*}", (route) =>
     route.request().method() === "GET"
       ? route.fulfill({
           json: {
@@ -70,10 +70,10 @@ async function mockThreeChats(page: Page) {
       },
     ],
   };
-  await page.route(`**/api/chat/threads/${resumedId}{,?window=tail}`, (route) =>
+  await page.route(`**/api/chat/threads/${resumedId}{,?window=tail*}`, (route) =>
     route.fulfill({ json: resumedThread }),
   );
-  await page.route(`**/api/chat/threads/${CHAT_C}{,?window=tail}`, (route) =>
+  await page.route(`**/api/chat/threads/${CHAT_C}{,?window=tail*}`, (route) =>
     route.fulfill({ json: chatC }),
   );
   await page.route(`**/api/chat/threads/${CHAT_C}/live`, (route) => route.fulfill({ status: 204 }));
@@ -441,7 +441,7 @@ test.describe("independent side chat and Chat page", () => {
       },
       { chatA: HOME.chatA, chatB: HOME.chatB },
     );
-    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail}`, async (route) => {
+    await page.route(`**/api/chat/threads/${HOME.chatA}{,?window=tail*}`, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 250));
       await route.fulfill({ json: data.chats[0] });
     });
