@@ -186,6 +186,40 @@ test("a killed turn keeps its streamed text, steps and message boundaries exactl
   db.close();
 });
 
+test.each([
+  ["null", "null"],
+  ["a broken snapshot", '{"type":"snapshot","threadId":"x","live":{"content":1},"sealed":[]}'],
+  ["a broken event", '{"type":"event","at":1,"event":{"type":"text"}}'],
+  ["an unknown kind", '{"type":"later"}'],
+])("a turn record holding %s still settles the turn with the text before it", async (_, bad) => {
+  const { db, id } = seed(deadLease);
+  const live: ChatMessage = {
+    id: crypto.randomUUID(),
+    role: "assistant",
+    content: "",
+    timestamp: 1_200,
+    activity: [],
+  };
+  const journal = new TurnJournal(deadLease.runId, () => ({
+    provider: { agent: "claude", providerId: "claude" },
+    threadId: id,
+    live,
+    sealed: [],
+  }));
+  journal.recordEvent({ type: "text", text: "kept" }, 1_300);
+  journal.close();
+  appendFileSync(join(orcHome(), "chat-turns", `${deadLease.runId}.jsonl`), `${bad}\n`);
+  try {
+    expect((await reconcileChatTurnLeases({ db, now: 5_000 })).interrupted).toBe(1);
+    const thread = new ChatStore(db).get(id);
+    expect(thread?.turn?.status).toBe("interrupted");
+    expect(thread?.messages.at(-1)).toMatchObject({ id: live.id, content: "kept" });
+  } finally {
+    discardTurnJournal(deadLease.runId);
+    db.close();
+  }
+});
+
 test("a full page of live leases cannot hide an abandoned session during restart", async () => {
   const { db, id } = seed(deadLease);
   const store = new ChatStore(db);

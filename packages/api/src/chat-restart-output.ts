@@ -119,6 +119,35 @@ function outputSince(
   return { blocks, continuedElsewhere: false };
 }
 
+/** Where each paragraph starts once whitespace is removed; a block can only start there. */
+function paragraphStarts(paragraphs: string[]): number[] {
+  let at = 0;
+  return paragraphs.map((paragraph) => {
+    const start = at;
+    at += withoutSpaces(paragraph).length;
+    return start;
+  });
+}
+
+/** Finds a transcript block in the recorded prose, from `cursor` on. `partial` means the crash cut it off. */
+function findRecorded(
+  recorded: string,
+  starts: number[],
+  text: string,
+  cursor: number,
+): { at: number; partial: boolean } | undefined {
+  if (recorded.startsWith(text, cursor)) return { at: cursor, partial: false };
+  const candidates = [cursor, ...starts.filter((start) => start > cursor)];
+  const whole = candidates.find(
+    (start) =>
+      recorded.startsWith(text, start) &&
+      (start + text.length === recorded.length || starts.includes(start + text.length)),
+  );
+  if (whole !== undefined) return { at: whole, partial: false };
+  const cutOff = candidates.find((start) => text.startsWith(recorded.slice(start)));
+  return cutOff === undefined ? undefined : { at: cutOff, partial: true };
+}
+
 /** Codex names a tool call differently live and in its transcript, so trailing calls pair up by order. */
 function recordedToolIds(
   live: ChatMessage,
@@ -167,15 +196,19 @@ export function addMissedOutput(
       segment.activity?.some((item) => item.type === "tool" && item.id === id),
     );
 
-  const recorded = withoutSpaces(segments.map((segment) => segment.content).join(""));
+  const paragraphs = segments.flatMap((segment) => segment.content.split(/\n{2,}/));
+  const recorded = withoutSpaces(paragraphs.join(""));
+  const starts = paragraphStarts(paragraphs);
   let cursor = 0;
   let lastRecorded = -1;
   for (const [index, block] of blocks.entries()) {
     if (block.type === "text") {
-      const text = withoutSpaces(block.text.replace(TRUNCATED, ""));
-      const at = recorded.startsWith(text, cursor) ? cursor : recorded.indexOf(text, cursor);
-      if (!text || at < 0) continue;
-      cursor = at + text.length;
+      const text = withoutSpaces(block.text);
+      const found = text ? findRecorded(recorded, starts, text, cursor) : undefined;
+      if (!found) continue;
+      cursor = found.at;
+      if (found.partial) break;
+      cursor += text.length;
       lastRecorded = index;
     } else if (block.type === "tool_use" && block.id && toolOwner(block.id)) lastRecorded = index;
   }
@@ -244,23 +277,47 @@ async function importMissedOutput(
   return ours;
 }
 
-/** For a send that arrives before the catch-up is done. The caller saves the thread. */
+function importIntoStore(
+  turn: CatchUp,
+  store: ChatStore,
+  reader: NativeTranscriptReader,
+): Promise<boolean> {
+  return importMissedOutput(
+    turn,
+    () => store.get(turn.threadId),
+    reader,
+    (thread) => store.saveTurn(thread, thread.turn?.epoch ?? 0),
+  );
+}
+
+/** Saves what the transcript holds now, for a send that arrives before the catch-up is done. */
 export async function catchUpThread(
-  thread: ChatThread,
+  threadId: string,
+  store: ChatStore,
   reader: NativeTranscriptReader,
 ): Promise<void> {
-  const turn = interruptedTurns.get(thread.id);
-  if (!turn) return;
+  const turn = interruptedTurns.get(threadId);
+  if (!turn || turn.settled) return;
   try {
-    await importMissedOutput(
-      turn,
-      () => thread,
-      reader,
-      () => {},
-    );
+    await importIntoStore(turn, store, reader);
   } catch (error) {
-    logger.warn("Could not import missed output before a send", { threadId: thread.id, error });
+    logger.warn("Could not import missed output before a send", { threadId, error });
   }
+}
+
+/** Gives a thread loaded before an import the imported reply, so saving it does not undo the import. */
+export function adoptRecoveredReply(thread: ChatThread, store: ChatStore): void {
+  if (!recoveredMark(thread)) return;
+  const stored = store.get(thread.id);
+  if (!stored || stored.turn?.runId !== thread.turn?.runId) return;
+  const segmentIds = new Set(interruptedTurns.get(thread.id)?.segmentIds);
+  const recovered = new Map(
+    stored.messages.flatMap((message) =>
+      segmentIds.has(message.id) ? [[message.id, message] as const] : [],
+    ),
+  );
+  thread.messages = thread.messages.map((message) => recovered.get(message.id) ?? message);
+  if (stored.transcriptMark) thread.transcriptMark = stored.transcriptMark;
 }
 
 function loadInterruptedTurns(store: ChatStore): InterruptedTurn[] {
@@ -300,25 +357,34 @@ async function catchUpTurn(
   const startedAt = Date.now();
   let lastMark: string | null = null;
   let changedAt = startedAt;
-  while (Date.now() - startedAt < options.limitMs) {
+  let failed = false;
+  const poll = async (): Promise<"waiting" | "done"> => {
     const thread = store.get(turn.threadId);
-    if (thread?.turn?.runId !== turn.runId || !thread.runtimeId) return;
+    if (thread?.turn?.runId !== turn.runId || !thread.runtimeId) return "done";
     const mark = await reader.readMark(thread);
     if (mark !== lastMark) {
       lastMark = mark;
       changedAt = Date.now();
     }
-    if (Date.now() - changedAt >= (mark ? options.quietMs : options.missingTranscriptMs)) {
-      if (mark && mark !== turn.importedMark) {
-        const ours = await importMissedOutput(
-          turn,
-          () => store.get(turn.threadId),
-          reader,
-          (next) => store.saveTurn(next, next.turn?.epoch ?? 0),
-        );
-        if (!ours) return;
-        onImported();
-      } else if (!turn.agentPids.some(isProcessAlive)) return;
+    const quietMs = mark ? options.quietMs : options.missingTranscriptMs;
+    if (Date.now() - changedAt < quietMs) return "waiting";
+    if (!mark || mark === turn.importedMark)
+      return turn.agentPids.some(isProcessAlive) ? "waiting" : "done";
+    const before = turn.importedMark;
+    if (!(await importIntoStore(turn, store, reader))) return "done";
+    if (turn.importedMark !== before) onImported();
+    return "waiting";
+  };
+  while (Date.now() - startedAt < options.limitMs) {
+    try {
+      if ((await poll()) === "done") return;
+    } catch (error) {
+      if (!failed)
+        logger.warn("Could not import the output of an interrupted turn; retrying", {
+          threadId: turn.threadId,
+          error,
+        });
+      failed = true;
     }
     await Bun.sleep(options.pollMs);
   }

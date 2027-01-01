@@ -167,6 +167,8 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { heartbeatJob, memoryDigestJob, morningBriefJob } from "../assistant-templates.js";
 import {
+  adoptRecoveredReply,
+  type CatchUpOptions,
   catchUpInterruptedTurns,
   catchUpThread,
   isCatchingUp,
@@ -2312,28 +2314,35 @@ async function captureTurnUsage(
   }
 }
 
-async function readTranscriptTurns(thread: ChatThread, source: NativeSource) {
+async function readTranscriptTurns(
+  thread: ChatThread,
+  source: NativeSource,
+  options?: { fullText?: boolean },
+) {
   const path = source.transcript_path;
   const runtime = hostRuntime(execHostFor(thread.host));
   if (!path || !(await runtime.isFile(path))) return null;
   const externalId = source.runtime_session_id ?? null;
   const bytes = await loadTranscriptBytes(runtime, source.backend, path, externalId);
   const cacheKey = transcriptCacheKey(thread.host ?? "local", source.backend, path, externalId);
-  return parseTranscriptBytes(bytes, source.backend, cacheKey);
+  return parseTranscriptBytes(bytes, source.backend, cacheKey, options);
 }
 
 const nativeTranscript: NativeTranscriptReader = {
   readMark: (thread) => transcriptMark(thread),
   readTurns: async (thread) => {
     const source = await nativeSource(thread);
-    return source ? readTranscriptTurns(thread, source) : null;
+    return source ? readTranscriptTurns(thread, source, { fullText: true }) : null;
   },
 };
 
 /** Imports what agents wrote after the previous daemon died mid-turn. */
-export function recoverInterruptedOutput(): Promise<void> {
-  return catchUpInterruptedTurns(store(), nativeTranscript, () =>
-    changes.publish("session-activity"),
+export function recoverInterruptedOutput(options?: CatchUpOptions): Promise<void> {
+  return catchUpInterruptedTurns(
+    store(),
+    nativeTranscript,
+    () => changes.publish("session-activity"),
+    options,
   );
 }
 
@@ -4575,7 +4584,8 @@ async function beginTurn(
     )
       throw new ConflictError("Idle compaction is no longer eligible.");
   }
-  if (isCatchingUp(thread.id)) await catchUpThread(thread, nativeTranscript);
+  if (isCatchingUp(thread.id)) await catchUpThread(thread.id, store(), nativeTranscript);
+  adoptRecoveredReply(thread, store());
   const key = thread.runtimeId ? turnKey(thread.host, thread.backend, thread.runtimeId) : thread.id;
   if (!setup.reserved) {
     // A confirmed push was settled before this thread was loaded; anything still
@@ -4682,6 +4692,8 @@ async function beginTurn(
     run.markFinalized();
     throw error;
   }
+  // The background catch-up can have saved more of the reply while this turn was prepared.
+  adoptRecoveredReply(thread, store());
   if (thread.supervision?.watch && !setup.idleCompaction) {
     cancelWatch(thread);
     if (!setup.supervision) thread.supervision.status = "paused";

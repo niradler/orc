@@ -1,7 +1,10 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
+import { join } from "node:path";
 import { type ChatMessage, parseChatThread } from "@orcai/core/chat";
+import { orcHome } from "@orcai/core/home";
 import { readProviderSettings, saveProviderSettings } from "@orcai/core/provider-service";
 import { ChatStore, installChat } from "@orcai/db/chat";
 import { reconcileChatTurnLeases } from "../chat-recovery.js";
@@ -12,7 +15,11 @@ import {
   recoveredMark,
 } from "../chat-restart-output.js";
 import { listTurnJournals, TurnJournal } from "../chat-turn-journal.js";
-import type { TranscriptBlock, TranscriptTurn } from "../sessions/transcript.js";
+import {
+  parseTranscriptBytes,
+  type TranscriptBlock,
+  type TranscriptTurn,
+} from "../sessions/transcript.js";
 
 const STARTED_AT = Date.parse("2027-01-01T10:00:00Z");
 const FAST = { pollMs: 1, quietMs: 3, missingTranscriptMs: 20, limitMs: 2_000 };
@@ -310,4 +317,107 @@ test("a missing transcript leaves the recorded reply as it was", async () => {
   );
   expect(last(store, id)?.content).toBe("ALPHA");
   expect(isCatchingUp(id)).toBe(false);
+});
+
+test("a later short block inside a cut-off sentence is not taken for it", async () => {
+  const { store, id } = await crash("Plan.\n\nI will mark it Done once the te");
+  const turns = [
+    turn("assistant", [text("Plan."), text("I will mark it Done once the tests pass.")]),
+    turn("assistant", [tool("read-1", "ok")]),
+    turn("assistant", [text("Done")]),
+  ];
+  await catchUpInterruptedTurns(store, reader(turns), () => {}, FAST);
+  expect(last(store, id)?.content).toBe(
+    "Plan.\n\nI will mark it Done once the tests pass.\n\nDone",
+  );
+  expect(steps(last(store, id))).toEqual([["read-1", "ok"], "status"]);
+});
+
+test("recorded prose missing from the transcript does not hide the cut-off block after it", async () => {
+  const { store, id, liveId } = await crash("Only live.\n\nMark it Done once the te");
+  const agent = Bun.spawn([process.execPath, "-e", "await Bun.sleep(60_000)"], {
+    windowsHide: true,
+  });
+  const runId = store.get(id)?.turn?.runId ?? "";
+  const journal = new TurnJournal(runId, () => ({
+    provider: { agent: "claude", providerId: "claude" },
+    threadId: id,
+    live: store.get(id)?.messages.at(-1) as ChatMessage,
+    sealed: [],
+  }));
+  journal.recordAgentPids([agent.pid]);
+  journal.close();
+  let mark = "1";
+  let imports = 0;
+  try {
+    await catchUpInterruptedTurns(
+      store,
+      {
+        readMark: async () => mark,
+        readTurns: async () => [
+          turn("assistant", [text("Mark it Done once the tests pass.")]),
+          turn("assistant", [text("Done")]),
+        ],
+      },
+      () => {
+        if (++imports === 1) mark = "2";
+        else agent.kill();
+      },
+      FAST,
+    );
+  } finally {
+    agent.kill();
+    await agent.exited;
+  }
+  expect(last(store, id)).toMatchObject({
+    id: liveId,
+    content: "Only live.\n\nMark it Done once the tests pass.\n\nDone",
+  });
+});
+
+test("a temporary read error does not end the catch-up", async () => {
+  const { store, id, runId } = await crash("ALPHA");
+  let reads = 0;
+  await catchUpInterruptedTurns(
+    store,
+    {
+      readMark: async () => {
+        if (++reads === 1) throw new Error("locked");
+        return "new";
+      },
+      readTurns: async () => {
+        if (++reads < 6) throw new Error("locked");
+        return [turn("assistant", [text("ALPHA")]), turn("assistant", [text("OMEGA")])];
+      },
+    },
+    () => {},
+    FAST,
+  );
+  expect(last(store, id)?.content).toBe("ALPHA\n\nOMEGA");
+  expect(listTurnJournals()).not.toContain(runId);
+});
+
+test("a reply longer than the transcript view limit is imported whole", async () => {
+  const { store, id } = await crash("ALPHA");
+  const long = `ALPHA ${"word ".repeat(6_000)}OMEGA`;
+  const line = JSON.stringify({
+    type: "assistant",
+    timestamp: new Date(STARTED_AT + 5_000).toISOString(),
+    message: { id: "m1", content: [{ type: "text", text: long }] },
+  });
+  const bytes = new TextEncoder().encode(line);
+  const key = crypto.randomUUID();
+  const shown = await parseTranscriptBytes(bytes, "claude", key);
+  const full = await parseTranscriptBytes(bytes, "claude", key, { fullText: true });
+  await catchUpInterruptedTurns(store, reader(full), () => {}, FAST);
+  expect(last(store, id)?.content).toBe(long);
+  expect(JSON.stringify(shown)).toContain("more characters]");
+});
+
+test("removing a turn record also removes a half-written compaction", async () => {
+  const { store, runId } = await crash("ALPHA");
+  const next = join(orcHome(), "chat-turns", `${runId}.jsonl.next`);
+  writeFileSync(next, "chat text");
+  await catchUpInterruptedTurns(store, reader([]), () => {}, FAST);
+  expect(existsSync(next)).toBe(false);
 });

@@ -13,13 +13,16 @@ import { join } from "node:path";
 import {
   appendChatActivity,
   type ChatEvent,
+  ChatEventSchema,
   type ChatMessage,
   ChatMessageSchema,
+  ChatSettingsSchema,
   type ChatThread,
   ownsChatActivity,
 } from "@orcai/core/chat";
 import { orcHome } from "@orcai/core/home";
 import { createLogger } from "@orcai/core/logger";
+import { z } from "zod";
 
 const logger = createLogger("api:chat-turn-journal");
 const COMPACT_BYTES = 16 * 1024 * 1024;
@@ -46,10 +49,24 @@ export type TurnSnapshot = {
 
 export type RecordedTurn = TurnSnapshot & { agentPids: number[] };
 
-type JournalLine =
-  | ({ type: "snapshot" } & TurnSnapshot)
-  | { type: "event"; at: number; event: ChatEvent }
-  | { type: "pids"; pids: number[] };
+const JournalLineSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("snapshot"),
+    threadId: z.string(),
+    provider: z.object({
+      agent: ChatSettingsSchema.shape.agent,
+      providerId: ChatSettingsSchema.shape.providerId,
+    }),
+    live: ChatMessageSchema,
+    sealed: z.array(z.object({ message: ChatMessageSchema, beforeId: z.string().optional() })),
+  }),
+  z.object({ type: z.literal("event"), at: z.number(), event: ChatEventSchema }),
+  z.object({ type: z.literal("pids"), pids: z.array(z.number()) }),
+]);
+type JournalLine = z.infer<typeof JournalLineSchema>;
+type NewJournalLine =
+  | Exclude<JournalLine, { type: "event" }>
+  | { type: "event"; at: number; event: ChatEvent };
 
 /** The live turn and its replay after a crash share this reducer, so both build the same messages. */
 export function applySegmentEvent(
@@ -75,6 +92,11 @@ function journalDirectory(): string {
 function journalPath(runId: string): string {
   if (!RUN_ID_PATTERN.test(runId)) throw new Error("Invalid chat turn id");
   return join(journalDirectory(), `${runId}.jsonl`);
+}
+
+function removeJournalFiles(path: string): void {
+  rmSync(path, { force: true });
+  rmSync(`${path}.next`, { force: true });
 }
 
 /** Append-only record of one running turn. It survives a killed daemon and is removed once the turn is saved. */
@@ -122,11 +144,11 @@ export class TurnJournal {
   discard(): void {
     this.attempt(() => {
       this.close();
-      rmSync(this.path, { force: true });
+      removeJournalFiles(this.path);
     });
   }
 
-  private append(line: JournalLine): void {
+  private append(line: NewJournalLine): void {
     this.attempt(() => {
       if (this.file === undefined) return;
       const text = `${JSON.stringify(line)}\n`;
@@ -138,7 +160,7 @@ export class TurnJournal {
   private compact(): void {
     this.attempt(() => {
       const pids = this.knownPids.split(",").filter(Boolean).map(Number);
-      const lines: JournalLine[] = [
+      const lines: NewJournalLine[] = [
         { type: "snapshot", ...this.readSnapshot() },
         { type: "pids", pids },
       ];
@@ -167,6 +189,15 @@ export class TurnJournal {
   }
 }
 
+function parseJournalLine(raw: string): JournalLine | undefined {
+  try {
+    return JournalLineSchema.safeParse(JSON.parse(raw)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Never throws: an unreadable record must not keep its turn from being settled. */
 export function readTurnJournal(runId: string): RecordedTurn | undefined {
   let text: string;
   try {
@@ -179,24 +210,12 @@ export function readTurnJournal(runId: string): RecordedTurn | undefined {
   let turn: RecordedTurn | undefined;
   for (const raw of text.split("\n")) {
     if (!raw) continue;
-    let line: JournalLine;
-    try {
-      line = JSON.parse(raw) as JournalLine;
-    } catch {
-      // A killed daemon can leave its last line half written.
-      break;
-    }
+    const line = parseJournalLine(raw);
+    // A killed daemon can leave its last line half written.
+    if (!line) break;
     if (line.type === "snapshot") {
-      turn = {
-        threadId: line.threadId,
-        provider: line.provider,
-        live: ChatMessageSchema.parse(line.live),
-        sealed: line.sealed.map((segment) => ({
-          ...segment,
-          message: ChatMessageSchema.parse(segment.message),
-        })),
-        agentPids: turn?.agentPids ?? [],
-      };
+      const { threadId, provider, live, sealed } = line;
+      turn = { threadId, provider, live, sealed, agentPids: turn?.agentPids ?? [] };
     } else if (turn && line.type === "pids") turn.agentPids = line.pids;
     else if (turn && line.type === "event")
       applySegmentEvent(
@@ -210,7 +229,11 @@ export function readTurnJournal(runId: string): RecordedTurn | undefined {
 }
 
 export function discardTurnJournal(runId: string): void {
-  rmSync(journalPath(runId), { force: true });
+  try {
+    removeJournalFiles(journalPath(runId));
+  } catch (error) {
+    logger.warn("Could not remove the record of an interrupted turn", { runId, error });
+  }
 }
 
 export function listTurnJournals(): string[] {
