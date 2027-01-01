@@ -7,6 +7,7 @@ import {
   type AgentBackend,
   type AgentEvent,
   type AgentSession,
+  type AgentUnexpectedExit,
   createBackend,
   registerBackend,
   SteerNotConsumedError,
@@ -2794,5 +2795,150 @@ describe("session notify policy (#767)", () => {
     }
     await until(() => !chatControl().running(parent.id), "parent settled");
     for (const turn of turns) turn.release();
+  });
+
+  function childNotes(parentId: string, childId: string): { body: string; state: string }[] {
+    return new SessionMessageStore(getSqlite())
+      .list(parentId)
+      .filter(
+        (message) =>
+          message.sender_session_id === childId && message.body.startsWith("[orc child-session"),
+      );
+  }
+
+  test("startup finds a held result and the delivery loop sends it", async () => {
+    const parent = await startParent("held parent: dispatch", repo);
+    const parentTurn = await turnFor("held parent: dispatch");
+    const child = await spawnChild(parent.id, "held child: work", { notify: false });
+    (await turnFor("held child: work")).release();
+    await until(() => !chatControl().running(child.session_id), "child idle");
+    const store = new ChatStore(getSqlite());
+    const chat = store.get(child.session_id);
+    if (!chat?.spawnedBy) throw new Error("child chat is missing");
+    const requestIds = openRequests(
+      new SessionMessageStore(getSqlite()),
+      parent.id,
+      child.session_id,
+    );
+    expect(requestIds).toHaveLength(1);
+    store.save({
+      ...chat,
+      spawnedBy: { ...chat.spawnedBy, notify: true },
+      heldResult: { eventId: "before-restart", requestIds, human: false },
+    });
+    expect(childNotes(parent.id, child.session_id)).toEqual([]);
+    const stop = startSessionMessageDelivery();
+    try {
+      await until(() => childNotes(parent.id, child.session_id).length === 1, "held result sent");
+    } finally {
+      stop();
+    }
+    expect(store.get(child.session_id)?.heldResult).toBeUndefined();
+    parentTurn.release();
+  });
+
+  test("a parent's request after an unfinished human turn does not share the reply", async () => {
+    const parent = await startParent("private parent: dispatch", repo);
+    const parentTurn = await turnFor("private parent: dispatch");
+    const child = await spawnChild(parent.id, "private child: work");
+    (await turnFor("private child: work")).release();
+    await until(() => childNotes(parent.id, child.session_id).length === 1, "first result");
+
+    await humanSend(child.session_id, "private child: AC9-FAIL human secret");
+    (await turnFor("AC9-FAIL human secret")).release();
+    await until(() => !chatControl().running(child.session_id), "human turn failed");
+    const sent = childNotes(parent.id, child.session_id).length;
+    const ask = async (body: string) => {
+      const response = await req(
+        app,
+        "POST",
+        "/session-messages",
+        { session_id: child.session_id, body },
+        as(parent.id),
+      );
+      expect(response.status).toBe(200);
+      (
+        await wakeUntil(() => turns.find((turn) => turn.prompt.includes(body)), `wake: ${body}`)
+      ).release();
+      await until(() => !chatControl().running(child.session_id), "answered");
+    };
+    await ask("continue please");
+    const notes = () => childNotes(parent.id, child.session_id).map((note) => note.body);
+    expect(notes()).toHaveLength(sent + 1);
+    expect(notes().filter((body) => body.includes("continue please"))).toEqual([]);
+
+    await ask("and once more");
+    expect(notes()).toHaveLength(sent + 2);
+    parentTurn.release();
+  });
+
+  test("a child that waits on a question or loses idle background work tells its parent", async () => {
+    let answer = () => {};
+    let exit: ((info: AgentUnexpectedExit) => void) | undefined;
+    const parent = await startParent("waiting parent: dispatch", repo);
+    const parentTurn = await turnFor("waiting parent: dispatch");
+    registerBackend("claude", () => ({
+      ...fakeBackend(),
+      startSession: async (opts) => {
+        const base = fakeSession(opts.cwd, `native-question-${crypto.randomUUID()}`);
+        const answered = new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return {
+          ...base,
+          reusable: true,
+          onUnexpectedExit: (report) => {
+            exit = report;
+            return () => {};
+          },
+          async *events(): AsyncIterable<AgentEvent> {
+            yield {
+              type: "question_request",
+              data: {
+                requestId: "question-1",
+                questions: [
+                  {
+                    id: "color",
+                    header: "Color",
+                    question: "Which color?",
+                    options: [{ label: "Blue", description: "Blue" }],
+                  },
+                ],
+              },
+            };
+            await answered;
+            yield { type: "text", data: "blue it is" };
+            yield { type: "result", data: { runtimeSessionId: base.id } };
+          },
+        };
+      },
+    }));
+    try {
+      const child = await spawnChild(parent.id, "waiting child: paint");
+      const notes = () => childNotes(parent.id, child.session_id).map((note) => note.body);
+      await until(() => notes().length === 1, "question reported");
+      expect(notes()[0]).not.toContain("Which color?");
+      answer();
+      await until(() => notes().some((body) => body.includes("outcome=finished")), "finished");
+      await until(() => !chatControl().running(child.session_id), "child idle");
+      const mails = new SessionMessageStore(getSqlite());
+      const followUp = mails.create(
+        { session_id: child.session_id, body: "one more thing" },
+        mails.resolveSender(parent.id),
+      );
+      mails.claimTarget(child.session_id);
+      mails.deliver([followUp.id], "chat");
+      exit?.({
+        code: null,
+        signal: "SIGKILL",
+        stderr: "killed",
+        lostBackgroundWork: [{ kind: "shell", id: "build", label: "build" }],
+      });
+      expect(notes().filter((body) => body.includes("outcome=interrupted"))).toHaveLength(1);
+    } finally {
+      answer();
+      registerBackend("claude", fakeBackend);
+      parentTurn.release();
+    }
   });
 });

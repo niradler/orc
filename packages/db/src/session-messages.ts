@@ -69,8 +69,21 @@ const LIVE_RESULT = `LEFT JOIN session_result_reservations r ON r.request_id = q
            LEFT JOIN session_messages m ON m.id = r.message_id
              AND m.state NOT IN ('failed','cancelled','interrupted')`;
 
+/** A request another session gave to the target; one that was cut off still counts as given. */
+const CHILD_REQUEST = `q.sender_kind <> 'system'
+           AND q.state IN ('delivered','interrupted','failed')
+           AND (CASE WHEN json_valid(q.delivery) THEN json_extract(q.delivery, '$.kind') END) IS NOT 'notify'`;
+
+/** A message that stopped before the child saw it; a terminal leaves only its delivery state. */
+const NEVER_SHOWN = `(q.state IN ('interrupted','failed') AND COALESCE(
+             (SELECT instr(c.data, q.id) = 0 FROM chat_threads c WHERE c.id = q.target_session_id),
+             q.state = 'failed'))`;
+
 /** Marks a queued fallback cancelled because an explicit reply took its request. */
 const SUPERSEDED_ERROR = "superseded by an explicit reply";
+
+/** A terminal child's finished result; `reply` identifies the text the parent may read. */
+export type HeldResult = { childId: string; eventId: string; reply: string | null };
 
 export type ClaimOptions = {
   limit?: number;
@@ -288,15 +301,38 @@ export class SessionMessageStore {
     });
   }
 
-  private prune(): void {
-    this.db
-      .query(
-        "DELETE FROM session_messages WHERE state IN ('delivered','cancelled','failed','interrupted') AND created_at < ?",
+  /** Old requests whose child still exists and has not answered its parent. */
+  private unansweredBefore(before: number): string[] {
+    return this.db
+      .query<{ id: string }, [number]>(
+        `SELECT q.id FROM session_messages q ${LIVE_RESULT}
+         WHERE q.created_at < ? AND ${CHILD_REQUEST} AND NOT ${NEVER_SHOWN} AND m.id IS NULL
+           AND (EXISTS (SELECT 1 FROM chat_threads c INDEXED BY chat_threads_parent_idx
+                  WHERE json_valid(c.data) AND c.id = q.target_session_id
+                    AND json_extract(c.data, '$.spawnedBy.sessionId')
+                      IN (q.sender_session_id, q.sender_native_id))
+                OR EXISTS (SELECT 1 FROM gateway_sessions g
+                  WHERE g.id = q.target_session_id
+                    AND g.spawned_from_session_id IN (q.sender_session_id, q.sender_native_id)))`,
       )
-      .run(this.now() - SESSION_MESSAGE_RETENTION_MS);
+      .all(before)
+      .map((row) => row.id);
+  }
+
+  private prune(): void {
+    const before = this.now() - SESSION_MESSAGE_RETENTION_MS;
     this.db
       .query(
-        "DELETE FROM session_result_reservations WHERE message_id NOT IN (SELECT id FROM session_messages)",
+        `DELETE FROM session_messages
+         WHERE state IN ('delivered','cancelled','failed','interrupted') AND created_at < ?
+           AND id NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .run(before, JSON.stringify(this.unansweredBefore(before)));
+    this.db
+      .query(
+        `DELETE FROM session_result_reservations
+         WHERE CASE kind WHEN 'held' THEN request_id ELSE message_id END
+           NOT IN (SELECT id FROM session_messages)`,
       )
       .run();
   }
@@ -841,8 +877,9 @@ export class SessionMessageStore {
            AND (q.target_session_id IN (SELECT value FROM json_each(?))
                 OR q.target_native_id IN (SELECT value FROM json_each(?)))
            AND q.sender_kind <> 'system'
-           AND (q.state = 'delivered' OR q.id IN (SELECT value FROM json_each(?)))
            AND (CASE WHEN json_valid(q.delivery) THEN json_extract(q.delivery, '$.kind') END) IS NOT 'notify'
+           AND ((${CHILD_REQUEST} AND NOT ${NEVER_SHOWN})
+                OR q.id IN (SELECT value FROM json_each(?)))
            AND m.id IS NULL
          ORDER BY q.created_at, q.id`,
       )
@@ -860,14 +897,52 @@ export class SessionMessageStore {
     return this.db
       .query<{ id: string }, []>(
         `SELECT DISTINCT q.target_session_id AS id FROM session_messages q ${LIVE_RESULT}
-         WHERE q.sender_kind <> 'system' AND q.state = 'delivered' AND m.id IS NULL`,
+         WHERE ${CHILD_REQUEST} AND m.id IS NULL`,
       )
       .all()
       .map((row) => row.id);
   }
 
+  /** Remember across restarts that these requests have a result waiting to be sent. */
+  holdResult(requestIds: readonly string[], result: HeldResult): void {
+    this.db
+      .query(
+        `INSERT INTO session_result_reservations (request_id, message_id, kind, created_at)
+         SELECT value, ?, 'held', ? FROM json_each(?) WHERE true
+         ON CONFLICT(request_id) DO UPDATE SET
+           message_id = excluded.message_id, kind = 'held',
+           superseded_message_id = NULL, created_at = excluded.created_at`,
+      )
+      .run(JSON.stringify(result), this.now(), JSON.stringify(requestIds));
+  }
+
+  dropHeldResult(childId: string): void {
+    this.db
+      .query(
+        `DELETE FROM session_result_reservations
+         WHERE kind = 'held' AND json_extract(message_id, '$.childId') = ?`,
+      )
+      .run(childId);
+  }
+
+  heldResults(): (HeldResult & { requestIds: string[] })[] {
+    return this.db
+      .query<{ result: string; requests: string }, []>(
+        `SELECT message_id AS result, json_group_array(request_id) AS requests
+         FROM session_result_reservations WHERE kind = 'held' GROUP BY message_id`,
+      )
+      .all()
+      .map((row) => ({ ...JSON.parse(row.result), requestIds: JSON.parse(row.requests) }));
+  }
+
+  /** The ORC id behind a native id; an id that matches several sessions stands only for itself. */
   sessionIdFor(identifier: string): string {
-    return this.resolveSession(identifier)?.id ?? identifier;
+    try {
+      return this.resolveSession(identifier)?.id ?? identifier;
+    } catch (error) {
+      if (error instanceof ConflictError) return identifier;
+      throw error;
+    }
   }
 
   /** Whether a message from one of these sessions is still on its way to the target. */

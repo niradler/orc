@@ -19,7 +19,8 @@ function fixture(sessions: Session[] = []) {
     runtime_session_id TEXT,
     status TEXT NOT NULL DEFAULT 'idle',
     title TEXT,
-    last_activity_at INTEGER
+    last_activity_at INTEGER,
+    spawned_from_session_id TEXT
   )`);
   for (const session of sessions) {
     db.query(
@@ -343,7 +344,8 @@ test("migrates a legacy session_messages table missing the delivery column", () 
       runtime_session_id TEXT,
       status TEXT NOT NULL DEFAULT 'idle',
       title TEXT,
-      last_activity_at INTEGER
+      last_activity_at INTEGER,
+      spawned_from_session_id TEXT
     )`);
     db.query(
       "INSERT INTO gateway_sessions (id, backend, runtime_session_id, status) VALUES ('s1', 'claude', 'native-s1', 'running')",
@@ -719,4 +721,64 @@ test("a queued reply stays reserved across a restart", () => {
   const restarted = new SessionMessageStore(db, () => 2_000_000);
   expect(restarted.get(reply.id).state).toBe("queued");
   expect(openRequests(restarted, [request.id])).toEqual([]);
+});
+
+function askTerminalChild() {
+  const family = fixture([
+    { id: "parent", backend: "claude", native: "native-parent" },
+    { id: "child", backend: "claude", native: "native-child" },
+  ]);
+  family.db.exec(
+    "UPDATE gateway_sessions SET spawned_from_session_id = 'native-parent' WHERE id = 'child'",
+  );
+  const request = family.store.create(
+    { session_id: "child", body: "question" },
+    family.store.resolveSender("parent"),
+  );
+  const open = () =>
+    family.store.openRequestsFrom({ parentIds: ["parent"], childId: "child", turnRequestIds: [] });
+  return { ...family, request, open };
+}
+
+test("a request cut off by a restart stays open and one never delivered does not", () => {
+  const cut = askTerminalChild();
+  cut.store.claimTarget("child");
+  cut.store.interruptInFlight();
+  expect(cut.store.get(cut.request.id).state).toBe("interrupted");
+  expect(cut.open()).toEqual([cut.request.id]);
+
+  const undelivered = askTerminalChild();
+  undelivered.store.claimTarget("child");
+  undelivered.store.failed([undelivered.request.id], "backend unavailable");
+  expect(undelivered.open()).toEqual([]);
+});
+
+test("an old request is kept until its child answers or is gone", () => {
+  const { db, store, advance, request, open } = askTerminalChild();
+  store.claimTarget("child");
+  store.deliver([request.id], "hook");
+  store.holdResult([request.id], { childId: "child", eventId: "finished:1", reply: null });
+  const prune = () => {
+    advance(8 * 24 * 60 * 60 * 1000);
+    store.create({ session_id: "parent", body: "trigger prune" }, agent("other"));
+  };
+  prune();
+  expect(open()).toEqual([request.id]);
+  expect(store.heldResults()).toMatchObject([{ childId: "child", requestIds: [request.id] }]);
+
+  db.exec("DELETE FROM gateway_sessions WHERE id = 'child'");
+  prune();
+  expect(() => store.get(request.id)).toThrow();
+  expect(store.heldResults()).toEqual([]);
+});
+
+test("an old request is removed once it was answered", () => {
+  const { store, advance, request } = askTerminalChild();
+  store.claimTarget("child");
+  store.deliver([request.id], "hook");
+  advance(4 * 24 * 60 * 60 * 1000);
+  store.create({ session_id: "parent", body: "answer", reply_to: request.id }, agent("child"));
+  advance(4 * 24 * 60 * 60 * 1000);
+  store.create({ session_id: "parent", body: "trigger prune" }, agent("other"));
+  expect(() => store.get(request.id)).toThrow();
 });

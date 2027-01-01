@@ -264,14 +264,14 @@ export class ChatStore {
       .all(JSON.stringify(sessionIds))
       .flatMap((row) => this.get(row.id) ?? []);
   }
-  heldResultIds(sessionIds: readonly string[]): string[] {
+  heldResults(threadIds: readonly string[]): { id: string; runtimeId: string | null }[] {
     return this.db
-      .query<{ id: string }, [string]>(
-        `SELECT id FROM chat_threads WHERE id IN (SELECT value FROM json_each(?))
+      .query<{ id: string; runtimeId: string | null }, [string]>(
+        `SELECT id, json_extract(data, '$.runtimeId') AS runtimeId FROM chat_threads
+          WHERE id IN (SELECT value FROM json_each(?))
           AND json_valid(data) AND json_extract(data, '$.heldResult') IS NOT NULL`,
       )
-      .all(JSON.stringify(sessionIds))
-      .map((row) => row.id);
+      .all(JSON.stringify(threadIds));
   }
   clearHeldResult(threadId: string, eventId: string): void {
     this.db
