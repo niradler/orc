@@ -551,8 +551,43 @@ describe("claude adapter: ended sessions, tokens and summary", () => {
       child,
     );
     expect((await get(starter + "/status")).working_children).toBe(0);
-    db.query("UPDATE gateway_sessions SET project_id='locked-demo' WHERE id=?").run(starter);
+    const across = (await live({ active: false })).find((s) => s.id === child);
+    expect(across).toMatchObject({ spawned_from_id: starter, starter: { title: "Renamed" } });
+    expect((await get(starter + "/children")).sessions).toContainEqual(
+      expect.objectContaining({ session_id: child }),
+    );
+    expect((await get(starter + "/lineage")).children).toContainEqual(
+      expect.objectContaining({ id: child }),
+    );
     const blocked = { "X-ORC-Session": "other-spawn-root" };
+    for (const path of ["/status", "/lineage", "/children"]) {
+      const response = await req(
+        app,
+        "GET",
+        "/sessions/live/" + starter + path,
+        undefined,
+        blocked,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toContain(child);
+    }
+    db.query(
+      "UPDATE gateway_sessions SET project_id=CASE id WHEN ? THEN 'locked-demo' END WHERE id IN (?,?)",
+    ).run(starter, starter, child);
+    for (const path of [
+      "?active=false",
+      "/list",
+      "/" + child,
+      "/" + child + "/status",
+      "/" + child + "/lineage",
+    ]) {
+      const response = await req(app, "GET", "/sessions/live" + path, undefined, blocked);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      if (!path.endsWith("/lineage")) expect(body).toContain(child);
+      expect(body.includes(starter) || body.includes("Renamed")).toBe(false);
+    }
+    db.query("UPDATE gateway_sessions SET project_id='locked-demo' WHERE id=?").run(child);
     for (const path of ["?active=false", "/list", "/search?q=Renamed"]) {
       const response = await req(app, "GET", "/sessions/live" + path, undefined, blocked);
       expect(response.status).toBe(200);

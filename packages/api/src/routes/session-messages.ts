@@ -339,7 +339,9 @@ app.openapi(
       }
     }
     const children = new ChatStore(getSqlite()).children([...ids]).map((child) => child.id);
-    const native = nativeLaunchFamily(resolved?.gateway ?? null);
+    const native = nativeLaunchFamily(resolved?.gateway ?? null, (project) =>
+      access.allows(project),
+    );
     return c.json(
       {
         sessions: [...new Set([...children, ...native.children])]
@@ -368,7 +370,10 @@ app.openapi(
   (c) => {
     const id = c.req.valid("param").id;
     const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
-    return c.json(sessionLineage(id, visibleSession(id, access)), 200);
+    return c.json(
+      sessionLineage(id, visibleSession(id, access), (project) => access.allows(project)),
+      200,
+    );
   },
 );
 

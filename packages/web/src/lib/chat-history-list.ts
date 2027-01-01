@@ -46,7 +46,34 @@ export type ChatHistoryEntry = HistorySource & {
   automatic?: boolean;
   spawned?: boolean;
   subagents?: number;
+  /** Starter in another project. */
+  startedBy?: SessionStarter;
 };
+export type SessionStarter = {
+  id: string;
+  title: string;
+  projectId?: string | null;
+  entry?: ChatHistoryEntry;
+};
+export type StartedGroup = { starter: SessionStarter; rows: ChatHistoryEntry[] };
+
+/** Puts rows with the same starter from another project in one group, at the first row's position. */
+export function groupByStarter(
+  rows: readonly ChatHistoryEntry[],
+): (ChatHistoryEntry | StartedGroup)[] {
+  const groups = new Map<string, StartedGroup>();
+  return rows.flatMap((row) => {
+    if (!row.startedBy) return [row];
+    const group = groups.get(row.startedBy.id);
+    if (group) {
+      group.rows.push(row);
+      return [];
+    }
+    const created = { starter: row.startedBy, rows: [row] };
+    groups.set(row.startedBy.id, created);
+    return [created];
+  });
+}
 
 export function withDescendants(entry: ChatHistoryEntry): ChatHistoryEntry[] {
   return [entry, ...(entry.children ?? []).flatMap(withDescendants)];
@@ -315,6 +342,15 @@ export function chatHistoryList(
   for (const thread of saved) recordLaunch(chatEntries.get(thread.id), thread.spawnedFrom);
   for (const [child, parent] of launches)
     if (typeof parent === "string" || (parent && nest(child, parent))) child.spawned = true;
+  for (const { id, starter, project_id } of native) {
+    const child = liveEntries.get(id);
+    if (child && starter && launches.get(child) === starter.id && starter.project_id !== project_id)
+      child.startedBy = {
+        id: `native:${starter.id}`,
+        title: starter.title || "another session",
+        projectId: starter.project_id,
+      };
+  }
   const rollup = (entry: ChatHistoryEntry) => {
     entry.durableActivityAt =
       entry.kind === "native" && entry.session.transcript_pending
@@ -407,11 +443,24 @@ export function chatHistoryList(
       `${keywords.get(entry.id) ?? entry.title} ${session.title} ${session.agent}`,
     );
   }
-  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   for (const entry of entries) {
     if (entry.projectId) continue;
     entry.projectId = projectForFolder(entryCwd(entry), projectFolders)?.id ?? entry.projectId;
   }
+  for (const [child, parent] of parentOf) {
+    if (!child.spawned || (child.projectId ?? null) === (parent.projectId ?? null)) continue;
+    child.startedBy = {
+      id: parent.id,
+      title: parent.title,
+      projectId: parent.projectId,
+      entry: parent,
+    };
+    if (!grouped) continue;
+    parent.children = parent.children?.filter((item) => item !== child);
+    if (!parent.children?.length) delete parent.children;
+    nested.delete(child);
+  }
+  for (const entry of entries) if (!nested.has(entry)) rollup(entry);
   const keepSpawned = (entry: ChatHistoryEntry) => {
     if (!entry.children) return;
     const subagents = entry.children.filter((child) => !child.spawned);

@@ -825,7 +825,11 @@ function sessionNode(row: LineageRow): SessionLineage["children"][number] {
   };
 }
 
-export function sessionLineage(id: string, resolved = resolveSessionRef(id)): SessionLineage {
+export function sessionLineage(
+  id: string,
+  resolved = resolveSessionRef(id),
+  allows?: (projectId: string | null) => boolean,
+): SessionLineage {
   const sqlite = getSqlite();
   const chats = new ChatStore(sqlite);
   const own = chats.get(id);
@@ -862,7 +866,7 @@ export function sessionLineage(id: string, resolved = resolveSessionRef(id)): Se
     row?.parent_session_id ??
     row?.spawned_from_session_id;
   const parentChat = parentId ? chats.get(parentId) : null;
-  const { starter, children: nativeChildren } = nativeLaunchFamily(row);
+  const { starter, children: nativeChildren } = nativeLaunchFamily(row, allows);
   const relatives =
     nativeChildren.length || starter
       ? sqlite

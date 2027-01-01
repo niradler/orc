@@ -289,6 +289,7 @@ export type LiveSession = {
   chat_thread_id?: string;
   parent_id?: string | null;
   spawned_from_id?: string | null;
+  starter?: { id: string; title: string | null; project_id: string | null } | null;
   name: string | null;
   summary: string | null;
   tokens_used: number | null;

@@ -26,6 +26,9 @@ function nativeLaunches(ids: string[], direction: "starters" | "children" | "wor
       {
         child: string;
         starter: string;
+        title: string | null;
+        project_id: string | null;
+        child_project_id: string | null;
         backend: string;
         host: string;
         parent_session_id: string;
@@ -34,6 +37,8 @@ function nativeLaunches(ids: string[], direction: "starters" | "children" | "wor
       [string, string]
     >(`
       SELECT child.id AS child, starter.id AS starter, child.backend,
+        COALESCE(starter.display_title, starter.title) AS title, starter.project_id,
+        child.project_id AS child_project_id,
         IFNULL(child.execution_host,'') AS host, child.native_starter_id AS parent_session_id,
         child.runtime_session_id
       FROM gateway_sessions child JOIN gateway_sessions starter
@@ -41,11 +46,10 @@ function nativeLaunches(ids: string[], direction: "starters" | "children" | "wor
         AND IFNULL(starter.execution_host,'')=IFNULL(child.execution_host,'')
         AND starter.runtime_session_id=child.native_starter_id
       WHERE child.chat_id=? AND child.id<>starter.id
-        AND child.project_id IS starter.project_id
         AND child.hidden_at IS NULL AND starter.hidden_at IS NULL
         AND child.spawned_from_session_id IS NULL AND child.parent_session_id IS NULL
         AND ${by} IN (SELECT value FROM json_each(?))
-        ${direction === "working" ? "AND child.status='running'" : ""}`)
+        ${direction === "working" ? "AND child.status='running' AND child.project_id IS starter.project_id" : ""}`)
     .all(LIVE_CHAT_ID, JSON.stringify(ids));
 }
 
@@ -53,16 +57,30 @@ export function runningNativeLaunches(nativeIds: string[]) {
   return nativeLaunches(nativeIds, "working");
 }
 
-export function nativeStarterIds(rows: Pick<GatewaySessionRow, "id" | "native_starter_id">[]) {
+/** Starters in any project that `allows` accepts. */
+export function nativeStarters(
+  rows: Pick<GatewaySessionRow, "id" | "native_starter_id">[],
+  allows: (projectId: string | null) => boolean,
+) {
   const ids = rows.filter((r) => r.native_starter_id).map((r) => r.id);
-  return new Map(nativeLaunches(ids, "starters").map(({ child, starter }) => [child, starter]));
+  return new Map(
+    nativeLaunches(ids, "starters")
+      .filter((link) => allows(link.project_id))
+      .map(({ child, starter, title, project_id }) => [child, { id: starter, title, project_id }]),
+  );
 }
 
-export function nativeLaunchFamily(row: GatewaySessionRow | null) {
+/** Without `allows`, only relatives in the session's own project are returned. */
+export function nativeLaunchFamily(
+  row: GatewaySessionRow | null,
+  allows = (projectId: string | null) => projectId === (row?.project_id ?? null),
+) {
   return {
-    starter: row?.native_starter_id ? nativeStarterIds([row]).get(row.id) : undefined,
+    starter: row ? nativeStarters([row], allows).get(row.id)?.id : undefined,
     children: row?.runtime_session_id
-      ? nativeLaunches([row.id], "children").map((link) => link.child)
+      ? nativeLaunches([row.id], "children")
+          .filter((link) => allows(link.child_project_id))
+          .map((link) => link.child)
       : [],
   };
 }

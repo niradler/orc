@@ -70,7 +70,7 @@ import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { childWorkCountsMany, spawnChain } from "../sessions/control.js";
 import {
   chatThreadTranscript,
-  nativeStarterIds,
+  nativeStarters,
   resolveSessionRef,
   sessionPermission,
 } from "../sessions/resolve.js";
@@ -122,6 +122,14 @@ const LiveSessionSchema = z
       description:
         "Session that started this independent conversation through ORC or the coding agent. Display only.",
     }),
+    starter: z
+      .object({ id: z.string(), title: z.string().nullable(), project_id: z.string().nullable() })
+      .nullable()
+      .default(null)
+      .openapi({
+        description:
+          "Starter recorded by the coding agent, which can be in another project. Display only.",
+      }),
     name: z.string().nullable(),
     summary: z.string().nullable(),
     tokens_used: z.number().nullable(),
@@ -538,7 +546,7 @@ const nativeKey = (backend: string, host: string | null, runtimeId: string | nul
   JSON.stringify([backend, host, runtimeId]);
 
 async function toLiveDtos(rows: GatewayRow[], access: AgentProjectAccess) {
-  const starters = nativeStarterIds(rows);
+  const starters = nativeStarters(rows, (id) => access.allows(id));
   const parentIds = [
     ...new Set(
       rows.flatMap((row) =>
@@ -689,7 +697,8 @@ async function toLiveDtos(rows: GatewayRow[], access: AgentProjectAccess) {
         ? (parentByNative.get(
             nativeKey(r.backend, r.execution_host ?? null, r.spawned_from_session_id),
           ) ?? null)
-        : (starters.get(r.id) ?? null),
+        : (starters.get(r.id)?.id ?? null),
+      starter: starters.get(r.id) ?? null,
       name: thread?.title || r.display_title || r.title || null,
       summary: r.summary ?? null,
       tokens_used: r.tokens_used ?? null,
@@ -912,6 +921,7 @@ function threadToLiveDto(thread: ChatThread): z.infer<typeof LiveSessionSchema> 
     chat_thread_id: thread.id,
     parent_id: null,
     spawned_from_id: st.parent_session_id ?? null,
+    starter: null,
     name: thread.title,
     summary: st.last_message,
     tokens_used: null,
@@ -995,7 +1005,6 @@ app.openapi(liveListUnifiedRoute, async (c) => {
         });
 
   const gatewayById = new Map(gatewayRows.map((row) => [row.id, row]));
-  const starters = nativeStarterIds(gatewayRows);
   const gatewayByRuntime = new Map<string, (typeof gatewayRows)[number]>();
   for (const row of gatewayRows) {
     if (!row.runtime_session_id) continue;
@@ -1006,6 +1015,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
   const mergedGatewayIds = new Set<string>();
   const items: SessionListItem[] = [];
   const access = new AgentProjectAccess(getSqlite(), c.req.header("X-ORC-Session"));
+  const starters = nativeStarters(gatewayRows, (id) => access.allows(id));
 
   for (const chat of chatRows) {
     const linked =
@@ -1039,7 +1049,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
         chat.spawnedFrom ??
         linked?.spawned_from_session_id ??
         linked?.parent_session_id ??
-        (linked && starters.get(linked.id)) ??
+        (linked && starters.get(linked.id)?.id) ??
         null,
       working_children: 0,
       waiting_children: 0,
@@ -1074,7 +1084,7 @@ app.openapi(liveListUnifiedRoute, async (c) => {
       cwd: row.cwd ?? null,
       host: row.execution_host ?? null,
       parent_session_id:
-        row.spawned_from_session_id ?? row.parent_session_id ?? starters.get(row.id) ?? null,
+        row.spawned_from_session_id ?? row.parent_session_id ?? starters.get(row.id)?.id ?? null,
       working_children: 0,
       waiting_children: 0,
       native_session_id: row.runtime_session_id ?? null,

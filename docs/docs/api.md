@@ -295,7 +295,7 @@ and output in `.cache`, `.next` and `dist`.
 | `waiting_for` | The session needs a permission decision, answer or dialog response. |
 | `background_work` | A turn can be idle while a background command runs. |
 | `working_children`, `waiting_children` | Check these counts before treating a parent’s work as finished. |
-| `parent_id`, `spawned_from_id` | `parent_id` identifies a native subagent’s parent. `spawned_from_id` identifies the starter of an independent session launched by ORC or a coding agent. Display links grant no control rights. |
+| `parent_id`, `spawned_from_id` | `parent_id` identifies a native subagent’s parent. `spawned_from_id` identifies the starter of an independent session launched by ORC or a coding agent. `starter` adds the title and project of a starter that the coding agent recorded, which can be in another project. Display links grant no control rights. |
 
 #### Send a turn
 
