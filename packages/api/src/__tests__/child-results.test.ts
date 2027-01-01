@@ -13,6 +13,8 @@ import {
   releaseHeldResults,
   saveChildOutcome,
 } from "../sessions/child-results.js";
+import { childWorkCounts } from "../sessions/control.js";
+import { formatNativeStarter } from "../sessions/native-starter.js";
 import { activeTurns, chatControl, turnKey } from "../sessions/turns.js";
 import { setupTestApp, teardownTestApp } from "./helpers.js";
 
@@ -578,4 +580,170 @@ test("a parent id that matches several sessions ends neither the watcher's pass 
   });
   finish(child);
   expect(new ChatStore(getSqlite()).get(child.id)).not.toBeNull();
+});
+
+function buildNativeRow(id: string, parentId: string): NativeRow {
+  return {
+    id,
+    backend: "claude",
+    runtime_session_id: `runtime-${id}`,
+    title: id,
+    summary: "terminal answer",
+    spawned_from_session_id: parentId,
+    notify: "all",
+  };
+}
+
+function setStatus(id: string, status: string): void {
+  getSqlite().query("UPDATE gateway_sessions SET status = ? WHERE id = ?").run(status, id);
+}
+
+/** A parent, a middle child in a chat or a terminal, and a terminal grandchild with one request. */
+function seedTerminalGrandchild(name: string, middle: string, spawnId: string) {
+  const mails = new SessionMessageStore(getSqlite());
+  let family: {
+    parentId: string;
+    middleId: string;
+    middleNativeId: string;
+    finishMiddle: () => void;
+  };
+  if (middle === "chat") {
+    const { parent, child } = seedFamily("claude", "codex");
+    family = {
+      parentId: parent.id,
+      middleId: child.id,
+      middleNativeId: child.runtimeId ?? "",
+      finishMiddle: () => finish(child),
+    };
+  } else {
+    const { parentId, row } = seedNative(name);
+    family = {
+      parentId,
+      middleId: row.id,
+      middleNativeId: row.runtime_session_id ?? "",
+      finishMiddle: () => observe(row, "running", "idle"),
+    };
+  }
+  const id = `${name}-grandchild`;
+  const spawnedFrom = spawnId === "native" ? family.middleNativeId : family.middleId;
+  insertNative(id, { spawnedFrom });
+  const grandchild = buildNativeRow(id, spawnedFrom);
+  const request = mails.spawnRequest({
+    target: { id, backend: "claude", runtimeId: grandchild.runtime_session_id },
+    parent: {
+      kind: "session",
+      session_id: family.middleId,
+      native_id: family.middleNativeId,
+      backend: "claude",
+      label: "middle",
+    },
+    body: "find a part of the answer",
+  });
+  return { ...family, grandchild, request };
+}
+
+function deliverNotes(targetId: string): number {
+  const mails = new SessionMessageStore(getSqlite());
+  const ids = mails.claimTarget(targetId).map((message) => message.id);
+  mails.deliver(ids, "chat");
+  return ids.length;
+}
+
+const MIDDLES = [
+  ["chat", "ORC"],
+  ["chat", "native"],
+  ["terminal", "ORC"],
+  ["terminal", "native"],
+];
+
+test.each(MIDDLES)(
+  "a %s child waits for a terminal grandchild's held result and note (%s id)",
+  (middle, spawnId) => {
+    const family = seedTerminalGrandchild(`held-${middle}-${spawnId}`, middle, spawnId);
+    const { parentId, middleId, grandchild } = family;
+    const ownChild = buildChat("claude", {
+      spawnedBy: { sessionId: grandchild.id, label: grandchild.id, at: 1 },
+    });
+    new ChatStore(getSqlite()).save(ownChild);
+    const running = spyOn(chatControl(), "running").mockImplementation((id) => id === ownChild.id);
+    try {
+      observe(grandchild, "running", "idle");
+      expect(notesFor(middleId).filter((note) => note.state === "queued")).toEqual([]);
+      family.finishMiddle();
+      releaseHeldResults();
+      releaseHeldResults();
+      expect(notesFor(parentId)).toEqual([]);
+    } finally {
+      running.mockRestore();
+    }
+
+    releaseHeldResults();
+    releaseHeldResults();
+    expect(notesFor(middleId).filter((note) => note.state === "queued")).toHaveLength(1);
+    expect(notesFor(parentId)).toEqual([]);
+
+    expect(deliverNotes(middleId)).toBe(1);
+    releaseHeldResults();
+    releaseHeldResults();
+    expect(notesFor(parentId)).toHaveLength(1);
+    expect(notesFor(parentId)[0]?.body).toContain("outcome=finished");
+  },
+);
+
+test.each(MIDDLES)(
+  "a %s child waits for a running terminal grandchild (%s id)",
+  (middle, spawnId) => {
+    const family = seedTerminalGrandchild(`running-${middle}-${spawnId}`, middle, spawnId);
+    setStatus(family.grandchild.id, "running");
+    family.finishMiddle();
+    releaseHeldResults();
+    expect(notesFor(family.parentId)).toEqual([]);
+
+    setStatus(family.grandchild.id, "idle");
+    observe(family.grandchild, "running", "idle");
+    releaseHeldResults();
+    expect(notesFor(family.parentId)).toEqual([]);
+    expect(deliverNotes(family.middleId)).toBe(1);
+    releaseHeldResults();
+    releaseHeldResults();
+    expect(notesFor(family.parentId)).toHaveLength(1);
+  },
+);
+
+test.each(["chat", "terminal"])(
+  "a stale held result of a terminal grandchild does not block a %s child",
+  (middle) => {
+    const family = seedTerminalGrandchild(`stale-${middle}`, middle, "ORC");
+    const mails = new SessionMessageStore(getSqlite());
+    mails.holdResult([family.request.id], {
+      childId: family.grandchild.id,
+      eventId: "finished:1",
+      reply: null,
+    });
+    loadHeldResults();
+    mails.enqueue(
+      { session_id: family.middleId, body: "explicit answer", reply_to: family.request.id },
+      mails.resolveSender(family.grandchild.id),
+    );
+    deliverNotes(family.middleId);
+    family.finishMiddle();
+    releaseHeldResults();
+    releaseHeldResults();
+    expect(mails.heldResults().some((held) => held.childId === family.grandchild.id)).toBe(false);
+    expect(notesFor(family.parentId)).toHaveLength(1);
+  },
+);
+
+test.each([
+  ["a shell", "shell" as const],
+  ["the provider's app", "app" as const],
+])("a run the child started from %s does not hold its result back", (_name, kind) => {
+  const { parentId, row } = seedNative(`launch-${kind}`);
+  insertNative(`launch-${kind}-run`);
+  getSqlite()
+    .query("UPDATE gateway_sessions SET status = 'running', native_starter_id = ? WHERE id = ?")
+    .run(formatNativeStarter({ kind, id: row.runtime_session_id ?? "" }), `launch-${kind}-run`);
+  expect(childWorkCounts(row.id).working).toBe(1);
+  observe(row, "running", "idle");
+  expect(notesFor(parentId)).toHaveLength(1);
 });

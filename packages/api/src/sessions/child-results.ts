@@ -58,20 +58,33 @@ function openRequests(
   });
 }
 
+function hasUnfinishedTerminalChildren(db: Database, spawnIds: readonly string[]): boolean {
+  if ([...heldNative.values()].some((held) => spawnIds.includes(held.child.parentId))) return true;
+  return !!db
+    .query<{ id: string }, [string]>(
+      `SELECT id FROM gateway_sessions WHERE status = 'running'
+         AND spawned_from_session_id IN (SELECT value FROM json_each(?)) LIMIT 1`,
+    )
+    .get(JSON.stringify(spawnIds));
+}
+
 function hasUnfinishedChildren(
   db: Database,
   child: Pick<ChildSession, "id" | "nativeId">,
 ): boolean {
-  const { working, waiting } = childWorkCounts(child.id);
+  // Runs linked only by a provider or a shell never report back, so they hold nothing.
+  const { working, waiting } = childWorkCounts(child.id, { launches: false });
   if (working || waiting) return true;
+  const spawnIds = [child.id, child.nativeId].filter((id): id is string => !!id);
+  if (hasUnfinishedTerminalChildren(db, spawnIds)) return true;
   const chats = new ChatStore(db);
-  const childIds = chats
-    .childSpawns([child.id, child.nativeId].filter((id): id is string => !!id))
-    .map((grandchild) => grandchild.id);
+  const childIds = chats.childSpawns(spawnIds).map((grandchild) => grandchild.id);
   const held = chats.heldResults(childIds);
   // A held result can outlive its request, and only the release loop clears it.
   for (const grandchild of held) heldChats.add(grandchild.id);
-  return held.length > 0 || new SessionMessageStore(db).hasPendingFrom(child.id, childIds);
+  return (
+    held.length > 0 || new SessionMessageStore(db).hasPendingFrom(child.id, childIds, spawnIds)
+  );
 }
 
 function sendNotice(

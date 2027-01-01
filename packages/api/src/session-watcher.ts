@@ -33,6 +33,7 @@ import { cursorAdapter, cursorStateDbPath } from "./sessions/cursor.js";
 import { cursorAgentAdapter } from "./sessions/cursor-agent.js";
 import { geminiAdapter } from "./sessions/gemini.js";
 import { lifecycleRecords, withLifecycle } from "./sessions/lifecycle.js";
+import { mergeNativeStarter, type NativeStarter } from "./sessions/native-starter.js";
 import { opencodeAdapter, opencodeDbPath } from "./sessions/opencode.js";
 import { piAdapter, piSessionRoots } from "./sessions/pi.js";
 import type {
@@ -252,14 +253,22 @@ async function upsertRecord(r: SessionRecord, executionHost: string | null): Pro
   const lastActivityAt = new Date(Math.floor(r.lastActivityAt.getTime() / 1000) * 1000);
   // A provider launch is display evidence, never ORC control authority. Repair
   // legacy subagent classification only when discovery reports the relationship.
-  const starter = r.spawnedFromId && r.spawnedFromId !== r.externalId ? r.spawnedFromId : null;
+  const launches: NativeStarter[] = [
+    { kind: "app", id: r.spawnedFromId ?? "" },
+    { kind: "shell", id: r.shellStarterId ?? "" },
+  ];
+  const reported = launches.find(({ id }) => id && id !== r.externalId) ?? null;
+  const starter = mergeNativeStarter(
+    r.parentId ? null : (existing?.native_starter_id ?? null),
+    reported,
+  );
   const fields = {
     title: oneLine(r.title, 120),
     status: r.status,
     last_activity_at: lastActivityAt,
     updated_at: new Date(),
     ...(r.cwd !== undefined && { cwd: r.cwd }),
-    ...(r.spawnedFromId !== undefined || r.parentId !== undefined
+    ...(r.spawnedFromId !== undefined || r.parentId !== undefined || reported
       ? { native_starter_id: starter, parent_session_id: starter ? null : (r.parentId ?? null) }
       : {}),
     ...(r.summary !== undefined && { summary: r.summary }),

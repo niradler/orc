@@ -6701,10 +6701,17 @@ export async function voiceTurn(threadId: string, text: string): Promise<"sent" 
   return "sent";
 }
 
-export function chatStatus(id: string, resolved = resolveSessionRef(id)): SessionStatus {
+export function chatStatus(
+  id: string,
+  resolved = resolveSessionRef(id),
+  allows?: (projectId: string | null) => boolean,
+): SessionStatus {
   if (!resolved) throw new NotFoundError("Session", id);
 
-  const { starter: nativeStarter, children: launched } = nativeLaunchFamily(resolved.gateway);
+  const { starter: nativeStarter, children: launched } = nativeLaunchFamily(
+    resolved.gateway,
+    allows,
+  );
   if (resolved.thread) {
     const thread = resolved.thread;
     const run = threadRun(thread.id)?.[1];
