@@ -5,6 +5,7 @@ import { API_SECRET, repoRoot } from "./_helpers";
 
 const headers = { Authorization: `Bearer ${API_SECRET}` };
 const defaults = ChatSettingsSchema.parse({});
+const screenshots = process.env.ORC_SCREENSHOT_DIR;
 
 test.beforeEach(async ({ page, request }) => {
   await page.route("**/api/chat/models?**", (route) =>
@@ -138,6 +139,61 @@ for (const width of [1440, 390]) {
     await expect(back).toHaveAccessibleName("Back to Parent session");
     await back.click();
     await expect(headerTitle).toContainText("Parent session");
+    await expect(page).toHaveURL(new RegExp(parentId));
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`a started chat keeps its parent in reach when scrolled at ${width}px`, async ({ page }) => {
+    const parentId = crypto.randomUUID();
+    const childId = crypto.randomUUID();
+    const at = Date.now() - 60_000;
+    const thread = (id: string, title: string, count: number) => ({
+      id,
+      title,
+      config: defaults,
+      cwd: "/tmp",
+      host: null,
+      runtimeId: null,
+      backend: "codex-cli",
+      sourceId: null,
+      updatedAt: at,
+      messages: Array.from({ length: count }, (_, index) => ({
+        id: `${id}-${index}`,
+        role: "user",
+        content: `Check invoice ${index + 1}`,
+        timestamp: at + index,
+      })),
+    });
+    const seeded = spawnSync(
+      "bun",
+      [
+        "-e",
+        'import {getSqlite} from "./packages/db/src/client.ts";import {ChatStore} from "./packages/db/src/chat.ts";const store=new ChatStore(getSqlite());for(const thread of JSON.parse(process.argv[1]))store.save(thread);',
+        JSON.stringify([
+          thread(parentId, "Plan checkout release", 1),
+          {
+            ...thread(childId, "Review invoice totals", 30),
+            spawnedBy: { sessionId: parentId, at },
+          },
+        ]),
+      ],
+      { cwd: repoRoot(), env: process.env, encoding: "utf8", timeout: 10000 },
+    );
+    expect(seeded.status, seeded.stderr).toBe(0);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/?chat=open&chatThread=${childId}`);
+
+    await expect(page.getByText("Check invoice 30", { exact: true })).toBeInViewport();
+    await expect(page.getByTestId("session-lineage")).not.toBeInViewport();
+    const back = page.getByTestId("chat-parent-back");
+    await expect(back).toBeInViewport();
+    await expect(back).toHaveAccessibleName("Back to Plan checkout release");
+    if (screenshots) await page.screenshot({ path: `${screenshots}/${width}-parent-link.png` });
+    await back.click();
+    await expect(page.locator('[data-testid="chat-panel"] header h2')).toContainText(
+      "Plan checkout release",
+    );
     await expect(page).toHaveURL(new RegExp(parentId));
   });
 }

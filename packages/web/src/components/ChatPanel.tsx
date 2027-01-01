@@ -601,8 +601,8 @@ export function ChatPanel({
   const ownsSessionHome = fullscreen || pathname !== "/chat";
   const home = useSessionHome();
   const leaveAssistant = useLeaveAssistantView();
-  const lineage = useSessionLineage(thread?.sourceId ? thread.id : null);
-  const parentSession = thread?.sourceId ? (lineage.data?.parent ?? null) : null;
+  const lineage = useSessionLineage(thread?.id ?? null);
+  const parentSession = lineage.data?.parent ?? null;
   const openSession = useOpenLiveSession();
   const [parentOpening, setParentOpening] = useState(false);
   const [parentError, setParentError] = useState<string | null>(null);
