@@ -29,8 +29,9 @@ type Link = {
   log: string;
   shape: string;
   ready: Promise<void>;
-  proven: boolean;
+  proven: number;
 };
+const PROOF_MS = 5000;
 const links = new Map<string, Link>();
 const waysBack = new Map<string, { base: string; until: number }>();
 
@@ -74,7 +75,7 @@ async function openLink(ssh: { host: string; port: number }, back: boolean): Pro
     log: "",
     shape: shapeOf(ssh, back),
     ready: Promise.resolve(),
-    proven: false,
+    proven: 0,
   };
   void (async () => {
     const decoder = new TextDecoder();
@@ -154,11 +155,11 @@ async function linkFor(peer: Peer, ssh: NonNullable<Peer["ssh"]>): Promise<strin
     if (links.get(peer.id) === link) closeLink(peer.id);
     throw error;
   }
-  if (!link.proven && !(await knows(peer.id, link.base))) {
+  if (Date.now() - link.proven > PROOF_MS && !(await knows(peer.id, link.base))) {
     if (links.get(peer.id) === link) closeLink(peer.id);
     throw new ValidationError(`What answered is not ${peer.name}, or it ended the connection.`);
   }
-  link.proven = true;
+  link.proven = Date.now();
   // The setting may have changed while ssh was connecting.
   if (link.shape !== currentShape(peer.id)) {
     closeLink(peer.id);

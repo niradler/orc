@@ -36,6 +36,7 @@ import {
 import { startMonitorScheduler } from "./monitors.js";
 import { startNotificationMaintenance } from "./notifications.js";
 import { startPeerLinks } from "./peers/links.js";
+import { startMoves } from "./peers/moves.js";
 import { portProxy } from "./port-proxy/manager.js";
 import { handleProxyUpgrade, type ProxySocketData, proxyWebsocket } from "./port-proxy/ws.js";
 import { startAttentionPush, startJobPush } from "./push/service.js";
@@ -195,6 +196,7 @@ const stopHumanRequestDelivery = startHumanRequestDelivery();
 const stopMonitorScheduler = await startMonitorScheduler();
 const stopGithubIssueSync = startGithubIssueSync();
 const stopPeerLinks = startPeerLinks();
+const stopMoves = startMoves();
 
 const stopNotificationMaintenance = startNotificationMaintenance();
 const stopFlowSupervisor = startFlowSupervisor();
@@ -275,6 +277,7 @@ async function shutdown(signal: string, exitCode = 0) {
   stopSessionMessageDelivery();
   stopNotificationMaintenance();
   stopPeerLinks();
+  stopMoves();
   await stopGithubIssueSync();
   await (await channels)();
   shutdownTerminals();

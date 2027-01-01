@@ -3,6 +3,11 @@ import { readPeerResponse } from "@orcai/agent-runtime";
 import { ForbiddenError, NotFoundError, ValidationError } from "@orcai/core/errors";
 import { ALIAS_PATTERN } from "@orcai/core/exec-host";
 import {
+  MoveAcceptSchema,
+  MovePreviewSchema,
+  MoveSchema,
+  OfferSchema,
+  OfferStateSchema,
   type Peer,
   PeerActivitySchema,
   PeerCodeSchema,
@@ -16,6 +21,7 @@ import {
   PeerTaskSchema,
   PeerUpdateSchema,
   peerAddress,
+  SendItemSchema,
 } from "@orcai/core/peers";
 import { getSqlite } from "@orcai/db/client";
 import { bodyLimit } from "hono/body-limit";
@@ -49,6 +55,15 @@ import {
   syncLinks,
   withSshBase,
 } from "../peers/links.js";
+import {
+  acceptMove,
+  declineMove,
+  listMoves,
+  offerState,
+  previewMove,
+  receiveOffer,
+  sendItem,
+} from "../peers/moves.js";
 
 const tags = ["Connect"];
 const json = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
@@ -60,10 +75,20 @@ const done = z.object({ ok: z.literal(true) });
 
 /** What another ORC may call. Each request shows the credential it got when pairing. */
 export const connectedRouter = createRouter();
-connectedRouter.use("/peer/*", bodyLimit({ maxSize: 16_384 }), async (c, next) => {
+const smallBody = bodyLimit({ maxSize: 16_384 });
+const offerBody = bodyLimit({ maxSize: 40_000_000 });
+connectedRouter.use("/peer/*", async (c, next) => {
   c.header("Cache-Control", "no-store");
-  await next();
+  if (c.req.path !== "/peer/offers") return smallBody(c, next);
+  // Checked before the body is read, so a stranger cannot send a large one.
+  mayOffer(authenticatePeer(c.req.header("authorization")));
+  return offerBody(c, next);
 });
+function mayOffer(peer: Peer) {
+  if (peer.access === "off")
+    throw new ForbiddenError("It does not accept anything from you yet. Access there is Off.");
+  return peer;
+}
 
 connectedRouter.openapi(
   createRoute({
@@ -187,6 +212,35 @@ connectedRouter.openapi(
   },
 );
 
+connectedRouter.openapi(
+  createRoute({
+    method: "post",
+    path: "/peer/offers",
+    tags,
+    summary: "Offer an item; it waits until the owner accepts it",
+    request: { body: body(OfferSchema) },
+    responses: ok("Waiting, or already answered", OfferStateSchema),
+  }),
+  (c) => {
+    const peer = mayOffer(authenticatePeer(c.req.header("authorization")));
+    return c.json(receiveOffer(peer, c.req.valid("json")), 200);
+  },
+);
+connectedRouter.openapi(
+  createRoute({
+    method: "get",
+    path: "/peer/offers/{id}",
+    tags,
+    summary: "What became of an offered item",
+    request: { params: z.object({ id: z.uuid() }) },
+    responses: ok("State", OfferStateSchema),
+  }),
+  (c) => {
+    const peer = authenticatePeer(c.req.header("authorization"));
+    return c.json(offerState(peer, c.req.valid("param").id), 200);
+  },
+);
+
 /** The owner's side. Agents and connected ORCs are refused. */
 export const peersRouter = createRouter();
 const ownerOnly: Parameters<typeof peersRouter.use>[1] = async (c, next) => {
@@ -286,6 +340,60 @@ peersRouter.openapi(
     if (ssh) void syncLinks();
     return c.json(peer, 200);
   },
+);
+peersRouter.openapi(
+  createRoute({
+    method: "post",
+    path: "/peers/{id}/send",
+    tags,
+    summary: "Copy or move an item to a connected ORC",
+    request: { params, body: body(SendItemSchema) },
+    responses: ok("On its way", MoveSchema),
+  }),
+  async (c) => c.json(await sendItem(c.req.valid("param").id, c.req.valid("json")), 200),
+);
+peersRouter.openapi(
+  createRoute({
+    method: "get",
+    path: "/peers/moves",
+    tags,
+    summary: "Items sent and received",
+    responses: ok("Open items first", z.object({ items: z.array(MoveSchema) })),
+  }),
+  (c) => c.json({ items: listMoves() }, 200),
+);
+peersRouter.openapi(
+  createRoute({
+    method: "get",
+    path: "/peers/moves/{id}",
+    tags,
+    summary: "Read a waiting item before accepting it",
+    request: { params },
+    responses: ok("Content", MovePreviewSchema),
+  }),
+  (c) => c.json(previewMove(c.req.valid("param").id), 200),
+);
+peersRouter.openapi(
+  createRoute({
+    method: "post",
+    path: "/peers/moves/{id}/accept",
+    tags,
+    summary: "Save a waiting item here",
+    request: { params, body: body(MoveAcceptSchema) },
+    responses: ok("Saved", MoveSchema),
+  }),
+  async (c) => c.json(await acceptMove(c.req.valid("param").id, c.req.valid("json")), 200),
+);
+peersRouter.openapi(
+  createRoute({
+    method: "post",
+    path: "/peers/moves/{id}/decline",
+    tags,
+    summary: "Decline a waiting item",
+    request: { params },
+    responses: ok("Declined", MoveSchema),
+  }),
+  (c) => c.json(declineMove(c.req.valid("param").id), 200),
 );
 peersRouter.openapi(
   createRoute({

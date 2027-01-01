@@ -224,6 +224,10 @@ export function forgetPeer(id: string) {
   getSqlite()
     .transaction(() => {
       drop("peer-out", id);
+      getSqlite().run(
+        "UPDATE orc_moves SET state=iif(dir='in','declined','failed'),body=NULL,note='Disconnected',updated=? WHERE peer=? AND (state IN ('queued','waiting') OR (dir='out' AND state='saved'))",
+        [now(), id],
+      );
       if (drop("peer", id)) record(id, "disconnected");
     })
     .immediate();
@@ -281,7 +285,7 @@ export function refuseLasting() {
     throw new ForbiddenError("A connected ORC cannot get links that outlast its connection.");
 }
 
-const OWNER_ONLY = /^\/api\/(peers|remote-hosts|auth|settings\/team|settings\/security)(\/|$)/;
+const OWNER_ONLY = /^\/api\/(peers|remote-hosts|mcp|auth|settings\/team|settings\/security)(\/|$)/;
 const SOCKET_TICKET = /^\/api\/(terminals|chat\/threads)\/.+\/ticket$/;
 
 const streams = new Map<string, Set<() => void>>();

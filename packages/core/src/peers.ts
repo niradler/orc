@@ -133,3 +133,56 @@ export function peerAddress(input: string): string {
   if (url.protocol === "http:" && privateHost(url.hostname)) return url.origin;
   throw new ValidationError("Use https for an ORC outside your home network.");
 }
+
+export const MoveKindSchema = z.enum(["task", "project", "skill", "rule", "memory", "document"]);
+export type MoveKind = z.infer<typeof MoveKindSchema>;
+const MoveModeSchema = z.enum(["copy", "move"]);
+
+/** `scope` is the project of a memory, or the folder of a rule. */
+export const SendItemSchema = z
+  .object({
+    kind: MoveKindSchema,
+    ref: z.string().min(1).max(300),
+    scope: z.string().min(1).max(4096).optional(),
+    mode: MoveModeSchema.default("copy"),
+  })
+  .strict();
+
+export const MAX_PARCEL_CHARS = 16_000_000;
+export const OfferSchema = z
+  .object({
+    id: z.uuid(),
+    kind: MoveKindSchema,
+    mode: MoveModeSchema,
+    digest: z.string().regex(/^[0-9a-f]{64}$/),
+    body: z.string().max(MAX_PARCEL_CHARS),
+  })
+  .strict();
+export const OfferStateSchema = z.object({
+  state: z.enum(["waiting", "saved", "declined"]),
+  receipt: z.string().nullable(),
+  note: z.string().nullable(),
+});
+
+export const MoveSchema = z.object({
+  id: z.uuid(),
+  direction: z.enum(["in", "out"]),
+  peer: z.object({ id: z.string(), name: z.string() }),
+  kind: z.enum([...MoveKindSchema.options, "memories"]),
+  title: z.string(),
+  mode: MoveModeSchema,
+  state: z.enum(["queued", "waiting", "saved", "done", "kept", "declined", "failed"]),
+  note: z.string().nullable(),
+  created_at: z.number().int(),
+  updated_at: z.number().int(),
+});
+export type Move = z.infer<typeof MoveSchema>;
+/** What a waiting item holds, for reading before it is accepted. */
+export const MovePreviewSchema = z.object({
+  facts: z.array(z.string()),
+  text: z.string(),
+  project: z.string().nullable(),
+});
+export const MoveAcceptSchema = z
+  .object({ project_id: z.string().max(64).optional(), kb_id: z.string().max(64).optional() })
+  .strict();

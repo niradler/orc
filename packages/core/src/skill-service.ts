@@ -2,8 +2,10 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -576,6 +578,12 @@ export function readSkill(name: string, ref?: string): SkillFull | SkillRefConte
   };
 }
 
+function stagingDir(): string {
+  const parent = join(dirname(USER_SKILLS_DIR), ".skills-staging");
+  mkdirSync(parent, { recursive: true });
+  return mkdtempSync(join(parent, "skill-"));
+}
+
 export function createSkill(
   name: string,
   content: string,
@@ -597,12 +605,19 @@ export function createSkill(
   const prepared = prepareSkillFiles(files, content);
 
   mkdirSync(USER_SKILLS_DIR, { recursive: true });
-  mkdirSync(skillDir);
-  writeFileSync(skillFile, content, { encoding: "utf-8", flag: "wx" });
-  for (const file of prepared) {
-    const path = join(skillDir, file.path);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, file.bytes, { flag: "wx" });
+  // Written aside and renamed, so a crash never leaves half a skill under its name.
+  const staged = stagingDir();
+  try {
+    writeFileSync(join(staged, "SKILL.md"), content, { encoding: "utf-8", flag: "wx" });
+    for (const file of prepared) {
+      const path = join(staged, file.path);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, file.bytes, { flag: "wx" });
+    }
+    renameSync(staged, skillDir);
+  } catch (error) {
+    rmSync(staged, { recursive: true, force: true });
+    throw error;
   }
 
   reloadCache();
@@ -629,7 +644,9 @@ export function deleteSkill(name: string): void {
   const skillDir = join(USER_SKILLS_DIR, name);
   if (resolve(dirname(meta.path)) !== resolve(skillDir))
     throw new ValidationError(`Only user skills can be deleted: ${name}`);
-  rmSync(skillDir, { recursive: true, force: true });
+  const staged = join(stagingDir(), name);
+  renameSync(skillDir, staged);
+  rmSync(dirname(staged), { recursive: true, force: true });
   if (skillVisibility().hidden_skills.includes(name)) {
     updateGlobalConfig((raw) => {
       const skills = (raw.skills ?? {}) as { hidden_skills?: string[] };
