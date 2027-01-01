@@ -655,31 +655,28 @@ function ConnectionEditor({
     prompt: string;
   } | null>(null);
   const shortcuts = channelCommands(draft.config);
-  const setShortcuts = (commands: typeof shortcuts) => {
-    const next = { ...draft.config, commands };
-    update({ ...draft, config: next });
-    setConfigText(JSON.stringify(next, null, 2));
-  };
+  const setShortcuts = (commands: typeof shortcuts) => setConfig({ commands });
   const [pair, setPair] = useState<{ id: string; url: string; message: string } | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [configText, setConfigText] = useState(JSON.stringify(draft.config, null, 2));
   const [configError, setConfigError] = useState("");
+  const setConfig = (changes: Record<string, unknown>) => {
+    const config = { ...draft.config, ...changes };
+    update({ ...draft, config });
+    setConfigText(JSON.stringify(config, null, 2));
+    setConfigError("");
+  };
   const savedReadChats = ChannelReadChatsSchema.safeParse(draft.config.read_chats ?? []);
   const readChats = savedReadChats.success ? savedReadChats.data : [];
-  const [readText, setReadText] = useState(
-    readChats.filter((chat) => chat !== CHANNEL_ANY).join(", "),
-  );
+  const listedChats = (chats: string[]) => chats.filter((chat) => chat !== CHANNEL_ANY).join(", ");
+  const [readText, setReadText] = useState(listedChats(readChats));
   const [choosingReads, setChoosingReads] = useState(false);
   const reading = readChats.includes(CHANNEL_ANY)
     ? "all"
     : readChats.length || choosingReads
       ? "chosen"
       : "off";
-  const setReadChats = (read_chats: string[]) => {
-    const config = { ...draft.config, read_chats };
-    update({ ...draft, config });
-    setConfigText(JSON.stringify(config, null, 2));
-  };
+  const setReadChats = (read_chats: string[]) => setConfig({ read_chats });
   const chatIds = (text: string) => [
     ...new Set(
       text
@@ -808,11 +805,7 @@ function ConnectionEditor({
                 update(connectionDraft(result));
                 setConfigText(JSON.stringify(result.config, null, 2));
                 setChoosingReads(false);
-                setReadText(
-                  channelReadChats(result.config)
-                    .filter((chat) => chat !== CHANNEL_ANY)
-                    .join(", "),
-                );
+                setReadText(listedChats(channelReadChats(result.config)));
                 await client.invalidateQueries({ queryKey: ["channels"] });
                 return result.error ? `Saved. ${result.error}` : "Connection saved.";
               })
@@ -913,11 +906,7 @@ function ConnectionEditor({
                 data-testid="channel-github-repository"
                 placeholder="owner/repository"
                 value={String(draft.config.repository ?? "")}
-                onChange={(e) => {
-                  const config = { ...draft.config, repository: e.target.value };
-                  update({ ...draft, config });
-                  setConfigText(JSON.stringify(config, null, 2));
-                }}
+                onChange={(e) => setConfig({ repository: e.target.value })}
               />
             </Field>
           )}
@@ -928,11 +917,7 @@ function ConnectionEditor({
                   className={control}
                   data-testid="channel-github-transport"
                   value={signedWebhook ? "webhook" : "relay"}
-                  onChange={(event) => {
-                    const config = { ...draft.config, transport: event.target.value };
-                    update({ ...draft, config });
-                    setConfigText(JSON.stringify(config, null, 2));
-                  }}
+                  onChange={(event) => setConfig({ transport: event.target.value })}
                 >
                   <option value="webhook">Signed webhook</option>
                   <option value="relay">Development relay</option>
@@ -1172,6 +1157,7 @@ function ConnectionEditor({
                   });
                   update(parsed);
                   setConfigError("");
+                  setReadText(listedChats(channelReadChats(parsed.config)));
                 } catch {
                   setConfigError("Enter a valid JSON object for provider configuration.");
                 }
