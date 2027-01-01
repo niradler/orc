@@ -59,6 +59,7 @@ Keep the daemon running for jobs and scheduling. Set `ORC_API_BASE` if the local
 
 - **Started the server later?** Restart the MCP connection in your app to switch to it.
 - **Server restarted?** Calls in progress return an error, then the connection recovers by itself.
+- **Running on its own?** `orc mcp` prints the reason to stderr, which most apps show in their MCP log.
 - **Limit the tools** with `orc mcp --include task_list,task_get` or `--exclude task_create`.
 
 ## Auth

@@ -7,12 +7,14 @@ import { secretMatches } from "./lib/access-tokens.js";
 
 const PATH = "/mcp/stdio/v1";
 const HELLO_TIMEOUT_MS = 5_000;
-const MAX_QUEUED_BYTES = 16 * 1024 * 1024;
+const MAX_SOCKET_BYTES = 1024 * 1024;
+const MAX_QUEUED_CHARS = 256 * 1024 * 1024;
 
 export interface McpBridgeSocketData {
   bridge: {
     connection?: ReturnType<typeof serveMcpBridge>;
     timer?: ReturnType<typeof setTimeout>;
+    drained?: () => void;
   };
 }
 
@@ -46,18 +48,25 @@ function refusal(hello: McpBridgeHello): string | null {
   return null;
 }
 
+async function send(ws: ServerWebSocket<McpBridgeSocketData>, message: string, queued: number) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (queued > MAX_QUEUED_CHARS || ws.sendText(message) === 0) {
+    ws.close(1013, "Client is not reading");
+    return;
+  }
+  if (ws.getBufferedAmount() > MAX_SOCKET_BYTES)
+    await new Promise<void>((done) => {
+      ws.data.bridge.drained = done;
+    });
+}
+
 function open(ws: ServerWebSocket<McpBridgeSocketData>, text: string) {
   const hello = McpBridgeHelloSchema.parse(JSON.parse(text));
   const refused = refusal(hello);
   if (refused) throw new Error(refused);
   ws.data.bridge.connection = serveMcpBridge(
     hello,
-    (message) => {
-      if (ws.getBufferedAmount() > MAX_QUEUED_BYTES || ws.sendText(message) === 0) {
-        ws.close(1013, "Client is not reading");
-        throw new Error("The MCP client is not reading");
-      }
-    },
+    (message, queued) => send(ws, message, queued),
     () => ws.close(1000),
   );
   ws.sendText(JSON.stringify({ ok: true }));
@@ -82,7 +91,11 @@ export const mcpBridgeWebsocket: WebSocketHandler<McpBridgeSocketData> = {
       ws.close(1008, "Refused");
     }
   },
+  drain(ws) {
+    if (ws.getBufferedAmount() <= MAX_SOCKET_BYTES) ws.data.bridge.drained?.();
+  },
   close(ws) {
+    ws.data.bridge.drained?.();
     clearTimeout(ws.data.bridge.timer);
     ws.data.bridge.connection?.end();
   },

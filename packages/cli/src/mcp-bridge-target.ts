@@ -6,7 +6,7 @@ import { orcHome, userHome } from "@orcai/core/home";
 
 // Settings that apply only to the process they are set for, so the server cannot honour them.
 const PROCESS_SETTINGS =
-  /^ORC_(RULES_ENABLED|GITHUB_TOKEN|SNAPSHOT_MAX_BYTES|SQLITE_VEC_PATH|(TERMINALS|SSH|RUNNER|LAYER1|AGENT_MAX|AGENT_LOOP|KNOWLEDGE|SPEECH|TTS|MCP|OPENAI|GROQ|QWEN)_.+)$/;
+  /^ORC_(RULES_ENABLED|GITHUB_TOKEN|SNAPSHOT_MAX_BYTES|SQLITE_VEC_PATH|PACKAGES_DIR|KB_PARSER_WORKER|RULE_ACTION|(TERMINALS|SSH|RUNNER|LAYER1|AGENT_MAX|AGENT_LOOP|KNOWLEDGE|SPEECH|TTS|MCP|OPENAI|GROQ|QWEN)_.+)$/;
 const CALLER_ENV = [
   "ORC_SESSION_ID",
   "CLAUDE_CODE_SESSION_ID",
@@ -78,12 +78,13 @@ function mcpOptions(args: string[]) {
   }
 }
 
-/** Where and how to reach the server for these arguments, or null when this process must serve. */
-export function bridgeTarget(args: string[]): BridgeTarget | null {
+/** Where and how to reach the server, why this process must serve instead, or null for other commands. */
+export function bridgeTarget(args: string[]): BridgeTarget | string | null {
   const options = mcpOptions(args);
   const { env } = process;
-  if (!options || Object.keys(env).some((name) => env[name] && PROCESS_SETTINGS.test(name)))
-    return null;
+  if (!options) return null;
+  const setting = Object.keys(env).find((name) => env[name] && PROCESS_SETTINGS.test(name));
+  if (setting) return `${setting} is set for this process only.`;
 
   const globalPath = join(orcHome(), "config.json");
   const workspacePath = join(process.cwd(), ".orc", "config.json");
@@ -95,14 +96,17 @@ export function bridgeTarget(args: string[]): BridgeTarget | null {
     activeProject: workspaceProject,
     ...workspaceSettings
   } = samePath(globalPath, workspacePath) ? {} : readJson(workspacePath);
-  if (Object.keys(workspaceSettings).length) return null;
+  if (Object.keys(workspaceSettings).length)
+    return "This folder has its own settings in .orc/config.json.";
 
   const api = (home.api ?? {}) as Json;
   const secret = (env.ORC_API_SECRET ?? text(api.secret))?.trim();
   const installation = text(readJson(join(orcHome(), "identity", "identity.json")).id);
   const db =
     env.ORC_DB_PATH || text((home.db as Json | undefined)?.path) || join(orcHome(), "orc.db");
-  if (!secret || !installation || db === ":memory:") return null;
+  if (!secret) return "No API secret is configured.";
+  if (!installation) return "This ORC installation has no identity yet.";
+  if (db === ":memory:") return "The database is in memory.";
 
   const host = options.host || env.ORC_API_HOST || text(api.host) || "127.0.0.1";
   const port = options.port || env.ORC_API_PORT || api.port || 7700;
@@ -121,6 +125,7 @@ export function bridgeTarget(args: string[]): BridgeTarget | null {
       installation,
       db: resolve(db.startsWith("~/") ? join(userHome(), db.slice(2)) : db),
       pid: process.pid,
+      cwd: process.cwd(),
       active_project: env.ORC_ACTIVE_PROJECT ?? text(workspaceProject) ?? text(home.activeProject),
       mode: options.mode,
       include: options.include,

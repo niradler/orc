@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -16,6 +17,8 @@ import { removeTreeBestEffort } from "@orcai/core/fs-cleanup";
 const ENTRY = join(import.meta.dir, "index.ts");
 const SECRET = "isolated-bridge-secret";
 const FULL_HELPER = "MCP server running on stdio";
+const FALLBACK = "Running the full ORC helper in this process.";
+const SOCKET_ATTEMPTS = 3;
 
 setDefaultTimeout(90_000);
 
@@ -26,6 +29,7 @@ interface Message {
   result?: Record<string, unknown> & {
     tools?: { name: string }[];
     structuredContent?: Record<string, unknown>;
+    content?: { text?: string }[];
     isError?: boolean;
   };
   error?: { code: number; message: string };
@@ -164,14 +168,16 @@ function open(args: string[] = [], extra: Record<string, string> = {}, cwd = roo
     request("tools/call", { name, arguments: input });
   return {
     child,
+    inbox,
     send,
     post,
     answer,
     request,
     call,
-    incoming: (method: string) =>
-      until(() => inbox.find((m) => m.method === method), `incoming ${method}`),
-    logged: (text: string) => until(() => (stderr.includes(text) ? true : undefined), text),
+    incoming: (method: string, nth = 0) =>
+      until(() => inbox.filter((m) => m.method === method)[nth], `incoming ${method}`),
+    logged: (text: string, nth = 1) =>
+      until(() => (stderr.split(text).length > nth ? true : undefined), text),
     stderr: () => stderr,
     async initialize(capabilities: object = {}) {
       const reply = await request("initialize", {
@@ -207,8 +213,36 @@ async function session(
     await run(mcp);
     expect(await mcp.close()).toBe(0);
     expect(mcp.stderr().includes(FULL_HELPER)).toBe(!bridged);
+    expect(mcp.stderr().includes(FALLBACK)).toBe(!bridged);
   } finally {
     mcp.child.kill();
+  }
+}
+
+const script = (code: string) => ({ name: "tool_execute", arguments: { code } });
+const ASK = `await tools.elicit("Wait", { type: "object", properties: { color: { type: "string" } } })`;
+const accept = (color: string) => ({ action: "accept", content: { color } });
+
+/** One raw connection; only a socket that never opened is tried again. */
+async function greet(hello: object): Promise<{ code: number; reply: string }> {
+  for (let attempt = 1; ; attempt++) {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/mcp/stdio/v1`, {
+      headers: { Authorization: `Bearer ${SECRET}` },
+    } as unknown as string[]);
+    let opened = false;
+    let reply = "";
+    socket.onopen = () => {
+      opened = true;
+      socket.send(JSON.stringify(hello));
+    };
+    socket.onmessage = ({ data }) => {
+      reply += String(data);
+      if (reply.includes('"ok"')) socket.close(1000);
+    };
+    const code = await new Promise<number>((done) => {
+      socket.onclose = (event) => done(event.code);
+    });
+    if (opened || attempt === SOCKET_ATTEMPTS) return { code, reply };
   }
 }
 
@@ -235,17 +269,15 @@ test("refuses a socket without the secret or with a bad greeting", async () => {
   const wrong = { ...upgrade, Authorization: "Bearer wrong" };
   expect((await fetch(url, { headers: wrong })).status).toBe(401);
 
-  const socket = new WebSocket(url.replace("http", "ws"), {
-    headers: { Authorization: `Bearer ${SECRET}` },
-  } as unknown as string[]);
-  const replies: string[] = [];
-  socket.onmessage = ({ data }) => replies.push(String(data));
-  const closed = new Promise<number>((done) => {
-    socket.onclose = ({ code }) => done(code);
-  });
-  socket.onopen = () => socket.send(JSON.stringify({ installation: crypto.randomUUID() }));
-  expect(await closed).toBe(1008);
-  expect(replies.join()).toContain("error");
+  const installation = JSON.parse(readFileSync(join(home, "identity", "identity.json"), "utf8")).id;
+  const good = { installation, db: join(home, "orc.db"), pid: 1, cwd: root, env: {} };
+  expect((await greet(good)).reply).toContain('"ok"');
+  const malformed = await greet({ installation });
+  expect(malformed.code).toBe(1008);
+  expect(malformed.reply).toContain("error");
+  const foreign = await greet({ ...good, installation: crypto.randomUUID() });
+  expect(foreign.code).toBe(1008);
+  expect(foreign.reply).toContain("another installation");
 });
 
 test("serves the configured mode and the requested tools through the running server", async () => {
@@ -300,28 +332,134 @@ test("keeps each caller's identity and project, and adds no session for an outsi
       ORC_ACTIVE_PROJECT: project,
       ORC_AGENT: `agent-${project}`,
       CLAUDE_MODEL: "model-x",
+      ORC_SESSION_ID: `session-${project}`,
     },
   }));
   await Promise.all(
     callers.map(({ project, extra }) =>
-      session(["--mode", "full"], extra, true, async (mcp) => {
-        const reply = await mcp.call("memory_create", {
-          name: `note-${project}`,
-          description: "bridge",
-          content: `written by ${project}`,
+      session([], extra, true, async (mcp) => {
+        const reply = await mcp.call("tool_invoke", {
+          name: "memory_create",
+          arguments: {
+            name: `note-${project}`,
+            description: "bridge",
+            content: `written by ${project}`,
+          },
         });
         expect(JSON.stringify(reply)).not.toContain('"isError":true');
+        const scripted = await mcp.call("tool_execute", {
+          code: `return await tools.allSettled([1, 2, 3].map((i) => ({ name: "memory_create", args: { name: "scripted-${project}-" + i, description: "bridge", content: "text " + i } })));`,
+        });
+        expect(scripted.result?.isError).not.toBe(true);
       }),
     ),
   );
   for (const { project } of callers)
     expect(
       rows(
-        "SELECT m.author, p.name AS project FROM memories m JOIN projects p ON p.id = m.project_id WHERE m.name = ?",
-        `note-${project}`,
+        "SELECT m.name, m.author, m.session_id, p.name AS project FROM memories m JOIN projects p ON p.id = m.project_id WHERE m.name LIKE ? ORDER BY m.name",
+        `%-${project}%`,
       ),
-    ).toEqual([{ author: `agent-${project}/model-x`, project }]);
+    ).toEqual(
+      [`note-${project}`, ...[1, 2, 3].map((i) => `scripted-${project}-${i}`)].map((name) => ({
+        name,
+        author: `agent-${project}/model-x`,
+        session_id: `session-${project}`,
+        project,
+      })),
+    );
   expect(sessions()).toBe(before);
+});
+
+test("uses the folder of the app, not the folder of the server", async () => {
+  const agentFile = (folder: string) => join(folder, ".apm", "agents", "shared.agent.md");
+  const write = (folder: string, text: string) => {
+    mkdirSync(dirname(agentFile(folder)), { recursive: true });
+    writeFileSync(agentFile(folder), `---\nname: shared\ndescription: ${text}\n---\n${text}\n`);
+  };
+  write(root, "server copy");
+  for (const bridged of [true, false]) {
+    const folder = join(root, `app-${bridged}`);
+    write(folder, "app copy");
+    const extra = bridged ? {} : { ORC_API_PORT: String(await unusedPort()) };
+    await session(
+      ["--mode", "full"],
+      extra,
+      bridged,
+      async (mcp) => {
+        const read = async () =>
+          JSON.parse(
+            String((await mcp.call("agent_read", { id: "shared" })).result?.content?.[0]?.text),
+          );
+        const found = await read();
+        expect(found.raw).toContain("app copy");
+        const listed = JSON.stringify(await mcp.call("agent_list"));
+        expect(listed).toContain("app copy");
+        expect(listed).not.toContain("server copy");
+        await mcp.call("agent_update", {
+          id: "shared",
+          content: found.raw.replaceAll("app copy", "edited copy"),
+          expected_raw: found.raw,
+          expected_path: found.path,
+        });
+        expect(readFileSync(agentFile(folder), "utf8")).toContain("edited copy");
+        const { raw } = await read();
+        const deleted = await mcp.call("agent_delete", { id: "shared", expected_raw: raw });
+        expect(deleted.result?.isError).not.toBe(true);
+      },
+      folder,
+    );
+    expect(existsSync(agentFile(folder))).toBe(false);
+    expect(readFileSync(agentFile(root), "utf8")).toContain("server copy");
+  }
+});
+
+test("runs a job without a folder in the folder of the app", async () => {
+  const folder = join(root, "job-app");
+  mkdirSync(folder);
+  await session(
+    ["--mode", "full"],
+    {},
+    true,
+    async (mcp) => {
+      const created = await mcp.call("job_create", {
+        name: "where",
+        command: "pwd",
+        trigger_type: "manual",
+      });
+      expect(JSON.stringify(created)).not.toContain('"isError":true');
+      const run = await mcp.call("job_run", { name: "where" });
+      expect(run.result?.isError).not.toBe(true);
+      const deadline = Date.now() + 15_000;
+      let output: { status: string; stdout: string | null }[] = [];
+      while (Date.now() < deadline && output[0]?.status !== "success") {
+        await Bun.sleep(100);
+        output = rows("SELECT status, stdout FROM job_runs");
+      }
+      expect(output[0]?.stdout).toContain("job-app");
+    },
+    folder,
+  );
+});
+
+test("gives each app its own limit of running scripts", async () => {
+  const [busy, other] = [open(), open()];
+  try {
+    for (const mcp of [busy, other]) await mcp.initialize({ elicitation: { form: {} } });
+    const waiting = [0, 1, 2, 3].map(() => busy.post("tools/call", script(`return ${ASK};`)));
+    const questions = await Promise.all(
+      waiting.map((_, nth) => busy.incoming("elicitation/create", nth)),
+    );
+    expect(JSON.stringify(await busy.request("tools/call", script("return 1;")))).toContain("busy");
+    const free = await other.request("tools/call", script("return 7;"));
+    expect(free.result?.structuredContent?.result).toBe(7);
+    for (const question of questions) busy.send({ id: question.id, result: accept("red") });
+    for (const id of waiting) expect((await busy.answer(id)).result?.isError).not.toBe(true);
+    const after = await busy.request("tools/call", script("return 8;"));
+    expect(after.result?.structuredContent?.result).toBe(8);
+  } finally {
+    for (const mcp of [busy, other]) mcp.child.kill();
+  }
 });
 
 test("passes questions from the server to the app and the answer back", async () => {
@@ -359,28 +497,85 @@ test("serves large messages in both directions", async () => {
   });
 });
 
+test("delivers many large results at once", async () => {
+  await session(["--mode", "full"], {}, true, async (mcp) => {
+    await mcp.call("project_create", { name: "many" });
+    const body = "x".repeat(1_800_000);
+    await mcp.call("task_create", { project: "many", title: "Many", body });
+    const [task] = rows<{ id: string }>("SELECT id FROM tasks WHERE title = 'Many'");
+    const calls = Array.from({ length: 30 }, () =>
+      mcp.post("tools/call", { name: "task_get", arguments: { project: "many", ids: [task?.id] } }),
+    );
+    for (const id of calls) {
+      const reply = await mcp.answer(id);
+      expect(reply.error).toBeUndefined();
+      expect(JSON.stringify(reply).length).toBeGreaterThan(body.length);
+    }
+    expect(mcp.stderr()).not.toContain("connection lost");
+  });
+});
+
 test("fails open calls when the server stops and recovers when it is back", async () => {
   const mcp = open();
   try {
     await mcp.initialize({ elicitation: { form: {} } });
-    const ask = { code: `return await tools.elicit("Wait", { type: "object", properties: {} });` };
-    const waiting = mcp.post("tools/call", { name: "tool_execute", arguments: ask });
+    await mcp.call("tool_invoke", { name: "project_create", arguments: { name: "once" } });
+    const write = `await tools.call("task_create", { project: "once", title: "Once" });`;
+    const waiting = mcp.post("tools/call", script(`${write} return ${ASK};`));
     const question = await mcp.incoming("elicitation/create");
+    const cancelledCall = mcp.post("tools/call", script(`return ${ASK};`));
+    await mcp.incoming("elicitation/create", 1);
+    mcp.send({ method: "notifications/cancelled", params: { requestId: cancelledCall } });
     await stopDaemon();
     expect((await mcp.answer(waiting)).error?.message).toContain("may or may not have finished");
     const cancelled = await mcp.incoming("notifications/cancelled");
     expect(cancelled.params?.requestId).toBe(question.id as string);
-    expect((await mcp.request("tools/list")).error?.message).toContain("not running");
+    expect((await mcp.request("tools/list")).error?.message).toContain("This call did not run");
+    expect(mcp.inbox.some((m) => m.id === cancelledCall && m.error)).toBe(false);
 
     await startDaemon();
     await mcp.logged("Reconnected");
-    mcp.send({ id: question.id, result: { action: "accept", content: {} } });
-    const reply = await mcp.call("tool_invoke", { name: "context", arguments: {} });
-    expect(reply.result?.isError).not.toBe(true);
+    mcp.send({ id: question.id, result: accept("old") });
+    const asked = mcp.inbox.filter((m) => m.method === "elicitation/create").length;
+    const again = mcp.post("tools/call", script(`return (${ASK}).content.color;`));
+    const next = await mcp.incoming("elicitation/create", asked);
+    expect(mcp.inbox.filter((m) => m.method && m.id === next.id)).toHaveLength(1);
+    mcp.send({ id: next.id, result: accept("new") });
+    expect((await mcp.answer(again)).result?.structuredContent?.result).toBe("new");
+    expect(mcp.inbox.filter((m) => m.method === "elicitation/create")).toHaveLength(asked + 1);
+    expect(mcp.inbox.filter((m) => m.id === waiting && !m.method)).toHaveLength(1);
+    expect(rows("SELECT id FROM tasks WHERE title = 'Once'")).toHaveLength(1);
     expect(await mcp.close()).toBe(0);
     expect(mcp.stderr()).not.toContain(FULL_HELPER);
   } finally {
     mcp.child.kill();
+    if (!daemon) await startDaemon();
+  }
+});
+
+test("says why the server refuses after a restart, and recovers", async () => {
+  const configPath = join(home, "config.json");
+  const config = readFileSync(configPath, "utf8");
+  const mcp = open([], { ORC_API_SECRET: SECRET });
+  try {
+    await mcp.initialize();
+    await stopDaemon();
+    writeFileSync(configPath, config.replace(SECRET, "another-secret"));
+    await startDaemon();
+    await mcp.logged("Cannot reconnect");
+    const refused = (await mcp.request("tools/list")).error?.message;
+    expect(refused).toContain("did not accept the configured API secret");
+    expect(refused).not.toContain("not running");
+    await stopDaemon();
+    writeFileSync(configPath, config);
+    await startDaemon();
+    await mcp.logged("Reconnected");
+    expect(names(await mcp.request("tools/list"))).toContain("tool_search");
+    expect(mcp.stderr()).not.toContain(SECRET);
+    expect(mcp.stderr()).not.toContain("another-secret");
+  } finally {
+    mcp.child.kill();
+    writeFileSync(configPath, config);
     if (!daemon) await startDaemon();
   }
 });
@@ -439,22 +634,27 @@ test("runs the full helper when the server is not a match", async () => {
     join(workspace, ".orc", "config.json"),
     JSON.stringify({ context: { layer1_task_limit: 1 } }),
   );
-  const cases: [Record<string, string>, string?][] = [
-    [{ ORC_API_SECRET: "wrong" }],
-    [{ ORC_API_SECRET: "" }],
-    [{ ORC_DB_PATH: join(root, "other.db") }],
-    [{ ORC_HOME: join(root, "other-home"), ORC_API_PORT: String(port), ORC_API_SECRET: SECRET }],
-    [{ ORC_RULES_ENABLED: "false" }],
-    [{}, workspace],
+  const elsewhere = join(root, "elsewhere");
+  mkdirSync(elsewhere);
+  const otherHome = { ORC_HOME: join(root, "other-home"), ORC_API_PORT: String(port) };
+  const cases: [string, Record<string, string>, string?][] = [
+    ["did not accept the configured API secret", { ORC_API_SECRET: "wrong" }],
+    ["No API secret", { ORC_API_SECRET: "" }],
+    ["another database", { ORC_DB_PATH: join(root, "other.db") }],
+    ["no identity", { ...otherHome, ORC_API_SECRET: SECRET }, elsewhere],
+    ["ORC_RULES_ENABLED", { ORC_RULES_ENABLED: "false" }],
+    ["ORC_PACKAGES_DIR", { ORC_PACKAGES_DIR: join(root, "packages") }],
+    [".orc/config.json", {}, workspace],
   ];
   await Promise.all(
-    cases.map(([extra, cwd]) =>
+    cases.map(([reason, extra, cwd]) =>
       session(
         ["--mode", "full"],
         extra,
         false,
         async (mcp) => {
           expect((await mcp.call("context")).result?.isError).not.toBe(true);
+          expect(mcp.stderr()).toContain(reason);
         },
         cwd,
       ),

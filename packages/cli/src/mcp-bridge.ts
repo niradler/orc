@@ -5,9 +5,10 @@ const RUNNING_ATTEMPTS = 3;
 const MAX_RETRY_MS = 5_000;
 const CHUNK_BYTES = 256 * 1024;
 const LOST =
-  "The ORC server stopped before it answered. The call may or may not have finished; check before you retry. Reconnecting.";
-const DOWN =
-  "The ORC server is not running. Start it and retry; this connection recovers by itself.";
+  "The connection to the ORC server was lost before it answered. The call may or may not have finished; check before you retry. Reconnecting.";
+const NOT_READING =
+  "ORC closed this connection because too many unread results were waiting. The call may or may not have finished; check before you retry. Reconnecting.";
+const UNREACHABLE = "The ORC server is not running or cannot be reached.";
 
 type Id = string | number;
 type Message = {
@@ -18,7 +19,7 @@ type Message = {
   result?: unknown;
   error?: unknown;
 };
-type Link = { socket: WebSocket; generation: number };
+type Attempt = { socket: WebSocket } | { reason: string; refused: boolean };
 
 function write(message: Message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -43,29 +44,49 @@ function sendLine(socket: WebSocket, line: string) {
     socket.send(bytes.subarray(at, at + CHUNK_BYTES));
 }
 
-function connect({ url, secret, hello }: BridgeTarget): Promise<WebSocket | "refused" | null> {
+function httpReason(status: string) {
+  if (status === "401") return "The ORC server did not accept the configured API secret.";
+  if (status === "404")
+    return "The server at the configured address does not offer this connection; it may be an older ORC version.";
+  return `The server at the configured address answered with HTTP ${status}.`;
+}
+
+function connect({ url, secret, hello }: BridgeTarget): Promise<Attempt> {
   return new Promise((resolve) => {
     const socket = new WebSocket(url, {
       headers: { Authorization: `Bearer ${secret}` },
     } as unknown as string[]);
-    const finish = (result: WebSocket | "refused" | null) => {
+    const finish = (result: Attempt) => {
       clearTimeout(timer);
       socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
-      if (result !== socket) socket.close();
+      if (!("socket" in result)) socket.close();
       resolve(result);
     };
-    const timer = setTimeout(() => finish(null), CONNECT_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => finish({ reason: "The ORC server did not answer in time.", refused: false }),
+      CONNECT_TIMEOUT_MS,
+    );
     socket.onopen = () => socket.send(JSON.stringify(hello));
-    socket.onerror = socket.onclose = () => finish(null);
-    socket.onmessage = ({ data }) =>
-      finish(parse(String(data)).some((reply) => "ok" in reply) ? socket : "refused");
+    socket.onclose = () => finish({ reason: UNREACHABLE, refused: false });
+    socket.onerror = (event) => {
+      const status = /status code: (\d{3})/.exec((event as ErrorEvent).message ?? "")?.[1];
+      finish({ reason: status ? httpReason(status) : UNREACHABLE, refused: Boolean(status) });
+    };
+    socket.onmessage = ({ data }) => {
+      const reply = parse(String(data))[0];
+      if (reply && "ok" in reply) return finish({ socket });
+      const error = typeof reply?.error === "string" ? reply.error : "The ORC server refused.";
+      const reason = error.replaceAll(secret, "***").replace(/\s+/g, " ").slice(0, 300);
+      finish({ reason, refused: true });
+    };
   });
 }
 
 function pipe(first: WebSocket, args: string[]) {
   const pending = new Set<Id>();
   const asked = new Map<string, Id>();
-  let link: Link | null = null;
+  let link: WebSocket | null = null;
+  let unavailable = UNREACHABLE;
   let generation = 0;
   let initialize: { id: Id; line: string } | null = null;
   let initialized: string | null = null;
@@ -111,7 +132,7 @@ function pipe(first: WebSocket, args: string[]) {
 
   function attach(socket: WebSocket) {
     generation += 1;
-    link = { socket, generation };
+    link = socket;
     socket.onmessage = ({ data }) => fromServer(String(data));
     socket.onclose = lost;
     if (!initialize) return;
@@ -120,19 +141,21 @@ function pipe(first: WebSocket, args: string[]) {
     if (initialized) sendLine(socket, initialized);
   }
 
-  function lost() {
+  function lost({ code }: CloseEvent) {
     link = null;
+    unavailable = UNREACHABLE;
+    const message = code === 1013 ? NOT_READING : LOST;
     if (ending) return exit();
     for (const id of pending) {
       if (id === initialize?.id) initialize = null;
-      fail(id, LOST);
+      fail(id, message);
     }
     pending.clear();
     for (const requestId of asked.keys())
       write({
         jsonrpc: "2.0",
         method: "notifications/cancelled",
-        params: { requestId, reason: "The ORC server stopped." },
+        params: { requestId, reason: "The connection to the ORC server was lost." },
       });
     asked.clear();
     replaying = false;
@@ -143,9 +166,17 @@ function pipe(first: WebSocket, args: string[]) {
   async function reconnect(delay: number) {
     await Bun.sleep(delay);
     const target = bridgeTarget(args);
-    const socket = target && (await connect(target));
-    if (!socket || socket === "refused") return reconnect(Math.min(delay * 2, MAX_RETRY_MS));
-    attach(socket);
+    const attempt: Attempt =
+      target && typeof target === "object"
+        ? await connect(target)
+        : { reason: target ?? UNREACHABLE, refused: true };
+    if (!("socket" in attempt)) {
+      if (attempt.refused && attempt.reason !== unavailable)
+        console.error(`Cannot reconnect: ${attempt.reason}`);
+      unavailable = attempt.reason;
+      return reconnect(Math.min(delay * 2, MAX_RETRY_MS));
+    }
+    attach(attempt.socket);
     console.error("Reconnected to the ORC server.");
   }
 
@@ -163,10 +194,15 @@ function pipe(first: WebSocket, args: string[]) {
       }
       if (message.id === undefined) {
         if (message.method === "notifications/initialized") initialized = line;
+        if (message.method === "notifications/cancelled")
+          pending.delete(message.params?.requestId as Id);
         return true;
       }
       if (!link) {
-        fail(message.id, DOWN);
+        fail(
+          message.id,
+          `${unavailable} This call did not run. The connection keeps trying and recovers by itself.`,
+        );
         return false;
       }
       pending.add(message.id);
@@ -174,15 +210,15 @@ function pipe(first: WebSocket, args: string[]) {
       return true;
     });
     if (!link || (messages.length && !forwarded.length)) return;
-    if (!changed && forwarded.length === messages.length) sendLine(link.socket, line);
-    else for (const message of forwarded) sendLine(link.socket, JSON.stringify(message));
+    if (!changed && forwarded.length === messages.length) sendLine(link, line);
+    else for (const message of forwarded) sendLine(link, JSON.stringify(message));
   }
 
   function end() {
     if (ending) return;
     ending = true;
     if (!link) return exit();
-    link.socket.send("end");
+    link.send("end");
     setTimeout(exit, 2_000);
   }
 
@@ -197,15 +233,23 @@ function pipe(first: WebSocket, args: string[]) {
   process.stdin.on("close", end);
 }
 
+function useFullHelper(reason: string) {
+  console.error(`Running the full ORC helper in this process. ${reason}`);
+  return false;
+}
+
 /** Serves `orc mcp` through the running ORC server; false means this process must do it itself. */
 export async function startMcpBridge(args: string[]): Promise<boolean> {
   const target = bridgeTarget(args);
   if (!target) return false;
-  let socket = await connect(target);
+  if (typeof target === "string") return useFullHelper(target);
+  let result = await connect(target);
   // A live loopback server can still refuse a connection while many processes start.
-  for (let attempt = 1; !socket && target.running && attempt < RUNNING_ATTEMPTS; attempt++)
-    socket = await connect(target);
-  if (!socket || socket === "refused") return false;
-  pipe(socket, args);
+  for (let attempt = 1; target.running && attempt < RUNNING_ATTEMPTS; attempt++) {
+    if ("socket" in result || result.refused) break;
+    result = await connect(target);
+  }
+  if (!("socket" in result)) return useFullHelper(result.reason);
+  pipe(result.socket, args);
   return true;
 }

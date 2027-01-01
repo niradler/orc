@@ -6,6 +6,7 @@ export interface McpCaller {
   env: Record<string, string | undefined>;
   activeProject: string | undefined;
   pid: number;
+  cwd: string;
 }
 
 const callers = new AsyncLocalStorage<McpCaller>();
@@ -21,6 +22,17 @@ export function callerEnv(): Record<string, string | undefined> {
 export function callerActiveProject(): string | undefined {
   const caller = callers.getStore();
   return caller ? caller.activeProject : loadConfig().activeProject;
+}
+
+export function callerCwd(): string {
+  return callers.getStore()?.cwd ?? process.cwd();
+}
+
+const ownProcess = {};
+
+/** One value per bridged connection, for limits that each app has for itself. */
+export function callerConnection(): object {
+  return callers.getStore() ?? ownProcess;
 }
 
 export function callerPid(): number {

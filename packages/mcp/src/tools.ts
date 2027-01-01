@@ -142,7 +142,7 @@ import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
-import { callerActiveProject, callerEnv } from "./caller.js";
+import { callerActiveProject, callerCwd, callerEnv } from "./caller.js";
 import type { ElicitFn } from "./code-mode.js";
 import { approveAssistantFlow, callFactoryTool, factoryTools } from "./factory-tools.js";
 import { executeKbTool, isKbTool, kbSearchLines, kbToolDefinitions } from "./kb-tools.js";
@@ -3785,7 +3785,9 @@ async function runTool(
         trigger_by: "mcp",
         created_at: new Date(),
       });
-      executeJob({ jobId: job.id, runId, triggerBy: "mcp" }).catch(() => {});
+      executeJob({ jobId: job.id, runId, triggerBy: "mcp", defaultCwd: callerCwd() }).catch(
+        () => {},
+      );
       return `Triggered: ${name} → run_id: ${runId}`;
     }
 
@@ -4571,11 +4573,11 @@ async function runTool(
           throw error;
         }
       });
-      return JSON.stringify({ ...discoverAgents(), instances });
+      return JSON.stringify({ ...discoverAgents(callerCwd()), instances });
     }
     case "agent_read": {
       const { id } = args as { id: string };
-      const agent = readAgent(id);
+      const agent = readAgent(id, callerCwd());
       return agent ? JSON.stringify(agent) : `Agent not found: ${id}`;
     }
     case "agent_create": {
@@ -4590,20 +4592,24 @@ async function runTool(
         expected_path: string;
       };
       return JSON.stringify(
-        updateAgent(input.id, {
-          content: input.content,
-          expectedRaw: input.expected_raw,
-          expectedPath: input.expected_path,
-        }),
+        updateAgent(
+          input.id,
+          {
+            content: input.content,
+            expectedRaw: input.expected_raw,
+            expectedPath: input.expected_path,
+          },
+          callerCwd(),
+        ),
       );
     }
     case "agent_delete": {
       const { id, expected_raw } = args as { id: string; expected_raw: string };
-      const agent = readAgent(id);
+      const agent = readAgent(id, callerCwd());
       if (!agent) throw new NotFoundError("Agent", id);
       if (agent.raw !== expected_raw)
         throw new ConflictError("This agent changed since you read it. Reread it before deleting.");
-      deleteAgent(id);
+      deleteAgent(id, callerCwd());
       return `Deleted agent ${id}`;
     }
     case "agent_package_list":

@@ -15,6 +15,7 @@ export const CODE_LIMITS = {
   requests: 64,
   parallelCalls: 4,
   executions: 4,
+  totalExecutions: 16,
   maxPauseMs: 300_000,
 } as const;
 

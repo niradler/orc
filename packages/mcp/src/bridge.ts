@@ -13,6 +13,7 @@ export const McpBridgeHelloSchema = z
     installation: z.uuid(),
     db: value,
     pid: z.number().int().positive(),
+    cwd: value,
     active_project: value.optional(),
     mode: z.enum(MCP_MODES).optional(),
     include: z.string().max(8192).optional(),
@@ -48,7 +49,7 @@ class BridgeTransport extends StdioServerTransport {
 /** Runs the stdio server for a remote `orc mcp` process, over a byte stream it forwards. */
 export function serveMcpBridge(
   hello: McpBridgeHello,
-  send: (message: string) => void,
+  send: (message: string, queued: number) => Promise<void>,
   closed: () => void,
 ) {
   const selection = parseToolSelection(hello);
@@ -56,17 +57,13 @@ export function serveMcpBridge(
     env: hello.env,
     activeProject: hello.active_project,
     pid: hello.pid,
+    cwd: hello.cwd,
   };
   const input = new PassThrough();
   const output = new Writable({
     decodeStrings: false,
     write(chunk, _encoding, done) {
-      try {
-        send(String(chunk));
-        done();
-      } catch (error) {
-        done(error as Error);
-      }
+      void send(String(chunk), output.writableLength).finally(() => done());
     },
   });
   runAsCaller(caller, () =>

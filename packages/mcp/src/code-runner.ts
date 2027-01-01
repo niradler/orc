@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { ForbiddenError } from "@orcai/core/errors";
 import { createLogger } from "@orcai/core/logger";
+import { callerConnection } from "./caller.js";
 import {
   CODE_LIMITS,
   type CodeOutput,
@@ -9,7 +11,13 @@ import {
 } from "./code-protocol.js";
 
 const logger = createLogger("mcp:code");
-let activeExecutions = 0;
+const activeExecutions = new Map<object, number>();
+
+function countExecution(connection: object, change: 1 | -1): void {
+  const count = (activeExecutions.get(connection) ?? 0) + change;
+  if (count > 0) activeExecutions.set(connection, count);
+  else activeExecutions.delete(connection);
+}
 
 declare const ORC_NPM_BUNDLE: boolean;
 
@@ -71,7 +79,12 @@ export function runCodeWorker(
   prepare: (payload: string) => CodeRequest,
 ): Promise<CodeOutput> {
   if (signal.aborted) return Promise.reject(new Error("Code execution cancelled"));
-  if (activeExecutions >= CODE_LIMITS.executions) {
+  const connection = callerConnection();
+  const total = [...activeExecutions.values()].reduce((sum, count) => sum + count, 0);
+  if (
+    (activeExecutions.get(connection) ?? 0) >= CODE_LIMITS.executions ||
+    total >= CODE_LIMITS.totalExecutions
+  ) {
     return Promise.reject(new Error("Code mode is busy. Try again later."));
   }
   const started = Date.now();
@@ -86,7 +99,7 @@ export function runCodeWorker(
     logger.error("Could not load code worker assets");
     return Promise.reject(new Error("Code worker failed to start"));
   }
-  activeExecutions++;
+  countExecution(connection, 1);
 
   return new Promise<CodeOutput>((resolve, reject) => {
     const queue: (CodeRequest & { id: number })[] = [];
@@ -110,7 +123,7 @@ export function runCodeWorker(
       workerAbort.abort();
       queue.length = 0;
       worker.terminate();
-      if (running === 0) activeExecutions--;
+      if (running === 0) countExecution(connection, -1);
       logger.info("Code execution finished", {
         status: result instanceof Error ? "failed" : "completed",
         durationMs: Date.now() - started,
@@ -273,7 +286,7 @@ export function runCodeWorker(
             running--;
             serialRunning = false;
             if (!closed) drain();
-            else if (running === 0) activeExecutions--;
+            else if (running === 0) countExecution(connection, -1);
           });
       }
     }
@@ -281,7 +294,8 @@ export function runCodeWorker(
     timer = setTimeout(() => finish(new Error("Code execution timed out")), timeoutMs);
     signal.addEventListener("abort", cancel, { once: true });
     worker.addEventListener("error", () => finish(new Error("Code worker failed to start or run")));
-    worker.addEventListener("message", ({ data }: MessageEvent<WorkerOutput>) => {
+    // Worker events run outside the caller's context, so the handler must carry it.
+    const onMessage = AsyncLocalStorage.bind(({ data }: MessageEvent<WorkerOutput>) => {
       if (closed) return;
       if (pauseStartedAt === undefined && Date.now() >= effectiveDeadline)
         return finish(new Error("Code execution timed out"));
@@ -322,5 +336,6 @@ export function runCodeWorker(
           break;
       }
     });
+    worker.addEventListener("message", onMessage);
   });
 }
