@@ -108,7 +108,7 @@ stdio:
 | `session` | `/mcp?session=<id>` | Bind caller session identity (also accepted via `X-ORC-Session` header) |
 | `client` | `/mcp?client=grok-bot` | Name the coordinator for an unbound authenticated connection |
 
-Choose either `project` or `projects`. Supply each filter once with comma-separated tool names. Exclusions win. URL filters control discovery and do not enforce permissions. A filter selects a whole tool: including `memory_read` also includes its history.
+Choose either `project` or `projects`. Supply each filter once with comma-separated tool names. Exclusions win. URL filters control discovery and do not enforce permissions.
 
 ### Session identity
 
@@ -539,11 +539,12 @@ Overlapping tools were merged. Calling an old name runs nothing and returns an e
 kb_evidence was replaced by kb_search. Nothing ran. Call kb_search with {query, token_budget: 6000}.
 ```
 
-Saved prompts, skills, flows and jobs are not rewritten. Update them when you see this error. These errors can be removed in **0.2.0**. After that, old names are unknown tools.
+Saved skills, flows and jobs, and any prompt or Assistant profile you edited, are not rewritten. Update them when you see this error. Unedited shipped prompts and the unedited Assistant profile are refreshed for you. These errors can be removed in **0.2.0**. After that, old names are unknown tools.
 
 - `include` and `exclude` filters that name an old tool return HTTP 400 and name the replacement. Update the filter to connect.
-- A filter, agent tool list or [rule](./agent-rules.md) matches the tool name. Listing a replacement allows everything that tool now does, such as `job_save` for both creating and changing jobs.
-- Rules that match an old name no longer match its replacement. Update them, and check the arguments to keep a narrow rule.
+- A filter, agent tool list or [rule](./agent-rules.md) matches the tool name. Listing a tool allows everything it now does: `job_save` both creates and changes jobs, and `memory_read` also reads history. Check any list you saved before the merge.
+- Rules saved on an old name still apply to the matching use of its replacement. A block on `mcp__orc__memory_history` refuses `memory_read` with `history: true` and leaves other reads alone. The refusal names the rule and the old tool. The saved rule is not changed.
+- A script run by a rule receives the new tool name, so update scripts that compare old names.
 
 | Old name | Use | Arguments |
 | --- | --- | --- |
