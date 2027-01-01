@@ -508,10 +508,12 @@ interface SteerOrderWindow {
   steerOrder: {
     log: string[];
     requests: string[];
-    respond: "accept" | "refuse" | "hold" | "unconfirmed" | "drop";
+    requestedAt: number[];
+    respond: "accept" | "refuse" | "hold" | "unconfirmed" | "drop" | "lost";
     release: () => void;
     ready: () => void;
     ask: () => void;
+    permit: () => void;
     finish: () => void;
   };
 }
@@ -519,9 +521,14 @@ interface SteerOrderWindow {
 /** A turn whose readiness, steer answers and end are driven by the test. */
 async function openSteerOrder(
   page: Page,
-  { early = false, width = 1440 }: { early?: boolean; width?: number } = {},
+  {
+    early = false,
+    goal = false,
+    width = 1440,
+  }: { early?: boolean; goal?: boolean; width?: number } = {},
 ) {
   const thread = fixtureThread(crypto.randomUUID(), "Checkout validation");
+  thread.config.supervisor = goal;
   const other = fixtureThread(crypto.randomUUID(), "Release notes");
   await page.setViewportSize({ width, height: 900 });
   await page.addInitScript(
@@ -549,6 +556,7 @@ async function openSteerOrder(
       const fixture: SteerOrderWindow["steerOrder"] = {
         log: [],
         requests: [],
+        requestedAt: [],
         respond: "accept",
         release: () => release(),
         ready: () => {
@@ -569,6 +577,11 @@ async function openSteerOrder(
                 },
               ],
             },
+          }),
+        permit: () =>
+          emit({
+            type: "permission_request",
+            data: { requestId: "permission-1", tool: "command", command: "bun test checkout" },
           }),
         finish: () => {
           const ended = stream;
@@ -607,7 +620,14 @@ async function openSteerOrder(
           const conflict = (code: string) =>
             Response.json({ error: "Not delivered", code }, { status: 409 });
           fixture.requests.push(`${content} ${requestId}`);
+          fixture.requestedAt.push(performance.now());
           const respond = fixture.respond;
+          const message = {
+            id: requestId,
+            role: "user" as const,
+            content,
+            timestamp: Date.now(),
+          };
           if (respond === "hold") {
             await new Promise<void>((resolve) => {
               release = resolve;
@@ -615,6 +635,7 @@ async function openSteerOrder(
             fixture.respond = "accept";
           }
           if (respond === "hold" || respond === "refuse") {
+            emit({ type: "interjection", message });
             fixture.log.push(`refused: ${content}`);
             return conflict("CONFLICT");
           }
@@ -622,20 +643,23 @@ async function openSteerOrder(
             fixture.log.push(`unconfirmed: ${content}`);
             return conflict("STEER_UNCONFIRMED");
           }
-          const message = {
-            id: requestId,
-            role: "user" as const,
-            content,
-            timestamp: Date.now(),
-          };
           fixture.log.push(`steered: ${content}`);
           record(message);
-          if (respond === "drop") throw new TypeError("Failed to fetch");
+          if (respond === "drop" || respond === "lost") throw new TypeError("Failed to fetch");
           emit({ type: "interjection", message });
           return Response.json(thread);
         }
         if (url.pathname === `/api/chat/runs/${runId}/cancel`) {
           fixture.finish();
+          return Response.json({ ok: true });
+        }
+        if (url.pathname === `/api/chat/runs/${runId}/yield`) {
+          fixture.log.push("yielded");
+          return Response.json({ ok: true });
+        }
+        if (url.pathname === `/api/chat/runs/${runId}/permission`) {
+          fixture.log.push("allowed");
+          emit({ type: "request_resolved", requestId: "permission-1" });
           return Response.json({ ok: true });
         }
         if (url.pathname === `/api/chat/runs/${runId}/answer`) {
@@ -652,6 +676,8 @@ async function openSteerOrder(
           return Response.json({ ok: true, message });
         }
         for (const entry of [thread, other]) {
+          if (url.pathname === `/api/chat/threads/${entry.id}` && fixture.respond === "lost")
+            return Response.json({ error: "Unavailable" }, { status: 503 });
           if (url.pathname === `/api/chat/threads/${entry.id}`) return Response.json(entry);
           if (url.pathname === `/api/chat/threads/${entry.id}/live`)
             return new Response(null, { status: 204 });
@@ -673,7 +699,7 @@ async function openSteerOrder(
     await page.getByTestId("chat-send-button").filter({ visible: true }).click();
     await expect(input).toHaveValue("");
   };
-  const act = (action: "ready" | "release" | "ask" | "finish") =>
+  const act = (action: "ready" | "release" | "ask" | "permit" | "finish") =>
     page.evaluate((name) => (window as unknown as SteerOrderWindow).steerOrder[name](), action);
   const respond = (value: SteerOrderWindow["steerOrder"]["respond"]) =>
     page.evaluate((next) => {
@@ -682,6 +708,8 @@ async function openSteerOrder(
   const log = () => page.evaluate(() => (window as unknown as SteerOrderWindow).steerOrder.log);
   const requests = () =>
     page.evaluate(() => (window as unknown as SteerOrderWindow).steerOrder.requests);
+  const requestedAt = () =>
+    page.evaluate(() => (window as unknown as SteerOrderWindow).steerOrder.requestedAt);
   const reached = async () => (await log()).filter((entry) => /^(steered|turn): /.test(entry));
   const queued = page.getByTestId("chat-queued-content").filter({ visible: true });
   const expand = async () => {
@@ -694,7 +722,7 @@ async function openSteerOrder(
   await expect.poll(log).toEqual(["turn: Fix the checkout form"]);
   const text = page.getByTestId("chat-message-content").filter({ hasText: "Checking the form." });
   if (!early) await expect(text).toBeVisible();
-  return { thread, other, send, act, respond, log, requests, reached, queued, expand };
+  return { thread, other, send, act, respond, log, requests, requestedAt, reached, queued, expand };
 }
 
 const START = "turn: Fix the checkout form";
@@ -736,11 +764,48 @@ test("a refused steer is retried in the same turn ahead of later messages @sanit
   await chat.send("first");
   await chat.expand();
   await expect(chat.queued).toHaveText(["first"]);
-  await chat.send("second");
-  await expect(chat.queued).toHaveText(["first", "second"]);
+  await expect.poll(async () => (await chat.requests()).length).toBe(3);
+  const [one = 0, two = 0, three = 0] = await chat.requestedAt();
+  expect(two - one).toBeGreaterThan(900);
+  expect(three - two).toBeGreaterThan(1900);
   await chat.respond("accept");
+  await chat.send("second");
   await expect.poll(chat.reached).toEqual([START, "steered: first", "steered: second"]);
   await expect(page.getByTestId("chat-message-queue")).toHaveCount(0);
+});
+
+test("a waiting steer being edited holds back itself and later messages", async ({ page }) => {
+  const chat = await openSteerOrder(page, { early: true });
+  await chat.send("first");
+  await chat.expand();
+  await page.getByTestId("chat-queued-edit").filter({ visible: true }).click();
+  await chat.act("ready");
+  await expect(
+    page.getByTestId("chat-message-content").filter({ hasText: "Checking the form." }),
+  ).toBeVisible();
+  await chat.send("second");
+  await expect(chat.queued).toHaveText(["second"]);
+  expect(await chat.requests()).toEqual([]);
+  await page.getByTestId("chat-queued-input").filter({ visible: true }).fill("first, edited");
+  await page.getByTestId("chat-queued-save").filter({ visible: true }).click();
+  await expect.poll(chat.reached).toEqual([START, "steered: first, edited", "steered: second"]);
+});
+
+test("a steer refused by a Goal chat opens the next turn", async ({ page }) => {
+  const chat = await openSteerOrder(page, { goal: true });
+  await chat.respond("refuse");
+  await chat.send("first");
+  await expect.poll(chat.log).toEqual([START, "refused: first", "yielded"]);
+  await chat.expand();
+  await expect(chat.queued).toHaveText(["first"]);
+  await expect(page.getByTestId("chat-queued-steering")).toHaveCount(0);
+  await expect(page.getByTestId("chat-message-content").filter({ hasText: "first" })).toHaveCount(
+    0,
+  );
+  await chat.respond("accept");
+  await chat.act("finish");
+  await expect.poll(chat.reached).toEqual([START, "turn: first"]);
+  expect(await chat.requests()).toHaveLength(1);
 });
 
 test("a message sent while another steer is in flight waits for it @sanity", async ({ page }) => {
@@ -756,13 +821,44 @@ test("a message sent while another steer is in flight waits for it @sanity", asy
   await expect.poll(chat.reached).toEqual([START, "steered: first", "steered: second"]);
 });
 
-test("a message sent during a question steers after the answer", async ({ page }) => {
-  const chat = await openSteerOrder(page);
+for (const width of [390, 1440]) {
+  test(`a message sent during a permission prompt steers after it at ${width}px`, async ({
+    page,
+  }) => {
+    const chat = await openSteerOrder(page, { width });
+    await chat.act("permit");
+    await expect(page.getByTestId("chat-permission").filter({ visible: true })).toBeVisible();
+    await chat.send("Keep the error text short");
+    await chat.expand();
+    await expect(chat.queued).toHaveText(["Keep the error text short"]);
+    await expect(page.getByTestId("chat-queued-steering").filter({ visible: true })).toHaveText(
+      "Sending after you answer",
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    if (process.env.ORC_SCREENSHOT_DIR)
+      await page.screenshot({
+        path: `${process.env.ORC_SCREENSHOT_DIR}/steer-answer-${width}.png`,
+      });
+    expect(await chat.reached()).toEqual([START]);
+    await page.getByTestId("chat-permission-allow").filter({ visible: true }).click();
+    await expect.poll(chat.log).toEqual([START, "allowed", "steered: Keep the error text short"]);
+  });
+}
+
+test("a message sent during a question in a Goal chat steers after the answer", async ({
+  page,
+}) => {
+  const chat = await openSteerOrder(page, { goal: true });
   await chat.act("ask");
   await expect(page.getByTestId("chat-question").filter({ visible: true })).toBeVisible();
   await chat.send("first");
   await chat.expand();
   await expect(chat.queued).toHaveText(["first"]);
+  await expect(page.getByTestId("chat-queued-steering").filter({ visible: true })).toHaveText(
+    "Sending after you answer",
+  );
   expect(await chat.reached()).toEqual([START]);
   await page.getByTestId("chat-question-answer").filter({ visible: true }).first().fill("Blue");
   await page.getByTestId("chat-question-submit").filter({ visible: true }).click();
@@ -836,4 +932,21 @@ test("a waiting steer whose response was lost is not repeated in the next turn",
   await chat.respond("accept");
   await expect.poll(chat.reached).toEqual([START, "steered: first", "steered: second"]);
   expect((await chat.requests()).filter((entry) => entry.startsWith("first "))).toHaveLength(1);
+});
+
+test("a waiting steer with an unknown outcome is settled by the stored conversation", async ({
+  page,
+}) => {
+  const chat = await openSteerOrder(page, { early: true });
+  await chat.respond("lost");
+  await chat.send("first");
+  await chat.act("ready");
+  await expect(page.getByTestId("chat-error").filter({ visible: true })).toBeVisible();
+  await chat.expand();
+  await expect(chat.queued).toHaveText(["first"]);
+  await chat.respond("accept");
+  await chat.act("finish");
+  await expect(page.getByTestId("chat-message-queue")).toHaveCount(0);
+  await chat.send("second");
+  await expect.poll(chat.reached).toEqual([START, "steered: first", "turn: second"]);
 });

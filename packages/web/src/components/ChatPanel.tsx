@@ -2171,6 +2171,7 @@ export function ChatPanel({
                       key={entry.id}
                       content={entry.content}
                       steering={steersSoon(entry)}
+                      needsAnswer={!!(permission || question)}
                       editing={editingQueuedId === entry.id}
                       draft={queuedDraft}
                       onDraftChange={setQueuedDraft}
@@ -2651,6 +2652,7 @@ function LoadOlder({
 function QueuedMessage({
   content,
   steering,
+  needsAnswer,
   editing,
   draft,
   onDraftChange,
@@ -2667,6 +2669,7 @@ function QueuedMessage({
 }: {
   content: string;
   steering: boolean;
+  needsAnswer: boolean;
   editing: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
@@ -2739,7 +2742,7 @@ function QueuedMessage({
             </p>
             {steering && (
               <p data-testid="chat-queued-steering" className="text-on-surface-variant">
-                Sending when the agent is ready
+                {needsAnswer ? "Sending after you answer" : "Sending when the agent is ready"}
               </p>
             )}
           </div>
