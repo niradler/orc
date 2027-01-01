@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { changes } from "@orcai/core/changes";
-import type { ChatThread } from "@orcai/core/chat";
+import type { ChatThread, ChatTurnLease } from "@orcai/core/chat";
 import { NotFoundError } from "@orcai/core/errors";
 import { createLogger } from "@orcai/core/logger";
 import {
@@ -158,6 +158,18 @@ export function parentMayRead(thread: ChatThread, db: Database = getSqlite()): b
     }),
   ];
   return inputs.every((input) => isFamilyInput(thread.id, input));
+}
+
+/** Whether a new turn can carry results of an earlier turn that the parent may not read. */
+export function continuesPrivateWork(
+  thread: ChatThread,
+  origin: ChatTurnLease["origin"],
+  db: Database = getSqlite(),
+): boolean {
+  const previous = thread.turn;
+  const carriesResults =
+    origin === "system" || previous?.ranBackgroundTasks || !!previous?.backgroundTasks?.length;
+  return carriesResults && !parentMayRead(thread, db);
 }
 
 /**

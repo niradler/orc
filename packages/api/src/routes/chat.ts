@@ -218,7 +218,11 @@ import { chatAnalyticsFor } from "../sessions/chat-analytics.js";
 import { chatHistory } from "../sessions/chat-history.js";
 import { initialChatTitle } from "../sessions/chat-title.js";
 import { CHAT_WINDOW, chatWindow, findTool, tailThread } from "../sessions/chat-window.js";
-import { parentMayRead, reportWaitingChild, saveChildOutcome } from "../sessions/child-results.js";
+import {
+  continuesPrivateWork,
+  reportWaitingChild,
+  saveChildOutcome,
+} from "../sessions/child-results.js";
 import { isClaudeProcessName, storedTitle } from "../sessions/claude.js";
 import { isAlive, projectIdFor } from "../sessions/common.js";
 import {
@@ -4775,9 +4779,7 @@ async function beginTurn(
         ...(setup.originRequestIds?.length
           ? { originRequestIds: setup.originRequestIds.slice(0, 20) }
           : {}),
-        ...(thread.spawnedBy &&
-        (setup.origin === "system" || thread.turn?.backgroundTasks?.length) &&
-        !parentMayRead(thread)
+        ...(thread.spawnedBy && continuesPrivateWork(thread, setup.origin)
           ? { continuesPrivate: true }
           : {}),
         ...(setup.idleCompaction ? { automation: "idle_compaction" as const } : {}),
@@ -5464,6 +5466,7 @@ async function beginTurn(
             }
             if (event.type === "background_task") {
               run.backgroundTasks.set(event.data.id, event.data);
+              if (thread.turn?.runId === runId) thread.turn.ranBackgroundTasks = true;
               if (thread.turn?.runId === runId && thread.turn.status === "running") {
                 const bgItems = activeBackgroundItems(run.backgroundTasks.values());
                 thread.turn.backgroundTasks = bgItems.length ? bgItems : undefined;
@@ -5898,6 +5901,7 @@ async function beginTurn(
         if (canParkResident && run.session?.runningBackgroundTasks && thread.turn) {
           const items = activeBackgroundItems(run.session.runningBackgroundTasks());
           thread.turn.backgroundTasks = items.length ? items : undefined;
+          if (items.length) thread.turn.ranBackgroundTasks = true;
         } else if (thread.turn) delete thread.turn.backgroundTasks;
         if (review?.pending && eligible()) {
           try {

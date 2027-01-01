@@ -1591,6 +1591,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -2478,6 +2479,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3132,6 +3134,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -3720,6 +3723,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -4360,6 +4364,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5007,6 +5012,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -5601,6 +5607,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -6510,6 +6517,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -7193,6 +7201,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -7997,6 +8006,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -8640,6 +8650,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -24431,6 +24442,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";
@@ -25056,6 +25068,7 @@ export interface paths {
                                 originSessionId?: string;
                                 originRequestIds?: string[];
                                 continuesPrivate?: boolean;
+                                ranBackgroundTasks?: boolean;
                                 backgroundTasks?: {
                                     /** @enum {string} */
                                     kind: "shell" | "monitor" | "subagent" | "task";

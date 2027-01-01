@@ -1080,6 +1080,8 @@ export const ChatTurnLeaseSchema = z.object({
   originRequestIds: z.array(z.string().min(1).max(128)).max(20).optional(),
   /** A turn that continues work its parent may not read. */
   continuesPrivate: z.boolean().optional(),
+  /** Stays set after the tasks end, because a later turn may still receive their results. */
+  ranBackgroundTasks: z.boolean().optional(),
   backgroundTasks: z.array(ChatLostBackgroundWorkItemSchema).max(20).optional(),
 });
 export type ChatTurnLease = z.infer<typeof ChatTurnLeaseSchema>;

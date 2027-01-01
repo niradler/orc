@@ -7,6 +7,7 @@ import { getSqlite } from "@orcai/db/client";
 import { SessionMessageStore } from "@orcai/db/session-messages";
 import { reconcileChatTurnLeases } from "../chat-recovery.js";
 import {
+  continuesPrivateWork,
   loadHeldResults,
   releaseHeldResults,
   saveChildOutcome,
@@ -170,6 +171,22 @@ test("a message an unrelated session slipped into the turn keeps its text privat
   expect(mails.take(sent.message.id)).toBe(true);
   finish(child);
   expect(notesFor(parent.id)[0]?.body).not.toContain("the answer");
+});
+
+test.each([
+  ["a person's turn whose background task already ended", { origin: "human" }, true],
+  ["a parent's own turn", { origin: "spawn" }, false],
+])("a parent message after %s", (_name, origin, expected) => {
+  const { child } = seedFamily("claude", "codex", {
+    turn: finishedTurn({ ...origin, ranBackgroundTasks: true }),
+  });
+  expect(continuesPrivateWork(child, "session")).toBe(expected);
+});
+
+test("a parent message after a person's turn without background tasks is not private", () => {
+  const { child } = seedFamily("claude", "codex", { turn: finishedTurn({ origin: "human" }) });
+  expect(continuesPrivateWork(child, "session")).toBe(false);
+  expect(continuesPrivateWork(child, "system")).toBe(true);
 });
 
 test("a failed save leaves no note behind", () => {
