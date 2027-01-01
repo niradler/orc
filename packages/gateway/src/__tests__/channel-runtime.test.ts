@@ -2043,7 +2043,7 @@ test("a job route replies once, with the result of the retry that worked", async
     .query("UPDATE jobs SET command=?,max_retries=1 WHERE id='j1'")
     .run(`if [ -f '${marker}' ]; then printf 'second '; cat; else touch '${marker}'; exit 1; fi`);
   const before = sent.length;
-  const received = service.receive({
+  await service.receive({
     ...message,
     connection: "jobs",
     message_id: "j-retry",
@@ -2055,12 +2055,39 @@ test("a job route replies once, with the result of the retry that worked", async
         "UPDATE job_runs SET retry_at=unixepoch()-1 WHERE job_id='j1' AND status='pending' AND retry_num=1",
       )
       .run().changes;
-  while (!waiting()) await Bun.sleep(20);
+  expect(waiting()).toBe(1);
   expect(sent.length).toBe(before);
   await drainRetries();
-  await received;
+  while (sent.length === before) await Bun.sleep(20);
   expect(sent.length).toBe(before + 1);
   expect(String(sent.at(-1)?.text)).toContain("second ping");
+}, 20_000);
+
+test("a channel retry is cancelled when the channel changed while it waited", async () => {
+  getSqlite().query("UPDATE jobs SET command='exit 1',max_retries=1 WHERE id='j1'").run();
+  await service.receive({
+    ...message,
+    connection: "jobs",
+    message_id: "j-retry-access",
+    text: "ping",
+  });
+  await service.save({ ...service.connection("jobs"), credentials: {} });
+  const before = sent.length;
+  getSqlite()
+    .query("UPDATE job_runs SET retry_at=unixepoch()-1 WHERE job_id='j1' AND status='pending'")
+    .run();
+  await drainRetries();
+  const last = getSqlite()
+    .query<{ status: string; error_msg: string }, []>(
+      "SELECT status,error_msg FROM job_runs WHERE job_id='j1' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get();
+  expect(last).toEqual({
+    status: "cancelled",
+    error_msg: "Retry cancelled: the channel was changed or disabled",
+  });
+  while (sent.length === before) await Bun.sleep(20);
+  expect(String(sent.at(-1)?.text)).toContain("Retry cancelled");
 }, 20_000);
 
 test("strangers cannot trigger a job whose agent may change files", async () => {

@@ -8,7 +8,7 @@ const RETRY_BASE_MS = 10_000;
 const RETRY_MAX_MS = 300_000;
 const FINAL_ATTEMPT_POLL_MS = 500;
 
-export type TriggerInput = Pick<RunOptions, "input" | "envOverrides">;
+export type TriggerInput = Pick<RunOptions, "input" | "envOverrides" | "retryRefusal">;
 
 export type WaitingRetry = {
   id: string;
@@ -28,12 +28,12 @@ function hasOwnRetryRules(trigger: string): boolean {
   return trigger === "rule" || trigger === "completion" || trigger.startsWith("factory:");
 }
 
-function isAutomaticTrigger(trigger: string): boolean {
-  return ["cron", "one-shot", "watch"].includes(trigger) || trigger.startsWith("webhook:");
-}
-
 function needsTriggerInput(trigger: string): boolean {
   return trigger === "watch" || trigger.startsWith("webhook:") || trigger.startsWith("channel:");
+}
+
+function needsEnabledJob(trigger: string): boolean {
+  return trigger === "cron" || trigger === "one-shot" || needsTriggerInput(trigger);
 }
 
 /** Call inside the transaction that marks the run failed, so a crash cannot lose the retry. */
@@ -62,7 +62,7 @@ export function queueRetry(
     .get(failedRunId);
   if (!failed || failed.retry_num >= Math.min(failed.max_retries, MAX_JOB_RETRIES)) return;
   const trigger = failed.trigger_by ?? "manual";
-  if (hasOwnRetryRules(trigger) || (isAutomaticTrigger(trigger) && !failed.enabled)) return;
+  if (hasOwnRetryRules(trigger) || (needsEnabledJob(trigger) && !failed.enabled)) return;
 
   const attempt = failed.retry_num + 1;
   const runId = ulid();
@@ -80,7 +80,8 @@ export function queueRetry(
       Math.ceil((now + retryDelayMs(attempt)) / 1000),
       Math.floor(now / 1000),
     );
-  if (triggerInput.input || triggerInput.envOverrides) triggerInputs.set(runId, triggerInput);
+  if (triggerInput.input || triggerInput.envOverrides || triggerInput.retryRefusal)
+    triggerInputs.set(runId, triggerInput);
 }
 
 export function dueRetries(): WaitingRetry[] {
@@ -102,10 +103,12 @@ export function claimRetry(retry: WaitingRetry, jobIsActive: boolean): TriggerIn
     )
     .get(retry.id);
   if (!job) return null;
-  if (isAutomaticTrigger(retry.trigger_by) && !job.enabled)
+  if (needsEnabledJob(retry.trigger_by) && !job.enabled)
     return endRetry(retry.id, "cancelled", "Retry cancelled: the job was disabled");
   if (job.retry_num > job.max_retries)
     return endRetry(retry.id, "cancelled", "Retry cancelled: the job's retries were lowered");
+  const refusal = triggerInput?.retryRefusal?.();
+  if (refusal) return endRetry(retry.id, "cancelled", `Retry cancelled: ${refusal}`);
   if (jobIsActive && job.overlap !== "queue")
     return endRetry(retry.id, "skipped", "Retry skipped: a newer run of this job is active");
   if (!triggerInput && needsTriggerInput(retry.trigger_by))
@@ -126,15 +129,27 @@ function endRetry(runId: string, status: "cancelled" | "skipped" | "failed", rea
   return null;
 }
 
-/** Waits until a run and its retries are finished and returns the last attempt's id. */
-export async function waitForFinalAttempt(runId: string): Promise<string> {
+function latestAttempt(runId: string): { id: string; status: string } | null {
+  return getSqlite()
+    .query<{ id: string; status: string }, [string, string]>(
+      "SELECT id,status FROM job_runs WHERE id=? OR retry_of=? ORDER BY retry_num DESC LIMIT 1",
+    )
+    .get(runId, runId);
+}
+
+export function hasRetry(runId: string): boolean {
+  return (latestAttempt(runId)?.id ?? runId) !== runId;
+}
+
+/** Waits until a run and its retries are finished, or `shouldStop`, and returns the last attempt's id. */
+export async function waitForFinalAttempt(
+  runId: string,
+  shouldStop: () => boolean = () => false,
+): Promise<string> {
   for (;;) {
-    const latest = getSqlite()
-      .query<{ id: string; status: string }, [string, string]>(
-        "SELECT id,status FROM job_runs WHERE id=? OR retry_of=? ORDER BY retry_num DESC LIMIT 1",
-      )
-      .get(runId, runId);
-    if (!latest || !["pending", "running"].includes(latest.status)) return latest?.id ?? runId;
+    const latest = latestAttempt(runId);
+    if (shouldStop() || !latest || !["pending", "running"].includes(latest.status))
+      return latest?.id ?? runId;
     await Bun.sleep(FINAL_ATTEMPT_POLL_MS);
   }
 }

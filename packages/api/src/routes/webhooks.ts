@@ -382,6 +382,17 @@ export function createWebhooksRouter() {
   return app;
 }
 
+function subscriptionAccepts(
+  subscription: { events: string[]; actions: string[] },
+  event: string,
+  action: string | null,
+): boolean {
+  return (
+    (!subscription.events.length || subscription.events.includes(event)) &&
+    (!subscription.actions.length || (action !== null && subscription.actions.includes(action)))
+  );
+}
+
 export function createWebhookPublicRouter(channelService = getChannelService) {
   const app = createRouter();
   app.use("/webhooks/*", bodyLimit({ maxSize: MAX_BYTES }));
@@ -512,10 +523,25 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
       ({ job, subscription }) =>
         !job.command.startsWith("__internal:") &&
         !job.command.startsWith("__orc_") &&
-        (!subscription.events.length || subscription.events.includes(event)) &&
-        (!subscription.actions.length ||
-          (action !== null && subscription.actions.includes(action))),
+        subscriptionAccepts(subscription, event, action),
     );
+    const retryRefusal = (jobId: string): string | null => {
+      const current = getDb()
+        .select({ events: webhook_subscriptions.events, actions: webhook_subscriptions.actions })
+        .from(webhook_subscriptions)
+        .innerJoin(webhooks, eq(webhooks.id, webhook_subscriptions.webhook_id))
+        .where(
+          and(
+            eq(webhook_subscriptions.webhook_id, hook.id),
+            eq(webhook_subscriptions.job_id, jobId),
+            eq(webhooks.enabled, true),
+          ),
+        )
+        .get();
+      return current && subscriptionAccepts(current, event, action)
+        ? null
+        : "the webhook no longer starts this job";
+    };
     const accepted = targets.length > 0;
     if (
       targets.some(({ job }) => job.action?.type === "flow") &&
@@ -589,6 +615,7 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
             jobId: target.job.id,
             runId: target.runId,
             triggerBy: `webhook:${hook.id}`,
+            retryRefusal: () => retryRefusal(target.job.id),
             input: {
               stdin: text,
               env: {

@@ -43,6 +43,8 @@ export type RunOptions = {
   triggerBy?: string;
   envOverrides?: Record<string, string> | undefined;
   input?: { stdin: string; env?: Record<string, string> } | undefined;
+  /** Repeats the trigger's own access checks before a retry; returns why it may not run. */
+  retryRefusal?: (() => string | null) | undefined;
   execution?: {
     argv: string[];
     stdin: string;
@@ -98,7 +100,11 @@ export async function executeJob(opts: RunOptions): Promise<string> {
           snapshot: { job_id: row.job_id, status: row.status, exit_code: row.exit_code },
         });
         if (row.status === "failed" && !opts.signal?.aborted)
-          queueRetry(sqlite, runId, { input: opts.input, envOverrides: opts.envOverrides });
+          queueRetry(sqlite, runId, {
+            input: opts.input,
+            envOverrides: opts.envOverrides,
+            retryRefusal: opts.retryRefusal,
+          });
       })
       .immediate();
   };

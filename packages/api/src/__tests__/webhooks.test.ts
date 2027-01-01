@@ -178,6 +178,49 @@ describe("managed webhooks", () => {
     expect(await readDelivery()).toMatchObject({ status: "success", error: null });
   });
 
+  test("a retry is cancelled when its webhook was turned off while it waited", async () => {
+    const job = await (
+      await req(app, "POST", "/jobs", {
+        name: "webhook-retry-refused",
+        enabled: true,
+        command: "exit 1",
+        trigger_type: "webhook",
+        max_retries: 1,
+      })
+    ).json();
+    const hook = await (
+      await req(app, "POST", "/webhooks", {
+        name: "Turned off hook",
+        provider: "generic",
+        job_id: job.id,
+        events: ["deploy"],
+      })
+    ).json();
+    const body = JSON.stringify({ value: 8 });
+    const accepted = await app.request(`/webhooks/${hook.token}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-orc-event": "deploy",
+        "x-orc-signature-256": sign(hook.secret, body),
+      },
+      body,
+    });
+    const { run_id } = (await accepted.json()) as { run_id: string };
+    await waitForRun(run_id);
+    await getDb().update(webhooks).set({ enabled: false }).where(eq(webhooks.id, hook.id));
+    await getDb()
+      .update(job_runs)
+      .set({ retry_at: new Date(0) })
+      .where(eq(job_runs.retry_of, run_id));
+    await drainRetries();
+    const { runs } = await (await req(app, "GET", `/jobs/${job.id}/runs`)).json();
+    expect(runs).toMatchObject([
+      { status: "cancelled", error_msg: "Retry cancelled: the webhook no longer starts this job" },
+      { id: run_id, status: "failed" },
+    ]);
+  });
+
   test("GitHub uses its signature headers and filters arbitrary events", async () => {
     const jobResponse = await req(app, "POST", "/jobs", {
       name: "github-webhook-job",
