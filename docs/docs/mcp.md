@@ -55,6 +55,13 @@ Use the private form for sensitive input. Keep secrets out of messages and tool 
 
 Keep the daemon running for jobs and scheduling. Set `ORC_API_BASE` if the local client needs a different API address.
 
+`orc mcp` uses the running ORC server when `api.secret` is configured, so each connected app adds only a small process. Otherwise it runs on its own with the same tools.
+
+- **Started the server later?** Restart the MCP connection in your app to switch to it.
+- **Server restarted?** Calls in progress return an error, then the connection recovers by itself.
+- **Running on its own?** `orc mcp` prints the reason to stderr, which most apps show in their MCP log.
+- **Limit the tools** with `orc mcp --include task_list,task_get` or `--exclude task_create`.
+
 ## Auth
 
 Use [REST authentication](./api.md#auth). Give external clients expiring tokens. Without a configured secret, HTTP requests can reach ORC without signing in.

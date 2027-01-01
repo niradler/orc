@@ -3,6 +3,7 @@ import type { HumanResponse } from "@orcai/core/human-requests";
 import { ulid } from "@orcai/core/ids";
 import { getSqlite } from "@orcai/db/client";
 import { HumanRequestStore } from "@orcai/db/human-requests";
+import { callerEnv, callerPid } from "./caller.js";
 import type { ElicitFn } from "./code-mode.js";
 
 const POLL_MS = 500;
@@ -352,8 +353,8 @@ export function createHumanElicit(target: HumanElicitTarget): ElicitFn {
     const single = keys.length === 1 ? (keys[0] as string) : undefined;
     const singleSchema = single ? properties[single] : undefined;
     const choices = sanitizeChoices(single ? enumValues(singleSchema) : undefined);
-    const sessionId = target.sessionId?.trim().slice(0, 128) || `mcp-elicitation:${process.pid}`;
-    const backend = process.env.ORC_AGENT?.trim().slice(0, 128) || "mcp";
+    const sessionId = target.sessionId?.trim().slice(0, 128) || `mcp-elicitation:${callerPid()}`;
+    const backend = callerEnv().ORC_AGENT?.trim().slice(0, 128) || "mcp";
     const prompt = describe(schema, message).trim() || "Input needed";
     const created = store.create({
       origin: {

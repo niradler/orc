@@ -29,6 +29,7 @@ import { AgentProjectAccess } from "@orcai/db/session-messages";
 import { getKnowledgeService, parseCitation } from "@orcai/knowledge";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
+import { callerEnv } from "./caller.js";
 import { waitForInlineResponse } from "./elicit.js";
 import { checkVariant } from "./tool-variant.js";
 
@@ -353,13 +354,14 @@ export const isKbTool = (name: string): name is KbToolName =>
   kbToolDefinitions.some((t) => t.name === name);
 
 function context(projectId: string | null, sessionId?: string): KbCallContext {
-  const session = sessionId ?? process.env.ORC_SESSION_ID;
-  const name = [process.env.ORC_AGENT, process.env.CLAUDE_MODEL].filter(Boolean).join("/");
+  const { ORC_SESSION_ID, ORC_AGENT: backend, CLAUDE_MODEL } = callerEnv();
+  const session = sessionId ?? ORC_SESSION_ID;
+  const name = [backend, CLAUDE_MODEL].filter(Boolean).join("/");
   return {
     source: "mcp",
     actor: {
       ...(name ? { name } : {}),
-      ...(process.env.ORC_AGENT ? { backend: process.env.ORC_AGENT } : {}),
+      ...(backend ? { backend } : {}),
       ...(session ? { session_id: session } : {}),
     },
     project_id: projectId,
@@ -430,7 +432,7 @@ function checkKnowledgeTargets(
 export function completeKbDigest(args: Args): string {
   const { token, outcome, note } = digestCompleteSchema.parse(args);
   const actor =
-    [process.env.ORC_AGENT, process.env.CLAUDE_MODEL].filter(Boolean).join("/") || "agent";
+    [callerEnv().ORC_AGENT, callerEnv().CLAUDE_MODEL].filter(Boolean).join("/") || "agent";
   new KbDigestStore(getSqlite()).complete(token, outcome, note, actor);
   return "Digest completed";
 }

@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { loadConfig, resetConfig } from "@orcai/core/config";
 import { createTestDb, getDb, getSqlite } from "@orcai/db/client";
 import { jobs } from "@orcai/db/schema";
@@ -167,6 +170,23 @@ test("a retry reuses the trigger input, and fails clearly when a restart lost it
   expect(runsOf(lost)[1]?.error_msg).toContain("restarted");
   expect(notificationsOf(lost)).toHaveLength(1);
 }, 20000);
+
+test("a retry of a job without a folder runs where the first attempt ran", async () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "orc-retry-folder-")));
+  try {
+    const id = addJob("retry-folder", {
+      command: "pwd; exit 1",
+      max_retries: 1,
+      working_dir: null,
+    });
+    await runToEnd(id, { defaultCwd: folder });
+    const runs = runsOf(id);
+    expect(runs).toHaveLength(2);
+    for (const run of runs) expect(run.stdout).toContain(basename(folder));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 test("turning a job or its retries off cancels the waiting retry and reports the failure", async () => {
   const disabled = addJob("retry-disabled");

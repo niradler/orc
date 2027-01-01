@@ -20,12 +20,12 @@ beforeAll(async () => {
   // Keep the release externals resolvable from the generated entry.
   tempDir = mkdtempSync(join(import.meta.dir, "..", ".orc-mcp-stdio-"));
   const result = await Bun.build({
-    entrypoints: [CLI_ENTRY],
+    entrypoints: [CLI_ENTRY, join(import.meta.dir, "cli.ts")],
     outdir: tempDir,
     target: "bun",
     minify: true,
     define: { ORC_NPM_BUNDLE: "true" },
-    external: ["@anthropic-ai/claude-agent-sdk", "sqlite-vec"],
+    external: ["@anthropic-ai/claude-agent-sdk", "sqlite-vec", "*/cli.js"],
   });
   if (!result.success) {
     throw new Error(`CLI bundle failed: ${result.logs.map(String).join("\n")}`);

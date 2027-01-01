@@ -141,6 +141,7 @@ import { addTaskComment, updateTaskStatus } from "@orcai/task-service";
 import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { orcApi } from "./api-client.js";
+import { callerActiveProject, callerCwd, callerEnv } from "./caller.js";
 import type { ElicitFn } from "./code-mode.js";
 import { approveAssistantFlow, callFactoryTool, factoryTools } from "./factory-tools.js";
 import {
@@ -1841,7 +1842,7 @@ export function agentSessionFromEnv(env: NodeJS.ProcessEnv = process.env): strin
 
 function memoryWriter(options: ToolOptions): { author: string; session_id: string | null } {
   return {
-    author: [process.env.ORC_AGENT, process.env.CLAUDE_MODEL].filter(Boolean).join("/") || "agent",
+    author: [callerEnv().ORC_AGENT, callerEnv().CLAUDE_MODEL].filter(Boolean).join("/") || "agent",
     session_id: options.agentSessionId ?? null,
   };
 }
@@ -2134,7 +2135,7 @@ function jobResult(job: unknown, setData?: (data: Record<string, unknown>) => vo
 }
 
 function resolveProjectId(projectName?: string): { id: string; name: string } | null {
-  const name = projectName || loadConfig().activeProject;
+  const name = projectName || callerActiveProject();
   if (!name) return null;
   const sqlite = getSqlite();
   const [row, duplicate] = sqlite
@@ -3350,8 +3351,8 @@ async function runTool(
           history.update({
             ...input,
             project_id: resolveScope({ project, scope }),
-            author: input.author ?? process.env.ORC_AGENT ?? "agent",
-            session_id: input.session_id ?? process.env.ORC_SESSION_ID,
+            author: input.author ?? callerEnv().ORC_AGENT ?? "agent",
+            session_id: input.session_id ?? callerEnv().ORC_SESSION_ID,
           }),
         );
       }
@@ -3368,8 +3369,8 @@ async function runTool(
         content: input.content,
         expectedContent: input.expected_content,
         reason: input.reason,
-        author: process.env.ORC_AGENT ?? "agent",
-        sessionId: input.session_id ?? process.env.ORC_SESSION_ID,
+        author: callerEnv().ORC_AGENT ?? "agent",
+        sessionId: input.session_id ?? callerEnv().ORC_SESSION_ID,
       });
       return `${input.expected_content === null ? "Added" : "Updated"} ${input.path} in ${skill.name}`;
     }
@@ -4004,7 +4005,9 @@ async function runTool(
         trigger_by: "mcp",
         created_at: new Date(),
       });
-      executeJob({ jobId: job.id, runId, triggerBy: "mcp" }).catch(() => {});
+      executeJob({ jobId: job.id, runId, triggerBy: "mcp", defaultCwd: callerCwd() }).catch(
+        () => {},
+      );
       return `Triggered: ${name} → run_id: ${runId}`;
     }
 
@@ -4583,7 +4586,7 @@ async function runTool(
           throw error;
         }
       });
-      return JSON.stringify({ ...discoverAgents(), instances });
+      return JSON.stringify({ ...discoverAgents(callerCwd()), instances });
     }
     case "agent_read": {
       const {
@@ -4600,7 +4603,7 @@ async function runTool(
         const pkg = readPackage(packageName);
         return JSON.stringify(pkg ? { ...pkg, revision: packageRevision(pkg) } : pkg);
       }
-      const agent = readAgent(id as string);
+      const agent = readAgent(id as string, callerCwd());
       return agent ? JSON.stringify(agent) : `Agent not found: ${id}`;
     }
     case "agent_update": {
@@ -4613,7 +4616,11 @@ async function runTool(
       if (expected_raw === undefined || expected_path === undefined)
         return JSON.stringify(createAgent(id, content));
       return JSON.stringify(
-        updateAgent(id, { content, expectedRaw: expected_raw, expectedPath: expected_path }),
+        updateAgent(
+          id,
+          { content, expectedRaw: expected_raw, expectedPath: expected_path },
+          callerCwd(),
+        ),
       );
     }
     case "agent_delete": {
@@ -4632,11 +4639,11 @@ async function runTool(
         deletePackage(packageName, expected_revision);
         return `Deleted package ${packageName}`;
       }
-      const agent = readAgent(id);
+      const agent = readAgent(id, callerCwd());
       if (!agent) throw new NotFoundError("Agent", id);
       if (agent.raw !== expected_raw)
         throw new ConflictError("This agent changed since you read it. Reread it before deleting.");
-      deleteAgent(id);
+      deleteAgent(id, callerCwd());
       return `Deleted agent ${id}`;
     }
     case "agent_package_update": {
