@@ -205,9 +205,15 @@ test("job runs show each attempt and when a waiting retry starts", async ({
     .locator(`[data-testid="job-row"][data-job-id="${job.id}"]`)
     .getByTestId("job-open-detail")
     .click();
+  await expect(page.getByText("Attempt 1 of 3")).toBeVisible();
   await expect(page.getByText("Attempt 2 of 3")).toBeVisible();
   await expect(page.getByText("Attempt 3 of 3")).toBeVisible();
   await expect(page.getByText(/Retry starts about/)).toHaveCount(1);
+  for (const row of await page.getByTestId("job-run-result").all()) {
+    const label = await row.getByText(/^Attempt/).boundingBox();
+    const link = await row.getByText("View result").boundingBox();
+    expect(Math.abs((label?.y ?? 0) - (link?.y ?? 99))).toBeLessThan(4);
+  }
   await page.screenshot({ path: info.outputPath("job-attempts.png") });
   await page.setViewportSize({ width: 390, height: 900 });
   await expect

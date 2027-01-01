@@ -25,6 +25,7 @@ import {
 import { claimRetry, dueRetries, type WaitingRetry } from "./job-retry.js";
 import { drainRuleActions, reconcileRuleActions } from "./rule-actions.js";
 import { startWatcher, stopWatcher } from "./watcher.js";
+import { settleWebhookDeliveries } from "./webhook-deliveries.js";
 
 const logger = createLogger("runner:scheduler");
 
@@ -231,6 +232,7 @@ export function pruneHistory(): void {
 export async function drainRetries(): Promise<void> {
   const due = dueRetries().filter((retry) => !startingRetries.has(retry.id));
   await Promise.all(due.map(runRetry));
+  settleWebhookDeliveries();
 }
 
 async function runRetry(retry: WaitingRetry): Promise<void> {

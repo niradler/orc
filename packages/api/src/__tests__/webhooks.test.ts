@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isEncryptedSecret } from "@orcai/core/secrets";
 import { getDb } from "@orcai/db/client";
-import { job_runs, webhook_deliveries, webhooks } from "@orcai/db/schema";
+import { job_runs, webhook_deliveries, webhook_delivery_runs, webhooks } from "@orcai/db/schema";
 import { drainRetries } from "@orcai/runner/scheduler";
 import { eq } from "drizzle-orm";
 import type { createApp } from "../server.js";
@@ -176,6 +176,70 @@ describe("managed webhooks", () => {
     for (let i = 0; i < 60 && (await readDelivery())?.status !== "success"; i++)
       await Bun.sleep(50);
     expect(await readDelivery()).toMatchObject({ status: "success", error: null });
+  });
+
+  test("a delivery ends after a restart, when only the database remembers it", async () => {
+    const now = new Date();
+    const job = await (
+      await req(app, "POST", "/jobs", {
+        name: "webhook-restart-job",
+        enabled: true,
+        command: "exit 1",
+        trigger_type: "webhook",
+        max_retries: 1,
+      })
+    ).json();
+    const hook = await (
+      await req(app, "POST", "/webhooks", {
+        name: "Restart hook",
+        provider: "generic",
+        job_id: job.id,
+        events: ["deploy"],
+      })
+    ).json();
+    const run = { job_id: job.id, trigger_by: `webhook:${hook.id}`, created_at: now };
+    await getDb()
+      .insert(job_runs)
+      .values([
+        { ...run, id: "restart-first", status: "failed", error_msg: "exit 1" },
+        {
+          ...run,
+          id: "restart-retry",
+          status: "pending",
+          retry_num: 1,
+          retry_of: "restart-first",
+          retry_at: new Date(now.getTime() + 60_000),
+        },
+      ]);
+    await getDb().insert(webhook_deliveries).values({
+      id: "restart-delivery",
+      webhook_id: hook.id,
+      delivery_key: "restart",
+      event: "deploy",
+      payload_hash: "hash",
+      status: "running",
+      job_run_id: "restart-first",
+    });
+    await getDb().insert(webhook_delivery_runs).values({
+      delivery_id: "restart-delivery",
+      job_id: job.id,
+      job_run_id: "restart-first",
+    });
+    const readDelivery = () =>
+      getDb().query.webhook_deliveries.findFirst({
+        where: eq(webhook_deliveries.id, "restart-delivery"),
+      });
+    await drainRetries();
+    expect(await readDelivery()).toMatchObject({ status: "running" });
+    await getDb()
+      .update(job_runs)
+      .set({ retry_at: new Date(0) })
+      .where(eq(job_runs.id, "restart-retry"));
+    await drainRetries();
+    expect(await readDelivery()).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("ORC restarted"),
+    });
   });
 
   test("a retry is cancelled when its webhook was turned off while it waited", async () => {

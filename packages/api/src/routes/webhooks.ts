@@ -18,7 +18,7 @@ import {
 import { withTx } from "@orcai/db/tx";
 import { executeJob } from "@orcai/runner/executor";
 import { dispatchFlowTarget } from "@orcai/runner/factory-jobs";
-import { waitForFinalAttempt } from "@orcai/runner/job-retry";
+import { settleWebhookDeliveries } from "@orcai/runner/webhook-deliveries";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { createRouter } from "../lib/router.js";
@@ -630,34 +630,7 @@ export function createWebhookPublicRouter(channelService = getChannelService) {
           }),
         ),
       )
-        .then(async (results) => {
-          const finalRunIds = await Promise.all(
-            deferred.map((target) => waitForFinalAttempt(target.runId)),
-          );
-          const readRun = getSqlite().query<{ status: string; error_msg: string | null }, [string]>(
-            "SELECT status,error_msg FROM job_runs WHERE id=?",
-          );
-          const runs = finalRunIds.flatMap((runId) => readRun.get(runId) ?? []);
-          const failed =
-            results.some(
-              (result, index) =>
-                result.status === "rejected" && finalRunIds[index] === deferred[index]?.runId,
-            ) || runs.some((run) => run.status !== "success");
-          await getDb()
-            .update(webhook_deliveries)
-            .set({
-              status: failed ? "failed" : "success",
-              error: failed
-                ? runs
-                    .map((run) => run.error_msg)
-                    .filter(Boolean)
-                    .join("; ")
-                    .slice(0, 2000) || "One or more jobs failed"
-                : null,
-              updated_at: new Date(),
-            })
-            .where(eq(webhook_deliveries.id, delivery.id));
-        })
+        .then(settleWebhookDeliveries)
         .catch((error) =>
           logger.error("Could not finish webhook delivery", {
             error: String(error),

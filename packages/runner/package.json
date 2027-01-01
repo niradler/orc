@@ -12,6 +12,7 @@
     "./job-retry": "./src/job-retry.ts",
     "./scheduler": "./src/scheduler.ts",
     "./watcher": "./src/watcher.ts",
+    "./webhook-deliveries": "./src/webhook-deliveries.ts",
     "./checkout-watcher": "./src/checkout-watcher.ts",
     "./task-loop": "./src/flow-pickup.ts",
     "./flow-pickup": "./src/flow-pickup.ts",

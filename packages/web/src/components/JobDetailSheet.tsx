@@ -1,4 +1,5 @@
 import { PICKUP_COMMAND } from "@orcai/core/job-actions";
+import { MAX_JOB_RETRIES } from "@orcai/core/job-input";
 import { ChevronDown, ChevronRight, Pencil, Play, Power } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -168,7 +169,7 @@ export function JobDetailSheet({
                         key={run.id}
                         run={run}
                         jobId={jobId as string}
-                        maxRetries={job?.max_retries ?? 0}
+                        attempts={countAttempts(run, runs, job?.max_retries ?? 0)}
                         expanded={expandedRun === run.id}
                         onToggle={() => setExpandedRun(expandedRun === run.id ? null : run.id)}
                       />
@@ -228,16 +229,25 @@ export function JobDetailSheet({
   );
 }
 
+/** Returns 1 for a run that was never retried. */
+function countAttempts(run: JobRun, runs: JobRun[], maxRetries: number): number {
+  const firstId = run.retry_of ?? run.id;
+  const retries = runs.filter((other) => other.retry_of === firstId);
+  if (!retries.length && !run.retry_of) return 1;
+  const lastRetry = Math.max(run.retry_num, ...retries.map((retry) => retry.retry_num));
+  return Math.max(Math.min(maxRetries, MAX_JOB_RETRIES), lastRetry) + 1;
+}
+
 function RunItem({
   run,
   jobId,
-  maxRetries,
+  attempts,
   expanded,
   onToggle,
 }: {
   run: JobRun;
   jobId: string;
-  maxRetries: number;
+  attempts: number;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -284,12 +294,14 @@ function RunItem({
           <ChevronRight size={12} className="text-outline shrink-0" />
         )}
         <StatusBadge status={run.status} type="job" />
-        {run.retry_num > 0 && (
+        {attempts > 1 && (
           <span className="whitespace-nowrap font-label text-xs">
-            Attempt {run.retry_num + 1} of {Math.max(maxRetries, run.retry_num) + 1}
+            Attempt {run.retry_num + 1} of {attempts}
           </span>
         )}
-        <span className="order-last basis-full min-w-0 font-label text-xs text-outline sm:order-none sm:basis-auto sm:flex-1">
+        <span
+          className={`order-last basis-full min-w-0 font-label text-xs text-outline ${attempts > 1 ? "" : "sm:order-none sm:basis-auto sm:flex-1"}`}
+        >
           {waitingUntil
             ? `Retry starts about ${new Date(waitingUntil).toLocaleTimeString()}`
             : run.started_at
@@ -301,7 +313,9 @@ function RunItem({
             </span>
           )}
         </span>
-        <span className="ml-auto whitespace-nowrap text-xs underline sm:ml-0">
+        <span
+          className={`ml-auto whitespace-nowrap text-xs underline ${attempts > 1 ? "" : "sm:ml-0"}`}
+        >
           {expanded ? "Hide result" : "View result"}
         </span>
         {run.exit_code !== null && (

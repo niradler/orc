@@ -240,6 +240,10 @@ Waiting retries survive a daemon restart, except for file-watch, webhook and cha
 runs: their input is not stored, so after a restart the retry ends as failed.
 A waiting webhook or channel retry is cancelled if that webhook or channel no longer
 starts the job.
+To stop a waiting retry, lower the job's retries or delete the job. Disabling the job also
+stops it for scheduled, file-watch, webhook and channel runs, but not for runs started by
+hand or through the API.
+After an upgrade, existing jobs that already have retries above 0 start retrying.
 You get one notification, after the last attempt. Skipped and cancelled runs are not
 retried, flow steps follow the flow's own rules, and `orc job run --wait` returns the
 first attempt's result.

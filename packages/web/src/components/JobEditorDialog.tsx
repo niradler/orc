@@ -5,6 +5,7 @@ import {
   PICKUP_COMMAND,
   type WebhookSubscription,
 } from "@orcai/core/job-actions";
+import { MAX_JOB_RETRIES } from "@orcai/core/job-input";
 import {
   type JobEnvironment,
   JobEnvironmentSchema,
@@ -59,7 +60,7 @@ export function JobEditorDialog({
     trigger_type: job?.trigger_type ?? "manual",
     cron_expr: job?.cron_expr ?? "",
     timeout_secs: job?.timeout_secs ?? 300,
-    max_retries: job?.max_retries ?? 0,
+    max_retries: Math.min(job?.max_retries ?? 0, MAX_JOB_RETRIES),
     overlap: job?.overlap ?? "skip",
     notify_on: job?.notify_on ?? "failure",
     enabled: job?.enabled ?? false,
@@ -528,10 +529,16 @@ export function JobEditorDialog({
                       type="number"
                       required
                       min={0}
-                      max={10}
+                      max={MAX_JOB_RETRIES}
                       value={draft.max_retries}
                       onChange={(event) => change("max_retries", Number(event.target.value))}
                     />
+                    {job && job.max_retries > MAX_JOB_RETRIES && (
+                      <p className="text-xs text-outline">
+                        This job was set to {job.max_retries}. The limit is now {MAX_JOB_RETRIES},
+                        so saving lowers it.
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="job-overlap">When a run is already active</Label>

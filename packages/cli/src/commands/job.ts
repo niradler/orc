@@ -294,7 +294,7 @@ function describeAttempt(run: JobRun): string {
   if (!run.retry_num) return "";
   const attempt = `  attempt ${run.retry_num + 1}`;
   return run.status === "pending" && run.retry_at
-    ? `${attempt}, starts about ${run.retry_at.slice(11, 19)}`
+    ? `${attempt}, starts about ${new Date(run.retry_at).toLocaleTimeString()}`
     : attempt;
 }
 
