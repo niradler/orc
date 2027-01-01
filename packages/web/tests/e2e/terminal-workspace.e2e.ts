@@ -670,7 +670,8 @@ test("Start dev server publishes the project's printed URL as Preview until the 
     await revealFormField(page, "project-dev-script");
     await page
       .getByTestId("project-dev-script")
-      .fill("echo 'ready on http://localhost:4573'; read -r line");
+      // Not `read`: a terminal resize ends it in Git Bash.
+      .fill("echo 'ready on http://localhost:4573'; head -n 1 >/dev/null");
     await openFinalFormStep(page);
     await page.getByTestId("edit-project-submit").click();
     await expect(page.getByTestId("edit-project-dialog")).not.toBeVisible();

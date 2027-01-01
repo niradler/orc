@@ -13,7 +13,8 @@ if fd < 0: raise OSError(ctypes.get_errno(), 'inotify_init1')
 roots = [os.path.abspath(os.path.expanduser(p)) for p in json.loads(sys.argv[1])]
 watches = {}
 ignored = {'node_modules', '.cache', 'dist', '.next'}
-mask = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800
+# No IN_CLOSE_WRITE: a read-only SQLite reader closes its -wal as a writer, without writing.
+mask = 0x2 | 0x4 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800
 def add_tree(path):
     if not os.path.isdir(path) or os.path.islink(path): return
     for root, dirs, files in os.walk(path):
