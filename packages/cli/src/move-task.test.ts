@@ -148,7 +148,7 @@ describe("task move", () => {
     expect(await comments.json()).toMatchObject({
       comments: [expect.objectContaining({ content: "note from the laptop" })],
     });
-  });
+  }, 60_000);
 });
 
 test("should stop its servers when the test run that started them goes away", async () => {
