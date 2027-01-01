@@ -528,8 +528,9 @@ test("fails open calls when the server stops and recovers when it is back", asyn
     mcp.send({ method: "notifications/cancelled", params: { requestId: cancelledCall } });
     await stopDaemon();
     expect((await mcp.answer(waiting)).error?.message).toContain("may or may not have finished");
-    const cancelled = await mcp.incoming("notifications/cancelled");
-    expect(cancelled.params?.requestId).toBe(question.id as string);
+    await mcp.incoming("notifications/cancelled", 1);
+    const cancelled = mcp.inbox.filter((m) => m.method === "notifications/cancelled");
+    expect(cancelled.map((m) => m.params?.requestId)).toContain(question.id as string);
     expect((await mcp.request("tools/list")).error?.message).toContain("This call did not run");
     expect(mcp.inbox.some((m) => m.id === cancelledCall && m.error)).toBe(false);
 

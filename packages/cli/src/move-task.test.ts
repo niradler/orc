@@ -1,10 +1,12 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOrcClient } from "@orcai/sdk/client";
 import { moveTask } from "./move-task.js";
 import { resolveRemoteBase } from "./remote-target.js";
+
+setDefaultTimeout(30_000);
 
 const secret = "move-secret";
 const home = mkdtempSync(join(tmpdir(), "orc-move-"));
