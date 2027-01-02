@@ -1,3 +1,4 @@
+import type { ChatThread } from "@orcai/core/chat";
 import { expect, type Page, test, type WebSocketRoute } from "@playwright/test";
 import { mockChatThread, NOTIFY_CHAT_THREAD } from "./_agent-notifications";
 import { gotoView } from "./_helpers";
@@ -30,7 +31,7 @@ function toneWav(seconds: number) {
   return wav;
 }
 
-async function openVoiceChat(page: Page) {
+async function openVoiceChat(page: Page, overrides: Partial<ChatThread> = {}) {
   await page.addInitScript(() => {
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     const w = window as unknown as { streams: MediaStream[] };
@@ -41,7 +42,7 @@ async function openVoiceChat(page: Page) {
       return stream;
     };
   });
-  await mockChatThread(page);
+  await mockChatThread(page, NOTIFY_CHAT_THREAD, overrides);
   await page.route("**/api/speech/status", (route) =>
     route.fulfill({ json: { available: true, max_bytes: 26_214_400, voice_mode: true } }),
   );
@@ -165,48 +166,140 @@ test("voice mode stays hidden when the server has no voice provider", async ({ p
   await expect(page.getByTestId("chat-voice-button")).toHaveCount(0);
 });
 
-test.describe("phone composer", () => {
-  test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
+const steerable: Partial<ChatThread> = {
+  capabilities: {
+    version: 1,
+    source: "adapter",
+    resume: true,
+    modelSelection: true,
+    images: true,
+    toolOutput: true,
+    approvals: true,
+    questions: true,
+    livePermissions: true,
+    interrupt: true,
+    steering: true,
+    mcp: true,
+    fork: false,
+    rollback: false,
+  },
+  messages: [
+    {
+      id: "welcome",
+      role: "assistant",
+      content: "Ready",
+      timestamp: 2,
+      turn: {
+        startedAt: 1,
+        finishedAt: 2,
+        outcome: "completed",
+        usage: {
+          input_tokens: 90_000,
+          cached_input_tokens: 0,
+          context_tokens: 90_000,
+          context_window: 200_000,
+        },
+      },
+    },
+  ],
+};
 
-  test("reaches every control without scrolling when voice mode is on", async ({ page }) => {
-    await openVoiceChat(page);
-    for (const id of [
-      "chat-attach-button",
-      "chat-dictation-button",
-      "chat-voice-button",
-      "chat-agent-model-button",
-      "chat-workspace-folder",
-      "chat-send-button",
-    ])
-      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
-    const hidden = await page
-      .getByTestId("chat-composer-box")
-      .evaluate((box) => box.scrollWidth - box.clientWidth);
-    expect(hidden).toBeLessThanOrEqual(1);
-    await page.getByTestId("chat-workspace-folder").click();
-    await expect(page.getByTestId("chat-workspace-folder-picker")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await page.screenshot({ path: test.info().outputPath("composer-voice-320.png") });
-  });
-
-  test("keeps every control on one row while a reply runs", async ({ page }) => {
-    await openVoiceChat(page);
-    await page.route("**/api/chat/stream", () => {});
-    await page.getByTestId("chat-input").fill("Keep working");
-    await page.getByTestId("chat-send-button").click();
-    await expect(page.getByTestId("chat-cancel-button")).toBeVisible();
-    const middle = async (id: string) => {
-      const bounds = await page.getByTestId(id).boundingBox();
-      if (!bounds) throw new Error(`${id} is not rendered`);
-      return bounds.y + bounds.height / 2;
+async function holdReplyOpen(page: Page) {
+  await page.addInitScript((threadUrl) => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.pathname !== "/api/chat/stream") return original(input, init);
+      const thread = await (await original(threadUrl)).json();
+      const event = { type: "thread", thread, runId: "20000000-0000-4000-8000-000000000002" };
+      return new Response(
+        new ReadableStream({
+          start: (controller) =>
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)),
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
     };
-    const row = await middle("chat-send-button");
-    for (const id of ["chat-cancel-button", "chat-attach-button", "chat-agent-model-button"]) {
-      await page.getByTestId(id).scrollIntoViewIfNeeded();
-      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.9 });
-      expect(Math.abs((await middle(id)) - row)).toBeLessThanOrEqual(2);
-    }
-    await page.screenshot({ path: test.info().outputPath("composer-one-row-320.png") });
-    await page.unrouteAll({ behavior: "ignoreErrors" });
-  });
+  }, `/api/chat/threads/${NOTIFY_CHAT_THREAD}`);
+}
+
+const IDLE_CONTROLS = [
+  "chat-attach-button",
+  "chat-dictation-button",
+  "chat-voice-button",
+  "chat-agent-model-button",
+  "chat-workspace-folder",
+  "chat-workspace-branch",
+  "chat-context-meter",
+  "chat-send-button",
+];
+const REPLY_CONTROLS = [...IDLE_CONTROLS, "chat-queue-button", "chat-cancel-button"];
+
+async function composerLayout(page: Page, ids: string[]) {
+  for (const id of ids) await expect(page.getByTestId(id)).toBeVisible();
+  return page.getByTestId("chat-composer-box").evaluate((box, controls) => {
+    const bounds = controls.map((id) => {
+      const control = box.querySelector(`[data-testid="${id}"]`);
+      if (!control) throw new Error(`${id} is not rendered`);
+      return control.getBoundingClientRect();
+    });
+    const tools = box.querySelector('[data-testid="chat-composer-tools"]');
+    if (!tools) throw new Error("Composer tools are not rendered");
+    const across = bounds.toSorted((a, b) => a.x - b.x);
+    return {
+      rows: new Set(bounds.map((rect) => Math.round(rect.y + rect.height / 2))).size,
+      minHeight: Math.min(...bounds.map((rect) => rect.height)),
+      minWidth: Math.min(...bounds.map((rect) => rect.width)),
+      overlap: Math.max(...across.slice(1).map((rect, i) => (across[i]?.right ?? 0) - rect.x)),
+      toolsOverflow: tools.scrollWidth - tools.clientWidth,
+      boxOverflow: box.scrollWidth - box.clientWidth,
+      pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  }, ids);
+}
+
+async function expectOneRow(page: Page, ids: string[], width: number, state: string) {
+  const layout = await composerLayout(page, ids);
+  await page.screenshot({ path: test.info().outputPath(`composer-${width}-${state}.png`) });
+  expect(layout.rows).toBe(1);
+  expect(layout.minHeight).toBeGreaterThanOrEqual(44);
+  expect(layout.minWidth).toBeGreaterThanOrEqual(32);
+  expect(layout.boxOverflow).toBeLessThanOrEqual(0);
+  expect(layout.pageOverflow).toBeLessThanOrEqual(0);
+  if (width >= 360) {
+    expect(layout.toolsOverflow).toBeLessThanOrEqual(0);
+    expect(layout.overlap).toBeLessThanOrEqual(1);
+  }
+  for (const id of ids) {
+    await page.getByTestId(id).scrollIntoViewIfNeeded();
+    await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
+  }
+}
+
+test.describe("phone composer", () => {
+  for (const width of [320, 360, 375, 384, 390]) {
+    test.describe(`at ${width}px`, () => {
+      test.use({ viewport: { width, height: 844 }, hasTouch: true });
+
+      test("keeps every control on one row when voice mode is on", async ({ page }) => {
+        await page.route("**/api/git/worktrees?**", (route) =>
+          route.fulfill({
+            json: {
+              root: "/home/demo/acme-shop",
+              worktrees: [{ path: "/home/demo/acme-shop", branch: "main", main: true }],
+            },
+          }),
+        );
+        await holdReplyOpen(page);
+        await openVoiceChat(page, steerable);
+        await expectOneRow(page, IDLE_CONTROLS, width, "idle");
+        await page.getByTestId("chat-workspace-folder").click();
+        await expect(page.getByTestId("chat-workspace-folder-picker")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await page.getByTestId("chat-input").fill("Keep working");
+        await page.getByTestId("chat-send-button").click();
+        await expectOneRow(page, REPLY_CONTROLS, width, "reply");
+      });
+    });
+  }
 });

@@ -418,18 +418,27 @@ html[data-chat-font="serif"] {
   }
 }
 
-@container chat-composer (width < 340px) {
-  .chat-composer-row:has(.chat-voice-button) {
-    flex-wrap: wrap;
-  }
+@container chat-composer (width < 420px) {
+  @media (max-width: 639px), (pointer: coarse) {
+    .chat-composer-tools:not(.hidden),
+    .chat-send-actions:not(.hidden) {
+      display: grid;
+      flex: 0 1 auto;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(32px, 44px);
+    }
 
-  .chat-composer-row:has(.chat-voice-button) .chat-composer-tools:not(.hidden) {
-    display: contents;
-  }
+    .chat-composer-tools .chat-workspace-controls {
+      display: contents;
+    }
 
-  .chat-composer-row:has(.chat-voice-button) .chat-workspace-controls {
-    order: 1;
-    flex-basis: 100%;
+    .chat-composer-row .chat-composer-tools :is(button, label, .composer-chip),
+    .chat-composer-row .chat-send-actions button {
+      justify-content: center;
+      width: auto;
+      min-width: 0;
+      padding-inline: 0;
+    }
   }
 }
 
@@ -778,7 +787,7 @@ html[data-chat-font="serif"] {
       background-color: rgb(var(--primary));
     }
     html:root .chat-send-button::before {
-      inset: 6px;
+      inset: 6px max(0px, calc(50% - 16px));
     }
 
     html:root a[href],
