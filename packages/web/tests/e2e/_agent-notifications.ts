@@ -1,4 +1,4 @@
-import { ChatSettingsSchema } from "@orcai/core/chat";
+import { ChatSettingsSchema, type ChatThread } from "@orcai/core/chat";
 import { type HumanRequest, HumanRequestSchema } from "@orcai/core/human-requests";
 import type { OrcNotification } from "@orcai/core/notifications";
 import type { Page } from "@playwright/test";
@@ -8,7 +8,11 @@ const now = Date.now();
 export const NOTIFY_CHAT_THREAD = "60000000-0000-4000-8000-000000000001";
 
 /** Serves one saved chat thread so the bell can compare it with a chat notification. */
-export async function mockChatThread(page: Page, id = NOTIFY_CHAT_THREAD) {
+export async function mockChatThread(
+  page: Page,
+  id = NOTIFY_CHAT_THREAD,
+  overrides: Partial<ChatThread> = {},
+) {
   const thread = {
     id,
     title: "Notification chat",
@@ -20,6 +24,7 @@ export async function mockChatThread(page: Page, id = NOTIFY_CHAT_THREAD) {
     sourceId: null,
     backend: "codex-cli",
     messages: [{ id: "welcome", role: "assistant", content: "Ready", timestamp: now }],
+    ...overrides,
   };
   await page.addInitScript(
     (threadId) =>
